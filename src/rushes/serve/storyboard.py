@@ -32,14 +32,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import edit_log, hearing, origin, pages, procs, sdr, speech_model
+from .. import edit_log, hearing, origin, pages, plugin_catalogue, plugin_preferences, procs, sdr, speech_model, util
 from ..broll import INSERT_DEFAULTS
 from ..cache import atomic_write, read_text_shared, rush_hashes
 from ..contract import RushesError
 from ..decision_id import digest, rev_of
 from ..footage import sources
 from ..scenes.numbers import T
-from ..storyboard import approve, drawn, edits, films, in_time, large_type, numbers, offers, read, strategy
+from ..storyboard import approve, drawn, edits, films, in_time, large_type, numbers, offers, plugins, read, strategy
 from ..storyboard import pages as named
 from ..util import jsonable, log, now
 from . import guard
@@ -403,7 +403,11 @@ def view(
     tables = numbers.stamp(take)
     measured = boards.edges_ident(take, new[0], files)
     have = boards.pictures(take, run, p, files)
-    style = rev_of(jsonable([have, p.section("broll") if p is not None else None]))  # what can be offered
+    taste = [p.get("plugins.allow"), _ident(p.path)] if p else []
+    changes = [_ident(run / "work/graphics.json"), _ident(plugin_preferences._path()), taste]
+    if any(b.get("plugin_offer") or b.get("plugin_request") for b in new[0]["beats"]):
+        changes += [_ident(util.user_data_dir() / "plugins" / name / "tested.json") for name in plugin_catalogue.JOBS]
+    style = rev_of(jsonable([have, p.section("broll") if p is not None else None, changes]))
     now_ = rev_of([new[1], rev, _log_stamp(take, run), files, painted, measured, style, tables])
     if stamp == now_:
         return {"same": True, "stamp": now_, "making": making}
@@ -424,6 +428,8 @@ def view(
     captions = p is None or drawn.visible_captions(p, entries) is not None
     why: dict[str, str] = {}
     frame = _frame(p, entries, _first(doc, files))
+    approval = approve.state(run, doc, entries, said)
+    changed = {part["id"] for part in approval.get("changes", [])}
     return {
         "state": "ready",
         "stamp": rev_of(
@@ -445,15 +451,44 @@ def view(
         "pictures": have,
         "speaker": speaker_over(run, p),
         "offers": offered,
+        "plugins": plugins.visible(doc, entries, run / "work"),
+        "plugin_results": {
+            k: result
+            for k, result in plugin_results(run).items()
+            if k not in changed and entries.get(f"beats/{k}/plugin", {}).get("decision") == "use"
+        },
         "pages": {
             "offers": named.suggest(doc, entries, said, p, take),
             "can": pages.reachable(),
             "shots": {n: {k: x[k] for k in SHOT} for n, x in pages.shots(take).items() if n in plays},
         },
         "log": history,
-        "approval": approve.state(run, doc, entries, said),
+        "approval": approval,
         "strategy": strategy.view(doc, said, history, p),
     }
+
+
+def plugin_results(run: Path) -> dict:
+    from ..artifacts import read_artifact  # noqa: PLC0415
+
+    path = run / "work/graphics.json"
+    if path.is_file() and not path.is_symlink():
+        with contextlib.suppress(OSError, ValueError, RushesError):
+            return {r["ask"].removesuffix("/plugin"): r for r in read_artifact(path, "graphics").get("plugins", [])}
+    return {}
+
+
+def plugin_still(boards: Boards, take: Path, run: Path, prof: str, beat: str) -> bytes:
+    """The current part's text and colours, after an explicit choice. Never take a request or file name from the URL."""
+    from ..storyboard.plugin_draw import still  # noqa: PLC0415
+
+    entries = edit_log.snapshot(take)
+    current = boards.board(run, prof, entries, take=take)
+    if current:
+        for part in current[0]["beats"]:
+            if part["id"] == beat and (choice := plugins.chosen(part, entries)):
+                return still(choice, run / "work")
+    raise RushesError("usage", "Choose the plugin on this part before previewing it.")
 
 
 def _colours(run: Path, profile: Any, files: dict[str, dict]) -> None:
@@ -644,6 +679,7 @@ def edit(
     profile: Any = None,
     *,
     expected: Table | None = None,
+    plugin_owner: bool = True,
 ) -> dict:
     """Append the page's operations, all or none. The answer holds every operation the page does not know yet. ``dirs``: where
     profiles are; without them the clips were fitted to the words before (``steer.change``)."""
@@ -653,6 +689,21 @@ def edit(
     rows = [_operation(x) for x in given]
     if dirs is not None:
         _only_ours(rows)
+
+    def plugin_change(row: dict) -> bool:
+        return isinstance(row.get("set"), list) and any(
+            isinstance(c, dict) and str(c.get("entry", "")).endswith("/plugin") for c in row["set"]
+        )
+
+    if any(map(plugin_change, rows)):
+        if not plugin_owner or origin.at_page() != origin.PERSON:
+            raise RushesError("usage", "Choose plugins at the computer running Rushes.")
+        original = edit_log.snapshot(take)
+        latest = boards.board(run, prof, original, take=take)
+        if not latest:
+            raise RushesError("usage", "Make the storyboard first.")
+        for row in filter(plugin_change, rows):
+            plugins.stamp(latest[0], original, row, run / "work")
     # which parts play and in what order says something about a clip only where one runs on into the next part
     about = re.compile(
         r"beats/[^/]+/(?:start|end|seen)|storyboard/.+" + (r"|beats/[^/]+/keep|order/.+" if boards.runs_on(run) else "")
@@ -684,6 +735,12 @@ def edit(
         said = boards.said(take, doc, rev, files)
         by_op = {r["op"]: r for r in history["operations"]}
         for row in rows:
+            if plugin_change(row):
+                if (
+                    rev != latest[1]
+                    or original != edit_log.add_up(history["start"], history["operations"][: -len(rows)])["entries"]
+                ):
+                    raise RushesError("usage", "The storyboard changed. Review the suggestion again.")
             edits.check(doc, said, row)
             if "set" in row and (needs := {*row.get("needs", []), *edits.leans(entries, row["set"])}):
                 row["needs"] = sorted(needs)

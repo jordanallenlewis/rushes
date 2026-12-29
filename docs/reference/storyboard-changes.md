@@ -97,3 +97,18 @@ picture), `cut_off` (the page is longer than 12,000 pixels or scrolls inside a b
 The picture goes to `pages/` in the project, beside it a `.json` with the address and the day. Addresses with a sign-in or a
 key, private addresses and the local network are refused. The limits are those of [source cards](../stages/cards.md#network-capture-and-containment).
 Opening an address needs Linux and `pip install 'rushes[cards]' && playwright install chromium`; a screenshot works everywhere.
+
+## Choose a plugin for a part
+
+`rushes storyboard view` gives the plugin ID, what it adds for the viewer and an alternative.
+A person can make a `plugin` change at the terminal or in the studio. For example, to accept
+the title offered for part 1 and keep the recording if it cannot be drawn, use
+
+```sh
+rushes storyboard edit harbour --do '[{"do":"plugin","part":1,"id":"graphics/cinetic","to":"use","fallback":"recording"}]'
+```
+
+The default fallback is `stop`. Install the offered version first. Approval is a separate step.
+Set `to` to `scene` to decline on this part, `video` to decline throughout this edit or
+`always` to hide the plugin on this computer. Use `undo` to clear the choice for a part.
+Ordinary history undo and redo also work. Reset suggestions in Settings → Plugins.

@@ -1622,9 +1622,25 @@ def build_app(cfg: Config) -> Starlette:
             raise RushesError("usage", "rev is not a version of the storyboard", fix="take it from GET /storyboard")
         making = makers.view(take, prof)
         got = await anyio.to_thread.run_sync(story_mod.view, boards, t, run, prof, profile_dirs(), making, rev, stamp)
+        if "plugins" in got:
+            got["plugin_owner"] = _loopback(request)
+            if got["plugins"] and got["plugin_owner"] and (not os.getenv("RUSHES_DESKTOP") or os.getenv("RUSHES_MANAGED") == "1"):
+                p = await anyio.to_thread.run_sync(story_mod._profile, prof, profile_dirs())
+                if grant := plugin_taste(p):
+                    got["plugin_taste"] = grant
         if "strategy" in got:
             got["strategy"]["offer"] = await anyio.to_thread.run_sync(asked_mod.offer, prof, profile_dirs(), t)
         return _ok("storyboard show", got)
+
+    @handle("storyboard show")
+    async def storyboard_plugin_ep(request: Request) -> Response:
+        if not _loopback(request):
+            raise _Answer(403, "usage", "Preview this plugin on the computer running Rushes.", "Open the storyboard there.")
+        prof = profile_of(request.query_params.get("profile"))
+        take, run = run_dir(request.path_params["take"], prof)
+        async with heavy:
+            png = await anyio.to_thread.run_sync(story_mod.plugin_still, boards, take, run, prof, request.path_params["beat"])
+        return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})
 
     @handle("storyboard edit")
     async def storyboard_edits_ep(request: Request) -> Response:
@@ -1636,7 +1652,8 @@ def build_app(cfg: Config) -> Starlette:
                 raise _Answer(413, "usage", "This edit is too large.", "Send fewer changes at a time.")
         else:
             body = await _small_body(request)
-        return _ok("storyboard edit", await anyio.to_thread.run_sync(story_mod.edit, boards, t, run, prof, body, profile_dirs()))
+        edit = functools.partial(story_mod.edit, boards, t, run, prof, body, profile_dirs(), plugin_owner=_loopback(request))
+        return _ok("storyboard edit", await anyio.to_thread.run_sync(edit))
 
     @handle("storyboard numbers")
     async def storyboard_numbers_ep(request: Request) -> Response:
@@ -2556,6 +2573,8 @@ def build_app(cfg: Config) -> Starlette:
             return _ok("serve setup", await anyio.to_thread.run_sync(tools.best_plan))
         if await _small_body(request):
             raise RushesError("usage", "setup tools takes no options", fix="send {}")
+        if not _loopback(request):
+            raise _Answer(403, "usage", "Only the owner can install tools.", "Open Setup on that computer.")
         argv = ["tools", "install", "best", "--yes"]
         run = await anyio.to_thread.run_sync(runs.start, "setup", "tools", tools.user_data_dir() / "install", argv, False)
         return _ok("serve setup", run.view(), 202)
@@ -3310,6 +3329,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/qa", qa_ep),
         Route("/api/takes/{take}/open", open_ep, methods=["POST"]),
         Route("/api/takes/{take}/storyboard", storyboard_ep, methods=["GET"]),
+        Route("/api/takes/{take}/storyboard/plugin/{beat}", storyboard_plugin_ep, methods=["GET"]),
         Route("/api/takes/{take}/storyboard/edits", storyboard_edits_ep, methods=["POST"]),
         Route("/api/takes/{take}/edits", edits_ep, methods=["GET"]),
         Route("/api/takes/{take}/edits", edits_step_ep, methods=["POST"]),
@@ -3353,8 +3373,11 @@ def build_app(cfg: Config) -> Starlette:
 
     looks = Looks(runs)
     routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs, cfg.account, going, looks, _file)
+    from .plugins import routes as plugin_routes
+    from .plugins import taste as plugin_taste
     from .updates import routes as update_routes  # noqa: PLC0415
 
+    routes += plugin_routes(handle, _small_body, _ok, _loopback, _Answer, _file, root, runs, profile_dirs)
     routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, take_dir, cfg.ui_dir, going)
 
     def downloads() -> int:

@@ -32,7 +32,7 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import stage_store
+from . import plugin_proof, stage_store
 from .contract import RushesError
 from .skill_guides import one_look
 from .util import log
@@ -191,7 +191,8 @@ def _finished(ctx: Ctx, st: Stage) -> tuple[bool, str]:
     rec = p.load_state(ctx)["stages"].get(st.name) or {}
     made = [ctx.outdir / o for o in [*st.outputs, *(rec.get("made") or [])]]
     key = p.finished_key(ctx, st, rec) or p.cache_key(ctx, st)
-    return rec.get("status") == "done" and key == rec.get("key") and all(f.exists() for f in made), key
+    same = rec.get("status") == "done" and key == rec.get("key") and all(f.exists() for f in made)
+    return same and plugin_proof.intact(ctx.outdir, st.name, rec), key
 
 
 def _found(ctx: Ctx, st: Stage, key: str) -> dict | None:
@@ -265,6 +266,8 @@ def _put_back(ctx: Ctx, st: Stage, key: str) -> bool:
             files[rel] = {"stage": st.name, "key": man["key"], "id": p._file_id(ctx.outdir / rel)}
         p.write_artifact(p.state_path(ctx), "state", state)
     if any(p.stale_reason(ctx.outdir / o) or not (ctx.outdir / o).exists() for o in st.outputs):
+        return False
+    if not plugin_proof.intact(ctx.outdir, st.name, record):
         return False
     also = {"asked_key": man["asked"]} if man.get("asked") != man["key"] else {}
     p.mark(

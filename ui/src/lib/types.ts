@@ -358,12 +358,22 @@ export interface Source {
 
 export type RunState = 'running' | 'paused' | 'checking' | 'waiting' | 'done' | 'failed' | 'cancelled';
 
+export interface Plugin {
+  id: string; name: string; description: string; version: string; licence: string; terms: string;
+  state: 'ready' | 'install' | 'update' | 'unavailable' | 'unverified'; reason: string;
+  ready: boolean; installable: boolean; managed: boolean; personal: boolean; kept: boolean; disconnected: boolean;
+  installed_bytes: number; installed_estimate_bytes: number; installed_version: string; download_bytes: number;
+  systems: string[]; mem_gb: number; temp_bytes: number; shared: string[]; dependencies: string[];
+  sample: boolean; projects: string[]; busy: boolean; hidden: boolean;
+}
+
 export interface Run {
   run_id: string;
   state: RunState;
   take: string;
   profile: string;
   argv?: string[];
+  plugin?: { id: string; action: 'install' | 'update' };
   pid?: number | null;
   started?: number;
   ended?: number | null;

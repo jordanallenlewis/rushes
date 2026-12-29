@@ -9,6 +9,17 @@ a chapter card at each chapter, an optional silent subscribe-and-bell click and 
 (`overlays`: `{sid, kind, params}`). Each card is rendered once as an alpha clip and composited by the render; the
 browser never touches camera or screen footage (ADR 0008).
 
+An [approved plugin choice](../how-to/plugins.md#choose-what-helps-on-one-part) applies to a single cue.
+The stage reads the request from `work/pins/graphics.json`, locates its words in the cut and checks the approved
+version, file hashes and template again. The permission lasts for that selection. A timed phrase chosen or
+declined on the storyboard takes precedence over automatic phrases. Older storyboards keep their previous rules.
+An unavailable plugin can leave the recording in place only with prior agreement. A required drawing that fails
+stops the run. The reason goes in `work/followed/graphics.json`.
+
+The receipt in `work/graphics.json` identifies both the returned file and the clip after any blank frames are
+trimmed. The compositor records what it read, and `storyboard_match` compares that drawing to the finished master.
+Changes to the evidence or the saved clip prevent reuse.
+
 1. **Cues** in output time, snapped to the output frame grid. A card lasts `graphics.hold` seconds, clamped to its
    template's hold window and to the end of the video. Link cards appear at most once per link and at least
    `graphics.min_gap` seconds apart; a mention that comes too soon waits for that link's next mention. Addresses are

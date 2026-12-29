@@ -530,6 +530,17 @@
      },
      "additionalProperties": true
     },
+    "plugin_request": {
+     "type": "object",
+     "required": ["id", "name", "version", "licence", "adapter", "kind", "job", "purpose", "reason", "alternative", "computer", "template", "template_sha256", "params", "duration", "anchors", "t", "input_sha256", "references", "reference_state"]
+    },
+    "plugin_offer": {
+     "$ref": "#/$defs/beat/properties/plugin_request",
+     "required": ["ready", "installable", "files_sha256", "candidates", "download_bytes"]
+    },
+    "plugin_reason": {
+     "type": "string"
+    },
     "cards": {
      "type": "array",
      "items": {

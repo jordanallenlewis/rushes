@@ -9,6 +9,7 @@ One page per task, for when you know what you want. New here? Start with [your f
 | Install Rushes and check it | [install.md](install.md) |
 | Install the desktop app | [../desktop.md](../desktop.md) |
 | Work in the browser studio | [gui.md](gui.md) |
+| Choose and test a plugin for titles or timed words | [plugins.md](plugins.md) |
 | Get a first style from a few questions, or from a video I like | [first-run-profile.md](first-run-profile.md) |
 | Edit my recordings in the look of a finished video | [copy-a-look.md](copy-a-look.md) |
 | Start from a finished style | [../styles/README.md](../styles/README.md) |

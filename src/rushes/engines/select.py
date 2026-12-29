@@ -8,6 +8,7 @@ values (vaapi, qsv, ...) do not. Subprocess (plugin) engines run only when liste
 engine's own params schema checks ``<family>.params`` (``profile_invalid`` on a bad or unknown key).
 
 Invariants:
+- Only an exact grant selects a managed plugin. Test: tests/test_plugin_selection.py::test_grant_is_local_to_one_selection
 - CPU-only acceleration restricts engine selection to CPU. Test: tests/test_engines.py::test_accel_cpu_restricts_backends
 - Automatic selection skips engines that require an explicit choice. Test: tests/test_graphics_cinetic.py::test_auto_never_picks_an_explicit_only_engine
 """
@@ -78,6 +79,10 @@ def _resolve(  # noqa: ANN202
     its local backends are then ``()``."""
     family = port.family
     engines = port.engines()
+    if family == "graphics" and allow:
+        # Graphics fingerprints the adapters. Changing a renderer should leave other engine families cached.
+        managed = importlib.import_module("rushes.plugin_render")
+        engines.update(managed.permitted(allow))
     _refuse_installed_plugin(family, choice, allow, engines, stage)
     if not engines:
         raise EngineError(

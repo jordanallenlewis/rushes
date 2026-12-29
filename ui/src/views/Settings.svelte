@@ -18,6 +18,8 @@
   import Appearance from '../components/Appearance.svelte';
   import Icon from '../components/Icon.svelte';
   import NoticeSettings from '../components/NoticeSettings.svelte';
+  import PluginSettings from '../components/PluginSettings.svelte';
+  import InstallStatus from '../components/InstallStatus.svelte';
   import Shortcuts from '../components/Shortcuts.svelte';
   import Toolbar from '../components/Toolbar.svelte';
   import UpdateSettings from '../components/UpdateSettings.svelte';
@@ -148,6 +150,10 @@
             <div class="set-what"><span id="st-test">Test these choices</span><small>A sample edit, a short calculation, a two-second export and one request to the service in use. No footage leaves this computer.</small></div>
             <button class="btn" disabled={testing} aria-describedby="st-test" onclick={runCheck}>{testing ? 'Testing…' : check ? 'Test again' : 'Run the test'}</button>
           </div>
+          <div class="set-row">
+            <div class="set-what"><span>Plugins</span><small>Try animated titles and words timed to speech.</small></div>
+            <a class="btn" href="#/settings/plugins">Open Plugins</a>
+          </div>
         </div>
         <div role="status" aria-live="polite">
           {#if check}
@@ -161,8 +167,12 @@
           {/if}
         </div>
 
+      {:else if section === 'plugins'}
+        <PluginSettings />
+
       {:else if section === 'updates'}
         <UpdateSettings />
+        {#if app.has('setup')}<InstallStatus />{/if}
 
       {:else if section === 'notices'}
         <NoticeSettings />

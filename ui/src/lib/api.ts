@@ -18,6 +18,7 @@ import type {
   Peaks,
   ReviewPack,
   Run,
+  Plugin,
   RunRequest,
   SignoffGroupName,
   SignoffStatus,
@@ -480,6 +481,24 @@ export class Client {
   }
   installBest(): Promise<Run> {
     return this.post<Run>('api/setup/tools');
+  }
+  plugins(): Promise<{ plugins: Plugin[]; owner: boolean }> {
+    return this.get('api/plugins');
+  }
+  pluginSample(id: string, format: 'webm' | 'webp'): string {
+    return this.url(`api/plugins/samples/${enc(id.replace(/^graphics\//, ''))}.${format}`, {}, true);
+  }
+  installPlugin(id: string, action: 'install' | 'update'): Promise<Run> {
+    return this.post('api/plugins', { id, action });
+  }
+  changePlugin(id: string, action: 'remove' | 'keep' | 'disconnect' | 'reset'): Promise<void> {
+    return this.post('api/plugins', { id, action });
+  }
+  allowPlugin(id: string, profile: string): Promise<void> {
+    return this.post('api/plugins', { id, action: 'allow', profile });
+  }
+  pluginPreview(take: string, profile: string, beat: string, version: string): string {
+    return this.url(`api/takes/${enc(take)}/storyboard/plugin/${enc(beat)}`, { profile, v: version }, true);
   }
   setupDone(): Promise<{ done: boolean }> {
     return this.post('api/setup');

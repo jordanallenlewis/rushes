@@ -89,6 +89,11 @@ class Run:
             "profile": self.profile,
             "outdir": str(self.outdir),
             "argv": self.argv,
+            **(
+                {"plugin": {"id": self.argv[2], "action": self.argv[1]}}
+                if len(self.argv) >= 3 and self.argv[0] == "plugins"
+                else {}
+            ),
             "pid": self.proc.pid if self.proc and not self.exited else None,
             "started": round(self.started, 3),
             "ended": None if self.ended is None else round(self.ended, 3),

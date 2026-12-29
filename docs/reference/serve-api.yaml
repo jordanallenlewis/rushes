@@ -414,6 +414,45 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/plugins:
+    get:
+      tags: [serve]
+      summary: "List reviewed plugins, installation options and affected projects on this device"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [serve]
+      summary: "Change one plugin on this computer. Install and update share the Setup run."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, action]
+              properties:
+                id: {type: string, enum: [graphics/cinetic, graphics/hyperframes]}
+                action: {type: string, enum: [install, update, remove, keep, disconnect, reset, allow]}
+                profile: {type: string, description: "Required only for allow. An editable taste in your profile folder."}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "202": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/plugins/samples/{name}:
+    get:
+      tags: [serve]
+      summary: "A verified example or still packaged with Rushes"
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: "WebM or WebP"}
+        "206": {description: "Part of the example"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/setup/tools:
     get:
       tags: [serve]
@@ -2064,6 +2103,8 @@ paths:
         offers: pictures the storyboard could show and does not (src/rushes/storyboard/offers.py), [{id, of:
         style|folder, file, kind, part, n, word, from, hold, seconds, instead, set}]. set is what taking it sends to
         .../edits, empty where it has no part yet or no time to be seen; offers/<id> {left: true} leaves it out.
+        plugins maps parts to currently eligible offers. Each names a plugin, its reason, alternative and local
+        availability. plugin_owner allows local choices. plugin_taste.allow lists permissions on your editable copy. plugin_results maps finished parts to suggested, used and why.
         board.beats[].seen is what shows now: a clip the words placed starts where it fits them in the part as it is.
         board.beats[].proposed: what was first proposed, where somebody chose pictures or a clip starts elsewhere now.
       parameters:
@@ -2075,6 +2116,22 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/storyboard/plugin/{beat}:
+    get:
+      tags: [serve]
+      summary: Draw a small still of a plugin chosen for a part on this computer
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: beat, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: A preview drawn with the chosen text and colours
+          content:
+            image/png:
+              schema: {type: string, format: binary}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/storyboard/edits:
     post:
       tags: [serve]
@@ -2082,6 +2139,7 @@ paths:
       description: |
         In process, also while a run holds the take. Entries: beats/<id>/keep {keep}, beats/<id>/start {t0},
         beats/<id>/end {t1} (inside the part's own times), order/<id> {rank}, title (text, at most 120 characters),
+        beats/<id>/plugin {id, decision: use|scene|video|always, fallback: recording|stop} for a local choice,
         beats/<id>/camera {camera: push-in|still}, beats/<id>/seen {seen: {kind, file, from, hold, start, layout, insert, placed, more: [the
         pictures after it]} or {kind: filmed}}, beats/<id>/fit {fit: {<file>: {seconds, fit, fits?}}, free?} (what decides which part of
         each clip shows, as in pictures; only the server writes it; an empty fit: the style said something before and does not any more), beats/<id>/type@<ms> {type: a change to the large words}, offers/<id> {left: true},

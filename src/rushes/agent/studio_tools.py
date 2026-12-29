@@ -236,7 +236,7 @@ _ALL = [
     StudioTool(
         "rushes_storyboard_edit",
         "Change the storyboard: order, opening, what is in, where a part starts and ends, the pictures over it, a chart or a "
-        "map from a table (numbers: the one way to add one), title, music, and the answers to its questions. Send all changes that belong together in one call.",
+        "map from a table (numbers: the one way to add one), title, music, and the answers to its questions. Only the person can choose plugins. Send related changes in one call.",
         "storyboard",
         {"changes": steer.SCHEMA},
         lambda a: ["edit", a["take"], f"--do={json.dumps(a['changes'])}"],
@@ -538,6 +538,10 @@ _FILES = "moves files between a browser and the server. rushes_project add copie
 
 # "METHOD path" (serve.spec.ENDPOINTS and the routes beside them) -> the tool that does it, or why none does.
 COVERS: dict[str, str] = {
+    "GET /api/plugins": "rushes_doctor",
+    "GET /api/plugins/samples/{name}": _PAGE,
+    "POST /api/plugins": "The owner installs plugins and grants permission on this computer.",
+    "GET /api/takes/{take}/storyboard/plugin/{beat}": "A local preview starts the plugin chosen by the person.",
     "GET /api/takes": "rushes_projects",
     "POST /api/takes": "rushes_project",
     "POST /api/takes/example": "rushes_project",
@@ -760,6 +764,7 @@ BOARD: dict[str, tuple[str, ...]] = {
     "seen": ("picture", "no_picture", "proposed_picture", "page"), "type@": ("large_words",), "order": ("move",), "title": ("title",),
     "storyboard": ("use_newest",), "brief": ("brief",), "strategy": ("answer", "decide_rest"), "sound": ("music", "place"),
     "scenes": ("numbers", "no_numbers"), "offers": ("take_offer", "leave_offer"),
+    "plugin": ("plugin",),  # grants and lasting refusals require the person
 }  # fmt: skip
 
 

@@ -23,7 +23,7 @@ from typing import Any
 
 import numpy as np
 
-from .. import holds, sdr
+from .. import holds, plugin_proof, sdr
 from ..broll import FLASH_S
 from ..timeline import video_offset_s
 from ..trims import envelope
@@ -41,6 +41,7 @@ WHAT = {
     "camera": "The camera",
     "still": "The camera",
     "card": "The card",
+    "plugin": "The plugin",
 }
 START_S, LONG_S = 0.3, 0.5
 RATE, VOICE_HZ, LAG_S = 16000, (200, 3400), 0.08
@@ -233,7 +234,9 @@ def match(
         off = STAGE.get(owner, owner) in skipped or owner in skipped
         for a in wanted:
             row = rows.get(a["key"])
-            if off:
+            if off and a.get("plugin"):
+                state, why = "fault", "graphics was switched off after the plugin was approved"
+            elif off:
                 state, why = "not_possible", "this step is switched off in the profile (stages.skip)"
             elif row is None:
                 state, why = "fault", f"{OWNERS[owner]} says nothing about it, so the storyboard was not followed here"
@@ -255,12 +258,13 @@ def match(
     look.captioned(inks)
     found.sort(key=lambda d: (d["part"] is None, d["part"] or 0))
     n, good = len(parts), len(parts) - len({d["id"] for d in found if d["id"]})
-    lines = [(f"Part {d['part']}" if d["part"] else d["what"]) + f": {d['why']}." for d in found]
+    lines = [(f"Part {d['part']}" if d["part"] else d["what"]) + f": {d['why'].rstrip('.')}." for d in found]
     unsure = [u for u in look.unsure if u["id"] not in {d["id"] for d in found}]
     text = f"Storyboard: {good} of {n} parts as approved." + "".join(f" {x}" for x in lines)
     if unsure:
         text += f" {len(unsure)} could not be told in the finished video."
     return {"parts": n, "as_approved": good, "faults": sum(d["state"] == "fault" for d in found), "differences": found, "unsure": unsure,
+            **({"plugins": look.plugins} if look.plugins else {}),
             "looked_at": look.count, "nearest": look.nearest, "how": look.how(asks), "text": text}  # fmt: skip
 
 
@@ -324,6 +328,7 @@ class _Look:
         self.count = {"sounds": 0, "pictures": 0, "cards": 0, "cameras": 0, "captions": 0}
         self.nearest: dict[str, dict] = {}
         self.unsure: list[dict] = []
+        self.plugins: list[dict] = []
         self._points: dict[int, tuple] = {}
 
     def at(self, ask: dict) -> list[tuple[float, float, int, int]]:
@@ -400,7 +405,7 @@ class _Look:
             limit = {"sound": SAME_SOUND, "picture": KNOWN, "caption": INK}[what]
             self.nearest[what] = {"value": round(value, 2), "limit": limit, "part": self.parts[a["id"]]["n"]}
 
-    def _filmed(self, a: dict, rows: list) -> str:
+    def _filmed(self, a: dict, rows: list, *, recording: bool = False) -> str:
         """A part without words, by its picture: another part's picture there is a fault, one that was reframed is not. Two
         parts of one place are alike, so the part is known by which picture fits best, not by one that fits."""
         main = Path(str(self.docs["ingest"].get("main") or ""))
@@ -417,6 +422,8 @@ class _Look:
             return ""
         shown, there = details(seen), details(own)
         fits = spots(shown, there)[0]
+        if recording and fits < SPOTS and len(there[0]) >= DETAIL:
+            return "the recording you chose is missing from the finished picture"
         if fits < SPOTS and min(len(shown[0]), len(there[0])) < DETAIL:
             self.doubt(a, "The picture", "it has too little detail to be recognised")
             return ""
@@ -594,6 +601,8 @@ class _Look:
 
     def _graphics(self, a: dict, state: str) -> str:
         cues = (self.docs.get("graphics") or {}).get("cues") or []
+        if a.get("plugin"):
+            return self._plugin(a, state)
         if a["key"] == "only":
             more = [c for c in cues if not c.get("ask") and _profiles_own(c)]
             return (
@@ -615,6 +624,95 @@ class _Look:
             if abs(off) > START_S + 1 / self.clock.fps:
                 return f'the card "{a["text"]}" comes {off:+.1f} s from its word'
         return self._drawn(a, cue)
+
+    def _plugin(self, a: dict, state: str) -> str:
+        """Check the agreed recording or the drawing that actually made it into the master."""
+        choice, doc = a["plugin"], self.docs.get("graphics") or {}
+        mine = lambda name: [r for r in doc.get(name) or [] if r.get("ask") == a["key"]]  # noqa: E731
+        entries, cues, skips = mine("plugins"), mine("cues"), mine("skipped")
+        row = {
+            "ask": a["key"],
+            "part": self.parts[a["id"]]["n"],
+            "title": self.parts[a["id"]]["title"],
+            "licence": "",
+            "suggested": choice["id"],
+            "reason": choice["reason"],
+            "references": choice["references"],
+            "reference_state": choice["reference_state"],
+            "used": "",
+            "why": "",
+            "comparison": "Could not tell",
+            "similarity": None,
+        }
+        self.plugins.append(row)
+        if self.docs.get("plugin_intact") is False:
+            row["why"] = "The original plugin receipt or drawing is missing or changed."
+            return row["why"]
+        if len(entries) != 1 or any(entries[0].get(k) != row[k] for k in ("suggested", "reason", "references")):
+            return "the plugin choice or its references are missing or changed"
+        row.update(entries[0])
+        rows = self.at(a)
+        if not rows:
+            return "the approved words for the plugin are missing"
+        fps = self.clock.fps
+        requested = self.clock.frame(rows, a["at"]) if a["at"] is not None else rows[0][2]
+        end = min(self.clock.pieces[-1]["f1"], requested + round(choice["duration"] * fps))
+        if row["used"] == "recording":
+            if (
+                choice["fallback"] != "recording"
+                or state != "adjusted"
+                or cues
+                or not row["why"]
+                or len(skips) != 1
+                or skips[0].get("fallback") != "recording"
+                or skips[0].get("reason") != row["why"]
+            ):
+                return "the recording replaced the approved drawing without agreement or a reason"
+            # Look at the approved interval even if the scene has another, longer stretch of speech.
+            if end <= requested:
+                return "the recording you chose is missing from the finished picture"
+            master = self.docs.get("master") or {}
+            known = {c["id"] for c in doc.get("cues") or []}
+            for oid, read in (master.get("overlay_proof") or {}).items():
+                if oid not in known and read["out0"] * fps < end and requested < read["out1"] * fps:
+                    return "the finished video shows an unexplained drawing over the recording"
+            before = self.count["pictures"], len(self.unsure)
+            wrong = self._filmed(a, [(0.0, 0.0, requested, end)], recording=True)
+            if wrong:
+                row["comparison"] = "Different"
+            elif self.count["pictures"] > before[0] and len(self.unsure) == before[1]:
+                row["comparison"] = "Recording"
+            return wrong
+        if len(cues) != 1 or skips or state != "followed":
+            return "the approved drawing is missing or was replaced without agreement"
+        cue = cues[0]
+        problem = plugin_proof.choice_problem(choice, row, cue, self.docs.get("master") or {})
+        if problem:
+            return problem
+        start, n = cue["f0"], cue["frames"]
+        trim = cue.get("auto_trim") or {}
+        if abs(start - trim.get("head_frames", 0) - requested) > START_S * fps + 1:
+            return "the drawing does not start at its approved words"
+        if abs(cue["receipt"]["frames"] - (end - requested)) > 1:
+            return "the drawing has a different duration from the approved one"
+        if any(abs(cue[f"out{i}"] * fps - cue[f"f{i}"]) > 0.5 for i in (0, 1)):
+            return "the drawing and the compositor disagree about when it plays"
+        row.update({"version": cue["version"], "f0": start, "f1": cue["f1"]})
+        errors = []
+        if self.film is not None:
+            for f in sorted({n // 2, (3 * n) // 4}):
+                if (error := self.unlike(self.film.frame(start + f), cue, f / fps)) is not None:
+                    errors.append(error)
+        if not errors:
+            self.doubt(a, "The plugin", "Could not tell whether the drawing is visible in the finished video")
+            return ""
+        self.count["cards"] += 1
+        row["similarity"] = round(1 - max(errors) / 255, 3)
+        if max(errors) > 2 * FAR:
+            row["comparison"] = "Different"
+            return "the finished video does not show the approved drawing"
+        row["comparison"] = "Visible"
+        return ""
 
     def _drawn(self, a: dict, cue: dict) -> str:
         """The card's own drawing against the finished frame, where it covers the picture."""
@@ -646,7 +744,16 @@ class _Look:
         solid = card[..., 3] > 200
         if solid.sum() < 50:
             return None
-        return float(np.median(np.abs(part[solid] - card[..., :3][solid]).mean(axis=1)))
+        expected = card[..., :3][solid]
+        error = np.abs(part[solid] - expected).mean(axis=1)
+        whole = float(np.median(error))
+        if cue.get("receipt"):
+            # The panel is often most of the opaque area. Compare the contrasting letters as well,
+            # or a panel with the title completely painted out would still look right.
+            ink = np.abs(expected - np.median(expected, axis=0)).mean(axis=1) > 3 * FAR
+            if ink.sum() >= 50:
+                return max(whole, float(np.median(error[ink])))
+        return whole
 
     # ------------------------------------------------------------------------------------ camera, names, music, joins
     def _moves(self, a: dict, state: str) -> str:

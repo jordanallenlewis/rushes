@@ -4976,14 +4976,19 @@ def features_family(r: QARun) -> None:
 def storyboard_family(r: QARun) -> None:
     """``storyboard_match``: the finished video is the storyboard that was approved, part by part, and every difference
     has a reason (``rushes.storyboard.check``). Without an approved storyboard there is nothing to check."""
+    from .. import plugin_proof  # noqa: PLC0415
     from ..storyboard import approve, check, pins  # noqa: PLC0415
     from .broll import board_files  # noqa: PLC0415
 
-    if not (r.ctx.outdir / approve.FILE).is_file():
-        return
     approved = approve.load(r.ctx.outdir)
+    if approved is None:
+        return
     names = ("words", "ingest", "edl", "broll", "graphics", "moves", "audio", "words_out", "captions")
     docs = {n: r.art(f"work/{n}.json", n) for n in names}
+    docs["master"] = r.master_json
+    if any(p.get("plugin") for p in approved["parts"]):
+        record = load_state(r.ctx)["stages"].get("graphics") or {}
+        docs["plugin_intact"] = bool(record.get("plugin_proof")) and plugin_proof.intact(r.ctx.outdir, "graphics", record)
     said = {}
     for owner in check.OWNERS:
         f = r.ctx.work / pins.DONE / f"{owner}.json"
@@ -4996,6 +5001,8 @@ def storyboard_family(r: QARun) -> None:
     )  # fmt: skip
     r.gates["storyboard_match"] = not res["faults"]
     r.info["storyboard_match"] = res
+    if res.get("plugins"):
+        r.info["plugin_choices"] = res["plugins"]
     if (res["differences"] or res["unsure"]) and not res["faults"]:
         r.notices.append(res["text"])
         r.ctx.events.notice("warning", res["text"])
@@ -5123,9 +5130,9 @@ def plugin_terms(licence: str, flags: list[str], own: str = "") -> str:
     """The qa.json terms line of a plugin: its licence, registry flags and the terms its manifest states (``own``)."""
     extra = f" (flags: {', '.join(flags)})" if flags else ""
     return (
-        f"{licence}{extra}: an out-of-process plugin the profile opted in to with plugins.allow; not part of Rushes "
-        "and not distributed with it. Its own licence governs its use and its output: read it before publishing or "
-        "commercial use." + (f" The plugin states: {own}" if own else "")
+        f"{licence}{extra}. This plugin runs as a separate program. You can allow it in the storyboard or with "
+        "plugins.allow in a profile. Its licence governs its use and its output. Read it before publishing or "
+        "commercial use." + (f" {own}" if own else "")
     )
 
 
@@ -5281,6 +5288,7 @@ def _needs(profile: object) -> list[str]:
         "work/mezz/**",
         "work/matte/**",
         "work/camoverlay/**",
+        "work/graphics/**",
         "storyboard.json",
         "work/pins/*.json",
     ]
@@ -5423,6 +5431,7 @@ def _inputs(ctx: Ctx) -> list[Path]:
             *(f for o in sorted(OWNERS) if (f := ctx.w("followed") / f"{o}.json").is_file()),
         ]
         present += [p for p in board_files(ctx).values() if p is not None]
+        present += sorted(ctx.w("graphics").glob("*.mov"))
     inputs = [ctx.outdir / f for f in fixed] + present + overlays_mod.files(ctx) + alpha_files + [ctx.take / "edits.json"]
     strip = ctx.w("overlays") / "chapterstrip.json"
     if strip.exists() and strip not in inputs:

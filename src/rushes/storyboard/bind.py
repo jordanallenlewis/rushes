@@ -11,6 +11,7 @@ it. ``pins_of`` turns that into what each step is asked (``pins``).
 Invariants:
 - The same words are found when every time moves by up to 0.3 s. Test: tests/test_storyboard_bind.py::test_words_are_found_when_their_times_move
 - A part the full words do not support is named with the reason. Test: tests/test_storyboard_bind.py::test_a_part_the_full_words_do_not_support_is_named
+- Each word of a timed plugin phrase has to be heard in full. Test: tests/test_storyboard_plugins.py::test_approval_and_pins
 """
 
 from __future__ import annotations
@@ -147,6 +148,12 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
                 if theirs
                 else f'the full transcript hears no words there, not "{_short(ours)}"'
             )
+        for anchor in p.get("plugin", {}).get("anchors", []):
+            # The sentence may agree as a whole while a key word or the total has changed.
+            at = next((i for i in own if light[i] == anchor), None)
+            if at not in partner or anchor[0].casefold().strip(".,!?;:") != str(full[partner[at]][0]).casefold().strip(".,!?;:"):
+                row["why"] = "the full transcript does not confirm the words chosen for the plugin"
+                break
     return out
 
 
@@ -189,6 +196,7 @@ def _moments(p: dict) -> list[float]:
         [s["start"]["t"] for s in _shown(p) if s.get("start")]
         + [c["t"] for c in p["cards"] if c.get("t") is not None]
         + [g["t"] for g in p.get("type") or []]
+        + ([p["plugin"]["t"], *(w[1] for w in p["plugin"]["anchors"][1:])] if "plugin" in p else [])
     )
 
 
@@ -246,6 +254,8 @@ def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None, *, bea
         "graphics": [{"key": "only", "id": ""}],
         "moves": [],
     }
+    if any(p.get("plugin_phrases") for p in parts):
+        out["graphics"][0]["plugin_phrases"] = True
     where = []
     for k, (p, r) in enumerate(zip(parts, rows)):
         place = {"id": p["id"], "words": r["words"], "spans": r["spans"]}
@@ -282,6 +292,17 @@ def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None, *, bea
             at = r["at"].get(c["t"]) if c.get("t") is not None else None
             card = {"kind": c["kind"], "text": c["text"], "sub": c.get("sub") or "", "at": at}
             out["graphics"].append({"key": f"{p['id']}/card{n}", **where[k], **card})
+        if choice := p.get("plugin"):
+            card = {
+                "kind": choice["kind"],
+                "text": choice["params"]["title"],
+                "sub": choice["params"].get("subtitle", ""),
+                "at": r["at"][choice["t"]],
+                "plugin": choice,
+            }
+            if choice["anchors"]:
+                card["word_times"] = [r["at"][w[1]] for w in choice["anchors"]]
+            out["graphics"].append({"key": f"{p['id']}/plugin", **where[k], **card})
     if approved["spelling"]:
         words = [{"heard": s["heard"], "write": s["write"]} for s in approved["spelling"]]
         out["captions"] = [{"key": "spelling", "id": "", "spelling": words}]

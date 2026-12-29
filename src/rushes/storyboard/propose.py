@@ -14,6 +14,7 @@ Invariants:
 - An answer that names an unknown part changes nothing and is reported. Test: tests/test_storyboard_propose.py::test_an_unknown_part_changes_nothing_and_is_reported
 - A text may not hold a number or a name nobody said, showed or briefed. Test: tests/test_storyboard_propose.py::test_a_text_with_an_invented_fact_is_refused
 - No card is proposed unless the person asked for it in words. Test: tests/test_storyboard_propose.py::test_no_card_unless_the_person_asks
+- Plugin requests respect refusals across regenerated storyboards. Test: tests/test_storyboard_plugins.py::test_refusal_and_undo
 - What a profile says about style is never taken for what a recording is about. Test: tests/test_storyboard_propose.py::test_a_profile_never_says_what_a_take_is_about
 - Silent footage nobody described waits for one answer. Test: tests/test_storyboard_propose.py::test_silent_footage_waits_for_one_answer
 - With a wanted length the sketch and the story are about that long. Test: tests/test_storyboard_length.py::test_the_sketch_has_the_wanted_length
@@ -1354,11 +1355,19 @@ class Maker:
         return units, plan, story, self.document(look, units, plan)
 
     def document(self, look: dict, units: list[dict], plan: Plan, **extra: Any) -> dict:
-        return house_style(
+        from . import plugins  # noqa: PLC0415
+
+        about = maker_words(self.prof, self.ctx.take)
+        doc = house_style(
             board.lay_out(look, units, plan, self.prof, mend=run_on.mend, **extra),
             self.prof,
-            cards_asked(self.prof, maker_words(self.prof, self.ctx.take)),
+            cards_asked(self.prof, about),
         )
+        try:
+            entries = edit_log.snapshot(self.ctx.take) if (self.ctx.take / edit_log.LOG).is_file() else {}
+        except RushesError:
+            return doc  # maker_words logged the error. We cannot check earlier refusals.
+        return plugins.suggest(doc, look, self.prof, about, entries, self.run_dir / "work")
 
     def make(self, *, model: bool = True, improve: bool = True) -> dict:
         early: list[dict] = []

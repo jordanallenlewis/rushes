@@ -369,9 +369,9 @@ def hyperframes_bin(d: Path) -> Path:
     return d / "node_modules" / "hyperframes" / "bin" / "hyperframes.mjs"
 
 
-def hyperframes_status() -> dict[str, Any]:
+def hyperframes_status(directory: Path | None = None, *, recorded_node: bool = False) -> dict[str, Any]:
     """``{ok, reason, dir, node, version, chrome}``: whether the pinned HyperFrames can render on this machine."""
-    d = install_dir()
+    d = directory or install_dir()
     st: dict[str, Any] = {
         "ok": False,
         "reason": "",
@@ -381,7 +381,19 @@ def hyperframes_status() -> dict[str, Any]:
         "chrome": None,
         "pin": HYPERFRAMES_PIN,
     }
-    node, why = find_node(d)
+    if recorded_node:
+        # A managed plugin can only use the Node tested at installation. No probe of PATH or personal installs.
+        candidate = _manifest(d).get("node")
+        node = candidate if candidate and Path(candidate).is_absolute() and Path(candidate).is_file() else None
+        why = "The tested Node is missing. Install a verified copy of HyperFrames."
+    else:
+        if directory is None and hyperframes_bin(d).is_file():
+            from .plugin_preferences import preference
+
+            if preference("graphics/hyperframes")["disconnected"]:
+                st["reason"] = "Your personal copy is disconnected. Reconnect it in Settings, Plugins."
+                return st
+        node, why = find_node(d)
     st["node"] = node
     try:
         st["version"] = json.loads((d / "node_modules" / "hyperframes" / "package.json").read_text(encoding="utf-8")).get(
@@ -404,21 +416,44 @@ def hyperframes_status() -> dict[str, Any]:
     return st
 
 
-def hyperframes_env(d: Path, base: dict[str, str] | None = None) -> dict[str, str]:
+def hyperframes_env(
+    d: Path,
+    base: dict[str, str] | None = None,
+    *,
+    runtime: Path | None = None,
+    node: str | None = None,
+) -> dict[str, str]:
     """The environment of every HyperFrames call: the variables a renderer needs (or ``base``), telemetry and updates
-    off, config and caches inside ``d``."""
+    off. Managed jobs get private settings and history in their scratch directory."""
     env = closed.page_env() if base is None else dict(base)
     env.update(QUIET_ENV)
-    env["HYPERFRAMES_CONFIG_DIR"] = str(d / "config")
-    env["HYPERFRAMES_CACHE_DIR"] = str(d / "cache")  # render history and locks stay in the install, not ~/.cache
-    env["HYPERFRAMES_HISTORY_ROOT"] = str(d / "cache" / "history")
+    if runtime is not None:
+        _quiet_config(runtime)
+        for helper in ("ffmpeg", "ffprobe"):
+            exe = shutil.which(helper)
+            if not exe:
+                raise RushesError("missing_tool", "Install FFmpeg and ffprobe first.")
+            env[f"HYPERFRAMES_{helper.upper()}_PATH"] = str(Path(exe).absolute())
+    folder = runtime or d
+    env["HYPERFRAMES_CONFIG_DIR"] = str(folder / "config")
+    env["HYPERFRAMES_CACHE_DIR"] = str(folder / "cache")
+    env["HYPERFRAMES_HISTORY_ROOT"] = str(folder / "cache" / "history")
     ch = chrome_path(d)
     if ch:
         env["HYPERFRAMES_BROWSER_PATH"] = str(ch)
-    node, _ = find_node(d)
+    if node is None:
+        node, _ = find_node(d)
     if node:  # the pinned node first on PATH for any child process HyperFrames starts
         env["PATH"] = str(Path(node).parent) + os.pathsep + env.get("PATH", "")
     return env
+
+
+def _quiet_config(d: Path) -> None:
+    cfg = d / "config"
+    cfg.mkdir(exist_ok=True, parents=True)
+    (cfg / "config.json").write_text(
+        json.dumps({"telemetryEnabled": False, "telemetryNoticeShown": True}) + "\n", encoding="utf-8"
+    )
 
 
 def _sha256(p: Path) -> str:
@@ -450,15 +485,15 @@ def _run(cmd: list[str], cwd: Path, env: dict[str, str]) -> str:
     return r.stdout
 
 
-def install_hyperframes(force: bool = False) -> dict[str, Any]:
+def install_hyperframes(force: bool = False, *, directory: Path | None = None) -> dict[str, Any]:
     """Install the pinned HyperFrames and its browser (the only network use). Idempotent: a complete install is kept."""
-    d = install_dir()
+    d = directory or install_dir()
     node, why = find_node(d)
     if node is None:
         raise RushesError("missing_tool", why, fix="install Node 22.19 or newer (nodejs.org), or set RUSHES_NODE")
     npm = Path(node).parent / ("npm.cmd" if os.name == "nt" else "npm")
     npm_cmd = [str(npm)] if npm.exists() else [shutil.which("npm") or "npm"]
-    st = hyperframes_status()
+    st = hyperframes_status(directory) if directory else hyperframes_status()
     if st["ok"] and not force:
         log(f"hyperframes {HYPERFRAMES_PIN}: already installed in {d}")
         return st
@@ -487,11 +522,7 @@ def install_hyperframes(force: bool = False) -> dict[str, Any]:
         raise RushesError(
             "stage_failed", f"chrome-headless-shell {CHROME_PIN}: folder digest {digest[:16]} is not a pinned build; removed"
         )
-    cfg = d / "config"
-    cfg.mkdir(exist_ok=True)
-    (cfg / "config.json").write_text(
-        json.dumps({"telemetryEnabled": False, "telemetryNoticeShown": True}) + "\n", encoding="utf-8"
-    )
+    _quiet_config(d)
     man = {
         "hyperframes": HYPERFRAMES_PIN,
         "lock_sha256": _sha256(LOCK_DIR / "package-lock.json"),
@@ -501,7 +532,7 @@ def install_hyperframes(force: bool = False) -> dict[str, Any]:
         "node": node,
     }
     (d / MANIFEST).write_text(json.dumps(man, indent=1) + "\n", encoding="utf-8")
-    st = hyperframes_status()
+    st = hyperframes_status(directory) if directory else hyperframes_status()
     if not st["ok"]:
         raise RushesError("stage_failed", f"hyperframes install incomplete: {st['reason']}")
     return st
@@ -521,9 +552,10 @@ def birefnet_model(accel: str = "auto", model: str = "auto", *, downloaded: bool
 def best_plan() -> dict:
     """Offline inventory shared by setup and the CLI. Package and browser sizes are estimates."""
     from . import deps, hardware, models, toolreport  # noqa: PLC0415
-    from .engines.graphics_cinetic import cinetic_status  # noqa: PLC0415
     from .generate.scene import MIN_GPU_GB, ram_reason  # noqa: PLC0415
+    from .plugin_inventory import inventory
 
+    plugins = inventory()
     ready = toolreport.machine({"audio.chain": "simple"}.get)
     registry = {c["id"]: c for c in deps.load()}
     items = []
@@ -540,14 +572,15 @@ def best_plan() -> dict:
             guides.append(f"DeepFilterNet: {exc.fix}")
         else:
             offer("deepfilternet", "DeepFilterNet", f"{build['size'] / 1e6:.1f} MB", registry["deepfilternet3"]["licence"])
-    if _platform() in node_pin()["files"] or find_node()[0]:
-        offer("hyperframes", "HyperFrames", "~250 MB including browser and Node", "Apache-2.0, BSD, MIT")
-
     git = shutil.which("git")
-    if git or cinetic_status()["dir"]:
-        offer("cinetic", "Cinetic", "~50 MB", "MIT, BSD, Apache-2.0")
-    elif not ready["Cinetic"][0]:
-        guides.append("For Cinetic, install Git from git-scm.com, restart Rushes and install first-choice tools again.")
+    for entry in plugins:
+        key = entry["id"].split("/")[1]
+        if entry["ready"] or ready[entry["name"]][0]:
+            continue
+        if entry["installable"]:
+            offer(key, entry["name"], f"~{entry['download_bytes'] / 1e6:g} MB", entry["licence"])
+        else:
+            guides.append(f"{entry['name']}: {entry['reason']}")
     if git:
         offer("earshot", "earshot", "~10 MB", registry["earshot"]["licence"])
     elif not ready["earshot"][0]:
@@ -563,7 +596,7 @@ def best_plan() -> dict:
             offer("flux2-klein", "a local scene model", "~20 GB (FLUX.2 Klein)", registry["flux2-klein"]["licence"])
     if not ready["a video generator"][0]:
         guides.append("WanGP needs a running server. See docs/how-to/wangp.md")
-    return {"items": items, "guides": guides}
+    return {"items": items, "guides": guides, "plugins": plugins}
 
 
 def plan_text(plan: dict) -> str:
@@ -584,12 +617,10 @@ def _install_best_item(key: str) -> None:
 
     if key == "deepfilternet":
         install_deepfilternet()
-    elif key == "hyperframes":
-        if not find_node()[0]:
-            fetch_node()
-        status = install_hyperframes()
-        if not status["ok"]:
-            raise RuntimeError(status["reason"])
+    elif key in ("cinetic", "hyperframes"):
+        from .plugin_install import install  # noqa: PLC0415
+
+        install("graphics/" + key)
     elif key.startswith("birefnet-"):
         import importlib.util  # noqa: PLC0415
 
@@ -601,27 +632,6 @@ def _install_best_item(key: str) -> None:
     elif key == "ffmpeg-normalize":
         pin = next(c["pinned_version"] for c in deps.load() if c["id"] == key)
         _packages(f"ffmpeg-normalize=={pin}")
-    elif key == "cinetic":
-        from .engines import graphics_cinetic as cin  # noqa: PLC0415
-
-        _packages("skia-python>=87.6", "uharfbuzz>=0.39")
-        if not cin.cinetic_status()["dir"]:
-            pin = next(c["pinned_version"] for c in deps.load() if c["id"] == key)
-            dest = user_data_dir() / "cinetic-studio"
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=dest.parent) as folder:
-                root = Path(folder)
-                _run(["git", "clone", "--depth", "1", "--branch", pin, cin.UPSTREAM, "source"], root, closed.install_env("git"))
-                studio = root / "source" / "skills" / "cinetic-studio"
-                if not all((studio / "scripts" / f).is_file() for f in cin.NEEDED):
-                    raise RuntimeError("Cinetic Studio scripts missing from release")
-                try:
-                    move_folder(studio, dest)
-                except OSError:
-                    if not cin.cinetic_status()["dir"]:  # another process put it there first: keep theirs
-                        raise
-        if not (status := cin.cinetic_status())["ok"]:
-            raise RuntimeError(status["reason"])
     elif key == "flux2-klein":
         import sys  # noqa: PLC0415
 

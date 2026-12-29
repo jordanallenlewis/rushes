@@ -1,0 +1,70 @@
+{
+  "licence": "CC0-1.0",
+  "recipe": "scripts/plugin_samples.py",
+  "take_sha256": "b919dab6173fe97364f5f4181c3e4c45c4fecc4789e26001471f78b11621ca4b",
+  "audio_start_s": 32.9,
+  "poster_s": 1.8,
+  "renders": {
+    "graphics/cinetic": {
+      "version": "3.0.0",
+      "adapter": 1,
+      "revision": "ba59853731b5c1a8053fcdc979120f62921ce040",
+      "template_sha256": "b021b9e87206fb8a0c6bf14ad8cc40a8c1e343afb8aa75f7bb03a62f5805eba8",
+      "request": {
+        "template": "title-card/clean",
+        "params": {
+          "title": "Find your rhythm",
+          "colors": {
+            "surface": "#0e183500",
+            "accent": "#ffcf78"
+          }
+        },
+        "duration": 2.5,
+        "fps": 30,
+        "width": 400,
+        "height": 144,
+        "assets": {},
+        "start_settled": false,
+        "end_settled": false,
+        "typography": null
+      },
+      "clip_sha256": "be274d7a0c5162e8f2acb0e5a30582d82cc68005a4d41e2ded7a4b8e1e919d6f"
+    },
+    "graphics/hyperframes": {
+      "version": "0.10.63",
+      "adapter": 1,
+      "revision": "b05d2ebbd8967bba2fb743bc6993e95e2ececa1ef068538888fd7550d771d2b3",
+      "template_sha256": "e76057abfe1f4821b15dd70f36ea0f43d0b1d054beb5c0d887ca23889edae6e6",
+      "request": {
+        "template": "phrase-card/clean",
+        "params": {
+          "title": "So the pacing stays natural",
+          "onsets": "0.14,0.28,0.40,0.82,1.24",
+          "accent": "4",
+          "scale": 0.56,
+          "colors": {
+            "surface": "#0e1835d9",
+            "accent": "#ffcf78"
+          }
+        },
+        "duration": 2.5,
+        "fps": 30,
+        "width": 448,
+        "height": 80,
+        "assets": {},
+        "start_settled": false,
+        "end_settled": false,
+        "typography": null
+      },
+      "clip_sha256": "7ed64107810455104e26a91640049fe3f444112b3d6e9f8c7b93dbe0fa5b92e9"
+    }
+  },
+  "files": {
+    "before.webm": "b5f8d1ce5650435a337762c788ef004a46a173843602128e90549dd2cb2775dc",
+    "before.webp": "1afaf9ff3ce922a21559dbc1cb697ef89449bb38acb39656ed36bf5baf9021e9",
+    "cinetic.webm": "f2f0ff0218a182bd6b01a6887f0d270781463244c8eff504a2cee4c893d1b3fd",
+    "cinetic.webp": "de5aa1f35574e39e357a39ac18cd74b6b6203658f5ad6a3f78ff780e42d5bc6a",
+    "hyperframes.webm": "96f4e9a0f7afc228a0da6ca3e479e70249042df6dfadfcf6bccccfe8a9e72756",
+    "hyperframes.webp": "1afc514972f73203dd2abcae601de4f7890a62e55191d6a3ea2f5bde8d2dd141"
+  }
+}

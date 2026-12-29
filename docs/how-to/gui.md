@@ -33,6 +33,26 @@ per served root, so restarting the server does not sign the browser out. Use `ru
 all running servers for that root notice the rotation and reject the old token. Anyone who learns a bearer token keeps
 access until you rotate it, so treat the printed URL as a credential.
 
+## Choose plugins
+
+In **Settings → Plugins**, play a short example, try **Without plugin** or turn on sound. The examples are
+[real renders](../../src/rushes/data/plugin-samples/MANIFEST.md) supplied with the studio. They work offline.
+With reduced motion you see a still until you press Play.
+
+**Install** downloads the reviewed version and draws a test card on this computer. You can leave this page and
+return to the same progress bar in Setup or Hardware. Use **Details** to see what happened if the test fails.
+Installing leaves the choice of what to draw open. A plain edit needs neither plugin.
+
+**Update** installs the version tested with this release of Rushes. **Remove** shows projects under the open folder
+that use the plugin, the space recovered and which shared programs stay. Remove a Rushes copy only when idle.
+An approved project keeps its choice if the plugin is missing. Reinstall it to draw that scene again.
+**Keep my copy** leaves an earlier personal installation in place. **Disconnect my copy** stops Rushes using it
+without deleting its files. You can also install a verified copy alongside it.
+
+On the storyboard, select a part to see [what a plugin could add](plugins.md#choose-what-helps-on-one-part).
+Compare the example with the recording, choose a plugin for this part or hide the suggestion. Check what
+appears in the finished picture in **Review**.
+
 ## Start a new project
 
 Without a project the home page is a place for a video: drop one on it, or press **Choose a video**. Nothing has to be set

@@ -1,6 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "rushes.graphics/1",
+  "$defs": {"hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"}},
   "title": "Graphics (work/graphics.json)",
   "description": "Cards the graphics stage rendered and placed, in output time snapped to the output frame grid (f0, f1 at out_fps): template, its text parameters, the normalised box (also registered in work/overlays/graphics.json), the alpha clip (work/graphics/<id>.mov, exactly f1 - f0 frames) and the cues it skipped with the reason.",
   "type": "object",
@@ -9,6 +10,19 @@
     "schema": {"const": "rushes.graphics/1"},
     "engine": {"type": ["string", "null"], "description": "The graphics engine used, null when nothing was rendered."},
     "reason": {"type": ["string", "null"], "description": "Why nothing was rendered (disabled, no cues), else null."},
+    "plugins": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ask", "suggested", "used", "why", "reason", "licence", "ready", "references"],
+        "properties": {
+          "ask": {"type": "string"}, "suggested": {"type": "string"}, "used": {"type": "string"},
+          "why": {"type": "string"}, "reason": {"type": "string"}, "licence": {"type": "string"},
+          "ready": {"type": "boolean"}, "references": {"type": "array"}
+        },
+        "additionalProperties": false
+      }
+    },
     "text_probe": {"type": "string", "description": "How text inside the B-roll under floating cards was read: tesseract, or none (no OCR engine or no B-roll clip: not judged)."},
     "credit": {
       "type": "object",
@@ -143,6 +157,21 @@
         "required": ["id", "kind", "template", "f0", "f1", "out0", "out1", "frames", "box", "clip"],
         "properties": {
           "id": {"type": "string", "minLength": 1},
+          "receipt": {
+            "type": "object",
+            "required": ["id", "version", "licence", "adapter", "files_sha256", "template_sha256", "request_sha256",
+              "output_sha256", "backend", "computer", "frames", "result", "clip_sha256", "f0", "f1", "ask", "references"],
+            "properties": {
+              "id": {"type": "string"}, "version": {"type": "string"}, "licence": {"type": "string"},
+              "adapter": {"type": "integer"}, "computer": {"const": "local"}, "backend": {"const": "cpu"},
+              "frames": {"type": "integer"}, "result": {"const": "drawn"}, "ask": {"type": "string"},
+              "references": {"type": "array"}, "f0": {"type": "integer"}, "f1": {"type": "integer"},
+              "files_sha256": {"$ref": "#/$defs/hash"}, "template_sha256": {"$ref": "#/$defs/hash"},
+              "input_sha256": {"$ref": "#/$defs/hash"}, "request_sha256": {"$ref": "#/$defs/hash"},
+              "output_sha256": {"$ref": "#/$defs/hash"}, "clip_sha256": {"$ref": "#/$defs/hash"}
+            },
+            "additionalProperties": false
+          },
           "ask": {"type": "string", "description": "the approved storyboard card this cue is (work/pins/graphics.json)"},
           "kind": {"type": "string"},
           "template": {"type": "string"},
@@ -285,7 +314,7 @@
       "items": {
         "type": "object",
         "required": ["kind", "reason"],
-        "properties": {"ask": {"type": "string", "description": "the approved storyboard card this was"}, "cinetic_status": {"type": "string"}, "kind": {"type": "string"}, "reason": {"type": "string"}, "t": {"type": "number"}},
+        "properties": {"fallback": {"const": "recording"}, "unavailable": {"type": "boolean"}, "ask": {"type": "string", "description": "the approved storyboard card this was"}, "cinetic_status": {"type": "string"}, "kind": {"type": "string"}, "reason": {"type": "string"}, "t": {"type": "number"}},
         "additionalProperties": false
       }
     }

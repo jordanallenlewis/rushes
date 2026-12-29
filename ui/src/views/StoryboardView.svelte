@@ -276,7 +276,7 @@
 </script>
 
 {#snippet panel(id: string, head: boolean)}
-  <BeatPanel {b} {id} {head} onremove={remove} onback={bringBack} onmove={moveBy} onstep={trimBy} onfootage={app.caps.upload && app.caps.new_take ? () => app.go({ view: 'new', take, profile, section: 'footage' }) : undefined} onfind={app.caps.footage && !readOnly ? (x) => (finding = x) : undefined} />
+  <BeatPanel {b} {id} {head} {readOnly} onundo={undo} onremove={remove} onback={bringBack} onmove={moveBy} onstep={trimBy} onfootage={app.caps.upload && app.caps.new_take ? () => app.go({ view: 'new', take, profile, section: 'footage' }) : undefined} onfind={app.caps.footage && !readOnly ? (x) => (finding = x) : undefined} />
 {/snippet}
 {#snippet leftOut()}
   {#if out.length}
@@ -295,7 +295,7 @@
   {#if approval && deciding_}
     <div class="decide">
       <button class="btn primary" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>{approval.state === 'changed' ? 'Approve and build again' : 'Approve and build'}</button>
-      <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval.changes) : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
+      <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval.changes) : Object.keys(b.answer?.plugins ?? {}).length ? 'Choosing a plugin makes a preview. Rushes makes the full video once you approve these parts.' : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
     </div>
   {:else if approval?.state === 'approved'}
     <div class="decide"><p class="approved"><Icon name="check" />{approval.by === 'profile' ? 'Approved by your profile' : approval.by === 'agent' ? 'Approved by your AI agent' : 'Approved'}{#if !readOnly}<button class="btn sm ghost" disabled={!!s?.active} onclick={takeBack}>Take it back</button>{/if}</p></div>

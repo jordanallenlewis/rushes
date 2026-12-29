@@ -6,6 +6,8 @@ Needs no Cinetic install and no skia: the engines are stand-ins.
 from __future__ import annotations
 
 import json
+import os
+import sys
 
 import pytest
 
@@ -96,10 +98,33 @@ def test_stage_draws_the_subscribe_card_with_the_builtin_renderer_when_cinetic_i
         GRAPHICS._engines.update(saved)  # noqa: SLF001
 
 
-def test_a_brand_font_cinetic_refuses_sends_every_card_to_the_builtin_renderer(ctx_factory, monkeypatch):
-    """Cinetic's lettering draws sans faces only: a serif brand keeps its typeface, drawn by the built-in renderer."""
-    from types import SimpleNamespace
+@pytest.fixture
+def serif_install(tmp_path, monkeypatch):
+    scripts = tmp_path / "cinetic"
+    scripts.mkdir()
+    (scripts / "lettering.py").write_text(
+        "import os\n"
+        "def shape(font, text):\n"
+        "    assert font.endswith('.ttf') and text == 'Aa'\n"
+        "    raise ValueError(f'A Serif is flagged as serif. Choose a sans face for all on-screen type. Process {os.getpid()}')\n",
+        encoding="utf-8",
+    )
+    (scripts / "kinetic.py").write_text("import lettering as lt\n", encoding="utf-8")
+    monkeypatch.setenv(gc.ENV_DIR, str(scripts))
+    monkeypatch.setattr(gc, "_find_spec", lambda name: object())
+    return scripts
 
+
+def test_personal_font_check_runs_in_a_child(serif_install, monkeypatch):
+    for name in ("kinetic", "lettering"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    message = gc.face_problem({})
+    assert "serif" in message and int(message.split()[-1]) != os.getpid()
+    assert "kinetic" not in sys.modules and "lettering" not in sys.modules
+
+
+def test_a_brand_font_cinetic_refuses_sends_every_card_to_the_builtin_renderer(ctx_factory, monkeypatch, serif_install):
+    """Cinetic's lettering draws sans faces only: a serif brand keeps its typeface, drawn by the built-in renderer."""
     from rushes.stages import graphics as gstage
 
     from .test_graphics import _ctx as gctx
@@ -107,11 +132,6 @@ def test_a_brand_font_cinetic_refuses_sends_every_card_to_the_builtin_renderer(c
     if not has_ffmpeg():
         pytest.skip("needs ffmpeg")
 
-    def shape(*_a):
-        raise ValueError("A Serif is flagged as serif. Choose a sans face for all on-screen type.")
-
-    monkeypatch.setattr(gc, "cinetic_status", lambda: {"ok": True, "reason": "", "dir": "", "fix": ""})
-    monkeypatch.setattr(gc, "load_cinetic", lambda _d: SimpleNamespace(lt=SimpleNamespace(shape=shape)))
     assert "serif" in gc.face_problem({})
     used: list[str] = []
 

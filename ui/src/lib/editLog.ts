@@ -45,6 +45,15 @@ function checkValue(k: string, value: unknown) {
   const row = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Entries;
   const section = k.split('/', 1)[0];
   function valid() {
+    if (/^beats\/[^/]+\/plugin$/.test(k)) {
+      if (row.id !== 'graphics/cinetic' && row.id !== 'graphics/hyperframes') return false;
+      if (!['use', 'scene', 'video', 'always'].includes(row.decision as string)) return false;
+      if ('fallback' in row && row.fallback !== 'recording' && row.fallback !== 'stop') return false;
+      // A choice being sent has no hashes. The server supplies both when it accepts Use.
+      const extra = Object.keys(row).filter(k => !['id', 'decision', 'fallback'].includes(k));
+      return !extra.length || (row.decision === 'use' && extra.length === 2
+        && extra.every(k => ['files_sha256', 'offer_sha256'].includes(k) && typeof row[k] === 'string' && /^[0-9a-f]{64}$/.test(row[k])));
+    }
     switch (section) {
       case 'order': return number(row.rank);
       case 'beats': return ('keep' in row || 't0' in row || 't1' in row || 'camera' in row || 'seen' in row || 'type' in row || 'fit' in row)
@@ -175,7 +184,7 @@ export type Names = Record<string, string>;
 export function plain(k: string, names: Names = {}): string {
   const [section, id = '', what = ''] = k.split('/');
   if (names[id] && (section === 'beats' || section === 'order')) {
-    const leads: Names = { start: 'the start of ', end: 'the end of ', camera: 'the camera in ', seen: 'the picture on ', type: 'the large type in ' };
+    const leads: Names = { start: 'the start of ', end: 'the end of ', camera: 'the camera in ', seen: 'the picture on ', type: 'the large type in ', plugin: 'the plugin in ' };
     const lead = section === 'order' ? 'the place of ' : leads[what.split('@')[0]] ?? '';
     return `${lead}\u201c${names[id]}\u201d`;
   }

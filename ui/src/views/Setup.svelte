@@ -17,7 +17,8 @@
   import DoctorCheck from '../components/DoctorCheck.svelte';
   import type { DoctorAnswer } from '../lib/doctor';
   import ManagedInstalls from '../components/ManagedInstalls.svelte';
-  import OptionalTools, { tools } from '../components/OptionalTools.svelte';
+  import { tools } from '../lib/tools.svelte';
+  import OptionalTools from '../components/OptionalTools.svelte';
   import Icon from '../components/Icon.svelte';
   import { hub } from '../lib/hub.svelte';
   import SignIn from '../components/styles/SignIn.svelte';

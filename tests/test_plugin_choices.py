@@ -1,0 +1,90 @@
+"""The storyboard page, terminal and renderer share the exact same decisions."""
+
+import pytest
+
+from rushes.artifacts import read_artifact, write_artifact
+from rushes.contract import RushesError
+from rushes.engines.ports import EngineError
+from rushes.pipeline import StageFailed
+from rushes.stages import graphics
+from rushes.storyboard import plugin_draw, plugins
+
+from .test_graphics import _ctx
+from .test_storyboard_plugins import CINETIC, inventory, operation, sketch  # noqa: F401
+
+
+@pytest.fixture
+def pin(tmp_path, ctx_factory):
+    doc, _, _ = sketch(tmp_path)
+    beat = doc["beats"][0]
+    op = operation(beat)
+    plugins.stamp(doc, {}, op, tmp_path)
+    choice = plugins.chosen(beat, {op["set"][0]["entry"]: op["set"][0]["to"]})
+    ctx = _ctx(ctx_factory, runtime=10, **{"graphics.engine": "auto"})
+    ask = {
+        "id": beat["id"],
+        "key": beat["id"] + "/plugin",
+        "kind": choice["kind"],
+        "at": 0,
+        "words": [],
+        "spans": [[0, 5]],
+        "plugin": choice,
+        "text": choice["params"]["title"],
+        "sub": "",
+    }
+    return ctx, ask
+
+
+def save(ctx, ask):
+    ctx.w("pins").mkdir(exist_ok=True)
+    write_artifact(ctx.w("pins/graphics.json"), "pins", {"step": "graphics", "asks": [{"key": "only", "id": ""}, ask]})
+
+
+@pytest.mark.parametrize("fallback", ["recording", "stop"])
+def test_missing_plugin(pin, fallback, inventory):  # noqa: F811
+    ctx, ask = pin
+    ask["plugin"]["fallback"] = fallback
+    save(ctx, ask)
+    inventory[CINETIC]["ready"] = False
+    if fallback == "stop":
+        with pytest.raises(StageFailed, match="unavailable"):
+            graphics.graphics(ctx)
+    else:
+        graphics.graphics(ctx)
+    doc = read_artifact(ctx.w("graphics.json"), "graphics")
+    assert not doc["cues"]
+    (result,) = doc["plugins"]
+    assert not result["ready"] and result["used"] == ("recording" if fallback == "recording" else "")
+    row = read_artifact(ctx.w("followed/graphics.json"), "followed")["rows"][-1]
+    assert row["state"] == ("adjusted" if fallback == "recording" else "not_possible")
+    assert "unavailable" in row["why"]
+
+
+@pytest.mark.parametrize("kind", ["protocol", "bad_input", "failed"])
+def test_no_silent_substitution(pin, monkeypatch, kind):
+    ctx, ask = pin
+    save(ctx, ask)
+
+    class Broken:
+        manifest = plugins.plugin_catalogue.manifest(CINETIC)
+
+        def attempt(self, req, ctx):
+            raise EngineError(kind, "The plugin stopped.")
+
+    monkeypatch.setattr(plugin_draw, "bind", lambda *_: Broken())
+    monkeypatch.setattr(graphics, "face_problem", lambda *args, **kw: "")
+    if kind == "failed":
+        graphics.graphics(ctx)
+        (result,) = read_artifact(ctx.w("graphics.json"), "graphics")["plugins"]
+        assert result["ready"] and result["used"] == "recording" and result["why"] == "The plugin stopped."
+    else:
+        with pytest.raises(EngineError, match="stopped"):
+            graphics.graphics(ctx)
+
+
+def test_program_changed_after_approval(pin):
+    ctx, ask = pin
+    ask["plugin"]["params"]["title"] = "Substituted"
+    save(ctx, ask)
+    with pytest.raises(RushesError, match="request has changed"):
+        graphics.graphics(ctx)

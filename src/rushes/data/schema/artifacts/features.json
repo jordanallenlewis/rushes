@@ -61,6 +61,11 @@
     "thumbnails": {"$ref": "#/$defs/n"},
     "shorts": {"$ref": "#/$defs/n"},
     "titles": {"$ref": "#/$defs/n"},
+    "plugin_choices": {
+      "type": "array",
+      "description": "Suggested plugin, actual result, why it changed and the comparison with the finished video for each approved choice.",
+      "items": {"type": "object", "required": ["ask", "suggested", "used", "why"]}
+    },
     "tools": {
       "type": "array",
       "description": "Which tool did each job, and why the first choice did not (rushes.toolreport).",
@@ -69,6 +74,7 @@
         "required": ["job", "best", "used", "status", "why", "fix", "ready"],
         "properties": {
           "job": {"type": "string"},
+          "ask": {"type": "string", "description": "The approved choice for this scene."},
           "best": {"type": "string", "description": "The first-choice tool for the job."},
           "used": {"type": ["string", "null"], "description": "What did it in this run; null when nothing did."},
           "status": {"enum": ["best", "fallback", "off", "idle"]},

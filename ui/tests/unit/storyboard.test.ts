@@ -15,6 +15,15 @@ const data = examples as unknown as {
 };
 const { board, words } = data;
 const [A, B, C, D] = board.beats.map((b) => b.id);
+it('removes the ordinary title card from the sketch after choosing Cinetic or the recording', () => {
+  const doc = structuredClone(board);
+  doc.beats[0].cards = [{ kind: 'title-card', text: 'Opening' }, { kind: 'callout', text: 'Eleven years' }];
+  for (const decision of ['scene', 'use']) {
+    const shown = sb.pictured(doc, { [`beats/${A}/plugin`]: { id: 'graphics/cinetic', decision } });
+    expect(shown.beats[0].cards).toEqual([{ kind: 'callout', text: 'Eleven years' }]);
+  }
+  expect(sb.pictured(doc, {}).beats[0].cards).toHaveLength(2);
+});
 const files: Record<string, sb.FileInfo> = {
   'harbour.mov': { key: 'h', kind: 'video', duration: 40, width: 1920, height: 1080, fps: 30, voice: true, light: [true, false] },
   'low-water.mp4': { key: 'l', kind: 'video', duration: 9, width: 1920, height: 1080, fps: 30, voice: false, light: [true] },

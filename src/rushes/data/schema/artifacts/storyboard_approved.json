@@ -72,6 +72,11 @@
         "rank": { "type": "number" },
         "again": { "type": "boolean", "description": "This line opens the video and plays once more in its own place." },
         "seen": { "type": "object", "required": ["kind"] },
+        "plugin": {
+          "type": "object",
+          "required": ["id", "name", "version", "licence", "adapter", "files_sha256", "kind", "job", "purpose", "reason", "alternative", "computer", "template", "template_sha256", "params", "duration", "anchors", "t", "input_sha256", "references", "reference_state", "fallback"]
+        },
+        "plugin_phrases": { "type": "boolean", "description": "The storyboard decides which phrases appear." },
         "cards": { "type": "array", "items": { "type": "object", "required": ["kind", "text"] } },
         "camera": { "type": ["object", "null"] },
         "next": { "type": "string", "description": "The join after it, as the storyboard chose it." },

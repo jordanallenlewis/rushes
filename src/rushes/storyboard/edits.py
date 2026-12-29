@@ -6,6 +6,7 @@ holds the examples both must agree on.
 
 Entries, each one small thing so that every change can be undone on its own, in any order:
 ``beats/<id>/keep`` {keep}, ``beats/<id>/start`` {t0}, ``beats/<id>/end`` {t1}, ``beats/<id>/camera`` {camera: push-in | still},
+``beats/<id>/plugin`` {id, decision, fallback, plus the hashes verified by Rushes for a choice},
 ``beats/<id>/seen`` {seen: the picture over the part, with the ones after it as ``more``, or ``{kind: filmed}`` for none}, ``beats/<id>/type@<ms>``
 {type: a change to the large words from that word on}, ``beats/<id>/fit`` {fit: per clip what decides which part of it shows}
 (written with an edit of the part, never by a person; ``rushes.storyboard.in_time``), ``order/<id>`` {rank}, ``title`` text,
@@ -19,6 +20,7 @@ Invariants:
 - Undoing every edit gives the proposal's own order, parts and lengths. Test: tests/test_storyboard_edits.py::test_no_edits_is_the_proposal
 - A picture chosen by hand replaces the proposal's, and taking it back gives that one again. Test: tests/test_storyboard_steer.py::test_a_picture_is_added_swapped_and_removed
 - An edit never reaches outside the part the proposal chose, and at least one part stays. Test: tests/test_storyboard_edits.py::test_refused
+- A plugin edit names a suggestion on the same part. Test: tests/test_storyboard_plugins.py::test_unsupported_edits
 """
 
 from __future__ import annotations
@@ -47,7 +49,7 @@ _SENTENCE = re.compile(r"[.?!…][\"')\]]*$")
 PICTURES = ("clip", "still", "screen")  # what can be laid over a part
 PART_FIELDS = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera", "seen": "seen"}  # beats/<id>/<name>: its value
 LARGE = "type@"  # beats/<id>/type@<ms>: a change to the words shown large
-PART_KINDS = (*PART_FIELDS, LARGE)  # everything that can be changed about one part
+PART_KINDS = (*PART_FIELDS, LARGE, "plugin")  # everything that can be changed about one part
 SECTIONS = ("beats", "order", "title", "storyboard", "brief", "strategy", "sound", "scenes", "offers")
 
 
@@ -265,6 +267,13 @@ def check(doc: dict, words: dict[str, dict], operation: dict) -> None:
         kind = LARGE if what.startswith(LARGE) and what[len(LARGE) :].isdigit() else what
         if kind not in PART_KINDS and what != "fit":  # ``fit`` is written by Rushes, with a change
             raise _no("This change does not belong to the storyboard.")
+        if kind == "plugin":
+            from .plugins import valid_decision  # noqa: PLC0415
+
+            offer = parts[key].get("plugin_offer") or parts[key].get("plugin_request") or {}
+            if value is not None and (not valid_decision(value) or value["id"] != offer.get("id")):
+                raise _no("That plugin is not offered for this part.")
+            continue
         if kind == LARGE:
             from .large_type import check as fits  # noqa: PLC0415
 

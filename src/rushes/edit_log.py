@@ -19,6 +19,7 @@ Invariants:
 - Keys are section/id (singletons use the section alone). Values replace whole
   entries. A drop removes one. Dependencies name entries at the time of replay.
 - Validate the whole transaction before repairing or writing.
+- Plugin decisions replay like other edits. Test: tests/test_storyboard_plugins.py::test_refusal_and_undo
 - Half a character (an emoji cut in two) is refused, and read as a whole one where it is there already: no answer could
   hold it. Test: tests/test_edit_log.py::test_half_a_character_is_refused
 - Everything undone leaves the starting document, order included. Test: tests/test_edit_history.py::test_everything_undone_is_the_start
@@ -150,6 +151,10 @@ def _check_value(entry: str, value: object) -> None:
     row = value if isinstance(value, dict) else {}
     if section == "order":
         valid = _number(row.get("rank"))
+    elif section == "beats" and entry.endswith("/plugin"):
+        from .storyboard.plugins import valid_decision  # noqa: PLC0415
+
+        valid = entry.count("/") == 2 and valid_decision(value)
     elif section == "beats":
         valid = bool(row.keys() & {"keep", "t0", "t1", "camera", "seen", "type", "fit"}) and isinstance(
             row.get("keep", True), bool
@@ -558,6 +563,12 @@ def _update(
             write_artifact(edits, "edits", doc)
             raw = path.read_bytes()
             _append(path, [{"schema": SCHEMA, "wrote": True}], raw, len(raw), b"")
+        if operations and any(c["entry"].endswith("/plugin") for r in history["operations"] for c in r.get("set", [])):
+            from .decision_id import digest  # noqa: PLC0415
+            from .plugin_preferences import sync_refusals  # noqa: PLC0415
+
+            before = add_up(start, history["operations"][: -len(operations)])["entries"]
+            sync_refusals(before, state["entries"], digest(str(take.resolve())))
         return state, history
 
 

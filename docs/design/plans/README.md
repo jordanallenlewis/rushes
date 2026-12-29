@@ -10,6 +10,7 @@ afterwards. For current behaviour read the [stage pages](../../stages/README.md)
 | [both-computers.md](both-computers.md) | Both computers at work |
 | [home-computers.md](home-computers.md) | Home computers: using the other computers on your network |
 | [onboarding-build-order.md](onboarding-build-order.md) | Build order: onboarding, home computers and profile sharing |
+| [plugins.md](plugins.md) | Plugin installation, storyboard choices and checks in the finished video |
 | [onboarding.md](onboarding.md) | Onboarding: from install to a finished first video |
 | [profile-sharing.md](profile-sharing.md) | Profile sharing: share, rate and improve editing styles |
 | [v0.3-AUD.md](v0.3-AUD.md) | Task AUD: audio fixes from the clean-install test (findings 12, 13, 14) |

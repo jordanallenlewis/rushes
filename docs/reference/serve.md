@@ -11,6 +11,17 @@ pip install 'rushes[serve]'                 # starlette, uvicorn, websockets, se
 rushes serve --root ~/videos --open         # 127.0.0.1, a free port; opens the browser
 ```
 
+## Plugin controls
+
+`GET /api/plugins` lists the local catalogue without launching anything. The owner can send
+`{"id":"graphics/cinetic","action":"install"}` to `POST /api/plugins`. Install and update return a supervised
+Setup job. Poll, pause, resume or cancel it through the existing run endpoints. Remove affects only an idle managed
+copy. Keep and disconnect refer to the person's own files. Reset clears a standing refusal.
+The `allow` action also takes a profile name. It records permission in the owner's editable copy of a taste.
+The storyboard offers the local preview at `GET /api/takes/{take}/storyboard/plugin/{beat}` after the
+person [chooses a plugin for that part](storyboard-changes.md#choose-a-plugin-for-a-part).
+`GET /api/plugins/samples/{name}` checks the packaged WebM or WebP against its release digest.
+
 ## Starting it
 
 | Flag | Default | What |

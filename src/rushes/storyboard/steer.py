@@ -28,7 +28,7 @@ from . import approve, edits, in_time, offers, pages, run_on, strategy
 
 ABOUT_ONE_PART = (
     "leave_out", "bring_back", "move", "start_at", "end_at", "whole", "camera", "picture", "no_picture", "proposed_picture",
-    "large_words", "numbers", "no_numbers", "page",
+    "large_words", "numbers", "no_numbers", "page", "plugin",
 )  # fmt: skip
 CHANGES = (
     *ABOUT_ONE_PART,
@@ -63,7 +63,8 @@ STYLE_KEYS = (
     "description", "graphics.callouts", "graphics.end_card", "graphics.title_card", "moves.enabled", "plan.chapter_every",
     "retakes.editor_phrases", "retakes.enabled", "retakes.filler_words", "retakes.min_shared_words", "sound.music",
     "sound.music_mood", "sound.music_where", "style.notes", "transcribe.language", "transcribe.sentence_gap",
-    "transitions.style",
+    "transitions.style", "graphics.enabled", "graphics.engine", "graphics.type", "graphics.style", "graphics.phrase_cards",
+    "brand_values.accent_color", "brand_values.card_color", "brand_values.font", "stages.skip",
 )  # fmt: skip
 
 SCHEMA: dict[str, Any] = {
@@ -133,6 +134,8 @@ SCHEMA: dict[str, Any] = {
             },
             "look": {"enum": ["dark", "light"]},
             "speaker": {"type": "boolean", "description": "Whether the speaker stays over the picture (default: the style's)."},
+            "id": {"type": "string", "maxLength": 80},
+            "fallback": {"enum": ["recording", "stop"]},
             "offer": {"type": "string", "minLength": 1, "maxLength": 40},
             "from": {
                 "type": "number",
@@ -390,7 +393,7 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     approval is, and what to know before the slow steps start."""
     from ..pipeline import Ctx  # noqa: PLC0415
     from ..serve.storyboard import speaker_over  # noqa: PLC0415
-    from . import numbers  # noqa: PLC0415
+    from . import numbers, plugins  # noqa: PLC0415
 
     t = Table(take, run, prof)
     t.large(make=True)
@@ -404,6 +407,13 @@ def view(take: Path, run: Path, prof: Any) -> dict:
     ctx = Ctx(take=t.take, outdir=t.run / "work" / "storyboard", profile=t.prof)
     t.look_at_numbers()
     parts = [_part(t, r, playing.get(r["id"], t.beats[r["id"]]["heard"]["text"]), clips, speaker) for r in t.rows]
+    available = plugins.visible(t.doc, t.entries, run / "work")
+    for part in parts:
+        key = part["id"]
+        if key in available:
+            part["plugin_offer"] = available[key]
+        if decision := t.entries.get(f"beats/{key}/plugin"):
+            part["plugin_decision"] = decision
     plan, everything = strategy.view(t.doc, t.said, t.history, t.prof), approve.whole(t.doc, t.entries)
     state = approve.state(t.run, t.doc, t.entries, t.said, ctx=ctx)
     _no_flash([pic for p in parts for pic in p.get("pictures", [])], clips)
@@ -496,6 +506,11 @@ def text_of(d: dict) -> str:
             + (f" ({s['note']})" if s.get("note") else "")
             for s in p["pictures"]
         ]
+        if offer := p.get("plugin_offer"):
+            state = "Ready" if offer["ready"] else "Install here" if offer["installable"] else "Unavailable"
+            lines.append(f"       {offer['id']} · {state}. {offer['reason']} {offer['alternative']}")
+        if decision := p.get("plugin_decision"):
+            lines.append(f"       {decision['id']} · {decision['decision']}")
         lines += [f"       {r['data']['kind']} from {r['data']['file']}: {r['data']['title']}" for r in p.get("numbers", [])]
     lines += [f"  -  {p['id']}  left out: {strategy.clip(p['text'] or p['title'], 60)}" for p in d["left_out"]]
     lines += _tables_in_words(d.get("tables") or [])
@@ -832,6 +847,14 @@ def _changes(t: Table, c: dict) -> tuple[list[dict], str]:
         if do in ("leave_out", "bring_back"):
             keep = do == "bring_back"
             return _set(t, f"beats/{key}/keep", {"keep": keep}), f"{'Brought back' if keep else 'Left out'} “{name}”"
+        if do == "plugin":
+            decision = _one_of(c, ("use", "scene", "video", "always", "undo"))
+            entry = f"beats/{key}/plugin"
+            if decision == "undo":
+                return _set(t, entry, None), f"Undid the plugin choice for “{name}”"
+            _need(c, "id")
+            value = {"id": c["id"], "decision": decision, "fallback": c.get("fallback", "stop")}
+            return _set(t, entry, value), f"Plugin choice for “{name}”"
         if do == "move":
             return move(t, c, row), f"Moved “{name}”"
         if do == "page":

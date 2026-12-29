@@ -56,6 +56,11 @@ if TYPE_CHECKING:
 
 HEARTBEAT_S = float(os.environ.get("RUSHES_HEARTBEAT_S") or "30.0")
 
+# Only the stages that produce and check drawings import this module into their code fingerprints.
+# The runner consults the same checks when it decides whether it can reuse a stage.
+plugin_proof = importlib.import_module(".plugin_proof", __package__)
+
+
 STAGE_NAMES = [
     "ingest",
     "analyze",
@@ -743,6 +748,7 @@ def _standing(
                 and not any(stale_reason(ctx.outdir / o) for o in st.outputs)
                 and all(stands(d) for d in deps.get(n, ()))
                 and (finished_key(ctx, st, rec) or cache_key(ctx, st)) == rec.get("key")
+                and plugin_proof.intact(ctx.outdir, st.name, rec)
             )
         except (OSError, RushesError):  # an input that cannot be read: the stage itself reports it
             return False
@@ -976,7 +982,9 @@ def _planned_worker_busy(ctx: Ctx, st: Stage) -> bool:
     return device is not None and lease.busy(device, owner=run.owner if run else None)
 
 
-def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: str | None = None, asked: bool = False) -> str:
+def cache_key(
+    ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: str | None = None, asked: bool = False, drawn: bool = False
+) -> str:
     """The stage key. Overrides record the engine and direct frame processing device that actually ran. ``asked``: with
     every input as the stage was handed it, also the ones it rewrote since (``rushes.kept`` finds results by it)."""
     values = ctx.profile.subset(st.reads)
@@ -994,6 +1002,8 @@ def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: s
         values["llm.job_order"] = recommendations()
     if frames_on is not None:  # direct torch stages can fall back independently of their engine
         values["frames_on"] = frames_on
+    if st.name == "graphics" and (recordings := plugin_proof.recordings(ctx.outdir, drawn=drawn)):
+        values["plugin_recordings"] = recordings
     return stage_key(
         st.name,
         st.version,
@@ -1149,6 +1159,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "mesh",
             "before",
             "asked_key",
+            "plugin_proof",
             "without_model",
         ):
             s.pop(attr, None)
@@ -1277,6 +1288,9 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     have_outputs &= all((ctx.outdir / o).exists() for o in prev.get("made") or [])  # outputs a run chose to write
     if have_outputs and prev.get("status") == "done" and prev.get("key") == key and not force:
         bad = [r for o in st.outputs if (r := stale_reason(ctx.outdir / o))]
+        with as_runner():
+            if not bad and not plugin_proof.intact(ctx.outdir, st.name, prev):
+                bad.append("the plugin evidence or the video changed")
         if bad:  # a corrupt or invalid artifact is a cache miss, not a failure
             have_outputs = False
             add_note(ctx, f"{st.name}: re-running, output unusable ({bad[0]})")
@@ -1369,16 +1383,19 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     info = {**ctx.state["stages"].get(st.name, {}), **info}  # engine, backend, fallbacks recorded by ctx.engines
     if ok:
         # post-run key: a stage may rewrite an input (scan -> edl)
-        key = cache_key(ctx, st)
+        key = cache_key(ctx, st, drawn=True)
         ran = _ran_engine_fp(ctx, st, info)
         frames_on = info.get("frames_on")
         if ran is not None or frames_on is not None:  # key a fallback by what ran
             info = {**info, "planned_key": key}
-            key = cache_key(ctx, st, ran, frames_on=frames_on)
+            key = cache_key(ctx, st, ran, frames_on=frames_on, drawn=True)
         elif chosen := _engine_choice(ctx, st):  # a fallback has none: it is redone once its device is free
             info = {**info, "chosen": chosen}
-        if asked is not None and asked != key:
+        if asked is not None and asked != key and not (st.name == "graphics" and plugin_proof.recordings(ctx.outdir, drawn=True)):
             info = {**info, "asked_key": asked}
+        with as_runner():
+            if (stamp := plugin_proof.stamp(ctx.outdir, st.name)) is not None:
+                info["plugin_proof"] = stamp
         mark(ctx, st.name, "done", key=key, secs=secs, inputs=_run_inputs(ctx, st), **info)
         workfiles.step_done(ctx.outdir, st.name)
         _record_produced(ctx, st.name, key, before, st)
@@ -1439,7 +1456,7 @@ def _from_store(ctx: Ctx, st: Stage, key: str) -> bool:
 
     before = _snapshot(ctx)
     rec = stage_store.restore(ctx, st.name, key)
-    if rec is None:
+    if rec is None or not plugin_proof.intact(ctx.outdir, st.name, rec):
         return False
     if any(stale_reason(ctx.outdir / o) for o in st.outputs) or not all((ctx.outdir / o).exists() for o in st.outputs):
         return False

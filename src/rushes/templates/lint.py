@@ -22,10 +22,11 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import ENGINE_FILES
+from . import ENGINE_FILES, load_spec
 
 ARRIVE_EASES = ("power4.out", "expo.out")
 EXIT_EASES = ("power4.in",)
@@ -260,3 +261,33 @@ def _contrast(colors: dict, accent_text: bool = False) -> list[str]:
         if worst < MIN_CONTRAST:
             errs.append(f"params.json: {k} contrast {worst:.2f} against the surface is under {MIN_CONTRAST}")
     return errs
+
+
+def brand_colors(
+    tdir: Path, brand: dict, name: str, template: str, warn: Callable[[str], None], *, accent_text: bool = False
+) -> dict:
+    """Use the same contrast and transparency rules in the storyboard preview and the edit."""
+    spec = load_spec(tdir).get("colors") or {}
+    surface = spec.get("surface", "")
+    colors: dict[str, str] = {}
+    card = brand.get("card")
+    if card:
+        alpha = surface[7:9] if len(surface) == 9 and len(card) == 7 else ""
+        worst = surface_contrast(spec.get("text", "#ffffff"), card + alpha)
+        if worst is not None and worst >= MIN_CONTRAST:
+            surface = colors["surface"] = card + alpha
+        else:
+            warn(f"graphics: {name}: brand card colour {card} leaves the text of {template} too faint; template surface kept")
+    accent = brand.get("accent")
+    if accent:
+        worst = surface_contrast(accent, surface)
+        if not (accent_text or accent_is_text((tdir / "index.html").read_text(encoding="utf-8"))) or (
+            worst is not None and worst >= MIN_CONTRAST
+        ):
+            colors["accent"] = accent
+        else:
+            warn(
+                f"graphics: {name}: brand accent {accent} is too faint as text on {template} ({worst or 0:.2f}); "
+                "template accent kept"
+            )
+    return colors
