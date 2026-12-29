@@ -177,7 +177,7 @@ def test_qa_reports_the_planned_crop_without_moves(sample_take, tmp_path, monkey
     assert warning["type"] == "notice" and warning["kind"] == "warning" and warning["stage"] == "picture"
     message = warning["message"]
     assert "68%" in message and "360x640 to 1138x640" in message and "top and bottom" in message
-    assert "--profile short-vertical" in message and "--set picture.fit=blur" in message
+    assert "--taste short-vertical" in message and "--set picture.fit=blur" in message
     assert message in result["warnings"] and err.index(message) < err.index("ingest:")
 
     report = QARun(ctx=ctx, Q={}, master=ctx.o("master.mp4"), probe={})

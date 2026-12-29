@@ -1,6 +1,6 @@
 # Media generation
 
-Rushes has a vendor-neutral generation layer. Stages ask for a capability; profiles choose which installed provider may
+Rushes has a vendor-neutral generation layer. Stages ask for a capability; tastes choose which installed provider may
 answer. Implemented: `image` (with a deterministic fallback) and `sfx` (sound effects), and
 `video-clip`, `music` and `voice` through providers that have them (`local:wangp`, see
 [how-to/wangp.md](how-to/wangp.md); for `voice` also any command-line text-to-speech program, see
@@ -10,7 +10,7 @@ implemented yet.
 
 ## Generate an image plate
 
-Generation is opt-in. Add a provider to a profile, keeping credentials and service addresses in environment variables:
+Generation is opt-in. Add a provider to a taste, keeping credentials and service addresses in environment variables:
 
 ```toml
 [generate]
@@ -19,7 +19,7 @@ provider = "auto"
 preference = ["local:diffusers", "api:openai-compatible"]
 
 [generate.providers."local:diffusers"]
-model = "local/image-model"
+model = "black-forest-labs/FLUX.2-klein-4B"
 
 [generate.providers."api:openai-compatible"]
 model = "gpt-image-model"
@@ -31,8 +31,8 @@ timeout_s = 120.0
 ```
 
 Only provider ids explicitly pinned by `provider` or listed in `preference` may use a cloud API or a signed-in CLI.
-`send_frames` is false unless a profile explicitly enables it. The key itself is read only from the named environment
-variable; it is never stored in the profile, cache metadata, decision record, or command output. Settings under each
+`send_frames` is false unless a taste explicitly enables it. The key itself is read only from the named environment
+variable; it is never stored in the taste, cache metadata, decision record, or command output. Settings under each
 `[generate.providers."<id>"]` table apply only to that provider. A provider without a table uses its adapter defaults;
 the top-level `generate.timeout_s` remains the fallback timeout for all providers.
 
@@ -78,11 +78,11 @@ provider, or with `generate.enabled = false`, the insert is left out with a warn
 
 ## Selection and fallback
 
-`provider = "auto"` tries the profile preference list, then available local providers by quality rank, then the
+`provider = "auto"` tries the taste preference list, then available local providers by quality rank, then the
 deterministic `none` provider. A pin such as `local:diffusers`, a manifest-defined `cli:<name>`, or
 `api:openai-compatible` tries that provider and then the deterministic fallback. Provider failures become notices and
 never fail a run. The fallback is a
-seedable gradient/noise plate using profile accent colours, so image capability always returns a usable local asset.
+seedable gradient/noise plate using taste accent colours, so image capability always returns a usable local asset.
 
 Every provider prompt receives a fixed no-real-person, no-face, no-text, no-logo clause. Callers pass speaker names and
 name-card text as `known_names`; Rushes replaces case-insensitive whole-name matches in the topic with `a person` before
@@ -173,16 +173,16 @@ timeout_s = 600
 - `local:lumen`: the LUMEN shader studio (above); available once `rushes tools install lumen` has run and Playwright is
   installed.
 - `local:diffusers`: optional `generate-local` extra; imports Diffusers and Torch only when used and selects the best
-  detected local device. A `model` named by its address on Hugging Face is downloaded the first time.
+  detected local device. It reads a local copy of the reviewed FLUX.2 Klein files below. Naming a repository
+  in a profile never starts a download. An unrecognized model leaves this provider unavailable.
 - `local:flux2-klein`: the thumbnail scene model, [FLUX.2 \[klein\] 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B)
   (Apache-2.0 weights) through Diffusers' `Flux2KleinPipeline`, 4 steps, guidance 1. It needs the `generate-local`
   extra, a CUDA or ROCm GPU with at least 10 GB, 8 GB of system memory with 3 GB free (the two halves of the model go from
-  the files to the card one after the other) and the weights on disk. A run never downloads them: fetch them once with
-  `hf download black-forest-labs/FLUX.2-klein-4B` (the `hf` command comes with Diffusers), or let
-  `rushes tools install best` offer them (about 20 GB) on such a GPU. Until all of these are there it is unavailable and
-  says which is missing, in
-  `rushes doctor` and in the notices of every image request that tried it. `model` in its provider table may name
-  another repository or a local folder with the same pipeline. The thumbnails stage tries it, like every local image
+  the files to the card one after the other) and the weights on disk. On a supported computer,
+  `rushes tools install best` offers the packages and about 16 GB of model files. It checks each file against
+  [the reviewed revision and hashes](../src/rushes/data/picture-models.json). Both picture providers can also use
+  this revision in the Hugging Face cache or a matching local folder named by `model`. They check every file before
+  loading it offline. The thumbnails stage tries this provider, like every local image
   provider, even while `generate.enabled` is false ([thumbnails](stages/thumbnails.md#staged-scenes)).
 - `api:openai-compatible`: posts to `/v1/images/generations`; its base URL and optional key come from environment
   variable names in its provider table. `fields` is an allow-list for request fields, defaulting to `model`, `prompt`,

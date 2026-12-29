@@ -1,7 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import { chrome, requestGraphicsInstall } from '../lib/platform';
+  import { managed } from '../lib/managed.svelte';
+  import { suggestions } from '../lib/noticeSources.svelte';
+  import ThinBar from './ThinBar.svelte';
+  import SpeechLine from './start/SpeechLine.svelte';
   import { FILTERS } from '../lib/suggest';
   import type { Readiness } from '../lib/types';
   import Icon from './Icon.svelte';
@@ -17,6 +20,7 @@
   const active = $derived(['waiting', 'downloading', 'paused'].includes(job?.state ?? ''));
   const parts = $derived(report?.parts ?? []);
   const here = $derived(id === 'local');
+  const speech = $derived(here && app.caps.start && parts.find(p => p.id === 'faster-whisper' && p.weights));
   const filters = $derived(parts.find(p => p.id === FILTERS && p.download));
   const downloads = $derived(parts.filter(p => p.download && p.id !== FILTERS));
   const selected = $derived(downloads.filter(p => !skipped.includes(p.id)));
@@ -25,9 +29,12 @@
   const retry = $derived(job?.state === 'failed' ? job.ids ?? [] : []);
   const retryFilters = $derived(retry.includes(FILTERS));
   const retryModels = $derived(retry.length > 0 && retry.length === selected.length && selected.every(p => retry.includes(p.id)));
-  const nvidia = $derived(here && chrome === 'native' ? parts.find(p => p.id === 'nvidia-cuda-libraries') : undefined);
+  const offered = $derived(here && managed.parts ? [
+    ...(managed.parts.ffmpeg ? ['ffmpeg'] : []),
+    ...(managed.parts.nvidia !== 'unavailable' ? ['nvidia-cuda-libraries'] : []),
+  ] : []);
   /** What somebody can finish on that computer, and no button here does. */
-  const finish = $derived(parts.filter(p => !p.download && p.finish && p !== nvidia));
+  const finish = $derived(parts.filter(p => !p.download && p.finish && !offered.includes(p.id)));
   const total = $derived(selected.reduce((sum, p) => sum + (p.size ?? 0), 0));
   function size(n: number | null) {
     if (!n) return 'size varies';
@@ -37,7 +44,7 @@
     report = next;
     if (job?.state === 'failed') skipped = downloads.filter(p => skipped.includes(p.id) || !retry.includes(p.id)).map(p => p.id);
   }
-  async function change(body: { stop: true } | { remove: string }) {
+  async function change(body: { pause: boolean } | { stop: true } | { remove: string }) {
     busy = true;
     problem = '';
     try {
@@ -65,7 +72,10 @@
       // one that is off or has another version is asked again now and then: it may be back
       if (active || (report?.message && ++ticks % 12 === 0)) void refresh();
     }, 1200);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      if (here && active && job) void suggestions.download(null, job);
+    };
   });
 </script>
 
@@ -82,28 +92,39 @@
       {#if report.summary}<p class="sum {report.summary.state}"><Icon name={report.summary.state === 'ready' ? 'check' : 'chip'} size={14} /><span>{report.summary.text}</span></p>{/if}
       {#if job?.state === 'waiting'}Waiting for approval on the shared computer. Its owner finds the question there, under Hardware.
       {:else if job?.state === 'downloading' || job?.state === 'paused'}
-        {#if job.state === 'paused'}<p class="held"><Icon name="warn" size={14} /><span>{job.message} What has arrived is kept.</span></p>
-        {:else}Downloading {job.done ? size(job.done) : '0 MB'} of {size(job.total)}{/if}
-        <progress aria-label="Download progress" value={job.done} max={job.total}></progress>
-        {#if here && job.state === 'downloading' && job.done >= job.total}Checking it on this computer. This can take a few minutes.{/if}
+        <ThinBar label="Download progress" done={job.done} total={job.total} paused={job.state === 'paused'} />
+        {#if job.state === 'paused'}
+          <p class="held"><Icon name="pause" size={14} /><span>{job.message} What has arrived is kept.</span></p>
+        {:else if !job.total}
+          <p>Downloading {job.current || 'the selected parts'}.</p>
+        {:else if job.done >= job.total}
+          <p>Checking the files on this computer. This can take a few minutes.</p>
+        {:else}
+          <p>Downloading {job.current ? job.current + ' · ' : ''}{job.done ? size(job.done) : '0 MB'} of {size(job.total)}</p>
+        {/if}
+      {:else if job?.state === 'done'}
+        <p class="sum ready"><Icon name="check" size={14} /> Downloaded and checked. The next edit can use these parts.</p>
       {:else if job?.message}{job.message}
       {:else if finish.length}Finish setup on {here ? 'this' : 'the shared'} computer for {[...new Set(finish.map(p => p.name))].join(', ')}. {finish.length === 1 ? finish[0].fix : 'Details says how.'}
       {/if}
     {/if}
   </div>
   {#if here && (job?.state === 'downloading' || job?.state === 'paused') && !problem}
-    <button class="btn sm" disabled={busy} onclick={() => change({ stop: true })}>Stop</button>
+    <div class="acts">
+      {#if job.manual || (job.state === 'downloading' && (!job.total || job.done < job.total))}
+        <button class="btn sm" disabled={busy} onclick={() => change({ pause: !job.manual })}>{job.manual ? 'Resume' : 'Pause'}</button>
+      {/if}
+      <button class="btn sm ghost" disabled={busy} onclick={() => change({ stop: true })}>Cancel</button>
+    </div>
   {/if}
   {#if report && !report.message && !active}
     {#if job?.state === 'failed' && !retry.length && downloads.length}
       <p>Rushes could not tell what to retry, so please choose the parts again.</p>
     {/if}
-    {#if nvidia}
-      <section class="extra">
-        <p class="what"><b>NVIDIA support</b> Runs local models on the graphics card. The files come from NVIDIA, under <a href={EULA} target="_blank" rel="noreferrer">NVIDIA's own licence</a>.</p>
-        <button class="btn" onclick={requestGraphicsInstall}>Install NVIDIA support{nvidia.size ? ` (${size(nvidia.size)})` : ''}</button>
-      </section>
-    {/if}
+    {#each parts.filter(p => p !== speech && !p.finish && !p.download && p.fix && !offered.includes(p.id)) as p (p.id)}
+      <p><b>{p.name}</b> {p.fix}</p>
+    {/each}
+    {#if speech}<SpeechLine hardware take="" profile="talking-head" one={false} />{/if}
     {#if filters}
       <section class="extra" data-testid="graphics-filters">
         <p class="what"><b>Graphics filters</b> Smooth skin and blur the background on this computer's graphics card instead of its processor, also for paired devices. PyTorch, {filters.licence}. {#if filters.licence.includes('NVIDIA')}<a href={EULA} target="_blank" rel="noreferrer">NVIDIA licence</a>{/if}</p>
@@ -126,7 +147,7 @@
     {#if downloads.length}
       <button class="btn primary" disabled={busy || !selected.length} onclick={() => refresh(selected.map(p => p.id))}>{retryModels ? 'Try again' : "Download what's missing"} ({total ? size(total) : '0 MB'})</button>
     {/if}
-    <details>
+    <details open={job?.state === 'failed'}>
       <summary>Details</summary>
       {#each report.tasks ?? [] as task}
         <p>{task.name} · {task.state === 'ready' ? 'Ready' : task.state === 'missing' ? 'Missing ' + task.missing.map(i => parts.find(p => p.id === i)?.name).join(', ') : 'Not possible here'}</p>
@@ -157,6 +178,5 @@
   .extra .what { margin: 0; max-width: 68ch; }
   .extra b { display: block; color: var(--c-text); }
   .acts { display: flex; flex-wrap: wrap; gap: var(--s-2); }
-  progress { display: block; width: 100%; }
   @media (max-width: 600px) { button, label, summary { min-height: var(--h-touch); } }
 </style>

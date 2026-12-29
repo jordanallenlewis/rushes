@@ -4,6 +4,7 @@
   import { onMount } from 'svelte';
   import { howFar, life, swiped, type Notice } from '../lib/noticeModel';
   import { notices } from '../lib/notices.svelte';
+  import ThinBar from './ThinBar.svelte';
   import Icon from './Icon.svelte';
 
   let { n, y, held, most = Infinity, onheight, onleft }: { n: Notice; y: number; held: boolean; most?: number; onheight: (id: number, h: number) => void; onleft: (id: number) => void } = $props();
@@ -85,11 +86,10 @@
   {#if icon}<span class="mark"><Icon name={icon} size={16} /></span>{/if}
   <div class="what">
     {#if n.title}<p class="title">{n.title}</p>{/if}
-    <p class="text">{n.text}{#if n.times > 1}<span class="times">{' '}({n.times} times)</span>{/if}</p>
+    {#if !n.progress || n.progress.text}<p class="text">{n.text}{#if n.times > 1}<span class="times">{' '}({n.times} times)</span>{/if}</p>{/if}
     {#if n.fix}<p class="fix">{n.fix}</p>{/if}
     {#if n.progress}
-      <div class="bar" class:unknown={at === null} role="progressbar" aria-label={n.title ?? n.text} aria-valuemin={0} aria-valuemax={100} aria-valuenow={at === null ? undefined : Math.round(at * 100)} aria-valuetext={n.progress.text || undefined}><i style="transform:scaleX({at ?? 1})"></i></div>
-      {#if n.progress.text}<p class="fix num">{n.progress.text}</p>{/if}
+      <ThinBar label={n.title ?? n.text} fraction={at} text={n.progress.text || n.text} paused={n.progress.paused} />
     {/if}
     {#if n.link}<a class="link" href={n.link.href} target="_blank" rel="noopener noreferrer">{n.link.label}<Icon name="external" size={12} /></a>{/if}
     {#if n.main || (n.later && n.weight !== 'note')}
@@ -124,7 +124,6 @@
   .text { text-wrap: pretty; }
   .times { color: var(--c-muted); }
   .fix { margin-top: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
-  .num { font-variant-numeric: tabular-nums; }
   .link { display: inline-flex; align-items: center; min-height: 24px; gap: var(--s-2); margin-top: var(--s-2); color: var(--c-text); font-size: var(--fs-sm); text-underline-offset: 3px; }
   .acts { display: flex; flex-wrap: wrap; gap: var(--s-4); margin-top: var(--s-5); }
   .acts .btn { height: var(--h-md); }
@@ -133,9 +132,6 @@
   .close { position: relative; flex: none; margin-top: -3px; color: var(--c-muted); }
   /* the cross is small and its target is not */
   .close::after { content: ''; position: absolute; inset: -10px; }
-  .bar { height: 4px; margin-top: var(--s-4); border-radius: var(--r-xs); background: var(--c-line); overflow: hidden; }
-  .bar i { display: block; height: 100%; background: var(--c-text); transform-origin: left; transition: transform var(--m-progress) linear; }
-  .bar.unknown i { opacity: 0.35; }
   @media (pointer: coarse) {
     .close { margin: calc(-1 * var(--s-4)) calc(-1 * var(--s-3)) 0 0; }
     .close::after { content: none; }

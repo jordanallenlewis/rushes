@@ -22,6 +22,7 @@ from urllib.parse import urlparse
 import numpy as np
 from PIL import Image
 
+from .. import picture_models
 from ..hardware import detect, model_backend
 from ..llm import is_loopback
 from ..procs import WINDOWS, program_for_text, run_group
@@ -310,9 +311,16 @@ class DiffusersProvider(Provider):
 
     def available(self, settings: dict[str, Any] | None = None) -> bool:
         try:
-            return importlib.util.find_spec("diffusers") is not None and importlib.util.find_spec("torch") is not None
+            runtime = importlib.util.find_spec("diffusers") is not None and importlib.util.find_spec("torch") is not None
+            return runtime and (settings is None or (bool(settings.get("model")) and self.unavailable_reason(settings) is None))
         except (ImportError, ValueError):
             return False
+
+    def unavailable_reason(self, settings: dict[str, Any] | None = None) -> str | None:
+        model = str((settings or {}).get("model") or "")
+        if model and not picture_models.present(picture_models.FLUX, model):
+            return "Choose an installed copy of the reviewed FLUX.2 Klein model."
+        return None
 
     @staticmethod
     def _device(settings: dict[str, Any]) -> str:
@@ -329,14 +337,18 @@ class DiffusersProvider(Provider):
         return "cpu"
 
     def generate(self, request: Request) -> Generated:
-        torch = importlib.import_module("torch")
-        DiffusionPipeline = importlib.import_module("diffusers").DiffusionPipeline
-
         model = str(request.settings.get("model") or "")
         if not model:
             raise RuntimeError('generate.providers."local:diffusers".model is required for local:diffusers')
-        device = self._device(request.settings)
-        pipe = DiffusionPipeline.from_pretrained(model)
+        with picture_models.verified(picture_models.FLUX, model) as folder:
+            os.environ["USE_HUB_KERNELS"] = "NO"
+            torch = importlib.import_module("torch")
+            DiffusionPipeline = importlib.import_module("diffusers").DiffusionPipeline
+            device = self._device(request.settings)
+            pipe = DiffusionPipeline.from_pretrained(
+                str(folder), local_files_only=True, use_safetensors=True, trust_remote_code=False
+            )
+            picture_models.prepare_pipeline(pipe)
         pipe = pipe.to(device)
         generator = torch.Generator(device=device).manual_seed(request.seed) if request.seed is not None else None
         kwargs = {"prompt": request.prompt, "width": request.size[0], "height": request.size[1], "generator": generator}
@@ -346,7 +358,7 @@ class DiffusersProvider(Provider):
         request.output.parent.mkdir(parents=True, exist_ok=True)
         image.save(request.output, format="PNG")
         _image_ok(request.output)
-        return Generated(request.output, model=model)
+        return Generated(request.output, model=picture_models.entry(picture_models.FLUX)["name"])
 
 
 def install_builtin_providers() -> None:

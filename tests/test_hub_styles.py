@@ -45,7 +45,7 @@ def test_get_shows_the_style_then_writes_a_thin_profile(fake_hub, tmp_path):
     assert plan.data["author"] == "example" and not (user_profiles_dir() / "mine.toml").exists()
     done = plan.do()
     doc = tomllib.loads(Path(done["file"]).read_text())
-    assert doc == {"description": "Shared style example/quick-cuts, version 1, by example", "extends": "hub:example/quick-cuts@1"}
+    assert doc == {"description": "Shared taste example/quick-cuts, version 1, by example", "extends": "hub:example/quick-cuts@1"}
     assert P.load("mine").get("cut.max_pause") == 1.5 and hub_styles.mine() == {"mine": f"{REF}@1"}
     lock = share.hub_file(f"hub:{REF}@1").with_suffix(".lock.json")
     assert share.read_lock(lock.read_bytes()).shared  # the look as it was made
@@ -134,7 +134,7 @@ def test_closed_says_so_everywhere(fake_hub, capsys, tmp_path):
     (user_profiles_dir() / "my.toml").write_text('extends = "talking-head"\n')
     for line in ("search", f"look {REF}", f"get {REF}", f"get {REF}@1", f"try {REF} {tmp_path}/take", f"fork {REF} x", "publish my",
                  f"withdraw {REF}", f"rate {REF} --stars 4", f"report {REF} --reason spam", "sign-in"):  # fmt: skip
-        assert call(["profile", *line.split()])[0]["error"]["message"] == "shared styles are not open yet", line
+        assert call(["profile", *line.split()])[0]["error"]["message"] == "shared tastes are not open yet", line
 
 
 # ---- a change of your own, a new version
@@ -148,7 +148,9 @@ def _got_and_changed(fake_hub):
 def test_an_update_keeps_your_own_changes(fake_hub):
     f = _got_and_changed(fake_hub)
     assert hub_styles.update("mine")["current"]
+    f.write_bytes(f.read_bytes().replace(b"Shared taste ", b"Shared style "))  # installed by an older release
     before = f.read_bytes()
+    assert b"Shared style " in before
     fake_hub.add(f"{REF}@2", SLOWER, "Calmer", "slower")
     assert [r["newest"] for r in hub_styles.overview()] == [2]
     assert P.load("mine").get("cut.max_pause") == 1.5 and f.read_bytes() == before  # never by itself
@@ -162,7 +164,7 @@ def test_an_update_keeps_your_own_changes(fake_hub):
     assert (prof.get("cut.max_pause"), prof.get("captions.size")) == (1.8, 0.07)
     assert "# bigger" in f.read_text() and "version 2" in f.read_text()
     assert Path(H.versions(f)[-1]["path"]).read_bytes() == before
-    assert back == "rushes profile restore mine@1"
+    assert back == "rushes taste restore mine@1"
     call(["profile", "restore", "mine@1"])
     assert P.load("mine").get("cut.max_pause") == 1.5
 
@@ -202,7 +204,7 @@ def test_a_blocked_style_warns_and_keeps_working(fake_hub, monkeypatch):
     monkeypatch.setattr(socket, "create_connection", no_network)
     monkeypatch.setattr(socket.socket, "connect", no_network)
     said = hub_styles.warnings(P.load("mine"))
-    assert len(said) == 1 and "blocked" in said[0] and "rushes profile remove mine" in said[0] and "\x1b" not in said[0]
+    assert len(said) == 1 and "blocked" in said[0] and "rushes taste remove mine" in said[0] and "\x1b" not in said[0]
     assert P.load("mine").get("cut.max_pause") == 1.5  # until the person decides
     assert "blocked" in call(["profile", "validate", "mine"])[0]["warnings"][0]
 
@@ -402,7 +404,7 @@ def test_with_a_site_everything_is_offered(monkeypatch, capsys):
         monkeypatch.setenv("RUSHES_HUB_URL", url)
         monkeypatch.setattr(hub, "OPEN", opened)
         text = _help(capsys, "profile")
-        assert all(x in text for x in ("search", "sign-in", "--stars", "shared styles on the internet"))
+        assert all(x in text for x in ("search", "sign-in", "--stars", "shared tastes on the internet"))
         assert capabilities(build_parser())["hub"] is True
     monkeypatch.setenv("RUSHES_HUB_URL", "none")
     assert capabilities(build_parser())["hub"] is False
@@ -416,6 +418,6 @@ def test_a_command_typed_before_the_site_is_open_says_what_works_today(fake_hub,
     for line in ("search", f"look {REF}", f"get {REF}", f"try {REF} {tmp_path}", f"fork {REF} x", "update", "update my", "publish my",
                  f"withdraw {REF}", f"rate {REF} --stars 4 --yes", f"report {REF} --reason spam", "sign-in"):  # fmt: skip
         e = call(["profile", *line.split()])[0]["error"]
-        assert e["message"] == "shared styles are not open yet" and "rushes profile export" in e["fix"], line
+        assert e["message"] == "shared tastes are not open yet" and "rushes taste export" in e["fix"], line
     assert fake_hub.asked == []
     assert call(["profile", "hub"])[1] == 0

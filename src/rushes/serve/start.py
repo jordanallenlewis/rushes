@@ -322,7 +322,7 @@ def shape_of(prof: Any) -> str:
 def subtitles(prof: Any) -> tuple[str, str]:
     """Mode and reason the buttons are disabled, for both Start and Review."""
     if "captions" in (prof.get("stages.skip") or ()):
-        return "off", "This style makes no subtitles."
+        return "off", "This taste makes no subtitles."
     return prof.get("captions.mode"), feedback.subtitle_lock(prof.get("locks"))
 
 

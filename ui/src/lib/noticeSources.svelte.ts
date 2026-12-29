@@ -1,7 +1,10 @@
 // What the studio already knows and says by itself: updates, edits that ended, devices that came or went, little space,
 // and one model at a time that would help. The rules are in happenings.ts, suggest.ts and updateModel.ts.
+import { untrack } from 'svelte';
+import { managed } from './managed.svelte';
 import { app } from './app.svelte';
 import { devicesSince, endedSince, ownerNotices, runNotice, type Seen } from './happenings';
+import { modelLink } from './localModels';
 import { bytes, ofBytes } from './noticeModel';
 import { notices } from './notices.svelte';
 import { readJsonPref, writeJsonPref } from './prefs';
@@ -93,28 +96,42 @@ class Suggestions {
   private show(s: Suggestion, project: string): void {
     notices.post({
       key: 'model', weight: 'card', topic: 'models', patient: true, title: s.title, text: s.text, fix: s.detail,
+      link: app.caps.local_models ? { label: 'Compare local models', href: modelLink(s.ids[0], app.route.profile) } : undefined,
       main: { label: 'Download', run: () => void this.download(s) },
       later: { label: 'Not now', run: () => writeJsonPref(HUSHED, hush(readJsonPref<Hushed>(HUSHED, {}), s.ids.map(id => tag(project, id)), now())) },
     });
   }
-  async download(s: Suggestion): Promise<void> {
+  /** A local job can outlive Hardware. Continue watching it without sending another install request. */
+  async download(s: Suggestion | null, current?: Preparation): Promise<void> {
+    if (this.busy) return;
     this.busy = true;
-    const going = (j?: Preparation) => notices.post({ key: 'model', weight: 'progress', topic: 'app', title: j?.state === 'paused' ? 'The download waits' : 'Downloading', text: j?.state === 'paused' && j.message ? j.message : s.title, progress: { done: j?.done ?? 0, total: j?.total || s.size, text: ofBytes(j?.done ?? 0, j?.total || s.size) } });
-    going();
+    const open = { label: 'View in Hardware', run: () => app.go({ view: 'hardware' }) };
+    const going = (j?: Preparation) => {
+      const done = j?.done ?? 0, total = j?.total ?? s?.size ?? 0;
+      const paused = j?.state === 'paused';
+      notices.post({ key: 'model', weight: 'progress', topic: 'app', title: paused ? 'The download waits' : 'Downloading',
+        text: j?.message || j?.current || s?.title || 'Preparing the selected parts.', main: open,
+        progress: { done, total, text: ofBytes(done, total), paused } });
+    };
     try {
-      let job = (await app.client.readiness('local', s.ids)).job;
+      if (s) going();
+      let job = s ? (await app.client.readiness('local', s.ids)).job : current;
       let missed = 0;
       while (job && ['downloading', 'waiting', 'paused'].includes(job.state)) {
+        if (app.route.view === 'hardware') return notices.withdraw('model');
         going(job);
         await new Promise((r) => setTimeout(r, 1000));
         // one answer that does not come is not a failed download
         try { job = (await app.client.readiness('local')).job; missed = 0; } catch (e) { if (++missed > 5) throw e; }
       }
-      if (job && job.state !== 'done') throw new Error(job.message || 'It stopped before the end.');
-      notices.post({ key: 'model', tone: 'ok', topic: 'app', text: `Downloaded: ${s.title[0].toLowerCase()}${s.title.slice(1)}.`, fix: 'The next edit uses it.' });
+      if (job?.state === 'cancelled') return void notices.post({ key: 'model', text: 'Download cancelled.' });
+      if (!job || job.state !== 'done') throw new Error(job?.message || 'It stopped before the end.');
+      const text = s ? `Downloaded: ${s.title[0].toLowerCase()}${s.title.slice(1)}.` : 'The downloaded parts are ready.';
+      notices.post({ key: 'model', tone: 'ok', topic: 'app', text, fix: 'The next edit can use them.' });
     } catch (e) {
       const text = e instanceof Error && e.message ? e.message : 'The download stopped.';
-      notices.post({ key: 'model', weight: 'card', tone: 'error', topic: 'app', title: 'The download did not finish', text, main: { label: 'Try again', run: () => void this.download(s) }, later: { label: 'Later', run: () => undefined } });
+      notices.post({ key: 'model', weight: 'card', tone: 'error', topic: 'app', title: 'The download did not finish', text,
+        main: s ? { label: 'Try again', run: () => void this.download(s) } : open, later: { label: 'Later', run: () => undefined } });
     } finally { this.busy = false; }
   }
 }
@@ -124,6 +141,13 @@ export const suggestions = new Suggestions();
 export function watchHappenings(): void {
   $effect(() => updates.start());
   $effect(() => updates.tell());
+  $effect(() => managed.start());
+  $effect(() => {
+    const parts = managed.parts;
+    updates.installingPart = !!parts?.job && ['downloading', 'paused', 'checking'].includes(parts.job.state);
+    const here = app.route.view === 'hardware' || app.route.view === 'setup';
+    untrack(() => managed.tell(parts, here));
+  });
   $effect(() => { runsChanged(shell.runs); });
   $effect(() => {
     if (!app.caps.workers) return;

@@ -1,10 +1,13 @@
+import { render } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import UpdateSettings from '../../src/components/UpdateSettings.svelte';
 import { ApiError } from '../../src/lib/api';
 import { app } from '../../src/lib/app.svelte';
 import { notices } from '../../src/lib/notices.svelte';
 import { shell } from '../../src/lib/shell.svelte';
 import { aboutText, plainVersion, standing, versionLine, type Told, type VersionState } from '../../src/lib/updateModel';
-import { Updates } from '../../src/lib/updates.svelte';
+import { Updates, updates } from '../../src/lib/updates.svelte';
 import type { Run } from '../../src/lib/types';
 
 const here: VersionState = { version: '0.4.0b2', build: 'abc1234', system: 'Example OS', method: 'pip', how: 'Close Rushes.', command: 'pip install -U rushes', auto: false, checked: null, newest: null, newer: false, summary: '', url: 'u', notes: 'n', why: null, page: null, here: true };
@@ -35,6 +38,13 @@ describe('words', () => {
     expect(standing(here, told, { ...i, work: ['edit', 'upload'] }).act?.label).toBe('Update when this finishes');
     expect(standing(here, { ...told, phase: 'newest', why: 'Rushes 0.5.0 was called back, so it was not installed.' }, i).text).toContain('called back');
   });
+  it('shows only measured download progress and keeps other steps indeterminate', () => {
+    const state = (phase: Told['phase'], total = 0) => standing(here, { ...told, phase, done: 3_000_000, total }, i);
+    expect(state('checking').progress).toMatchObject({ done: 0, total: 0 });
+    expect(state('installing').progress).toMatchObject({ done: 0, total: 0 });
+    expect(state('downloading').progress?.text).toEqual('3 MB · You can keep editing.');
+    expect(state('downloading', 7_000_000).progress).toMatchObject({ done: 3_000_000, total: 7_000_000, text: '3 of 7 MB · You can keep editing.' });
+  });
   it('a copy the app cannot update says how to do it', () => {
     const s = standing({ ...here, newer: true, newest: '0.5.0', command: '', how: 'Open the .deb.' }, { ...told, phase: 'cannot' }, i);
     expect([s.text, s.link?.label]).toEqual(['Open the .deb.', 'Open the release page']);
@@ -46,6 +56,28 @@ describe('words', () => {
     expect(aboutText(here, told)).toBe('Rushes: 0.4.0b2\nBuild: abc1234\nSystem: Example OS');
     expect(aboutText(here, { ...told, version: '0.4.0-beta.1' })).toContain('Desktop app: 0.4.0b1');
   });
+});
+
+it('draws one bar in Settings and removes its number when the total disappears', async () => {
+  updates.here = here;
+  updates.told = { ...told, phase: 'downloading', done: 3_000_000, total: 12_000_000 };
+  const view = render(UpdateSettings);
+  try {
+    const bar = view.getByRole('progressbar', { name: 'Downloading Rushes 0.5.0' }) as HTMLProgressElement;
+    expect(bar.value / bar.max).toBe(0.25);
+    expect(bar.getAttribute('aria-valuetext')).toContain('3 of 12 MB');
+    updates.told = { ...told, phase: 'installing' };
+    await tick();
+    expect(view.getByRole('progressbar', { name: 'Installing Rushes 0.5.0' }).hasAttribute('value')).toBe(false);
+    updates.told = { ...told, phase: 'failed', during: 'download', why: 'The file was not signed.' };
+    await tick();
+    expect(view.queryByRole('progressbar')).toBeNull();
+    expect(view.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  } finally {
+    view.unmount();
+    updates.told = null;
+    updates.here = null;
+  }
 });
 
 describe('with the desktop app', () => {
@@ -69,7 +101,7 @@ describe('with the desktop app', () => {
     void u.setAuto(false);
     expect(asked).toEqual(['/desktop/updates/install?key=k3y']);
     u.tell();
-    expect(card()).toMatchObject({ weight: 'progress', title: 'Installing Rushes 0.5.0', live: true });
+    expect(card()).toMatchObject({ weight: 'progress', title: 'Checking for updates', live: true });
     vi.advanceTimersByTime(500);
     expect(asked[1]).toBe('/desktop/updates/auto-off?key=k3y');
   });

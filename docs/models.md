@@ -1,10 +1,96 @@
 # Model weights
 
-Rushes never hosts weights. `components/registry.yaml` (the `models:` list) points each model at its upstream release
-file with a sha256 and a size. Downloading these is a separate, explicit step: by default
-`rushes run` downloads none of them. Two models are not in this list and come by themselves: the speech model of
-faster-whisper, from Hugging Face the first time it is used, and an image model you name for
-[`local:diffusers`](generate.md) when it is not on the computer yet.
+Rushes downloads reviewed files from their publishers. The [registry](../components/registry.yaml),
+[speech packages](../src/rushes/speech_files.py) and [picture packages](../src/rushes/data/picture-models.json)
+pin the files, sizes and SHA-256 checksums. Rushes checks the complete set before loading it offline.
+A profile alone cannot start an arbitrary download from Hugging Face. See [picture generation](generate.md)
+for the separate installation of FLUX.
+
+## Local models
+
+Open **Settings → Local models** in the studio or expand **Local models** during setup. Rushes suggests a model and
+a computer for each job. It checks your profile, spoken languages, available tools, memory and disk space on this
+computer and others you [pair in Hardware](how-to/two-computers.md). The suggested downloads need no account.
+
+1. Check **Spoken languages**. Choose more than one for mixed speech. A language set in the profile takes priority.
+2. Choose **Change** to pick a different model or computer. Where there are alternatives, **Compare** shows speed,
+   quality, disk space and memory side by side. Speed stays unknown until Rushes has a comparable estimate or test.
+3. **Skip** leaves a job out of this installation. Check the download total and remaining space on each computer.
+   **Install the suggested models** downloads missing files and tests the selected models. It keeps your saved choices.
+   You can pause and resume a download or retry a failed job. A paired computer may ask its owner to
+   [approve the download](remote-workers.md#checking-a-paired-computer).
+
+For one job, **Install only** leaves your preference alone. **Use this model** installs any missing files and saves
+your choice on this computer only after the model passes an offline test. If the test fails, times out or you cancel,
+your previous choice stays in place. Choose **Always use the recommended one** to reset the preference.
+Preparing a model leaves disabled jobs off and keeps the same permissions for sharing footage.
+
+**Measure speed** runs the model on a built-in recording on the chosen computer. No recording of yours is sent.
+After a warm-up, Rushes takes the middle of three times and shows seconds per minute of footage or per thumbnail.
+Startup time is shown separately. The test stops after a minute or at the memory limit.
+
+Under **Installed on this computer**, choose **Remove** to see which jobs use the files and how much space you can
+free before confirming. Rushes removes only copies it manages, including their verified conversions. Shared files
+stay in place. A saved choice stays visible if its files are missing.
+
+### Which model edits the video
+
+Rushes reads your choices when the edit starts. Changes in Settings apply to the next edit. A model named by the
+project, command line or profile takes priority. Otherwise Rushes uses your saved model and computer for that job.
+On automatic, Rushes can use a recommended model that passed the sample on that computer. Without one it follows
+the usual defaults for the job.
+
+For example, if you choose multilingual Small for speech, it stays multilingual even on an English recording.
+For automatic language detection or more than one spoken language, choose a multilingual model. If a saved speech
+model is missing or incompatible, open **Change** to install it again or choose another. With automatic speech
+recognition, a [supplied transcript](stages/transcribe.md) still comes first. For faster-whisper, check
+`model`, `revision` and `digest` in `work/transcribe.json` to see which files the edit used.
+
+### Find more on Hugging Face
+
+1. Open **Change → Find more on Hugging Face** beside a job. Search by model name, `@author` or `author/model`.
+   For example, try `yunet` under **Find faces**. Searches are anonymous. Hugging Face gets the search terms and
+   job type. Rushes checks your computers locally.
+2. Check the original author, who exported the model, the licence and the download size. Expand **Pinned revision**
+   to see the exact version, files and checksums. Each computer shows whether the model fits its memory and disk.
+   If no computer can run it, search for the full `author/model` to see why.
+3. Here, choose **Review download**, check the licence and choose **Install and try**. For a paired computer,
+   choose **Review on** that computer, then **Send for review**. Its owner opens **Local models → Review**, checks
+   the licence and chooses **Allow this download** there. Even with automatic permission for missing Rushes parts,
+   each Hugging Face download needs approval on the computer that will run it.
+4. **Show details** opens progress. You can pause, resume or cancel. **Retry** checks the same revision and files.
+   Rushes verifies sizes and SHA-256 checksums, then runs a short offline test on the chosen computer.
+   After it passes, select that model and computer under **Change** and choose **Use this model** to save it.
+
+Search currently accepts ONNX files and helpers that match the reviewed versions for face detection, separating a
+person, thumbnail cut-outs, English word timing, depth and sound recognition. A new source can supply the same
+files. **Should fit, not tested** means you can try that source by hand. **Tested by Rushes** identifies the
+reviewed source and revision. Rushes refuses unknown weights, unclear or conflicting licences, pickle files and
+models that require code from the repository. For speech, use the reviewed Whisper packages under **Change**.
+
+### When a model needs a Hugging Face account
+
+Searching and downloading open models are anonymous. For a model that needs permission, sign in on the computer
+that will download it. Under **Paste a token**, follow [Create a token on Hugging Face](https://huggingface.co/settings/tokens/new?tokenType=fineGrained),
+give it read access to the selected model and paste it into **Access token**. You can also choose **Use the
+Hugging Face sign-in on this computer**. Rushes asks before reading that sign-in.
+
+If the author asks you to accept terms, use **Review terms on Hugging Face**. The author may need to approve
+your request. Rushes checks again while you wait and continues the same download once you have access.
+Choose **Check again** to check immediately, or cancel and choose an open model.
+
+By default a new sign-in lasts for one download. You can save it in Windows Credential Manager, macOS Keychain
+or Linux Secret Service when available. **Sign out** cancels pending use and clears the Rushes sign-in on
+this computer, even offline. Other applications keep their own sign-ins. A paired computer never receives
+your access token from this studio.
+
+Browser sign-in stays hidden until Rushes Studio has a public OAuth registration. Builds with a public
+client ID in `hf_access.CLIENT_ID` can open Hugging Face in the system browser and request only
+`gated-repos` access. On the same computer the browser returns to a temporary loopback address.
+For another browser, approve sign-in for the named computer and enter the short code on Hugging Face.
+Only that computer checks for approval. If the code expires, start again or use a token there.
+
+## Command line
 
 ```
 rushes models list                  # id, tier, licence, size, status (fetched | missing | unavailable)
@@ -21,18 +107,18 @@ Store: `$RUSHES_MODELS`, else `<user cache>/models/<id>/` (`$XDG_CACHE_HOME/rush
 
 A fresh install has no models. The **core set** (`core_set: true` in the registry) is the permissively licensed
 models a default run uses: face finding (`yunet`, `mediapipe-face-detector`), face landmarks
-(`mediapipe-face-landmarker`, `face-landmarker`), the MediaPipe segmenters (25 MB together) and the word aligner the built-in profiles'
+(`mediapipe-face-landmarker`, `face-landmarker`), the MediaPipe segmenters (25 MB together) and the word aligner the built-in tastes'
 filler and false-start cuts need (`wav2vec2-base-960h-onnx`, 378 MB; it also needs the `align` extra). About 400 MB in
 all. `rushes models fetch --core` fetches all of them, and `rushes doctor` prints that command while any is missing
 (and whether filler cuts can run).
 
-`rushes run` does not download any of these by default. It does fetch the speech model the first time it transcribes with
-faster-whisper; after that a run needs no network. (For a speech model Rushes does not know by name, the library asks Hugging
-Face for a newer one each time.) When a stage degrades because a model is
+`rushes run` does not download any of these by default. The reviewed Small speech model (English or multilingual)
+can download on first use. Rushes also recognizes a complete verified copy in the shared Hugging Face cache.
+Choose other speech models in the studio. Offline you can supply a transcript. When a stage degrades because a model is
 missing (analyze finds no face engine; transcribe cannot align the words for filler cuts; the thumbnail cut-out has no
 BiRefNet model and no remote worker offers it),
 the run logs one `WARNING` per run naming the command, and emits a `notice` event (`kind`, `message`, `fix`,
-`models`) the GUI can show with a fix button. To fetch instead, set `models.auto_fetch_core = true` in the profile:
+`models`) the GUI can show with a fix button. To fetch instead, set `models.auto_fetch_core = true` in the taste:
 the model is fetched on first need (verified as usual, with progress events), permissive models only. That covers the
 core set and the thumbnail cut-out's BiRefNet model (`birefnet-general-lite`, 224 MB, not in the core set).
 
@@ -79,7 +165,7 @@ propose, tier by tier, and code validates every proposal:
    another machine. Only a well-formed OpenAI-compatible model list (`{"data": [{"id": ...}]}`, at least one model)
    counts, so another service on one of those ports is ignored. The first detection in a run logs the server's URL
    and model id, so you can see where transcripts go. In agent sessions (`RUSHES_AGENT_GUARD=1`) there is no
-   detection: a local model is used only when the profile names it (`llm.provider = "openai-compatible"`). The local tier
+   detection: a local model is used only when the taste names it (`llm.provider = "openai-compatible"`). The local tier
    uses `llm.local_model`, else `llm.model`, else the first model the server lists. It never reads `llm.api_key_env` and sends no
    authorization header.
 3. **Hosted.** `openai` or `anthropic`, only when `llm.provider` names one (the key comes from the environment
@@ -104,8 +190,7 @@ and is not checked. The scan writes coverage records (source digest, member, mod
 policy revision, state) to `work/scan.json`, also when it is disabled. Every network call that Rushes makes itself is
 listed in `rushes.disclosure.OUTBOUND` (gated, or why it carries no take data); a test fails for one that is not. A
 program you name with `cli:` in `[generate]` is not checked yet: it gets the wording of a picture (except for drawn
-scenes, which are checked) or the text to speak. The two model downloads that a library does (the speech model and
-`local:diffusers`) are not in that list; they carry no take data.
+scenes, which are checked) or the text to speak. Model downloads carry no take data. The speech and picture loaders work offline.
 
 A proposal that fails its checks (schema, ids, phrase and length rules, lint) gets one repair round, then the next
 tier is asked; with no valid proposal the rules result stands. A local endpoint is probed before each request, so a
@@ -136,7 +221,7 @@ A small instruct model is enough for chapter titles and title variants; for exam
 
 ```
 llama-server -m <model>.gguf --host 127.0.0.1 --port 8080
-rushes run <take> --profile talking-head          # detected; plan.json text_tier says "local"
+rushes run <take> --taste talking-head          # detected; plan.json text_tier says "local"
 ```
 
 ### Replaying model decisions
@@ -149,23 +234,25 @@ provider's model id plus its snapshot date. Where the model runs (URL, timeouts)
 model and is recorded, `--replay=strict` fails instead. A cached reply that no longer passes the current checks is a
 miss. The run's JSON summary carries `replay` (hits, misses, recorded).
 
-## A service for one profile
+<a id="a-service-for-one-profile"></a>
 
-**Settings → AI services** sets the default for all profiles. To choose for one, open **Profiles**, select a saved
-profile and click **AI services for this profile**. For a built-in profile, duplicate it and save the copy first.
+## A service for one taste
+
+**Settings → AI services** sets the default for all tastes. To choose for one, open **Taste Library**, select a saved
+taste and click **AI services for this taste**. For a built-in taste, duplicate it and save the copy first.
 
 Rushes saves the choice in the profile file. The storyboard, assistant and thumbnail text and judging jobs use that
 service for text only. Disabled thumbnail jobs stay off. Earlier messages go to a service only if Rushes can match
-them to the same profile. A running edit keeps its original settings.
+them to the same taste. A running edit keeps its original settings.
 
 * **No AI** keeps the edit from sending anything to model services, including programs and servers that generate
   media. Local effects still work. **Test** sends a fixed sentence when you ask. With **No AI** in Settings,
   `rushes agent` also refuses to start a service.
-* A service chosen here stays with this profile. Profiles based on it can inherit **No AI**.
-* Saving again keeps the choice. A copy keeps **No AI** if either profile has it. Otherwise it keeps the
+* A service chosen here stays with this taste. Tastes based on it can inherit **No AI**.
+* Saving again keeps the choice. A copy keeps **No AI** if either taste has it. Otherwise it keeps the
   destination's choice or follows the default for a new name.
-* **Follow the settings** removes this profile's choice. The base profile or the default then applies.
-  Rushes refuses a change that would turn on a new service for a profile based on this one.
+* **Follow the settings** removes this taste's choice. The base taste or the default then applies.
+  Rushes refuses a change that would turn on a new service for a taste based on this one.
 
 ## Choosing services by job
 
@@ -195,8 +282,8 @@ Stage switches still apply. Saving job choices enables retake proposals unless y
 | `judge` | Headlines, scores and, when you allow them, two frames | Pairwise thumbnail choice |
 | `copilot` | Transcript excerpts, scene times, up to 100 lines of text read from the screen (with `scan.ocr` on), draft cues, cuts, sound measurements, optional frames and review decisions | Edit brief and suggested changes |
 | `critic` | Draft cues, cuts, sound measurements and optional frames | Independent draft findings |
-| `storyboard` | Words of the light read, clip names and lengths, what you wrote about the video, your style notes, optional stills and what a model read in them | Point, opening, cuts and pictures per beat, and the check of its own result |
-| `notes` | Your notes, rules and earlier messages from this profile, what you decided so far, settings, what Rushes chose and why, the parts of the edit with their words and, when you ask about the storyboard, its title, point, part names and reasons | Proposed decisions and settings |
+| `storyboard` | Words of the light read, clip names and lengths, what you wrote about the video, your taste notes, optional stills and what a model read in them | Point, opening, cuts and pictures per beat, and the check of its own result |
+| `notes` | Your notes, rules and earlier messages from this taste, what you decided so far, settings, what Rushes chose and why, the parts of the edit with their words and, when you ask about the storyboard, its title, point, part names and reasons | Proposed decisions and settings |
 | `review` | Caption text, cuts, sound measurements and up to 12 frames | Timed draft suggestions |
 
 Frame jobs need **Allow frames**. The text read from the screen is no picture: it goes without **Allow frames**. With
@@ -211,7 +298,7 @@ In Review, open **Draft suggestions**. Jump to a time, dismiss a finding, add a 
 correction. Apply uses the existing feedback path. One review runs per draft, with at most two service attempts
 and no automatic re-render. Sampling can miss brief faults. The regular QA gates still check the finished edit.
 
-The equivalent local profile is
+The equivalent local taste is
 
 ```toml
 [llm]
@@ -230,7 +317,7 @@ is added to `work/ai_jobs.json` at once.
 ### Editing skills
 
 Rushes puts the bundled instructions for each job in the system message. The transcript and images stay
-in the user message. The job instructions, output format and profile take priority over a skill. No example
+in the user message. The job instructions, output format and taste take priority over a skill. No example
 authorizes an unsupported claim. The `notes` job uses the video editing and caption guides for reviewer
 feedback, typed directions and style requests that the built-in rules could not interpret.
 
@@ -268,7 +355,7 @@ directory or reinstall Rushes.
 
 ### Measuring the order
 
-Run `uv run python scripts/bench_jobs.py --profile talking-head` from the source tree. Substitute a profile
+Run `uv run python scripts/bench_jobs.py --profile talking-head` from the source tree. Substitute a taste
 with routing enabled to test its permitted services. External calls can use account credit. With routing
 unset the benchmark uses only a detected local server and synthetic inputs, including test pictures.
 Each job table compares correct answers in both choice orders, mean seconds and mean text bytes per
@@ -319,7 +406,7 @@ The co-pilot is off by default. Off starts no co-pilot program and sends no data
 Other stage settings still apply. Try a full run with a local model first.
 
 In Studio, choose **Off**, **Advise** or **Run it** on the last step of a new project or on the **Run**
-tab. Studio remembers the choice for that project. If the control is unavailable, check the profile’s
+tab. Studio remembers the choice for that project. If the control is unavailable, check the taste’s
 allowed services and local model under **Settings → AI services**.
 
 After the run, open **Review → [Agent](how-to/agent-panel.md) → Co-pilot**. Expand **Edit brief** for the full plan. Select a critic’s
@@ -327,8 +414,8 @@ time to jump to that moment in the player. **Apply** and **Undo** change one edi
 your pending feedback alone. Run again with the co-pilot off to update the video.
 
 ```sh
-rushes run examples/sample-take --profile talking-head --copilot advise
-rushes run examples/sample-take --profile talking-head --copilot run-it
+rushes run examples/sample-take --taste talking-head --copilot advise
+rushes run examples/sample-take --taste talking-head --copilot run-it
 ```
 
 **Advise** leaves your decisions alone. Read `copilot` in `out/qa.json` or the run's `--json` output for the
@@ -349,3 +436,28 @@ text only. A compatible service can receive up to 12 sampled frames per draft re
 and the usual disclosure checks. No audio leaves for these jobs. Each request uses the model timeout.
 The brief and direction have up to two service attempts each. Each review has one. A failed helper stops
 and the regular run continues. Check `ai_jobs` in the report for attempts and what was sent.
+
+## Caption fonts
+
+Studio offers a Noto Sans download when the recording needs it. On the command line,
+use `rushes models fetch noto-hi` for Hindi, or replace `noto-hi` with a pack below.
+
+| Caption language | Pack |
+|---|---|
+| Arabic | `noto-ar` |
+| Hindi | `noto-hi` |
+| Japanese | `noto-ja` |
+| Korean | `noto-ko` |
+| Simplified Chinese | `noto-zh-hans` |
+| Traditional Chinese | `noto-zh-hant` |
+
+Choose the Chinese script in Studio or set `transcribe.language` to `zh-Hans` or
+`zh-Hant`. This selects the shape of the letters. It does not translate the text.
+Each pack contains the regular and bold faces and their SIL Open Font License 1.1.
+The downloader checks every file's size and SHA-256 against the
+[registry](../components/registry.yaml). Packs stay out of `--core`.
+With `models.auto_fetch_core = true` the captions step downloads a needed pack on demand.
+
+Without the pack or when a face cannot show the entire caption, Rushes keeps the
+separate subtitle files and leaves captions off the picture. After downloading a font,
+run the edit again to put the captions on the picture.

@@ -17,6 +17,7 @@
   import AiChoice from '../components/AiChoice.svelte';
   import Appearance from '../components/Appearance.svelte';
   import Icon from '../components/Icon.svelte';
+  import LocalModels from '../components/LocalModels.svelte';
   import NoticeSettings from '../components/NoticeSettings.svelte';
   import Shortcuts from '../components/Shortcuts.svelte';
   import Toolbar from '../components/Toolbar.svelte';
@@ -129,10 +130,13 @@
         <Appearance />
 
       {:else if section === 'ai'}
-        <p class="lede">Set the default for all profiles. A choice saved in a profile takes precedence.</p>
+        <p class="lede">Set the default for all tastes. A choice saved in a taste takes precedence.</p>
         <AiChoice />
 
       {:else if section === 'models'}
+        {#if app.caps.local_models}
+          {#key app.route.modelJob + '/' + app.route.profile}<LocalModels profile={app.route.profile} highlight={app.route.modelJob} />{/key}
+        {/if}
         <div class="set-rows">
           <div class="set-row">
             <div class="set-what"><span>Models run on</span><small>{hw ? modelsRunOn(hw) : 'Looking at this computer…'}</small></div>

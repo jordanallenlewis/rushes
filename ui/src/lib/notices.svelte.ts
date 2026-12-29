@@ -30,6 +30,7 @@ export class Notices {
   off = $state<string[]>(readOff());
   /** The last one that left the screen: the status bar keeps it readable. */
   last = $state<string | null>(null);
+  private lastKey?: string;
   private n = 0;
   private closed = new Set<string>();
   private sources = new Set<unknown>();
@@ -74,6 +75,12 @@ export class Notices {
     if (n?.live && !n.leaving) this.leave(n.id, true, true);
     else if (!n?.leaving) this.list = this.list.filter((x) => x.key !== key);
   }
+  /** Remove a private notice immediately, including its echo in the status bar. */
+  forget(key: string): void {
+    this.closed.delete(key);
+    if (this.lastKey === key) this.last = null;
+    this.list = this.list.filter((x) => x.key !== key);
+  }
   clear(): void {
     // something that is still going keeps its line, or nobody could find it again
     this.list = this.list.filter((n) => n.weight === 'progress');
@@ -101,7 +108,7 @@ export class Notices {
   private leave(id: number, read: boolean, gone = false): void {
     const n = this.list.find((x) => x.id === id);
     if (!n) return;
-    if (!gone) this.last = n.title ? `${n.title}. ${n.text}` : n.text;
+    if (!gone) { this.lastKey = n.key; this.last = n.title ? `${n.title}. ${n.text}` : n.text; }
     const at = n.at;
     this.change(id, { leaving: true, ...(read ? { read: true } : {}) });
     setTimeout(() => {

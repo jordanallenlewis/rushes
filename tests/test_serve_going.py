@@ -186,7 +186,29 @@ def test_a_download(c, monkeypatch):
     r = c.post("/api/workers/local/readiness", json={"ids": ["x"]}, headers=AUTH)
     assert r.status_code == 200, r.text
     assert work(c) == {"download": 1}
+    url = "/api/workers/local/readiness"
+    assert c.post(url, json={"pause": True}, headers=AUTH).json()["data"]["job"]["manual"]
+    assert c.post(url, json={"pause": False}, headers=AUTH).json()["data"]["job"]["state"] == "downloading"
     let.set()
+
+
+def test_speech_without_a_storyboard_counts_until_paused_or_stopped(c, monkeypatch):
+    from rushes import speech_model
+
+    monkeypatch.setattr(speech_model, "state", lambda *_: {"state": "missing", "name": "Speech model", "size": 45})
+    monkeypatch.setattr(speech_model, "_fetch", lambda job: job.stopped.wait(10))
+
+    def change(**body):
+        return c.post("/api/speech", json={"profile": "talking-head", **body}, headers=AUTH)
+
+    assert change().json()["data"]["state"] == "downloading"
+    assert work(c) == {"download": 1}
+    assert change(pause="yes").status_code == 400
+    assert change(stop=True, pause=True).status_code == 400
+    assert change(pause=True).json()["data"]["paused"] and work(c) == {}
+    assert not change(pause=False).json()["data"]["paused"]
+    assert work(c) == {"download": 1}
+    assert change(stop=True).json()["data"]["state"] == "missing" and work(c) == {}
 
 
 def test_anything_else_that_changes_something(c, monkeypatch):

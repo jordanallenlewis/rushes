@@ -38,6 +38,7 @@ def test_the_seed_is_set_before_the_model_is_made(library, monkeypatch, tmp_path
         def transcribe(self, audio, **kw):
             return [], types.SimpleNamespace(language="en")
 
+    monkeypatch.setattr("rushes.speech_model.verified_path", lambda model, **kw: tmp_path)
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=WhisperModel))
     monkeypatch.setattr(asr, "release_model", lambda m: None)
     wav = tmp_path / "a.wav"

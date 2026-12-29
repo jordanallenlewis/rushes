@@ -3,12 +3,15 @@ from __future__ import annotations
 import sys
 import types
 from importlib.machinery import ModuleSpec
+from pathlib import Path
 
 from PIL import Image
 
 from rushes.generate import image
 from rushes.generate.builtin import DiffusersProvider, ManifestCliProvider, _manifests
 from rushes.generate.providers import Capability, Request
+
+from .picture_weights import checkpoint
 
 
 def test_declared_capabilities_are_unsupported_by_image_providers():
@@ -27,11 +30,15 @@ def test_diffusers_availability_is_a_lazy_module_check(monkeypatch):
 
 
 def test_diffusers_uses_stub_pipeline_without_real_extra(monkeypatch, tmp_path):
+    folder = checkpoint(monkeypatch, tmp_path, "flux2-klein", repo="stub/model")
+
     class Pipeline:
         device = None
 
         @classmethod
-        def from_pretrained(cls, model):
+        def from_pretrained(cls, model, **kwargs):
+            assert kwargs == {"local_files_only": True, "use_safetensors": True, "trust_remote_code": False}
+            assert (Path(model) / "model_index.json").samefile(folder / "model_index.json")
             cls.model = model
             return cls()
 

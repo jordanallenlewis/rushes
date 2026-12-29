@@ -575,6 +575,11 @@ class BoundEngine:
         }
         if m.terms:
             entry["terms"] = m.terms
+        # The model identity is keyed separately per job. Keep routing and worker checks out of unrelated keys.
+        model_pin = importlib.import_module(".model_pin", __package__)
+        pin = model_pin.decision(getattr(ctx, "profile", None), m.family, ctx.stage)
+        if pin.get("engine") == m.id and pin.get("model"):
+            entry.update(model_pin.identity(pin))
         # Request-specific material needs resolved params; the ordinary reporting path does not.  Keeping that path
         # lazy also lets event/report helpers describe lightweight engine doubles without a complete manifest.
         request_material = getattr(self.engine, "request_cache_material", None)

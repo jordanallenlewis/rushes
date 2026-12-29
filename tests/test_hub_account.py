@@ -42,7 +42,7 @@ def test_sign_in_waits_for_the_person_and_keeps_the_token_to_itself(fake_hub, tm
     s.keep()
     assert hub.account() == "example"
     f = settings.path().with_name("hub.json")
-    assert json.loads(f.read_text())[fake_hub.url]["token"] == TOKEN
+    assert json.loads(f.read_text())[fake_hub.url]["ref"] and TOKEN not in f.read_text()
     if os.name == "posix":
         assert stat.S_IMODE(f.stat().st_mode) == 0o600
     others = [x for x in tmp_path.rglob("*") if x.is_file() and x != f]
@@ -301,7 +301,7 @@ def test_a_hub_that_cannot_end_a_code_yet_is_told_once_it_can(fake_hub):
     fake_hub.answers[path] = older
     s.drop()
     assert not fake_hub.tokens and not hub.owes()  # the token is over there, whatever becomes of the code
-    assert hub._due() == [hub.CODE + s.secret]
+    assert len(hub._due()) == 1 and hub._due()[0][1]["code"]
     fake_hub.answers.clear()
     hub._rests.clear()
     hub.search()
@@ -311,7 +311,8 @@ def test_a_hub_that_cannot_end_a_code_yet_is_told_once_it_can(fake_hub):
 def test_old_leftovers_do_not_hold_up_a_search(fake_hub):
     signed_in(fake_hub)
     with hub._accounts_open() as rows:
-        hub._ended(rows).update({f"{hub.CODE}{n:043}": time.time() - 100 - n for n in range(60)})
+        for n in range(60):
+            hub.credentials.hold(fake_hub.url, rows, f"{n:043}", time.time() - 100 - n, code=True, desktop=False, memory=False)
     fake_hub.asked.clear()
     hub.search()
     ended = [m for m, _, _, _ in fake_hub.asked].count("DELETE")
@@ -330,7 +331,7 @@ def test_signing_out_while_shared_styles_are_off_tells_the_hub(fake_hub):
     assert hub.sign_out() == {"signed_out": True, "told": True} and not fake_hub.tokens
     assert [(m, p) for m, p, _, _ in fake_hub.asked] == [("DELETE", "/hub/v1/device/token")]
     with hub._accounts_open() as rows:
-        hub._ended(rows)[TOKEN] = time.time() - 1
+        hub.credentials.hold(fake_hub.url, rows, TOKEN, time.time() - 1, code=False, desktop=False, memory=False)
     hub.settle()  # by itself, nothing is asked while they are off
     assert hub.owes() and len(fake_hub.asked) == 1
 
@@ -403,14 +404,15 @@ def test_a_hub_that_was_down_hears_of_it_at_the_next_contact(fake_hub, monkeypat
     hub._rests.clear()
     monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     hub.search()
-    assert hub.owes()  # an agent session says nothing in the person's name, not even this
+    assert not hub.owes() and fake_hub.tokens  # no account state or requests in an agent session
     monkeypatch.delenv("RUSHES_AGENT_GUARD")
+    assert hub.owes()
     assert hub.search()["styles"] and not hub.owes() and not fake_hub.tokens and TOKEN not in _file().read_text()
     assert "Authorization" not in next(h for m, p, h, _ in reversed(fake_hub.asked) if m == "GET")
 
 
 def test_a_program_that_ends_in_between_leaves_no_token(fake_hub, monkeypatch):
-    """The token came, and nobody said whose it is: it stands in the file, and goes back when the time for that is over."""
+    """The token came, and nobody said whose it is: its reference stands in the file, and it goes back when the time for that is over."""
     s = hub.sign_in()
     assert s.ask() and not hub.owes()
     hub.search()

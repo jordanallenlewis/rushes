@@ -258,3 +258,14 @@ describe('sound beside the picture', () => {
     expect(got).toEqual([[0, 2.2, 0], [2.2, 1.7, 10.2], [3.9, 2.1, 19.9]]);
   });
 });
+
+it('draws the Arabic line right to left with digits in their source order', () => {
+  const stage = document.createElement('div');
+  const text = 'السّاعة 12:34';
+  const rtl = { ...letters, styles: { cap: { ...style, rtl: true } }, events: [said(text, 0, 2)] };
+  const on = mountLetters(stage, rtl, 30, f => f);
+  on.draw(1);
+  expect(stage.querySelector('text')?.getAttribute('direction')).toBe('rtl');
+  expect(stage.textContent).toBe(text);
+  on.destroy();
+});

@@ -57,8 +57,8 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   const stopped = (res, command, copy = false) => {
     if (s.deny && !copy) return !say(res, 503, command, s.deny[0], 'the hub can take no more', { retry_after: s.deny[1] }) || true;
     if (s.refuse && res.req.method !== 'GET' && /comment|rate|report/.test(command)) return !say(res, 503, command, s.refuse[0], 'the hub takes in no more today', { retry_after: s.refuse[1] }) || true;
-    if (s.state === 'off') return !say(res, 409, command, 'off', 'shared styles from the internet are switched off here') || true;
-    if (s.state === 'closed') return !say(res, 503, command, 'closed', 'shared styles are not open yet') || true;
+    if (s.state === 'off') return !say(res, 409, command, 'off', 'shared tastes from the internet are switched off here') || true;
+    if (s.state === 'closed') return !say(res, 503, command, 'closed', 'shared tastes are not open yet') || true;
     if (s.state === 'nothing' || (down() && !copy)) return !say(res, 503, command, 'unreachable', 'the hub cannot be reached right now') || true;
     return false;
   };
@@ -86,7 +86,13 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   const yours = (id) => [...mine].filter(([, v]) => v.style === id).map(([k]) => k);
   const facts = (name) => (mine.has(name) ? STYLES.find((x) => x.id === mine.get(name).style)?.facts ?? USUAL : { ...USUAL, ...(BASES[name] ?? {}) });
   const differ = (from, to) => Object.keys(LABEL).filter((k) => from[k] !== to[k]).map((key) => ({ key, label: LABEL[key], about: '', from: from[key], to: to[key] }));
-  const state = () => ({ enabled: s.state !== 'off', address: 'https://styles.example', account_page: s.away ? '' : 'https://styles.example/account', here: !s.away, account: !s.server, ending: !s.away && !!s.ending, has_key: true, shared: Object.fromEntries(s.own.filter((x) => x.profile).map((x) => [x.profile, { style: x.id, version: x.version }])), handle: s.away ? '' : s.handle, profiles: Object.fromEntries([...mine].map(([k, v]) => [k, `${v.style}@${v.version}`])), back: Object.fromEntries([...mine].filter(([, v]) => v.before).map(([k, v]) => [k, v.before])), signin: s.signin, look: lookNow() });
+  const identity = () => ({
+    signed_in: !s.away && !!(s.handle || s.label), label: s.away ? '' : s.label || s.handle,
+    permissions: s.away || !(s.handle || s.label) ? [] : s.website ? ['hub','saved'] : ['hub'],
+    maker: !s.away && s.picture_on ? 'Morning Light' : '', picture_on: !s.away && !!s.picture_on,
+    session_only: !s.away && !!s.session_only, legacy: !s.away && !!s.handle && !!s.legacy,
+  });
+  const state = () => ({ ...identity(), enabled: s.state !== 'off', address: 'https://styles.example', account_page: s.away ? '' : 'https://styles.example/account', here: !s.away, account: !s.server, ending: !s.away && !!s.ending, has_key: true, shared: Object.fromEntries(s.own.filter((x) => x.profile).map((x) => [x.profile, { style: x.id, version: x.version }])), handle: s.away ? '' : s.handle, profiles: Object.fromEntries([...mine].map(([k, v]) => [k, `${v.style}@${v.version}`])), back: Object.fromEntries([...mine].filter(([, v]) => v.before).map(([k, v]) => [k, v.before])), signin: s.away ? null : s.signin, look: lookNow() });
   // a quick look: the start of a project in a style, here a style's own sample after a moment
   const STEPS = ['ingest', 'transcribe', 'cut', 'captions', 'render'];
   const lookNow = () => {
@@ -100,6 +106,8 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   route('POST', '/__mock/hub', async (req, res) => {
     const b = await body(req);
     if (b.reset) { mine.forEach((_, k) => profiles.delete(k)); mine.clear(); s.own = []; s.gone.clear(); s.blocked.clear(); s.news.clear(); s.signin = null; s.handle = ''; s.slow = 0; s.deny = null; s.refuse = null; s.old = null; s.untold = false; s.ending = false; s.server = false; s.away = false; s.paused = false; s.revoked = false; s.state = 'open'; s.saved = []; s.featured = []; s.newer.clear(); s.about = {}; s.used = {}; s.tried.clear(); s.look = null; s.fail = false; s.takes = { writing: true, rating_kind: true, videos: true }; fresh(); }
+    if (b.reset) Object.assign(s, { label: '', website: null, published: [], locked: false, session_only: false, picture_on: false, legacy: false });
+    for (const key of ['label', 'website', 'published', 'locked', 'legacy']) if (key in b) s[key] = b[key];
     if (b.used) Object.assign(s.used, b.used); // style -> finished videos
     if (b.takes) Object.assign(s.takes, b.takes); // what the site takes now
     if ('fail' in b) s.fail = b.fail; // the next quick look does not work
@@ -115,7 +123,11 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     if ('revoked' in b) s.revoked = b.revoked; // the sign-in was ended on the site
     if (b.signin && s.signin) s.signin = { ...s.signin, ...b.signin };
     if ('slow' in b) s.slow = b.slow;
-    if (b.confirm && s.signin) s.signin = { state: 'confirm', code: '', link: '', handle: b.confirm, message: '', why: '', offline: false }; // the site named the account
+    if (b.approve && s.signin?.method === 'browser' && s.signin.state === 'waiting') {
+      s.handle = b.approve.handle || ''; s.label = b.approve.label; s.session_only = s.signin.session_only;
+      s.signin = { ...s.signin, state: 'done' };
+    }
+    if (b.confirm && s.signin?.method === 'code') s.signin = { ...s.signin, state: 'confirm', code: '', link: '', handle: b.confirm, message: '', why: '', offline: false }; // the site named the account
     if (b.refuse && s.signin) s.signin = { state: 'failed', code: '', link: '', message: 'the sign-in was refused in the browser', why: 'access_denied', offline: false };
     if (b.block) s.blocked.add(b.block);
     if (b.withdraw) s.gone.add(b.withdraw);
@@ -159,7 +171,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
       used: { videos: s.used[x.id] ?? 0, tried: s.tried.has(x.id), version: Math.max(0, s.tried.get(x.id) ?? 0, ...yours(x.id).map((k) => mine.get(k).version)) }, takes: s.takes, copy_of: down() ? COPY : null, copy_because: because(), list_old: s.old, ratings: down() ? [] : rows, aspects: down() ? [] : Object.values(votes), yours: yours(x.id), your_versions: Object.fromEntries(yours(x.id).map((k) => [k, mine.get(k).version])) }));
   }, 'profile look', { copy: true }));
   for (const [ending, what] of [['jpg', 'poster.jpg'], ['mp4', 'clip.mp4']])
-    route('GET', `${ONE}/${what}`, about((res, x, b, url, req) => { const f = file(x, ending); if (!f) return say(res, 404, 'serve hub picture', 'not_found', 'this style has no preview yet'); sendFile(req, res, f, { 'Cache-Control': 'private, max-age=600' }); }, 'serve hub picture'));
+    route('GET', `${ONE}/${what}`, about((res, x, b, url, req) => { const f = file(x, ending); if (!f) return say(res, 404, 'serve hub picture', 'not_found', 'this taste has no preview yet'); sendFile(req, res, f, { 'Cache-Control': 'private, max-age=600' }); }, 'serve hub picture'));
   route('POST', `${ONE}/compare`, about((res, x, b) => { const w = b.with ?? ''; send(res, 200, env('profile diff', { style: x.id, version: b.version ?? version(x), facts: x.facts, drawn: { ...x.facts, ...x.drawn }, with: w, changes: differ(facts(w), x.facts), settings: [...differ(USUAL, x.facts).map((r) => ({ key: r.key, label: r.label, about: '', value: r.to, usual: r.from })), ...(x.more ?? [])], works_best_with: [], not_carried: x.id === 'paper-boat/story-voice' ? ['sound.music'] : [], gone: x.id === 'lantern/plain-record' ? ['captions.sparkle'] : [], notes: [] })); }, 'profile diff'));
   route('GET', `${ONE}/comments`, about((res, x) => send(res, 200, env('serve hub comments', { comments: s.said.get(x.id) ?? [] })), 'serve hub comments'));
   route('POST', `${ONE}/comments`, about((res, x, b) => {
@@ -188,13 +200,13 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   route('POST', `${ONE}/get`, about((res, x, b) => {
     const name = b.name || x.name;
     if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(name)) return say(res, 400, 'profile get', 'usage', `the name ${JSON.stringify(name)} has a character that cannot be used`);
-    if (profiles.has(name) || builtIn().includes(name)) return say(res, 400, 'profile get', 'usage', `you have a profile ${name} already`);
+    if (profiles.has(name) || builtIn().includes(name)) return say(res, 400, 'profile get', 'usage', `you have a taste ${name} already`);
     if (b.yes && moved(res, 'profile get', x, b.seen)) return;
     if (b.yes) { mine.set(name, { style: x.id, version: version(x) }); profiles.set(name, { about: `Shared style ${x.id}, version ${version(x)}, by ${x.handle}` }); }
     send(res, 200, env('profile get', { style: x.id, version: version(x), profile: name, changes: [], notes: [], done: !!b.yes }));
   }, 'profile get'));
   route('POST', `${ONE}/describe`, about((res, x, b) => {
-    if (x.handle !== s.handle) return say(res, 400, 'serve hub describe', 'not_yours', 'that is not a style of yours');
+    if (x.handle !== s.handle) return say(res, 400, 'serve hub describe', 'not_yours', 'that is not a taste of yours');
     if ((b.videos ?? []).some((v) => !/^https:\/\/[^\s/]+\.[a-z]+\//.test(v.url))) return say(res, 400, 'serve hub describe', 'usage', 'that is not the public address of a video');
     s.about[x.id] = { good_for: b.good_for, not_for: b.not_for, videos: b.videos ? b.videos.map((v) => ({ ...v, site: new URL(v.url).hostname })) : x.videos };
     send(res, 200, env('serve hub describe', { style: x.id, done: true }));
@@ -221,7 +233,7 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
   }, 'profile try'));
   route('POST', '/api/profiles/{profile}/update', async (req, res, p) => {
     const b = await body(req); if (stopped(res, 'profile update')) return;
-    const have = mine.get(p.profile); if (!have) return say(res, 400, 'profile update', 'usage', 'not a profile that builds on a shared style');
+    const have = mine.get(p.profile); if (!have) return say(res, 400, 'profile update', 'usage', 'not a taste that builds on a shared taste');
     const x = all().find((y) => y.id === have.style); const to = x ? version(x) : 0; const base = { profile: p.profile, style: have.style, from: have.version, blocked: s.blocked.has(have.style) ? 'it pretends to be someone else' : null };
     if (to <= have.version) return send(res, 200, env('profile update', { ...base, to: null, current: !base.blocked, note: '', done: false }));
     if (b.yes && moved(res, 'profile update', x, b.seen)) return;
@@ -238,8 +250,8 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     const b = await body(req); if (stopped(res, 'profile publish') || outside(res, 'profile publish')) return;
     if (!profiles.has(p.profile)) return say(res, 400, 'profile publish', 'usage', 'you have no profile of that name');
     const name = b.name || p.profile.toLowerCase(); const id = `${s.handle}/${name}`;
-    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) return say(res, 400, 'profile publish', 'usage', 'a style’s name has small letters, digits and single dashes');
-    if (['changes', 'good_for', 'not_for'].some((k) => /https?:\/\/|\S@\S/.test(b[k] ?? ''))) return say(res, 400, 'profile publish', 'refused', 'the text holds a web or mail address', { problems: [{ code: 'address', key: 'good_for', text: 'Take the address out: a style never carries one.' }] });
+    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) return say(res, 400, 'profile publish', 'usage', 'a taste’s name has small letters, digits and single dashes');
+    if (['changes', 'good_for', 'not_for'].some((k) => /https?:\/\/|\S@\S/.test(b[k] ?? ''))) return say(res, 400, 'profile publish', 'refused', 'the text holds a web or mail address', { problems: [{ code: 'address', key: 'good_for', text: 'Take the address out: a taste never carries one.' }] });
     const old = s.own.find((x) => x.id === id); const next = (old?.version ?? 0) + 1;
     const seen = crypto.createHash('sha256').update(JSON.stringify([id, next, b.changes, b.good_for, b.not_for])).digest('hex');
     const file = `description = "My own style"\nextends = "builtin:talking-head"\n\n[share]\nformat = 1\nid = "${id}"\nversion = ${next}\nlicence = "CC0-1.0"\n\n[captions]\nsize = 0.1\nstyle = "highlight"\n\n[cut]\nmax_pause = 0.35\n`;
@@ -254,17 +266,38 @@ export function hub({ route, send, env, fail, body, sendFile, argv, profiles, bu
     s.gone.delete(id);
     send(res, 200, env('profile publish', { ...plan, created: true, page: `https://styles.example/styles/${id}`, note: '', done: true }));
   });
-  route('GET', '/api/hub/account', (req, res) => {
-    if (stopped(res, 'serve hub account') || outside(res, 'serve hub account')) return;
-    if (s.revoked) { s.handle = ''; s.revoked = false; return outside(res, 'serve hub account'); }
-    send(res, 200, env('serve hub account', { handle: s.handle, may_write: !s.paused, why_not: s.paused ? { code: s.paused, message: s.paused === 'read_only' ? 'Sharing is paused for everyone right now. You can still browse and get styles.' : 'You can\'t share right now.' } : null, since: '2026-12-01T09:00:00Z' }));
+  route('GET', '/api/hub/library', (req, res, p, url) => {
+    const list = url.searchParams.get('list');
+    if (!identity().signed_in) return say(res, 401, 'serve hub library', 'signed_out', 'signed out');
+    if (list === 'saved' && !s.website) return say(res, 403, 'serve hub library', 'insufficient_scope', 'website saves off');
+    const styles = list === 'saved' ? all().filter((x) => s.website.includes(x.id)).map(card) : [];
+    const published = list === 'published' ? s.published : [];
+    send(res, 200, env('serve hub library', { styles, published, offline: down() || s.state === 'off', as_of: COPY }));
   });
-  route('POST', '/api/hub/signin', (req, res) => { if (stopped(res, 'profile sign-in')) return; s.signin = { state: 'waiting', code: 'BCDF-GHJK', link: 'https://styles.example/hub/device?code=BCDF-GHJK', message: '', why: '', offline: false }; send(res, 200, env('profile sign-in', s.signin)); });
+  route('POST', '/api/hub/library', async (req, res) => {
+    const b = await body(req);
+    if ('picture' in b) s.picture_on = b.picture;
+    send(res, 200, env('serve hub library', {}));
+  });
+  route('GET', '/api/hub/account', (req, res) => {
+    if (stopped(res, 'serve hub account')) return;
+    if (s.revoked) { s.handle = ''; s.label = ''; s.revoked = false; }
+    if (!s.label && outside(res, 'serve hub account')) return;
+    send(res, 200, env('serve hub account', { ...identity(), handle: s.handle, may_write: !s.paused, why_not: s.paused ? { code: s.paused, message: s.paused === 'read_only' ? 'Sharing is paused for everyone right now. You can still browse and get tastes.' : 'You can’t share right now.' } : null, since: '2026-12-01T09:00:00Z' }));
+  });
+  route('POST', '/api/hub/signin', async (req, res) => {
+    const b = await body(req);
+    if (stopped(res, 'profile sign-in')) return;
+    if (s.locked && !b.session_only && !b.unlock) return say(res, 409, 'profile sign-in', 'store_locked', 'store locked');
+    const method = s.legacy ? 'code' : b.method;
+    s.signin = { method, state: 'waiting', attempt: crypto.randomUUID(), session_only: !!b.session_only, code: method === 'code' ? 'BCDF-GHJK' : '', link: method === 'code' ? 'https://styles.example/hub/device' : '', message: '', why: '', offline: false };
+    send(res, 200, env('profile sign-in', s.signin));
+  });
   route('POST', '/api/hub/signin/answer', async (req, res) => {
     const b = await body(req);
-    if (b.yes) { if (s.signin?.state !== 'confirm' || s.signin.handle !== b.handle) return say(res, 409, 'serve hub answer', 'changed', 'that sign-in is over'); s.handle = b.handle; }
+    if (b.yes) { if (s.signin?.state !== 'confirm' || s.signin.handle !== b.handle || b.attempt !== s.signin.attempt) return say(res, 409, 'serve hub answer', 'changed', 'that sign-in is over'); s.handle = b.handle; s.session_only = s.signin.session_only; }
     s.signin = b.yes ? { state: 'done', code: '', link: '', handle: '', message: '', why: '', offline: false } : null;
     send(res, 200, env('serve hub answer', state()));
   });
-  route('POST', '/api/hub/signout', (req, res) => { const was = !!s.handle; s.ending = was && s.untold; s.handle = ''; s.signin = null; send(res, 200, env('profile sign-out', { signed_out: was, told: was && !s.untold })); });
+  route('POST', '/api/hub/signout', (req, res) => { const was = identity().signed_in; s.label = ''; s.website = null; s.picture_on = false; s.ending = was && s.untold; s.handle = ''; s.signin = null; send(res, 200, env('profile sign-out', { signed_out: was, told: was && !s.untold })); });
 }

@@ -124,3 +124,21 @@ def test_captions_follow_the_words():
         assert said and all(len(c[2]) <= edits.CAPTION_CHARS + 12 for c in caps[b["id"]])
         assert all(len(c[3]) == len(c[2].split()) and c[3] == sorted(c[3]) for c in caps[b["id"]])  # one start per word
         assert all(b["at"]["t0"] - 0.03 <= c[0] < c[1] <= b["at"]["t1"] + 0.03 for c in caps[b["id"]])
+
+
+def test_caption_language():
+    def preview(tag, tokens, most=32):
+        language = {"confirmed": tag}
+        doc = {
+            "made": {"languages": {"one": language}},
+            "beats": [{"id": "a", "at": {"file": "one", "t0": 0, "t1": 3}, "heard": {"trims": []}}],
+            "left_out": [],
+        }
+        words = edits.words_of(doc, {"one": [dict(t0=i / 2, t1=i / 2 + 0.45, **w) for i, w in enumerate(tokens)]})
+        return edits.captions_of(doc, words, fits={"one": lambda s: len(s) <= most})["a"]
+
+    assert preview("es", [{"w": "Muy"}, {"w": "fácil."}]) == [[0, 0.95, "Muy fácil.", [0, 0.5]]]
+    assert preview("ar", [{"w": "موعدنا"}, {"w": "12:34"}]) == [[0, 0.95, "موعدنا 12:34", []]]
+    assert preview("fr", [{"w": "Salut"}, {"w": "!", "sep": "\u202f"}]) == [[0, 0.95, "Salut\u202f!", []]]
+    assert preview("ja", [{"w": "今日は晴れです。次は？", "cue": True}], 6) == [[0, 0.45, "今日は晴れで\nす。次は？", []]]
+    assert preview("zh", [{"w": "看"}, {"w": "看"}]) == [[0, 0.95, "看看", []]]

@@ -80,6 +80,6 @@ as `progress` events; the fraction covers decode and face steps of every rush.
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only analyze
-rushes run <take> --profile talking-head --set face.engine='"face/mediapipe"' --only analyze
+rushes run <take> --taste talking-head --only analyze
+rushes run <take> --taste talking-head --set face.engine='"face/mediapipe"' --only analyze
 ```

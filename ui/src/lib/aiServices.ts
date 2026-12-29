@@ -56,11 +56,11 @@ function noneRow(d: AiServices, programInUse: boolean): ServiceRow {
     id: 'none', name: 'No AI', sends: d.none.sends, tone: on ? 'on' : 'ready', state: on ? 'In use' : 'Available',
     detail: `Every step uses its own rules.${idle && d.provider === 'auto' ? ' If a local model server starts, Rushes uses it.' : ''}`,
     step: d.none.in_use && d.can_choose && !d.here
-      ? { kind: 'choose', label: 'Keep AI off', text: 'AI stays off for this profile, whatever the settings say.', choose: 'none' }
+      ? { kind: 'choose', label: 'Keep AI off', text: 'AI stays off for this taste, whatever the settings say.', choose: 'none' }
       : d.none.in_use
       ? { kind: 'none', label: 'In use', text: 'Nothing to do.' }
       : canChoose(d) ? { kind: 'choose', label: idle ? 'Keep AI off' : 'Use this', text: 'Turn AI off.', choose: 'none' }
-      : { kind: 'use', label: 'Use it', text: `Put this in the profile ${d.profile} to turn AI off.`, copy: llmLines('provider = "none"') },
+      : { kind: 'use', label: 'Use it', text: `Put this in the taste ${d.profile} to turn AI off.`, copy: llmLines('provider = "none"') },
   };
 }
 
@@ -77,7 +77,7 @@ function localRow(d: AiServices): ServiceRow {
   if (l.in_use) return { ...base, tone: 'on', state: 'In use', detail, test: 'local', step: { kind: 'test', label: 'Test', text: 'Send one short request and show the answer.' } };
   return {
     ...base, tone: 'ready', state: 'Found', detail, test: 'local',
-    step: canChoose(d) ? { kind: 'choose', label: 'Use this', text: 'Ask this server for text suggestions.', choose: 'local' } : { kind: 'use', label: 'Use it', text: `Put this in the profile ${d.profile}.`, copy: llmLines('provider = "auto"') },
+    step: canChoose(d) ? { kind: 'choose', label: 'Use this', text: 'Ask this server for text suggestions.', choose: 'local' } : { kind: 'use', label: 'Use it', text: `Put this in the taste ${d.profile}.`, copy: llmLines('provider = "auto"') },
   };
 }
 
@@ -97,7 +97,7 @@ function providerRow(d: AiServices, p: AiProvider): ServiceRow {
   return {
     ...base, tone: p.in_use ? 'warn' : 'ready', state: p.in_use ? 'No model' : 'Ready', detail: keyNote,
     step: canChoose(d) ? { kind: 'model', label: 'Use this', text: `Enter the model to use. Your transcripts and titles go to ${p.label}, and it may charge your account.`, choose: p.id } : {
-      kind: 'use', label: 'Use it', text: `Put this in the profile ${d.profile} with the model you want, then test it.`,
+      kind: 'use', label: 'Use it', text: `Put this in the taste ${d.profile} with the model you want, then test it.`,
       copy: llmLines(`provider = "${p.id}"`, 'model = "<model name>"', `api_key_env = "${p.key_env}"`),
     },
   };

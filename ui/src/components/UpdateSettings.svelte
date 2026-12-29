@@ -5,6 +5,7 @@
   import { aboutRows, aboutText, type UpdateAct } from '../lib/updateModel';
   import { updates } from '../lib/updates.svelte';
   import Icon from './Icon.svelte';
+  import ThinBar from './ThinBar.svelte';
 
   const s = $derived(updates.standing);
   const v = $derived(updates.here);
@@ -23,11 +24,10 @@
   {#if icon}<span class="mark"><Icon name={icon} size={16} /></span>{/if}
   <div class="what">
     <p class="title">{s.title}</p>
-    {#if s.text}<p class="dim">{s.text}</p>{/if}
     {#if s.progress}
-      <div class="bar" class:unknown={far === null} role="progressbar" aria-label={s.title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={far === null ? undefined : Math.round(far * 100)}><i style="transform:scaleX({far ?? 1})"></i></div>
-      {#if s.progress.text}<p class="dim num" aria-live="off">{s.progress.text}</p>{/if}
+      <ThinBar label={s.title} fraction={far} text={s.progress.text} />
     {/if}
+    {#if s.text}<p class="dim">{s.text}</p>{/if}
     {#if s.command}
       <div class="command"><code>{s.command}</code><button class="btn sm" onclick={() => copy(s.command!, 'Copied the command.')}>Copy</button></div>
     {/if}
@@ -67,9 +67,6 @@
   .title { font-weight: 600; text-wrap: balance; }
   .dim { margin-top: var(--s-1); color: var(--c-muted); text-wrap: pretty; }
   .num { font-variant-numeric: tabular-nums; }
-  .bar { height: 4px; margin-top: var(--s-4); border-radius: var(--r-xs); background: var(--c-line); overflow: hidden; }
-  .bar i { display: block; height: 100%; background: var(--c-text); transform-origin: left; transition: transform var(--m-progress) linear; }
-  .bar.unknown i { opacity: 0.35; }
   .command { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); margin-top: var(--s-4); }
   .command code { min-width: 0; padding: var(--s-2) var(--s-4); border-radius: var(--r-xs); background: var(--c-surface); user-select: all; overflow-wrap: anywhere; }
   .link { display: inline-flex; align-items: center; min-height: 24px; gap: var(--s-2); margin-top: var(--s-3); color: var(--c-text); font-size: var(--fs-sm); text-underline-offset: 3px; }

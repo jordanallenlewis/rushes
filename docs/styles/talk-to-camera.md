@@ -3,7 +3,7 @@
 One person, one camera, one line of large captions with the spoken word in amber. The voice stands alone; music only opens and closes the video.
 
 File: [`talk-to-camera.rushes-profile.toml`](../../examples/styles/talk-to-camera.rushes-profile.toml). It builds on the built-in `talking-head`; what the
-file does not name comes from there. [How to use a starter style](README.md#use-one).
+file does not name comes from there. [How to use a starter taste](README.md#use-one).
 
 ## What it is for
 
@@ -14,12 +14,12 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 
 - Two people at once: take [two-person-interview](two-person-interview.md).
 - A screen recording: take [screen-lesson](screen-lesson.md).
-- A quiet, slow talk: this style tightens every pause over 0.8 seconds. Take [calm-and-slow](calm-and-slow.md).
+- A quiet, slow talk: this taste tightens every pause over 0.8 seconds. Take [calm-and-slow](calm-and-slow.md).
 
 ## What you need
 
 - Camera: one, on a stand, eyes in the upper half. A 4K camera leaves room for the slow drift; from a 1080p picture it stays smaller.
-- Microphone: one close to the mouth. The style evens out a voice but does not repair a room full of echo.
+- Microphone: one close to the mouth. The taste evens out a voice but does not repair a room full of echo.
 - Graphics memory: none. Everything here runs on the processor. A graphics card only makes speech recognition and the export faster.
 - Optional: `rushes[asr,align,face]` and `rushes models fetch --core` (about 400 MB).
 

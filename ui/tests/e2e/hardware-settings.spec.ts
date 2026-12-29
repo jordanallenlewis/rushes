@@ -44,7 +44,10 @@ test.describe('hardware', () => {
       await page.reload();
       await page.getByRole('button', { name: 'Add graphics filters (2.1 GB)' }).click();
       await expect(page.getByRole('progressbar', { name: 'Download progress' })).toBeVisible();
-      await page.getByRole('button', { name: 'Stop', exact: true }).click();
+      await page.getByRole('button', { name: 'Pause', exact: true }).click();
+      await expect(page.getByText(/Download paused/)).toBeVisible();
+      await page.getByRole('button', { name: 'Resume', exact: true }).click();
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Add graphics filters (2.1 GB)' })).toBeVisible();
       await set({ missing: [], added: [{ id: 'pytorch', name: 'Graphics filters', size: 2.1e9 }] });
       await page.reload();
@@ -451,7 +454,7 @@ test.describe('hardware', () => {
     await here.getByRole('button', { name: /Download what's missing \(378.0 MB\)/ }).click();
     await expect(here).toContainText('Free 160 MB more on this computer');
     await expect(here).toContainText('What has arrived is kept');
-    await here.getByRole('button', { name: 'Stop' }).click();
+    await here.getByRole('button', { name: 'Cancel' }).click();
     await expect(here.getByRole('button', { name: /Download what's missing/ })).toBeVisible();
     await mock({});
   });
@@ -569,7 +572,7 @@ test.describe('hardware', () => {
 
 test.describe('settings', () => {
   const parts = (page: Page) => page.getByRole('navigation', { name: 'Settings' });
-  const SECTIONS = ['General', 'Account', 'Appearance', 'AI services', 'Models', 'Updates', 'Notices', 'Shortcuts', 'Advanced'];
+  const SECTIONS = ['General', 'Account', 'Appearance', 'AI services', 'Local models', 'Updates', 'Notices', 'Shortcuts', 'Advanced'];
 
   test('the parts in a list on the left, the open part as 44 px rows in a form of at most 640 px', async ({ page }) => {
     await page.goto('#/settings');
@@ -677,7 +680,26 @@ test.describe('settings', () => {
     await expect(row('local')).toContainText('In use');
   });
 
-  test('Models: where they run, and the test of the choices', async ({ page }) => {
+  test('Local models can be installed, paused and tested without replacing a choice', async ({ page }) => {
+    await page.goto('#/settings/models');
+    const job = page.locator('[data-job=speech]');
+    await job.getByRole('button', { name: /Change/ }).press('Enter');
+    await job.getByRole('combobox').selectOption({ index: 1 });
+    await job.getByRole('button', { name: 'Install only' }).click();
+    await expect(job.getByRole('progressbar')).toBeVisible();
+    await job.getByRole('button', { name: 'Pause' }).click();
+    await expect(job.getByRole('status')).toContainText('paused');
+    await job.getByRole('button', { name: 'Resume' }).click();
+    await expect(job.getByRole('status')).toContainText('passed its test', { timeout: 15000 });
+    await expect(job).not.toContainText('Your choice is');
+    await job.getByRole('button', { name: 'Use this model' }).click();
+    await expect(job).toContainText('Your choice is Base English');
+    await job.getByRole('button', { name: 'Always use the recommended one' }).click();
+    await expect(job).not.toContainText('Your choice is');
+    await expect(job.locator('.choice')).toContainText('Small English');
+  });
+
+  test('Local models: where they run, and the test of the choices', async ({ page }) => {
     await page.goto('#/settings/models');
     await expect(page.locator('.set-row').first()).toContainText('Example GPU 16 and Example GPU 24 (other device)');
     await expect(page.locator('.set-row').nth(1)).toContainText('Local model server');

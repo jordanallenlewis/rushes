@@ -4,7 +4,27 @@
 
 ## What it does
 
-Produces a word-timed transcript in master-audio time, then groups the words into sentences. A sentence ends at `.`, `?` or `!`, or at a long pause after at least four words, because unscripted speech runs on. Later stages cut, caption and chapter by sentence id, so this stage defines the units the whole pipeline works with.
+Produces a transcript in master-audio time and groups words into sentences. A sentence ends at punctuation
+such as `.`, `?`, `!`, `؟`, `।` or `。`, or at a long pause after at least four words.
+Later stages cut, caption and chapter by sentence id.
+
+## Language of each recording
+
+New projects use `transcribe.language = "auto"`. Rushes listens for the language of each file with a
+multilingual model, starting near the first speech when it can find it. This first pass has no language
+prompt. Rushes then chooses the transcription prompt and checks whether English alignment can run.
+A cached English-only model such as `small.en` cannot perform detection.
+
+An explicit tag such as `es-MX` takes precedence. The recogniser gets the base code `es` and the recording
+keeps its full tag. A confidence score below 0.8 or a conflicting detection leaves the language unconfirmed.
+Only confirmed English gets the voice check, name correction and automatic speech cuts described below.
+See [how to check a language](../how-to/languages.md) for Studio controls and the recordings tried.
+
+The [speech model you choose in Settings](../models.md#which-model-edits-the-video) applies to both detection
+and transcription. A choice of multilingual Small stays multilingual even for English. The `english_only` rule
+below applies when the profile or default chooses the size. Changing the model or its files invalidates a previous
+hearing of the same sound. Check `model`, `revision` and `digest` in `work/transcribe.json` for the faster-whisper
+package that ran.
 
 ## Camera signs
 
@@ -75,7 +95,7 @@ The storyboard and the cut can both recognise a short countdown as speech.
 A recogniser can make up words over an engine or music. Rushes can check a line again when it hears no voice or the
 voice lasts less time than the words. One or two words that continue a sentence can stay even across a pause.
 
-The voice check drops a line only if all three conditions hold.
+The English voice check drops a line only if all three conditions hold.
 
 - The aligner did not confirm a majority of the words.
 - After adjusting the volume and filtering out rumble, the detector still hears too little speech.
@@ -125,14 +145,14 @@ the parts it leaves out ("Speech not understood"), where it can be brought back;
 |---|---|---|
 | `transcribe.engine` | `"auto"` | `auto` uses a sidecar file if present, else whisper.cpp (when `whisper-cli` and a model are configured), else faster-whisper, else none. Also `whisper.cpp`, `faster-whisper`, `sidecar`, `none`. |
 | `transcribe.model` | `"small"` | faster-whisper model name (tiny, base, small, medium, large-v3, large-v3-turbo, distil-*). |
-| `transcribe.english_only` | `true` | With `transcribe.language = en`, faster-whisper loads the English-only model of `tiny`, `base`, `small` or `medium` (`small` -> `small.en`; on a generated names-heavy clip with the same vocabulary its word error rate was 0.214 against 0.286). `false`: the multilingual model as named. `transcribe.json` `model` says which ran. Every model name the built-in profiles load is pinned to a Hugging Face commit, so a run gets the weights Rushes was tested with. |
+| `transcribe.english_only` | `true` | With `transcribe.language = en`, faster-whisper loads the English-only model of `tiny`, `base`, `small` or `medium` (`small` -> `small.en`; on a generated names-heavy clip with the same vocabulary its word error rate was 0.214 against 0.286). `false`: the multilingual model as named. `transcribe.json` `model` says which ran. Every model name the built-in tastes load is pinned to a Hugging Face commit, so a run gets the weights Rushes was tested with. |
 | `transcribe.whisper_cpp_model` | `""` | Path to a ggml model for whisper.cpp. The environment variable `RUSHES_WHISPER_MODEL` overrides it. |
-| `transcribe.language` | `"en"` | Spoken language code, or `auto`. |
+| `transcribe.language` | `"auto"` | Detect the language of each recording or set one spoken language for the whole take. |
 | `transcribe.sign_names` | `true` | Use camera signs for English names with `rushes[ocr]`. Set to `false` to skip the picture pass. |
 | `transcribe.vocabulary` | `[]` | Names and terms the recogniser should spell right. Sent with the `lint.proper` spellings and the run's own names (those in `package.title`, the cards, `graphics.callouts` and the `broll.inserts` phrases) to every 30 s window (faster-whisper `hotwords`, whisper.cpp `--prompt` with `--carry-initial-prompt`); at most 40 terms. Listed in `transcribe.json` `vocabulary`. |
 | `transcribe.batched` | `"auto"` | faster-whisper batched decoding (`BatchedInferencePipeline`) over speech clips of at most 30 s, found with faster-whisper's own VAD and padded by 400 ms so short fillers stay in. `auto`: on CUDA only (on a CPU it was slower than decoding one window after another); `on`; `off`. `transcribe.json` `decode` says which ran. |
 | `transcribe.sentence_gap` | `1.6` | A pause longer than this (seconds) also ends a sentence once it has 4 or more words. |
-| `transcribe.verbatim` | `"auto"` | `on`: prime the recogniser with a disfluent prompt so it writes fillers ("uh", "um") down instead of dropping them and stretching the next word over them. `auto`: on when `cut.fillers`, `cut.repeats` or `cut.false_starts` is `remove`. `off`. Without it the recogniser gets a clean primer that only asks for capitals and punctuation. No prompt for `transcribe.language = auto` (a prompt in one language would steer the detection). |
+| `transcribe.verbatim` | `"auto"` | `on` asks for fillers such as "uh" and "um". `auto` asks for them when word cuts need aligned times and alignment can run. `off` uses a clean primer where available. Language detection always runs without a prompt. |
 | `transcribe.align` | `"auto"` | `ctc`: force-align the words on the audio (wav2vec2-base-960h, Apache-2.0, on onnxruntime; English), 20 ms word onsets. `none`: the recogniser's times. `auto`: `ctc` when word-level trims are on and the model is fetched (for a `.srt`/`.vtt` sidecar too; a JSON sidecar's times are taken as exact). |
 | `hardware.accel` | `"auto"` | Used to pick the faster-whisper device. |
 | `lint.proper` | `{}` | Spelling fixes applied to words: lower-case word to correct form. The correct forms also go to the recogniser as vocabulary. |
@@ -147,9 +167,16 @@ Environment: `RUSHES_WHISPER_BIN` (path to `whisper-cli`), `RUSHES_WHISPER_MODEL
 - `work/transcript.txt`: one line per sentence, `[id] start-end text`. Use this to read sentence ids for `edits.json`.
 - `work/transcribe.json`: engine used, counts, `timing` (`aligned`, `asr`, `sidecar`, `none`), `verbatim`, `dtw` (the whisper.cpp DTW preset used, or null for heuristic times; only when not CTC-aligned) and, when aligned, `alignment` (`words`, `aligned`, `coverage`, `unaligned_s`, `spread_s`). Aligned words keep the recogniser's times in `asr_t0`/`asr_t1`. `unheard` lists words the recogniser wrote that the audio does not hold (alignment found no letters for them where they would be, and every word around them aligns without them; a misheard word is never dropped; a broken-off word such as "fi-" before "fifth" is listed too when no letter of it is heard and there is no time for it between the words around it, a drawn-out word before it not counted as time, #1064): they stay in `words.json` and the sentences, marked `unheard: true`, so the cut protects the sound under them, and captions, false-start trims and the description leave them out. `speech_gaps` lists speech with no words under it. `work/voice16.wav` is the 16 kHz copy fed to the engine.
 
-Sidecar formats: JSON as `[{"w", "t0", "t1"}]` or `{"words": [...]}`; SRT and VTT cue text is spread evenly across the cue, so word timing from those is approximate.
+`work/transcribe.json` records `requested`, `detected`, `confidence` (when available) and `confirmed` under
+`languages` for each recording. The take's `confirmed` tag is empty when speaking files disagree or a language
+is unclear. Silent files do not decide the language.
 
-If no engine is available the stage writes an empty transcript and logs a warning. Word-based stages then fall back to silence detection.
+Supply JSON as a list of words with `w`, `t0` and `t1`, or an object such as
+`{"language":"es","words":[{"w":"Hola","t0":0.2,"t1":0.7}]}`. An unlabelled transcript gives no language
+in automatic mode. Outside English, imported SRT and VTT retain cue times without inventing word onsets.
+
+If no engine is available the stage writes an empty transcript and logs a warning. The silence fallback
+for word cuts requires confirmed English.
 
 ## Verbatim words and aligned times (word-level cuts)
 
@@ -171,7 +198,7 @@ first 30 s; Rushes sends both as `hotwords`, which go into every window's prompt
 with `--carry-initial-prompt`. Without the verbatim primer every window gets a short clean one instead
 (`STYLE_PROMPTS`): Whisper writes a window in the style of the text before it, and with none it may leave out capitals
 and full stops in one window and write them in the next, which turned the first half of a take into one endless
-sentence. A language without a primer, and `transcribe.language = auto`, get none. On a 5-minute public-domain NASA interview (faster-whisper `small`, CPU), the fillers
+sentence. A language without a primer gets none. On a 5-minute public-domain NASA interview (faster-whisper `small`, CPU), the fillers
 written after 0:30 went from 0 of 44 with the initial prompt to 42 of 44; on a generated names-heavy clip the word
 error rate fell from 0.54 to 0.29 with the names as vocabulary. faster-whisper also skips likely hallucinations in
 silences over 2 s (`hallucination_silence_threshold`, not in batched decoding). Alignment needs onnxruntime (the `align`
@@ -198,12 +225,12 @@ That is never silent: transcribe (or cut, when the transcript comes from the cac
 model is what is missing; the notice's `models` lists only those). With
 `models.auto_fetch_core = true` a missing model is fetched on first need instead. While the install cannot align,
 the transcribe key holds one token for it, so the next run after the fix re-transcribes and aligns by itself. A take
-in another language gets one info notice (no aligner yet; `cut.fillers = "keep"` drops it) and no key change,
-whatever `transcribe.align` says. With `models.auto_fetch_core` the model is fetched even when onnxruntime is
+in another language gets one explanation of which edits are available. With `models.auto_fetch_core` the model is fetched even when onnxruntime is
 missing too; the notice then names only onnxruntime. If that fetch fails, its warning and notice are the only pair
 for the degraded alignment outcome; missing onnxruntime does not add another notice.
-Only English has an alignment model so far; `transcribe.align = ctc` on another language stops (before the recogniser runs) with a fix that names
-it (use `auto` and the trims stay in, or a `transcript.json` sidecar with exact times).
+Only English has an alignment model so far. Forcing `transcribe.align = ctc` in another language stops
+the stage. Use `transcribe.align = "auto"` to keep the recogniser's times, or supply your own word times
+in `transcript.json` with `transcribe.align = "none"`.
 
 The forced path is always *some* path, so each chunk (up to 25 s of words) is scored: the mean log-probability of its
 letters at their spikes (at least -2.0) and the share of spikes the model gives 0.5 or more (at least 75 %). On the
@@ -273,12 +300,12 @@ whisper.cpp uses whatever backend the `whisper-cli` binary was built with; Rushe
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only transcribe
-rushes run <take> --profile talking-head --set transcribe.engine=faster-whisper --set transcribe.model=large-v3-turbo --only transcribe
-rushes run <take> --profile talking-head --set transcribe.sentence_gap=1.2 --only transcribe
+rushes run <take> --taste talking-head --only transcribe
+rushes run <take> --taste talking-head --set transcribe.engine=faster-whisper --set transcribe.model=large-v3-turbo --only transcribe
+rushes run <take> --taste talking-head --set transcribe.sentence_gap=1.2 --only transcribe
 ```
 
-To use your own transcript, put `transcript.json` (or `.srt`, `.vtt`) in the take folder. To fix a misheard name everywhere, add it to `lint.proper` in the profile.
+To use your own transcript, put `transcript.json` (or `.srt`, `.vtt`) in the take folder. To fix a misheard name everywhere, add it to `lint.proper` in the taste.
 
 ## How to update the tool
 

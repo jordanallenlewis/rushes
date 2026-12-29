@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { PROFILE_QUESTIONS, profileDraft, profileExplain, profileSlug, validateDraftBody, validateSaveBody } from './profile-builder.mjs';
 import { statusProfile } from './status-profile.mjs';
+import { localModels } from './local-models.mjs';
 import { hub } from './hub.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -518,9 +519,9 @@ route('POST', '/api/profile/save', async (req, res) => {
   if (save.error) return fail(res, 400, 'profile save', 'usage', save.error, 'send answers and overwrite only');
   const { answers } = save;
   const draft = profileDraft(answers);
-  if (draft.errors.length) return fail(res, 400, 'profile save', 'usage', draft.errors[0], 'fix the profile answers and preview them again');
+  if (draft.errors.length) return fail(res, 400, 'profile save', 'usage', draft.errors[0], 'fix the taste answers and preview them again');
   const slug = profileSlug(answers.name);
-  if (BUILT_IN.includes(slug)) return fail(res, 409, 'profile save', 'locked', `'${slug}' is a built-in profile`, 'save it under another name');
+  if (BUILT_IN.includes(slug)) return fail(res, 409, 'profile save', 'locked', `'${slug}' is a built-in taste`, 'save it under another name');
   if (mockProfiles.has(slug) && !save.overwrite) return fail(res, 409, 'profile save', 'locked', `Profile '${slug}' already exists`, 'send "overwrite": true to replace it');
   if (save.copyOf && profileChoices.get(save.copyOf)?.service === 'none') profileChoices.set(slug, { service: 'none', model: null });
   mockProfiles.set(slug, Object.keys(set.set).length ? withSet(draft.toml, set.set) : draft.toml);
@@ -536,11 +537,11 @@ route('POST', '/api/profile/preview', async (req, res) => {
   // {"profile": name}: a profile as it is saved; otherwise the answers (and set) of one that is not saved yet
   let stage = 'render';
   if (typeof b.profile === 'string') {
-    if (!BUILT_IN.includes(b.profile) && !mockProfiles.has(b.profile)) return fail(res, 404, 'profile preview', 'missing', `no profile ${b.profile}`, 'choose a profile from the list');
+    if (!BUILT_IN.includes(b.profile) && !mockProfiles.has(b.profile)) return fail(res, 404, 'profile preview', 'missing', `no taste ${b.profile}`, 'choose a taste from the list');
     if (/^enabled = true$/m.test((mockProfiles.get(b.profile) ?? '').split('[bokeh]')[1]?.split('[')[0] ?? '')) stage = 'bokeh';
   } else {
     const got = draftOf(b);
-    if (got.error || got.draft.errors.length) return fail(res, 400, 'profile preview', 'usage', got.error ?? got.draft.errors[0], 'fix the profile answers');
+    if (got.error || got.draft.errors.length) return fail(res, 400, 'profile preview', 'usage', got.error ?? got.draft.errors[0], 'fix the taste answers');
     if (got.set['bokeh.enabled'] === true) stage = 'bokeh';
   }
   const id = `pv-${previews.size + 1}`;
@@ -646,14 +647,19 @@ const SPEECH = 486_000_000, SPEECH_MS = 4000;
 function speechView() {
   const base = { state: speech.state, name: 'English speech model', size: speech.state === 'ready' ? null : SPEECH, tools: '', transcript: speech.own ?? '' };
   if (speech.state !== 'downloading') return speech.state === 'failed' ? { ...base, message: 'Your footage is safe, but Rushes could not download the speech model, so check your internet connection.', reason: 'network' } : base;
-  const share = (Date.now() - speech.since) / SPEECH_MS;
+  const share = ((speech.held || Date.now()) - speech.since) / SPEECH_MS;
   if (speech.offline && share > 0.05) { speech.state = 'failed'; return speechView(); }
   if (share >= 1) { speech.state = 'ready'; return speechView(); }
-  return { ...base, done: Math.round(SPEECH * share), total: SPEECH, left: Math.round((1 - share) * 160) };
+  return { ...base, paused: !!speech.held, done: Math.round(SPEECH * share), total: SPEECH, left: Math.round((1 - share) * 160) };
 }
 route('GET', '/api/speech', (req, res) => (CAPS.start ? send(res, 200, env('serve speech', speechView())) : fail(res, 404, 'serve', 'usage', 'not found', '')));
 route('POST', '/api/speech', async (req, res) => {
-  const b = (await body(req)) ?? {}; if (b.stop && speech.state === 'downloading') speech.state = 'missing';
+  const b = (await body(req)) ?? {};
+  if (b.stop && speech.state === 'downloading') { speech.state = 'missing'; speech.held = 0; }
+  else if ('pause' in b && speech.state === 'downloading') {
+    if (b.pause) speech.held = Date.now();
+    else if (speech.held) { speech.since += Date.now() - speech.held; speech.held = 0; }
+  }
   else if (!b.stop && ['missing', 'failed'].includes(speech.state)) { speech.state = 'downloading'; speech.since = Date.now(); }
   send(res, 200, env('serve speech', speechView()));
 });
@@ -873,6 +879,7 @@ route('POST', '/api/ai/choose', async (req, res) => {
 // Like serve: the first run and the hardware settings. One GPU Rushes uses, one it does not, a worker and a program
 // using GPU memory; in memory only. `--no-setup`: an older serve. `--empty` starts with the first run not done.
 CAPS.setup = !argv.includes('--no-setup');
+CAPS.local_models = CAPS.setup && !argv.includes('--no-local-models');
 let setupDone = !EMPTY;
 const hardware = {
   name: 'Editing desk',
@@ -1004,6 +1011,7 @@ function hostOf(text) {
 const envRow = () => hardware.worker && { id: 'env', address: hardware.worker.address, name: hardware.worker.name, machine: hardware.worker.machine, source: 'environment', version: '0.4.0', state: hardware.worker.state, why: hardware.worker.why, update: null, devices: [{ backend: 'cuda', memory_gb: hardware.worker.memory_gb, on: hardware.worker.chosen }] };
 const workerRows = () => [envRow(), ...paired].filter(Boolean);
 const workerById = (id) => (id === 'env' ? envRow() : paired.find((w) => w.id === id));
+localModels({ route, send, env, fail, body, caps: CAPS, hardware, offline: () => !!workerOffline });
 // the page says that it drew (only the desktop app asks)
 let drew = false;
 liveRoute('GET', '/api/studio/shown', 'setup', 'serve studio shown', () => ({ shown: drew }));
@@ -1081,6 +1089,7 @@ function lackingReport() {
   const parts = lackingParts();
   const report = { ...(added.length ? { added } : {}), tasks: lacking.map((t) => ({ id: t.task, name: t.task, state: 'missing', missing: t.parts.map((p) => p.id) })), parts };
   if (!fetching) return report;
+  if (fetching.manual) return { ...report, job: { ...fetching, state: 'paused', message: 'Download paused.' } };
   fetching.done = Math.min(fetching.total, fetching.done + fetching.total * 0.35);
   if (lacking.fails) return { ...report, job: { ...fetching, state: 'failed', message: lacking.fails } };
   if (lacking.full) { fetching.done = fetching.total * 0.4; return { ...report, job: { ...fetching, state: 'paused', need: 160e6, message: 'Paused: the disk is full. Free 160 MB more on this computer, and it goes on by itself.' } }; }
@@ -1097,6 +1106,7 @@ const readiness = (id) => {
 };
 liveRoute('GET', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (_, p) => readiness(p.worker));
 liveRoute('POST', '/api/workers/{worker}/readiness', 'readiness', 'serve readiness', (b, p) => {
+  if (p.worker === 'local' && fetching && 'pause' in b) { fetching.manual = b.pause; return lackingReport(); }
   if (p.worker === 'local' && lacking && b.stop) { fetching = null; return lackingReport(); }
   if (p.worker === 'local' && lacking && b.remove) { added = added.filter((a) => a.id !== b.remove); return lackingReport(); }
   if (p.worker === 'local' && lacking) {
@@ -1450,7 +1460,7 @@ route('GET', '/api/takes/{take}/edits/compare', (req, res, { take }, url) => {
   const { rows } = pastOf(take);
   const at = (op) => { const part = op ? rows.slice(0, rows.findIndex((r) => r.op === op) + 1) : rows; const off = pastOff(part); return new Map(part.filter((r) => r.set && !off.has(r.op)).map((r) => [r.set[0], r])); };
   const [a, b] = [at(url.searchParams.get('a')), at(url.searchParams.get('b'))];
-  const WORD = { cut: 'A cut', keep: 'A sentence that stays', captions: 'A caption', cold_open: 'The opening', profile: 'A style setting' };
+  const WORD = { cut: 'A cut', keep: 'A sentence that stays', captions: 'A caption', cold_open: 'The opening', profile: 'A taste setting' };
   const rowsOf = [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.has(k) !== b.has(k));
   send(res, 200, env('edits compare', { differences: rowsOf.map((k) => ({ entry: k, say: `${WORD[k.split('/')[0]] ?? 'A graphic'}: only in the ${a.has(k) ? 'first' : 'second'}`, was: a.get(k)?.say ?? null, now: b.get(k)?.say ?? null })) }));
 });
@@ -1815,7 +1825,7 @@ route('POST', '/api/takes/{take}/keep', async (req, res, p, url) => {
   const answers = b.close ? {} : (b.answers ?? {});
   const written = Object.keys(answers).filter((key) => answers[key] === 'always');
   if (written.length && KEEP_BUILT_IN && !b.name) return fail(res, 400, 'keep', 'usage', `${prof(url)} is built in, so it is not changed`, 'save a copy under a name of your own');
-  if (b.name === 'taken') return fail(res, 400, 'keep', 'usage', 'there is already a profile named taken', 'choose another name');
+  if (b.name === 'taken') return fail(res, 400, 'keep', 'usage', 'there is already a taste named taken', 'choose another name');
   keepAnswers.set(k, { ...(keepAnswers.get(k) ?? {}), ...answers });
   send(res, 200, env('keep', { profile: b.name ?? prof(url), file: null, written, undo: written.length && !b.name ? 1 : null, answers }));
 });

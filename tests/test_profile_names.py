@@ -70,7 +70,7 @@ def test_a_plain_file_name_is_a_profile_name(name, tmp_path):
 def test_a_path_an_option_or_a_version_is_not(name, tmp_path):
     with pytest.raises(RushesError) as e:
         P.checked_name(name)
-    assert e.value.kind == "usage" and "is not a profile name: " in e.value.message
+    assert e.value.kind == "usage" and "is not a taste name: " in e.value.message
     assert "GET /api/profiles" in e.value.fix
     with pytest.raises(RushesError):
         projects.run_folder(tmp_path, name)
@@ -87,7 +87,7 @@ def test_the_command_line_says_the_same(root, capsys):
     for name in ("promo-0.3-x", "My_style", "küche"):
         assert _cli(capsys, "profile", "validate", name, *where)["ok"], name
     out = _cli(capsys, "profile", "validate", "_draft", *where)
-    assert not out["ok"] and "'_draft' is not a profile name: a name starts with" in out["data"]["errors"][0]
+    assert not out["ok"] and "'_draft' is not a taste name: a name starts with" in out["data"]["errors"][0]
     rows = {r["name"]: r["description"] for r in _cli(capsys, "profile", "list", *where)["data"]}
     assert rows["promo-0.3-x"] == "" and "rename the file" in rows["_draft"]
 
@@ -114,7 +114,7 @@ def test_every_name_the_server_lists_can_be_run(root, monkeypatch):
     assert len(seen) == len(names)
     for name in BAD[1:]:
         r = c.post("/api/takes/take1/run", json={"profile": name}, headers=AUTH).json()
-        assert not r["ok"] and "is not a profile name" in r["error"]["message"] and "/api/profiles" in r["error"]["fix"], name
+        assert not r["ok"] and "is not a taste name" in r["error"]["message"] and "/api/profiles" in r["error"]["fix"], name
     assert len(seen) == len(names)
 
 

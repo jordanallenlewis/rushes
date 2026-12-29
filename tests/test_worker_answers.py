@@ -428,3 +428,15 @@ def test_old_client_waits_for_names_during_a_partial_check(worker_factory, monke
             assert json.load(response)["components"]
     finally:
         go.set()
+
+
+def test_model_reading_is_requested_only_by_the_chooser(worker_factory, monkeypatch):  # noqa: F811
+    from rushes import model_devices
+
+    w = worker_factory(device_memory=lambda b: 16.0)
+    monkeypatch.setattr(utilization, "meters", lambda: {})
+    monkeypatch.setattr(model_devices, "worker_reading", lambda engines: {"at": 123})
+    client = rm.Client(cfg(w.url))
+    assert "local_models" not in client.live_health()
+    assert client.model_health()["local_models"] == {"at": 123}
+    assert "local_models" not in client.live_health()

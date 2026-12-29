@@ -2,23 +2,23 @@ openapi: 3.1.0
 info:
   title: Rushes hub
   version: "1"
-  summary: Publish, find, rate and discuss shared styles.
+  summary: Publish, find, rate and discuss shared tastes.
   license: {name: Apache-2.0, identifier: Apache-2.0}
   description: |
-    A hub keeps shared styles: small text files of settings, each with its lock (see "Shared styles" in the reference).
+    A hub keeps shared tastes: small text files of settings, each with its lock (see "Shared tastes" in the reference).
     Anyone may run a hub that speaks this API; a client takes the hub's address from `RUSHES_HUB_URL`.
 
-    **Reading** needs no account. **Writing** needs a token from the device flow below, sent as
+    **Public reading** needs no account. **Writing** needs a token from the desktop or device flow below, sent as
     `Authorization: Bearer <token>`. A hub's own web pages use a signed-in browser instead.
 
     **Never trust a hub.** A client checks every file and lock itself before it installs them, compares the SHA-256 of
     what it got with the signed index, and refuses what is on the index's block list.
 
     **Errors** are JSON: `error` is a word that does not change, `message` is a sentence for people, `field` names the
-    input to correct where there is one, and `problems` lists what the check of a style or text found, with the same
+    input to correct where there is one, and `problems` lists what the check of a taste or text found, with the same
     codes the client's own check gives. The device flow's errors are those of RFC 8628.
 
-    **Versions** of a style are whole numbers from 1. A published version never changes; the same number never means
+    **Versions** of a taste are whole numbers from 1. A published version never changes; the same number never means
     other bytes. Unknown fields in an answer are to be ignored.
 
     **Limits.** A hub limits what one person, one address and everyone together can add in a day, how much is read in a
@@ -70,7 +70,7 @@ paths:
         - {name: q, in: query, description: "Words that must all be in the name, handle, description or good_for. At most 40 characters count.", schema: {type: string}}
         - {name: kind, in: query, schema: {$ref: "#/components/schemas/Kind"}}
         - {name: pace, in: query, schema: {$ref: "#/components/schemas/Pace"}}
-        - {name: extends, in: query, description: Name of the built-in profile it starts from, schema: {type: string}}
+        - {name: extends, in: query, description: Name of the built-in taste it starts from, schema: {type: string}}
         - {name: sort, in: query, schema: {enum: [best, new, name], default: best}}
         - {$ref: "#/components/parameters/page"}
       description: A value that is not known is ignored, never an error.
@@ -80,7 +80,7 @@ paths:
     get:
       tags: [read]
       operationId: person
-      summary: An author and their styles
+      summary: An author and their tastes
       parameters: [{$ref: "#/components/parameters/handle"}, {$ref: "#/components/parameters/page"}]
       responses:
         "200":
@@ -97,7 +97,7 @@ paths:
     get:
       tags: [read]
       operationId: style
-      summary: One style with its versions
+      summary: One taste with its versions
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Style"}}}}
         "404": {$ref: "#/components/responses/Error"}
@@ -120,8 +120,8 @@ paths:
     delete:
       tags: [write]
       operationId: withdraw
-      summary: Withdraw a style
-      description: It leaves every list and page. A version still downloads by its exact number, for people who use it. Publishing a new version brings the style back.
+      summary: Withdraw a taste
+      description: It leaves every list and page. A version still downloads by its exact number, for people who use it. Publishing a new version brings the taste back.
       security: [{token: []}]
       responses:
         "200": {$ref: "#/components/responses/Done"}
@@ -140,11 +140,11 @@ paths:
       operationId: publish
       summary: Publish the next version
       description: |
-        Send what `rushes profile export` wrote. The hub checks it, writes the file and the lock again itself, with
+        Send what `rushes taste export` wrote. The hub checks it, writes the file and the lock again itself, with
         `handle/name` and the version number in it, and answers with the result. Nothing is public before the check
         said yes.
 
-        `base` is the version the client saw last, 0 for a new style. If it is not the newest any more, the answer is
+        `base` is the version the client saw last, 0 for a new taste. If it is not the newest any more, the answer is
         409 `version_conflict` with `latest`. Sending the same request again after a lost answer gives 200 and
         `created: false`.
       security: [{token: []}]
@@ -156,7 +156,7 @@ paths:
               type: object
               required: [file, lock, base, licence]
               properties:
-                file: {type: string, description: The style file, at most 64 KB}
+                file: {type: string, description: The taste file, at most 64 KB}
                 lock: {type: string, description: Its lock file, at most 64 KB}
                 base: {type: integer, minimum: 0}
                 licence: {const: CC0-1.0, description: The author's yes to the licence}
@@ -186,7 +186,7 @@ paths:
     get:
       tags: [read]
       operationId: file
-      summary: The style file of one version
+      summary: The taste file of one version
       responses:
         "200": {$ref: "#/components/responses/Text"}
         "404": {$ref: "#/components/responses/Error"}
@@ -209,7 +209,7 @@ paths:
       tags: [read]
       operationId: preview
       summary: The hub's own preview of these settings
-      description: Answers range requests. Styles with equal settings share one. A poster has at most 2048 pixels a side and 512 KB, a clip at most 8 MB.
+      description: Answers range requests. Tastes with equal settings share one. A poster has at most 2048 pixels a side and 512 KB, a clip at most 8 MB.
       responses:
         "200": {description: The clip or picture, content: {video/mp4: {}, image/jpeg: {}, image/png: {}, image/webp: {}}}
         "206": {description: The part that was asked for}
@@ -242,7 +242,7 @@ paths:
     get:
       tags: [write]
       operationId: myRating
-      summary: Your rating of this style
+      summary: Your rating of this taste
       security: [{token: []}]
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/MyRating"}}}}
@@ -252,7 +252,7 @@ paths:
       operationId: rate
       summary: Rate it, or replace your rating
       description: |
-        One rating a person and style. Nobody can rate their own (403 `own_style`). A client sends `kind` only when
+        One rating a person and taste. Nobody can rate their own (403 `own_style`). A client sends `kind` only when
         `rating_kind` in `GET /hub/v1` is true.
       security: [{token: []}]
       requestBody:
@@ -325,7 +325,7 @@ paths:
     post:
       tags: [write]
       operationId: report
-      summary: Report a style, comment, rating or person
+      summary: Report a taste, comment, rating or person
       description: A person looks at it. Nothing disappears because of a report alone, and the person reported is not told who sent it.
       security: [{token: []}]
       requestBody:
@@ -337,7 +337,7 @@ paths:
               required: [type, target, reason]
               properties:
                 type: {enum: [style, comment, rating, person]}
-                target: {type: string, description: "handle/name for a style, the handle for a person, otherwise the id"}
+                target: {type: string, description: "handle/name for a taste, the handle for a person, otherwise the id"}
                 version: {type: integer, minimum: 1}
                 reason: {enum: [harmful, harassment, impersonation, private, spam, broken, other]}
                 note: {type: string, maxLength: 1000}
@@ -383,10 +383,152 @@ paths:
     get:
       tags: [index]
       operationId: snapshot
-      summary: Every style in one file
-      description: Gzipped JSON with the newest public version of every style, its lock and its rating totals, made every night. Its address and hash are in the signed index. Anyone may copy it. No comments and no raters are in it.
+      summary: Every taste in one file
+      description: Gzipped JSON with the newest public version of every taste, its lock and its rating totals, made every night. Its address and hash are in the signed index. Anyone may copy it. No comments and no raters are in it.
       responses:
         "200": {description: OK, content: {application/gzip: {}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /hub/v1/desktop/features:
+    get:
+      tags: [sign in]
+      operationId: desktopFeatures
+      summary: Probe on Sign in only. A missing route offers the old device flow.
+      responses:
+        "200": {description: Supported methods, content: {application/json: {schema: {type: object, properties: {browser: {type: boolean}, code: {type: boolean}, saved: {type: boolean}}}}}}
+  /hub/v1/desktop:
+    post:
+      tags: [sign in]
+      operationId: desktopStart
+      summary: Begin a five-minute request for this computer
+      description: |
+        Browser requests include the exact numeric IPv4 loopback redirect, independent state and S256
+        challenge. Open /hub/connect?request_id=… through the single-use local start page.
+        A code request instead shows the eight letters and /hub/device. Keep device_code private in both cases.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method, system, version, session_only]
+              properties:
+                method: {enum: [browser, code]}
+                system: {enum: [mac, windows, linux]}
+                version: {type: string}
+                session_only: {type: boolean}
+                redirect_uri: {type: string, pattern: '^http://127[.]0[.]0[.]1:[1-9][0-9]{3,4}/return$'}
+                state: {$ref: "#/components/schemas/Random"}
+                code_challenge: {$ref: "#/components/schemas/Random"}
+                code_challenge_method: {const: S256}
+              if: {properties: {method: {const: browser}}}
+              then: {required: [redirect_uri, state, code_challenge, code_challenge_method]}
+      responses:
+        "200":
+          description: A private cancellation secret and a public request ID
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id, device_code, expires_in]
+                properties:
+                  request_id: {type: string}
+                  device_code: {type: string}
+                  expires_in: {const: 300}
+                  user_code: {type: string, pattern: '^[A-Z]{4}-[A-Z]{4}$'}
+                  verification_uri: {type: string, format: uri}
+                  interval: {const: 5}
+        default: {$ref: "#/components/responses/Error"}
+  /hub/v1/desktop/answer:
+    post:
+      tags: [sign in]
+      operationId: desktopAnswer
+      security: [{browser: []}]
+      summary: The website alone may confirm or deny a request
+      description: |
+        Same-origin POST with session proof, request_id, account_id, allow and saved (off by default).
+        The browser returns with code and state, or error=access_denied and state. The code lasts 60 seconds.
+      responses:
+        "200": {description: Browser navigation to redirect_uri or acknowledgement for a code request}
+        default: {$ref: "#/components/responses/Error"}
+  /hub/v1/desktop/token:
+    post:
+      tags: [sign in]
+      operationId: desktopToken
+      summary: Exchange the proof once or poll a code request
+      description: |
+        Only code requests can be polled. Wait five seconds between requests. Add five on slow_down.
+        Stop after five minutes or on access_denied, invalid_grant or expired_token. Check the returned
+        identity against /desktop/me before saving. A session-only grant lasts an hour, others 180 days.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [grant_type, code, code_verifier, redirect_uri]
+                  properties:
+                    grant_type: {const: authorization_code}
+                    code: {$ref: "#/components/schemas/Random"}
+                    code_verifier: {$ref: "#/components/schemas/Random"}
+                    redirect_uri: {type: string, format: uri}
+                - {$ref: "#/components/schemas/DevicePoll"}
+      responses:
+        "200":
+          description: Grant and identity
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/DesktopIdentity"}
+                  - {type: object, required: [access_token, token_type, expires_in], properties: {access_token: {type: string}, token_type: {const: Bearer}, expires_in: {enum: [3600, 15552000]}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [sign in]
+      operationId: desktopRevoke
+      summary: Revoke a bearer or cancel by private device_code, even after exchange
+      security: [{token: []}, {}]
+      requestBody: {content: {application/json: {schema: {type: object, required: [device_code], properties: {device_code: {type: string}}}}}}
+      responses:
+        "200": {description: Ended or already gone}
+        default: {$ref: "#/components/responses/Error"}
+  /hub/v1/desktop/me:
+    get:
+      tags: [account]
+      operationId: desktopMe
+      summary: Check the signed-in account and approved permissions
+      security: [{token: []}]
+      responses:
+        "200": {description: Current account, content: {application/json: {schema: {$ref: "#/components/schemas/DesktopIdentity"}}}}
+        "401": {$ref: "#/components/responses/Error"}
+  /hub/v1/desktop/saved:
+    get:
+      tags: [account]
+      operationId: desktopSaved
+      summary: Public taste cards in bookmark order, newest first
+      security: [{token: []}]
+      parameters: [{name: page, in: query, schema: {type: integer, minimum: 1, maximum: 10, default: 1}}]
+      responses:
+        "200":
+          description: At most 50 live public tastes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [styles, more]
+                properties:
+                  styles: {type: array, maxItems: 50, items: {$ref: "#/components/schemas/Card"}}
+                  more: {type: boolean}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {description: A legacy token or no saved permission}
+  /hub/v1/people/{handle}/picture:
+    get:
+      tags: [read]
+      operationId: makerPicture
+      summary: Public maker picture. The desktop reads at most 64 KiB and repaints it locally.
+      parameters: [{$ref: "#/components/parameters/handle"}]
+      responses:
+        "200": {description: Picture, content: {image/jpeg: {}, image/png: {}, image/webp: {}}}
         "404": {$ref: "#/components/responses/Error"}
   /hub/v1/device:
     post:
@@ -451,7 +593,7 @@ paths:
       tags: [account]
       operationId: deleteAccountData
       summary: Delete everything of yours on the hub
-      description: In the browser only. Styles, versions, ratings, comments, reports, apps and the handle go at once and for good.
+      description: In the browser only. Tastes, versions, ratings, comments, reports, apps and the handle go at once and for good.
       security: [{browser: []}]
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [confirm], properties: {confirm: {const: delete}}}}}}
       responses:
@@ -461,8 +603,8 @@ paths:
     get:
       tags: [account]
       operationId: myStyles
-      summary: Your own styles, withdrawn ones included
-      description: "`latest` is what to send as `base` for the next version, also of a style that nobody else can see any more."
+      summary: Your own tastes, withdrawn ones included
+      description: "`latest` is what to send as `base` for the next version, also of a taste that nobody else can see any more."
       security: [{token: []}]
       responses:
         "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/MyStyles"}}}}
@@ -503,6 +645,16 @@ components:
     Done: {description: Done, content: {application/json: {schema: {type: object, required: [ok], properties: {ok: {const: true}, message: {type: string}}}}}}
     Text: {description: The exact bytes the hash in the index is of, content: {text/plain: {schema: {type: string, maxLength: 65536}}}}
   schemas:
+    Random: {type: string, pattern: '^[a-zA-Z0-9_-]{43}$'}
+    DesktopIdentity:
+      type: object
+      required: [account_id, label, handle, permissions, expires_at]
+      properties:
+        account_id: {type: string}
+        label: {type: string, description: "Public @handle or Account and a short number"}
+        handle: {oneOf: [{$ref: "#/components/schemas/Handle"}, {type: "null"}]}
+        expires_at: {$ref: "#/components/schemas/Time"}
+        permissions: {type: array, uniqueItems: true, contains: {const: hub}, items: {enum: [hub, saved]}}
     Handle: {type: string, pattern: "^[a-z0-9]+(-[a-z0-9]+)*$", minLength: 3, maxLength: 30}
     Name: {type: string, pattern: "^[a-z0-9]+(-[a-z0-9]+)*$", minLength: 1, maxLength: 60}
     Id: {type: string, pattern: "^[a-z0-9-]{3,30}/[a-z0-9-]{1,60}$", description: handle/name}
@@ -537,9 +689,9 @@ components:
         licence: {const: CC0-1.0}
         writing: {type: boolean, description: Whether anything can be added now}
         publishing: {type: boolean, description: "False while new versions wait (503, `publishing_rests`), for example because the hub is being prepared for a new Rushes. Comments and ratings follow `writing`. Absent: the same as `writing`"}
-        rating_kind: {type: boolean, description: "Whether a rating may say for which kind of video the style was used (`kind`). Absent: no"}
-        videos: {type: boolean, description: "Whether authors can link videos made with their style. Absent: no"}
-        releases: {type: [array, "null"], items: {type: string}, description: "Rushes releases whose styles the hub takes. Null while it takes none"}
+        rating_kind: {type: boolean, description: "Whether a rating may say for which kind of video the taste was used (`kind`). Absent: no"}
+        videos: {type: boolean, description: "Whether authors can link videos made with their taste. Absent: no"}
+        releases: {type: [array, "null"], items: {type: string}, description: "Rushes releases whose tastes the hub takes. Null while it takes none"}
         limits: {type: object, additionalProperties: {type: integer}}
     Card:
       type: object
@@ -569,8 +721,8 @@ components:
       type: object
       required: [styles, page, more]
       properties:
-        styles: {type: array, description: "Each style once", items: {$ref: "#/components/schemas/Card"}}
-        featured: {type: array, maxItems: 8, description: "Styles the people who run the hub picked for everybody, on the first page without a filter. A client shows them apart. Absent or empty: none are picked", items: {$ref: "#/components/schemas/Card"}}
+        styles: {type: array, description: "Each taste once", items: {$ref: "#/components/schemas/Card"}}
+        featured: {type: array, maxItems: 8, description: "Tastes the people who run the hub picked for everybody, on the first page without a filter. A client shows them apart. Absent or empty: none are picked", items: {$ref: "#/components/schemas/Card"}}
         page: {type: integer}
         more: {type: boolean}
     Version:
@@ -581,10 +733,10 @@ components:
         release: {type: string, description: The Rushes release it was made with}
         extends: {type: string}
         parent: {type: [string, "null"], description: "handle/name@version it was made from. Null when it was made from nothing here, or by someone who left"}
-        parent_left: {type: boolean, description: True when it was made from a style of someone who has left the hub since. The file itself still names it, because a published version never changes}
+        parent_left: {type: boolean, description: True when it was made from a taste of someone who has left the hub since. The file itself still names it, because a published version never changes}
         changes: {type: string}
         changed_settings: {type: array, items: {type: string}, description: Counted by the hub against the version before}
-        file: {type: string, description: Path of the style file}
+        file: {type: string, description: Path of the taste file}
         lock: {type: string, description: Path of the lock}
         file_sha256: {$ref: "#/components/schemas/Sha256"}
         values_sha256: {$ref: "#/components/schemas/Sha256"}
@@ -602,7 +754,7 @@ components:
             settings: {type: array, description: "[key, value, what it is] of every setting the file changes", items: {type: array, minItems: 3, maxItems: 3}}
             text: {type: string, description: The newest version's file}
             videos: {$ref: "#/components/schemas/Videos"}
-            same_as: {type: [string, "null"], description: "An older style with the same settings. Null as well while reading rests"}
+            same_as: {type: [string, "null"], description: "An older taste with the same settings. Null as well while reading rests"}
             preview:
               type: object
               required: [clip, poster, measured]
@@ -631,7 +783,7 @@ components:
     Videos:
       type: array
       maxItems: 6
-      description: Public videos the author made with the style. A client shows them as links and loads nothing of them before a person opens one
+      description: Public videos the author made with the taste. A client shows them as links and loads nothing of them before a person opens one
       items: {type: object, required: [title, url], properties: {title: {type: string, maxLength: 100}, url: {type: string, format: uri, pattern: "^https://", maxLength: 300}}}
     MyRating: {type: object, required: [rating], properties: {rating: {oneOf: [{$ref: "#/components/schemas/Rating"}, {type: "null"}]}}}
     Comment:
@@ -640,7 +792,7 @@ components:
       properties:
         id: {type: string}
         handle: {type: [string, "null"], description: Null when the comment is gone and only its replies are left}
-        author: {type: boolean, description: Whether the style's author wrote it}
+        author: {type: boolean, description: Whether the taste's author wrote it}
         text: {type: [string, "null"]}
         at: {$ref: "#/components/schemas/Time"}
     Thread:
@@ -653,7 +805,7 @@ components:
       properties:
         file_sha256: {$ref: "#/components/schemas/Sha256"}
         reason: {type: string}
-        id: {description: "The style. Null, like version, when its author has left the hub; the hash still counts", oneOf: [{$ref: "#/components/schemas/Id"}, {type: "null"}]}
+        id: {description: "The taste. Null, like version, when its author has left the hub; the hash still counts", oneOf: [{$ref: "#/components/schemas/Id"}, {type: "null"}]}
         version: {type: [integer, "null"], minimum: 1}
     MyStyles:
       type: object

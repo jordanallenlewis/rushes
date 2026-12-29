@@ -6,7 +6,7 @@ Each approval records the stage keys it covers.
 
 ## Turn it on
 
-Sign-off is off in every built-in profile: `rushes run` goes straight through, as before. Turn it on in your profile:
+Sign-off is off in every built-in taste: `rushes run` goes straight through, as before. Turn it on in your taste:
 
 ```toml
 [review]
@@ -17,10 +17,10 @@ or for one run with `--set review.signoff=true`. The cut reads this setting too,
 look first, so switching it can make the cut again.
 
 What you ask for once, there or by starting a run with **Hands-on** in the studio, also holds for every later run of an
-[agent program](mcp.md) on the same recordings and profile, and for everything it makes in the same run folder, whatever it
+[agent program](mcp.md) on the same recordings and taste, and for everything it makes in the same run folder, whatever it
 sends. It waits after the cut and before the final render. Your own next run does what it says itself. `--no-signoff` (**Hands-off** in the studio) or `--set review.signoff=false` takes the
-request back. In a profile that has `signoff = true` these two are about that one run: the next run waits again, and so does every run of an
-agent, whatever profile it sends to that folder. Where you asked, a sign-off an agent gave does not count, also an earlier one, unless you
+request back. In a taste that has `signoff = true` these two are about that one run: the next run waits again, and so does every run of an
+agent, whatever taste it sends to that folder. Where you asked, a sign-off an agent gave does not count, also an earlier one, unless you
 let it sign for you with `rushes mcp --sign-off all`; what it signed before that, it signs again. In a session with `--sign-off none` that leave does not count either. The request is kept in `<take>/_rushes/signoff-modes.json` and in the `project.json` of the run folder.
 A run an agent holds for its own sign-offs is no request of yours: your runs go on as before.
 
@@ -30,19 +30,19 @@ like the final video.
 
 ## The loop
 
-With sign-off enabled in the profile, run the same command after each stop.
+With sign-off enabled in the taste, run the same command after each stop.
 
 ```sh
-rushes run my-take --profile talking-head
-rushes signoff cut my-take --profile talking-head
-rushes run my-take --profile talking-head
-rushes signoff look my-take --profile talking-head
-rushes signoff package my-take --profile talking-head
-rushes run my-take --profile talking-head
+rushes run my-take --taste talking-head
+rushes signoff cut my-take --taste talking-head
+rushes run my-take --taste talking-head
+rushes signoff look my-take --taste talking-head
+rushes signoff package my-take --taste talking-head
+rushes run my-take --taste talking-head
 ```
 
 At the first stop, open **Review** in Studio to watch the cut with the recorded sound. The mix comes later.
-You can also run `rushes draft my-take --profile talking-head` to make a preview.
+You can also run `rushes draft my-take --taste talking-head` to make a preview.
 If you enabled sign-off with `--set review.signoff=true`, repeat that flag on each `rushes run`.
 
 Studio shows **Waiting for you**. The CLI exits with code 1 and `gate_failed` for compatibility.
@@ -50,7 +50,7 @@ The [events](../reference/events.md#a-run-that-waits-for-a-person) say `held` an
 An earlier master stays on disk. You cannot publish it while the render is held.
 `rushes run --no-signoff` skips the sign-offs for that run.
 
-`rushes signoff status my-take --profile talking-head` shows where you are:
+`rushes signoff status my-take --taste talking-head` shows where you are:
 
 ```text
 sign-offs in my-take/_rushes/talking-head/signoff.json
@@ -104,7 +104,7 @@ those re-opens `look`. The captions stage reads `qa.caption_legible_contrast`: c
   build instead of the sign-off. A change that changes nothing (a default asked for again, a change taken
   back before a build made it) holds up nothing; at most one build, which makes nothing again, ends the waiting. Stages finished by an older
   Rushes do not say which edits they were made with, so nothing waits for them until the next build.
-- **Style changes are not looked for.** Signing records the keys in `state.json`: the stages as they last ran. A profile
+- **Taste changes are not looked for.** Signing records the keys in `state.json`: the stages as they last ran. A taste
   change (`--set`, an edited profile file) that has not been run yet is not part of what you sign; the next run re-keys
   the stages it touches and those sign-offs go stale then.
 

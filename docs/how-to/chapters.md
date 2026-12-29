@@ -6,7 +6,7 @@ and show the title on screen.
 ## See the chapters
 
 ```bash
-rushes run my-take --profile talking-head --to cut
+rushes run my-take --taste talking-head --to cut
 ```
 
 ```text
@@ -37,11 +37,11 @@ chapters:
 chapter_every = 60
 ```
 
-The lines go in [your own profile](first-run-profile.md#make-a-profile). `chapter_min_gap` is the shortest chapter
+The lines go in [your own taste](first-run-profile.md#make-a-profile). `chapter_min_gap` is the shortest chapter
 allowed (10 seconds) and `min_chapters` the smallest number (3). You can lower both, but YouTube then may not show the
 list.
 
-`short-vertical` makes no chapters. For none in another profile, set `chapters = false` under `[plan]`.
+`short-vertical` makes no chapters. For none in another taste, set `chapters = false` under `[plan]`.
 
 ## Get better titles
 
@@ -95,7 +95,7 @@ strip_style = "pill"                  # or "plain": text with a soft shadow, no 
 Look at it in a draft, without waiting for the full video:
 
 ```bash
-rushes draft my-take --profile talking-head --set chapters.strip=true
+rushes draft my-take --taste talking-head --set chapters.strip=true
 ```
 
 There is a label only when there are chapters. It stays out of the captions, and hides while a card or a B-roll clip

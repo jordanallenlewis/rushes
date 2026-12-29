@@ -8,7 +8,10 @@ Invariants:
 - Only parts of the pinned list are downloaded, and one that does not match its hash is not kept. Test: tests/test_readiness.py::test_disk_and_hash
 - No text of the other computer is shown. Test: tests/test_readiness.py::test_no_text_of_the_other_computer_is_shown
 - A full disk pauses a download, keeps what arrived and goes on by itself. Test: tests/test_readiness.py::test_a_full_disk_pauses_and_goes_on
+- A pause chosen here waits for Resume or Cancel and releases the download lock. Test: tests/test_readiness.py::test_studio_pause
 - Nothing is downloaded for another computer before the owner of this one allowed it here. Test: tests/test_readiness.py::test_allowed_once_is_enough_to_try_again
+- Explicit choices are checked on the destination and wait for its own work. Test: tests/test_choice_preparation.py::test_approval_waits_for_the_destination
+- A paired worker needs the speech files before an edit can run there. Test: tests/test_readiness.py::test_workers_do_not_download_speech_on_first_use
 """
 
 from __future__ import annotations
@@ -20,18 +23,23 @@ import http.client
 import importlib.util
 import json
 import os
+import platform
+import re
 import secrets
 import sys
 import threading
 import time
 import urllib.error
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import __version__, deps, filters, hardware, models, workers
 from .cache import RunLock
 from .contract import RushesError
 from .util import log
+
+if TYPE_CHECKING:
+    from .model_choices import Model
 
 TASKS = {
     "matte/birefnet": "Separate a person",
@@ -45,6 +53,7 @@ TASKS = {
 }
 ALIGN = "align/words"  # no engine and never sent to another computer: only this one's own list has it
 PACKAGES = {
+    "ffmpeg": ("FFmpeg", "", ""),
     "onnxruntime": ("Picture tools", "onnxruntime", "matte"),
     "mediapipe": ("Face tracking", "mediapipe", "face"),
     "pytorch": ("Graphics filters", "torch", "gpu"),
@@ -64,6 +73,7 @@ LABELS = {
 NVIDIA = "nvidia-cuda-libraries"
 SEPARATES = "Separates you from the background"
 DOES = {  # what a part is good for, to somebody who never heard its name; every other model is one that separates
+    "ffmpeg": "Reads footage and writes the finished video",
     "yunet": "Finds faces so captions can stay clear",
     "mediapipe-face-detector": "Finds faces so captions can stay clear",
     "onnxruntime": "Runs the models that work on the picture",
@@ -107,7 +117,7 @@ SAY = {
 AFTER = "Paused: this computer works on an edit. The download goes on by itself after it."
 UNSAID = "That computer did not do it. Open Hardware there: it says why."
 UPDATES = {
-    "menu": "Choose Check for Updates in the desktop menu.",
+    "menu": "You can check for updates in Settings on that computer.",
     "package": "Install the latest Rushes .deb with the package manager and reopen Rushes.",
     "installer": "Download and run the latest Rushes installer for that computer.",
     "python": "Run python -m pip install -U 'rushes[serve,lan]' and restart Rushes.",
@@ -117,23 +127,24 @@ _GOING: dict[int, list[str]] = {}  # each download of this process, paused ones 
 
 
 @functools.lru_cache(maxsize=1)
-def _probe(minute: int) -> tuple[dict, set, dict]:
+def _probe(minute: int) -> tuple[dict, dict, dict]:
     from .worker import worker_engines  # noqa: PLC0415
 
     filters.sync()
     engines = worker_engines(list(TASKS))
     caps = hardware.detect()
-    vendors = set(caps.get("gpus") or {})
     working = caps["ffmpeg"].get("working_encoders", {})
     backends = {eid: [b for b in e.manifest.backends if e.probe(b)] for eid, e in engines.items() if eid != "encode/ffmpeg"}
     backends["encode/ffmpeg"] = [b for b, encoders in hardware.ENCODERS.items() if any(working.get(e) for e in encoders.values())]
-    if caps["ffmpeg"]["present"]:
+    if not caps["ffmpeg"]["present"] or not caps.get("tools", {}).get("ffprobe", True):
+        backends["encode/ffmpeg"] = []
+    else:
         backends["encode/ffmpeg"].append("cpu")
     memory = {b: hardware.gpu_vram_gb(b) for b in backends.get("matte/birefnet", []) if b != "cpu"}
-    return backends, vendors, memory
+    return backends, caps.get("gpus") or {}, memory
 
 
-def probe() -> tuple[dict, set, dict]:
+def probe() -> tuple[dict, dict, dict]:
     with _LOCK:
         return _probe(int(time.monotonic() // 60))
 
@@ -150,17 +161,39 @@ def update_method() -> str:
 
 
 def update_notice(side: str, method: str) -> dict:
+    here = side == "this computer"
+    older = "This computer" if here else "The paired device"
+    step = UPDATES.get(method, UPDATES["installer"])
     return {
-        "message": f"Update Rushes on {side}.",
-        "step": UPDATES.get(method, UPDATES["installer"]),
-        "can_update": side == "this computer" and method == "menu",
+        "message": f"{older} runs the older version of Rushes.",
+        "step": "You can check for updates in Settings here." if here and method == "menu" else step,
+        "can_update": here and method == "menu",
     }
 
 
-def filters_part(vendors: set, local: bool) -> dict:
+BLOCKS = {
+    "driver": hardware.NO_NVIDIA_DRIVER,
+    "previous": "The desktop app can only add software to its current engine. A different build is running.",
+    "hidden": "CUDA_VISIBLE_DEVICES hides the graphics card from Rushes. Models run on the processor.",
+    "arm": "Face tracking has no supported package for this system. Rushes can still find faces with YuNet.",
+    "cuda": "NVIDIA support is installed, but this step cannot use the card. The driver may need an update.",
+    "unsupported": "This build has no NVIDIA download for this computer. Models run on the processor.",
+}
+
+
+def filters_part(vendors: set, local: bool, *, driver_missing: bool = False) -> dict:
     """The graphics filters of the desktop app: a download on the computer itself, for a paired one to be read only. NVIDIA's
     libraries come with them, so their owner chooses them there, as with NVIDIA support."""
-    refused = filters.refusal(vendors)
+    if os.getenv("RUSHES_DESKTOP") == "external":
+        refused = "The app cannot change this external engine. Its owner can add rushes[gpu] to its Python environment."
+    elif os.getenv("RUSHES_DESKTOP") and os.getenv("RUSHES_MANAGED") != "1":
+        refused = BLOCKS["previous"]
+    elif "nvidia" in vendors and os.getenv("CUDA_VISIBLE_DEVICES", "0").strip() in ("", "-1"):
+        refused = BLOCKS["hidden"]
+    elif driver_missing:
+        refused = BLOCKS["driver"]
+    else:
+        refused = filters.refusal(vendors)
     fix = refused or ("" if local else "Open Rushes there, then Hardware, and choose Add graphics filters.")
     licence = licences()[filters.ID]
     if not refused and "nvidia" in vendors:
@@ -177,15 +210,27 @@ def filters_part(vendors: set, local: bool) -> dict:
     )
 
 
-def manual(pid: str, method: str, graphics_mb: int) -> dict:
+def manual(pid: str, method: str, graphics_mb: int, *, reason: str = "") -> dict:
     """A part no button downloads. ``finish``: something can be done about it on the computer that misses it."""
     name, _, extra = PACKAGES[pid]
-    mb = graphics_mb if pid == NVIDIA else 0
-    fix = f"Run python -m pip install 'rushes[{extra}]' in the Rushes environment and restart Rushes."
-    if method != "python":
-        fix = "Part of the installation is missing. Install Rushes again."
-    if mb:
-        fix = "In Hardware choose Install NVIDIA support and review the licence."
+    mb = graphics_mb if pid == NVIDIA and not reason else 0
+    if reason in BLOCKS:
+        fix = BLOCKS[reason]
+    elif pid == "ffmpeg":
+        if method == "python" or reason == "external":
+            fix = "This engine needs both ffmpeg and ffprobe on its PATH. Your system’s FFmpeg package supplies them."
+        else:
+            fix = "FFmpeg is available in Hardware in the desktop app on the computer that needs it."
+    elif method == "python" and not os.getenv("RUSHES_DESKTOP"):
+        fix = f"The owner can run python -m pip install 'rushes[{extra}]' in the Rushes environment and restart Rushes."
+    elif method == "python" or reason == "external":
+        fix = f"The owner can add rushes[{extra}] to the external Python environment and restart Rushes."
+    elif mb:
+        fix = "In Hardware on the computer with the card, you can review the licence and install NVIDIA support."
+    elif pid == NVIDIA:
+        fix = "This engine cannot use NVIDIA for this step. Hardware on that computer shows the available options."
+    else:
+        fix = "This comes with the desktop engine. A new engine from the next app update can replace the missing files."
     return dict(
         id=pid,
         name=name,
@@ -193,37 +238,46 @@ def manual(pid: str, method: str, graphics_mb: int) -> dict:
         licence=licences()[pid],
         size=mb * 10**6 if mb else None,
         download=False,
-        finish=True,
+        finish=reason not in BLOCKS,
         fix=fix,
+        **({"reason": reason} if reason else {}),
     )
 
 
 def model_part(model: dict) -> dict:
     mid = model["id"]
-    downloadable = model["status"] != "unavailable" and model["tier"] == "core"
+    fix = ""
+    if model["status"] == "unavailable":
+        fix = "The publisher removed this file. Rushes has no verified replacement for it."
+    elif model["tier"] != "core":
+        fix = f"After reviewing the licence, the owner can choose to run rushes models fetch {mid} --accept-licence."
     return dict(
         id=mid,
         name=LABELS.get(mid, "Person separation"),
         does=DOES.get(mid, SEPARATES),
         size=model["size"],
         licence=model["licence"],
-        download=downloadable,
+        download=not fix,
         finish=model["status"] != "unavailable",
-        fix="" if downloadable else "Review this model and its licence on the computer.",
+        fix=fix,
     )
 
 
-def speech_part() -> dict:
+def speech_part(model: str = "small", *, automatic: bool = False) -> dict:
+    from .speech_model import SIZES  # noqa: PLC0415
+
     return dict(
         id="faster-whisper",
-        name="English speech model",
-        does="Turns English speech into text",
+        name="English speech model" if model.endswith(".en") else "Multilingual speech model",
+        does="Turns speech into text",
         licence="MIT",
-        size=None,
+        size=SIZES.get(model),
         download=False,
         weights=True,
-        finish=False,
-        fix="The first transcription with the default English model downloads it on that computer.",
+        finish=not automatic,
+        fix="The first transcription downloads the speech model on this computer."
+        if automatic
+        else "Install the selected speech model in Settings under Local models.",
     )
 
 
@@ -251,20 +305,52 @@ def installed(module: str) -> bool:
     return importlib.util.find_spec(module) is not None
 
 
-def speech_cached() -> bool:
-    """The default English model (``speech_model`` knows the others)."""
+def speech_cached(model: str = "small") -> bool:
+    """A new project needs the multilingual weights even on an English installation."""
     from .speech_model import cached  # noqa: PLC0415
 
-    return cached("small.en")
+    return cached(model)
 
 
 def inventory(local: bool) -> dict:
+    from . import model_decision, profiles, speech_model  # noqa: PLC0415
     from .align import MODEL_ID  # noqa: PLC0415
 
-    backends, vendors, memory = probe()
+    # A worker answers general hardware questions without disclosing its owner's preferences.
+    selected = model_decision.apply(profiles.load("base", overrides=["matte.enabled=true"])) if local else None
+    choices = (selected.model_decisions or {}) if selected else {}
+    speech = choices.get("speech", {}).get("model", "small")
+    if selected and speech == "small" and selected.get("transcribe.language") == "en" and selected.get("transcribe.english_only"):
+        speech = "small.en"
+    backends, gpus, memory = probe()
+    vendors = set(gpus)
+    driver_missing = gpus.get("nvidia", {}).get("driver_missing", False)
     method = update_method()
-    raw = os.getenv("RUSHES_GRAPHICS_MB", "") if os.getenv("RUSHES_DESKTOP") == "cpu" else ""
-    graphics_mb = int(raw) if raw.isdecimal() else 0
+    engine = os.getenv("RUSHES_DESKTOP")
+    managed = os.getenv("RUSHES_MANAGED") == "1"
+    visible = os.getenv("CUDA_VISIBLE_DEVICES", "0").strip() not in ("", "-1")
+    graphics_mb = hardware.nvidia_download_mb() if "nvidia" in vendors and not driver_missing else 0
+
+    def package(pid: str) -> dict:
+        reason = ""
+        if (
+            pid == "mediapipe"
+            and platform.system() in ("Windows", "Linux")
+            and platform.machine().lower() in ("aarch64", "arm64")
+        ):
+            reason = "arm"
+        elif pid == NVIDIA and not visible:
+            reason = "hidden"
+        elif pid == NVIDIA and driver_missing:
+            reason = "driver"
+        elif engine == "external":
+            reason = "external"
+        elif engine and not managed:
+            reason = "previous"
+        elif pid == NVIDIA and engine and not graphics_mb:
+            reason = "cuda" if engine == "cuda" else "unsupported"
+        return manual(pid, method, graphics_mb, reason=reason)
+
     parts: dict[str, dict] = {}
     tasks = []
     registry = {m["id"]: m for m in models.listing()}
@@ -281,28 +367,48 @@ def inventory(local: bool) -> dict:
         packages, weights = requirements(eid, gpu or ("cuda" if not local and "nvidia" in vendors else "cpu"), memory, local)
         missing = []
         if possible:
+            if eid == "encode/ffmpeg" and eid in backends and not offered:
+                parts["ffmpeg"] = package("ffmpeg")
+                missing.append("ffmpeg")
             for pid in packages:
                 if pid == "pytorch" and local and not vendors:
                     continue
                 if not installed(PACKAGES[pid][1]):
                     app = pid == filters.ID and method != "python"
-                    parts[pid] = filters_part(vendors, local) if app else manual(pid, method, graphics_mb)
+                    parts[pid] = filters_part(vendors, local, driver_missing=driver_missing) if app else package(pid)
                     missing.append(pid)
-            if eid == "asr/faster-whisper" and "faster-whisper" not in missing and not speech_cached():
-                parts["faster-whisper"] = speech_part()
+            if (
+                eid == "asr/faster-whisper"
+                and "faster-whisper" not in missing
+                and not (speech_cached() if speech == "small" else speech_cached(speech))
+            ):
+                automatic = local and not choices.get("speech", {}).get("computer") and speech_model.auto_fetch(speech)
+                parts["faster-whisper"] = speech_part(speech, automatic=automatic)
                 missing.append("faster-whisper")
+            if eid == "matte/birefnet" and choices.get("matte", {}).get("engine") == eid:
+                weights = [choices["matte"]["model"]]
             for mid in weights:
                 m = registry[mid]
                 if m["status"] != "fetched":
                     parts[mid] = model_part(m)
                     missing.append(mid)
             if "nvidia" in vendors and not gpu and packages and "pytorch" not in packages:
-                parts[NVIDIA] = manual(NVIDIA, method, graphics_mb)
-                missing.append(NVIDIA)
+                parts[NVIDIA] = package(NVIDIA)
+                if not local or "cpu" not in offered:
+                    missing.append(NVIDIA)
+            # The local processor already does this step. Keep offering the acceleration
+            # and, when face models are missing too, keep them grouped with the filters.
+            if local and "cpu" in offered and missing == [filters.ID]:
+                missing.clear()
         ready = gpu or (cpu and "cpu" in offered)
         state = "missing" if missing else "ready" if ready else "unavailable"
         tasks.append(dict(id=eid, name=name, state=state, missing=missing))
     if local:
+        # Local font packs are offered for the current recording. They don't affect
+        # readiness to help another machine or require a hardware task.
+        for mid, model in registry.items():
+            if mid.startswith("noto-") and model["status"] != "fetched":
+                parts[mid] = model_part(model) | {"name": model["name"], "does": "Draws captions in the preview and video"}
         detectors = [
             registry[mid]
             for mid, module in (("yunet", "onnxruntime"), ("mediapipe-face-detector", "mediapipe"))
@@ -315,7 +421,7 @@ def inventory(local: bool) -> dict:
             tasks.append(dict(id="face", name="Find faces", state="missing", missing=[mid]))
         missing = [] if installed("onnxruntime") else ["onnxruntime"]
         if missing:
-            parts["onnxruntime"] = manual("onnxruntime", method, graphics_mb)
+            parts["onnxruntime"] = package("onnxruntime")
         if (m := registry.get(MODEL_ID)) and m["status"] != "fetched":
             parts[MODEL_ID] = model_part(m)
             missing.append(MODEL_ID)
@@ -330,7 +436,7 @@ def inventory(local: bool) -> dict:
 
         out["engines"] = {eid: {"version": e.manifest.version} for eid, e in worker_engines(list(TASKS)).items()}
     out["summary"] = summary(tasks, out["parts"])
-    if local and filters.ready() is not None:
+    if local and managed and filters.ready() is not None:
         out["added"] = [dict(id=filters.ID, name=PACKAGES[filters.ID][0], size=filters.size())]
     return out
 
@@ -348,7 +454,7 @@ def summary(tasks: list[dict], parts: list[dict]) -> dict:
     for t in tasks:
         missing = [by_id[i] for i in t["missing"] if i in by_id]
         # A part that comes by itself with the first use holds nothing up; one that never runs there is no missing part.
-        if t["state"] == "ready" or (missing and all(p.get("weights") for p in missing)):
+        if t["state"] == "ready" or (missing and all(p.get("weights") and not p["finish"] for p in missing)):
             can.append(t["name"])
         elif t["state"] == "missing" and all(p["download"] or p["finish"] or p.get("weights") for p in missing):
             lacks.append(t["name"])
@@ -369,7 +475,7 @@ def available() -> int:
     return max(0, free - keep)
 
 
-def validate(ids: Any) -> None:
+def _ids(ids: Any) -> None:
     if (
         not isinstance(ids, list)
         or not 1 <= len(ids) <= 16
@@ -377,9 +483,62 @@ def validate(ids: Any) -> None:
         or len(set(ids)) != len(ids)
     ):
         raise ValueError("Choose one or more different models.")
+
+
+def validate(ids: Any) -> None:
+    _ids(ids)
     allowed = {m["id"] for m in models.load() if m["tier"] == "core" and not m.get("unavailable")} | {filters.ID}
     if not set(ids) <= allowed:
         raise ValueError(SAY["unknown"])
+
+
+def choice_id(m: Model) -> str:
+    """An installer ID. All aliases of one speech release use its pinned ID."""
+    from . import speech_model  # noqa: PLC0415
+
+    return speech_model.entry(m.model)["id"] if m.job == "speech" else m.model
+
+
+def _choices(ids: Any, *, paired: bool) -> dict[str, Model]:
+    from . import model_choices  # noqa: PLC0415
+    from .engines.ports import is_permissive  # noqa: PLC0415
+
+    _ids(ids)
+    known = {choice_id(m): m for m in model_choices.catalogue() if (not paired or m.family) and is_permissive(m.licence)}
+    if not set(ids) <= known.keys():
+        raise ValueError(SAY["unknown"])
+    return {mid: known[mid] for mid in ids}
+
+
+def _choice_parts(ids: list[str], worker: Any) -> list[dict]:
+    """Use the destination's own engine offers, memory allowance and verified files. No address travels."""
+    from . import model_advice, model_choices, model_devices, origin, settings  # noqa: PLC0415
+
+    if origin.guarded():
+        raise ValueError(SAY["unknown"])
+    selected = _choices(ids, paired=worker is not None)
+    device = model_devices.worker_reading(worker.health()["engines"]) if worker else model_devices.local(settings.read())
+    parts = []
+    for mid, m in selected.items():
+        backends = [b for b in device.get("engines", {}).get(m.engine, []) if model_advice.fits(m, device, b)]
+        if not backends or m.model in device["installed"]:
+            raise ValueError(SAY["choose"])
+        part = dict(id=mid, name=m.name, does=model_choices.JOBS[m.job], size=m.size, licence=m.licence, download=True)
+        if m.job == "speech":
+            part["speech"] = m.model
+        elif m.engine == "matte/birefnet" and backends == ["cuda"]:
+            part["workspace"] = m.size
+        parts.append(part)
+    return parts
+
+
+def _kept(part: dict) -> dict[str, int]:
+    """Resume progress includes complete helper files as well as any interrupted one."""
+    from . import speech_model  # noqa: PLC0415
+
+    mid = part["id"]
+    entry = speech_model.entry(part["speech"]) if "speech" in part else models._entry(mid, None)
+    return {f["name"]: f["size"] - models.remaining(mid, registry=[{**entry, "files": [f]}]) for f in entry["files"]}
 
 
 class Refused(ValueError):
@@ -388,6 +547,10 @@ class Refused(ValueError):
 
 class Stopped(Refused):
     """The person stopped the download: nothing of it stays."""
+
+
+class Held(Exception):
+    """Leave the network and file locks before waiting for the owner."""
 
 
 class Busy(Refused):
@@ -416,8 +579,9 @@ class Preparation:
     this one decides each request here (`decide`), or once for all paired computers (`allow_all`, kept in a file beside
     the pairs). A request that was allowed and did not finish may be asked again without a second question."""
 
-    def __init__(self, worker: Any = None):
+    def __init__(self, worker: Any = None, *, activate_if_idle: Any = None):
         self.worker = worker
+        self.activate_if_idle = activate_if_idle
         self.lock = threading.RLock()
         self.automatic = False
         self.job: dict = {}
@@ -527,7 +691,17 @@ class Preparation:
             job = self.snapshot()
             if job.get("state") and job["pair"] == pair:
                 result["job"] = {k: job[k] for k in ("state", "message", "done", "total", "need")}
-                if job["state"] == "failed":
+                if job.get("choices"):
+                    result["job"].update(key=job["key"], files=dict(job["files"]))
+                    if job.get("manual") and job["state"] == "paused":
+                        result["job"]["manual"] = True
+                if not pair:
+                    result["job"]["manual"] = job.get("manual", False)
+                    result["job"]["current"] = job.get("current", "")
+                    if job.get("cancelled"):
+                        result["job"]["state"] = "cancelled"
+                        result["job"]["message"] = SAY["cancelled"]
+                if job["state"] == "failed" and not job.get("choices"):
                     missing = {p["id"] for p in result["parts"] if p["download"]}
                     result["job"]["ids"] = [i for i in job["ids"] if i in missing]
         return result
@@ -538,25 +712,42 @@ class Preparation:
                 self._state("failed", SAY["expired"])
             return self.job.copy()
 
+    def downloading(self) -> bool:
+        """The app can restart over a paused transfer, but not a pending filter activation."""
+        with self.lock:
+            return self.job.get("state") == "downloading" or bool(self.job.get("activating"))
+
     def _state(self, state: str, message: str = "", need: int = 0) -> None:
         with self.lock:
             self.job.update(state=state, message=message, need=need)
             self.audit(f"Preparation {state} for {self.job['pair'] or 'local'}: {self.job['ids']} {message}")
 
-    def _check(self) -> None:
+    def _check(self, *, queue: bool = False) -> None:
         if self.worker:
             if self.worker._closed or self.job["pair"] not in {p["id"] for p in self.worker.pairing.pairs()}:
                 raise Refused(SAY["gone"])
-            if self.worker.active or self.worker.running or self.worker.busy_check():
+            if queue and self.job.get("choices"):
+                return
+            trials = getattr(self.worker, "trials", None)
+            hub = getattr(self.worker, "model_hub", None)
+            if (
+                self.worker.active
+                or self.worker.running
+                or self.worker.busy_check()
+                or (trials and trials.busy())
+                or (hub and hub.busy())
+            ):
                 raise Busy(SAY["busy"])
 
     def _left(self) -> int:
         """Bytes of the models in this request that are not here yet; what arrived before a pause counts as here."""
+        from . import speech_model  # noqa: PLC0415
+
         left = 0
         for part in self.job["parts"]:
             if part["id"] != filters.ID:
                 try:
-                    left += models.remaining(part["id"])
+                    left += speech_model.remaining(part["speech"]) if "speech" in part else models.remaining(part["id"])
                 except (OSError, RushesError):  # it cannot be looked at now: all of it
                     left += part["size"]
         return left
@@ -567,20 +758,31 @@ class Preparation:
     def _lacking(self) -> int:
         """How many bytes more must be free for the rest of this request."""
         added = filters.need() - filters.room() if self._adds_filters() else 0
-        return max(0, added, self._left() - available() if self._left() else 0)
+        left = self._left() + sum(p.get("workspace", 0) for p in self.job["parts"])
+        return max(0, added, left - available() if left else 0)
 
-    def request(self, ids: list[str], pair: str = "") -> dict:
+    def request(self, ids: list[str], pair: str = "", *, choices: bool = False) -> dict:
         with self.lock:
             if pair and time.monotonic() - self.last.get(pair, float("-inf")) < 5:
                 raise TimeoutError(SAY["soon"])
             self.last[pair] = time.monotonic()
-        validate(ids)
-        if pair and filters.ID in ids:
-            raise ValueError(SAY["here"])
         # A cold hardware probe must not hold up the worker's job heartbeats.
-        parts = [p for p in inventory(self.worker is None)["parts"] if p["download"] and p["id"] in ids]
+        if choices:
+            if bool(pair) != (self.worker is not None):
+                raise ValueError(SAY["gone"])
+            parts = _choice_parts(ids, self.worker)
+        else:
+            validate(ids)
+            if pair and filters.ID in ids:
+                raise ValueError(SAY["here"])
+            parts = [p for p in inventory(self.worker is None)["parts"] if p["download"] and p["id"] in ids]
         with self.lock:
-            if self.job.get("state") == "paused" and self.job["pair"] == pair and set(ids) <= set(self.job["ids"]):
+            if (
+                self.job.get("state") == "paused"
+                and self.job["pair"] == pair
+                and self.job.get("choices", False) == choices
+                and set(ids) <= set(self.job["ids"])
+            ):
                 self.wake.set()  # Retry: look at the disk now
                 return self.snapshot()
             if self.snapshot().get("state") in ACTIVE:
@@ -592,8 +794,10 @@ class Preparation:
             self.job = dict(
                 key=secrets.token_hex(8), pair=pair, ids=ids, parts=parts, done=0, total=sum(p["size"] for p in parts), need=0
             )
+            if choices:
+                self.job.update(choices=True, files=dict.fromkeys(ids, 0))
             try:
-                self._check()
+                self._check(queue=True)
                 if self._lacking():
                     if filters.ID in ids:
                         need, room = filters.need(), filters.room()
@@ -632,7 +836,7 @@ class Preparation:
 
     def _begin(self) -> None:
         """Start the request that waits. Caller holds ``lock``."""
-        self._check()
+        self._check(queue=True)
         self.wake.clear()
         self._state("downloading")
         if pair := self.job["pair"]:
@@ -648,6 +852,26 @@ class Preparation:
             self.cancel(pair)
             self.job["ended"] = True
             self.refused[pair] = time.monotonic()
+
+    def pause(self, on: bool, *, pair: str = "") -> None:
+        """A pair can pause only the choices it requested. Disk pauses keep their own retry timer."""
+        with self.lock:
+            if (
+                self.job.get("pair", "") != pair
+                or self.job.get("cancelled")
+                or bool(pair) != (self.worker is not None)
+                or (pair and not self.job.get("choices"))
+            ):
+                raise ValueError(SAY["here"])
+            if on and self.job.get("state") == "downloading":
+                self.job["manual"] = True
+                self._state("paused", "Download paused.")
+            elif not on and self.job.get("manual"):
+                self.job["manual"] = False
+                self._state("downloading")
+                self.wake.set()
+            else:
+                raise ValueError("That download cannot be paused or resumed now.")
 
     def cancel(self, pair: str | None = None, *, keep: bool = False) -> None:
         """Stop the request of ``pair`` (of anyone when None). ``keep``: Rushes or sharing closes, nobody pressed Stop, so what
@@ -670,6 +894,8 @@ class Preparation:
         with self.lock:
             if self.snapshot().get("state") in ACTIVE:
                 raise ValueError("A download is going. Stop it first.")
+            if os.getenv("RUSHES_MANAGED") != "1":
+                raise ValueError("Only the current desktop engine can remove the graphics filters.")
             filters.discard()
             self.job = {}
             _probe.cache_clear()
@@ -680,34 +906,73 @@ class Preparation:
     def _go_on(self) -> None:
         if self._stopped():
             raise Stopped(SAY["ended"] if self.job.get("ended") else SAY["gone"] if self.job.get("keep") else SAY["cancelled"])
+        if self.job.get("manual"):
+            raise Held
+
+    def _activate(self, publish: Any) -> None:
+        """All files and the card have been checked. Only the final marker needs an idle engine."""
+        if self.activate_if_idle is None:
+            publish()
+            return
+        self.job["activating"] = True
+        try:
+            while True:
+                self._go_on()
+                if self.activate_if_idle(publish):
+                    self._state("downloading")
+                    return
+                if self.job["state"] != "paused":
+                    self._state("paused", "Ready to use after the current work finishes.")
+                self.wake.wait(1)
+                self.wake.clear()
+        finally:
+            self.job.pop("activating", None)
 
     def _run(self) -> None:
+        from . import speech_model  # noqa: PLC0415
+
         def progress(mid: str, filename: str, done: int, size: int) -> None:
             nonlocal looked
             self._go_on()
             counts[mid, filename] = done
-            self.job["done"] = min(sum(counts.values()), self.job["total"])
+            if self.job.get("choices"):
+                with self.lock:
+                    self.job["files"][mid] = min(sizes[mid], sum(n for (i, _), n in counts.items() if i == mid))
+                    self.job["done"] = sum(self.job["files"].values())
+            else:
+                self.job["done"] = min(sum(counts.values()), self.job["total"])
             if mid != filters.ID and time.monotonic() - looked >= LOOK_S:
                 looked = time.monotonic()
                 if need := self._lacking():  # another program filled the disk: stop before its owner has no room left
                     raise Full(need)
 
         counts: dict = {}
+        sizes = {p["id"]: p["size"] for p in self.job["parts"]}
         _GOING[id(counts)] = self.job["ids"]
         looked = time.monotonic()
         at = [""]
         waits = 0
         try:
+            if self.job.get("choices"):
+                counts.update({(p["id"], name): n for p in self.job["parts"] for name, n in _kept(p).items()})
+                with self.lock:
+                    self.job["files"] = {mid: sum(n for (i, _), n in counts.items() if i == mid) for mid in sizes}
+                    self.job["done"] = sum(self.job["files"].values())
             while True:
                 try:
                     self._fetch_all(progress, at, resumed=waits > 0)
                     break
+                except Held:
+                    while self.job.get("manual") and not self._stopped():
+                        self.wake.wait()
+                        self.wake.clear()
+                    continue
                 except Exception as e:  # noqa: BLE001 - what is not a full disk goes on to the end of this function
                     if isinstance(e, Full):
                         need = e.need
                     elif disk_full(e):
                         need = self._lacking() or self._left()
-                    elif isinstance(e, Busy) and waits:
+                    elif isinstance(e, Busy) and (waits or self.job.get("choices")):
                         need = 0
                     elif isinstance(e, RushesError) and e.kind == "locked" and waits:
                         need = self.job["need"]  # another program fetches models now: it has its turn first
@@ -725,7 +990,11 @@ class Preparation:
             others = [mid for me, ids in list(_GOING.items()) if me != id(counts) for mid in ids]
             for mid in gone:
                 if mid not in others:  # another download, perhaps a paused one, goes on from it
-                    models.drop_partial(mid)
+                    part = next(p for p in self.job["parts"] if p["id"] == mid)
+                    if "speech" in part:
+                        speech_model.drop_partial(part["speech"])
+                    else:
+                        models.drop_partial(mid)
             self._state("failed", str(e))  # after that: the next download starts at once, and what it brings is its own
         except (Refused, filters.Unusable) as e:
             self._state("failed", str(e))
@@ -739,6 +1008,8 @@ class Preparation:
 
     def _fetch_all(self, progress: Any, at: list[str], *, resumed: bool) -> None:
         """Fetch what is still missing of this request; ``at`` names the part it is at."""
+        from . import speech_model  # noqa: PLC0415
+
         with RunLock(models.models_dir()):
             with self.lock:  # no job starts between this look and the new state
                 self._go_on()
@@ -749,12 +1020,21 @@ class Preparation:
                     self._state("downloading")
             for mid in self.job["ids"]:
                 at[0] = mid
+                part = next(p for p in self.job["parts"] if p["id"] == mid)
+                self.job["current"] = part["name"]
                 progress(mid, "", 0, 0)
                 if mid == filters.ID:
                     if self._adds_filters():  # a pause for another part must not fetch them twice
-                        filters.install(progress)
+                        filters.install(progress, activate=self._activate)
+                elif "speech" in part:
+                    speech_model.fetch_reviewed(part["speech"], progress=progress)
                 else:
                     models.fetch(mid, progress=progress)
+                if self.job.get("choices"):
+                    with self.lock:
+                        self._go_on()
+                        self.job["files"][mid] = part["size"]
+                        self.job["done"] = sum(self.job["files"].values())
             self.job["done"] = self.job["total"]
             _probe.cache_clear()
             if self.worker:
@@ -775,17 +1055,24 @@ class Preparation:
         self._go_on()
 
 
-def check(wid: str, local: Preparation, ids: list[str] | None = None) -> dict:
+def check(wid: str, local: Preparation, ids: list[str] | None = None, *, choices: bool = False) -> dict:
     if ids is not None:
-        validate(ids)
+        if choices:
+            from . import origin  # noqa: PLC0415
+
+            if origin.guarded():
+                raise ValueError(SAY["unknown"])
+            _choices(ids, paired=wid != "local")
+        else:
+            validate(ids)
     if wid == "local":
         if ids is not None:
-            local.request(ids)
+            local.request(ids, choices=choices)
         return local.report()
     entry = workers.find(wid)
-    if not entry:
+    if not entry or (choices and (not entry.get("pin") or not entry.get("token") or entry.get("sharing") is False)):
         raise ValueError("Choose a paired computer.")
-    if ids is not None:
+    if ids is not None and not choices:
         before = check(wid, local)
         if before.get("message"):
             return before
@@ -793,9 +1080,10 @@ def check(wid: str, local: Preparation, ids: list[str] | None = None) -> dict:
             raise ValueError("Check again and select missing parts.")
     try:
         url = workers._checked(entry["url"])[0]
+        route = "/v1/prepare-models" if choices else "/v1/prepare"
         result = workers._post(
             url,
-            "/v1/prepare" if ids is not None else "/v1/readiness",
+            route if ids is not None else "/v1/readiness",
             {"ids": ids} if ids is not None else {},
             entry["pin"],
             entry["token"],
@@ -828,14 +1116,17 @@ def check(wid: str, local: Preparation, ids: list[str] | None = None) -> dict:
     if not isinstance(result.get("tasks"), list) or not isinstance(result.get("parts"), list):
         return {"message": "Update Rushes there."}
     try:
-        return remote_report(result)
+        report = remote_report(result)
+        if choices and ids is not None and "job" in report and set(report["job"].get("files", {})) != set(ids):
+            raise ValueError
+        return report
     except (KeyError, TypeError, ValueError):
         return {"message": "Update Rushes there."}
 
 
 def remote_filters(size: int | None, nvidia: bool) -> dict:
     """What a paired app may add, in this computer's own words."""
-    fix = "They do not run on that computer's graphics. There this work runs on the processor."
+    fix = "That computer cannot add the filters now. Hardware there shows its graphics and driver requirements."
     if size:
         fix = "Open Rushes there, then Hardware, and choose Add graphics filters."
     licence = licences()[filters.ID] + (", with NVIDIA libraries under NVIDIA's own licence" if size and nvidia else "")
@@ -868,7 +1159,10 @@ def remote_report(result: dict) -> dict:
                 raise ValueError
             parts[pid] = remote_filters(size if offered else None, nvidia)
         elif pid in PACKAGES:
-            parts[pid] = manual(pid, result["method"], graphics)
+            reason = item.get("reason", "")
+            if reason not in ("", "external", *BLOCKS):
+                raise ValueError
+            parts[pid] = manual(pid, result["method"], graphics, reason=reason)
         elif isinstance(pid, str) and (pid in LABELS or pid.startswith("birefnet-")):
             parts[pid] = model_part(registry[pid])
         else:
@@ -895,7 +1189,7 @@ def remote_report(result: dict) -> dict:
     report = dict(version=__version__, tasks=tasks, parts=list(parts.values()), summary=summary(tasks, list(parts.values())))
     if job := result.get("job"):
         report["job"] = remote_job(job)
-        if job["state"] == "failed" and "ids" in job:
+        if job["state"] == "failed" and "ids" in job and "key" not in report["job"]:
             ids = job["ids"]
             if ids != []:
                 validate(ids)
@@ -914,7 +1208,20 @@ def remote_job(job: dict) -> dict:
         text = paused(need, "that") if need else AFTER.replace("this", "that")
     else:
         text = said if said in SAY.values() else UNSAID if state in ("failed", "declined") else ""
-    return dict(state=state, message=text, done=done, total=total, need=need)
+    view = dict(state=state, message=text, done=done, total=total, need=need)
+    if "key" in job:
+        key, files = job["key"], job.get("files")
+        if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{16}", key) or not isinstance(files, dict):
+            raise ValueError
+        selected = _choices(list(files), paired=True)
+        if any(type(n) is not int or not 0 <= n <= selected[mid].size for mid, n in files.items()):
+            raise ValueError
+        if sum(files.values()) != done or sum(m.size for m in selected.values()) != total:
+            raise ValueError
+        view.update(key=key, files=dict(files))
+        if state == "paused" and job.get("manual") is True:
+            view.update(manual=True, message="Download paused.")
+    return view
 
 
 def amount(n: int | None) -> str:

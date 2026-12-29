@@ -10,13 +10,18 @@ Invariants:
 - A job is refused before its model loads, and only when it has somewhere else to go. Test: tests/test_room.py::test_a_model_that_does_not_fit_is_refused_before_it_loads
 - A job waits while other jobs hold the memory it needs. Test: tests/test_room.py::test_the_second_job_waits_for_the_memory_of_the_first
 - A GPU runtime's memory error counts as out of memory. Test: tests/test_room.py::test_a_gpu_memory_error_is_out_of_memory
+- Concurrent loads leave one margin and count resident memory once. Test: tests/test_room.py::test_reserve_before_loading
+- Unknown free memory only admits one conservative load. Test: tests/test_room.py::test_unknown_memory
 """
 
 from __future__ import annotations
 
+import contextlib
+import math
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 SETTLE_S = 3.0  # a process that just ended gives its GPU memory back within this time
@@ -49,6 +54,119 @@ def _gb(mib: float) -> str:
     return f"{mib / 1024:.1f} GB"
 
 
+@dataclass(eq=False)
+class Claim:
+    """One peak in MiB, excluding the common graphics margin."""
+
+    peak: float
+    _cv: threading.Condition
+    _resident: float = 0
+    pid: int | None = None
+
+    def resident(self, mib: float) -> None:
+        """Report only memory attributed to this job and already visible in the device reading."""
+        if not math.isfinite(mib) or mib < 0:
+            raise ValueError("Invalid memory reading.")
+        with self._cv:
+            self._resident = mib
+            self._cv.notify_all()
+
+
+class Reservations:
+    """Loads within this process. Across runs the existing device lease still applies.
+
+    Use 'cpu' for RAM. On a shared-memory device reserve the combined peak there only once.
+    """
+
+    def __init__(self) -> None:
+        self._cv = threading.Condition()
+        self._loads: dict[str, list[Claim]] = {}
+
+    def pending(self, backend: str) -> float:
+        """Deduct from measured free memory. Resident allocations already reduced that reading."""
+        with self._cv:
+            loads = self._loads.get(backend, ())
+            if any(job.pid and job.peak for job in loads):
+                from ..hardware import gpu_programs
+
+                # Only a PID-specific measurement identifies a child's allocations. A global change in
+                # free memory could be another program's. Without attribution keep the claim pending.
+                found = {p["pid"]: p["mib"] for p in gpu_programs(backend)}
+                for job in loads:
+                    if job.pid:
+                        job._resident = found.get(job.pid, 0)
+            return sum(max(0, job.peak - job._resident) for job in loads)
+
+    def claimed(self, backend: str) -> float:
+        """Deduct from the Rushes allowance, which includes resident memory."""
+        with self._cv:
+            return sum(max(job.peak, job._resident) for job in self._loads.get(backend, ()))
+
+    def _unknown(self, backend: str) -> bool:
+        return any(not job.peak for job in self._loads.get(backend, ()))
+
+    @contextlib.contextmanager
+    def worker(self, backend: str) -> Iterator[Claim]:
+        """The gate books a worker claim on admission. Always drop it on cancellation, failure or completion."""
+        claim = Claim(0, self._cv)
+        try:
+            yield claim
+        finally:
+            with self._cv:
+                loads = self._loads.get(backend, [])
+                if claim in loads:
+                    loads.remove(claim)
+                    self._cv.notify_all()
+
+    @contextlib.contextmanager
+    def hold(
+        self,
+        backend: str,
+        peak_mib: float,
+        free: Callable[[str], int | None],
+        *,
+        limit_mib: float | None = None,
+        wait_s: float = 0,
+        conservative: bool = False,
+        check: Callable[[], None] | None = None,
+    ) -> Iterator[Claim]:
+        """Check raw free memory and claim the peak atomically. Wait up to wait_s, checking for cancellation."""
+        from .matte import VRAM_MARGIN_MIB
+
+        if not math.isfinite(peak_mib) or peak_mib <= 0:
+            raise ValueError("A known memory requirement is needed.")
+        margin = 0 if backend == "cpu" else VRAM_MARGIN_MIB
+        deadline = time.monotonic() + wait_s
+        claim = Claim(peak_mib, self._cv)
+        with self._cv:
+            while True:
+                if check:
+                    check()
+                pending = self.pending(backend)
+                reading = free(backend)
+                fits = (
+                    conservative and not self._loads.get(backend)
+                    if reading is None
+                    else not self._unknown(backend) and reading - pending >= peak_mib + margin
+                )
+                if fits and (limit_mib is None or self.claimed(backend) + peak_mib <= limit_mib):
+                    self._loads.setdefault(backend, []).append(claim)
+                    break
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError("There is too little free memory. Close other programs or try again later.")
+                self._cv.wait(min(left, 0.25))
+        try:
+            yield claim
+        finally:
+            with self._cv:
+                self._loads[backend].remove(claim)
+                self._cv.notify_all()
+
+
+reservations = Reservations()
+
+
 class Gate:
     """The memory of one device. ``free()``: MiB free on it now, or None when it cannot be read."""
 
@@ -78,29 +196,41 @@ class Gate:
         check: Callable[[], None],
         log: Callable[[str], None],
         pause: float = 0.25,
+        claim: Claim | None = None,
     ) -> str | None:
         """Blocks until ``need`` fits or no other job holds memory (``others``). None: start; else why it may not."""
-        if not need:
-            if not others():
-                self.seen(backend, self.free(backend))
-            return None
+        from .matte import VRAM_MARGIN_MIB
+
         said, since = False, time.monotonic()
+        with reservations._cv:
+            loads = reservations._loads.setdefault(backend, [])
+            if claim is not None and claim in loads:  # a retry starts with fresh readings
+                loads.remove(claim)
+                claim.pid, claim._resident = None, 0
         while True:
             check()
-            busy, free = others(), self.free(backend)
-            if not busy:
-                self.seen(backend, free)
-            if free is None or free >= need:
-                return None
+            active = others()  # may release idle sessions, outside the shared lock
+            with reservations._cv:
+                busy = active or bool(loads)
+                pending = reservations.pending(backend)
+                free = self.free(backend)
+                if not busy:
+                    self.seen(backend, free)
+                available = None if free is None else max(0, free - pending)
+                fits = need and available is not None and available >= need and not reservations._unknown(backend)
+                if fits or (not busy and (not need or available is None or not must_fit)):
+                    if claim is not None:
+                        claim.peak = max(0, need - VRAM_MARGIN_MIB)
+                        loads.append(claim)
+                    return None
             if busy:
                 since = time.monotonic()
                 if not said:
-                    log(f"queued: {_why(need, free)}; waiting for the other jobs on it")
+                    why = _why(need, available) if need and available is not None else "memory needs are unknown"
+                    log(f"queued: {why}; waiting for the other jobs on it")
                     said = True
-            elif not must_fit:
-                return None
-            elif time.monotonic() - since >= SETTLE_S:
-                return _why(need, free)
+            elif available is not None and time.monotonic() - since >= SETTLE_S:
+                return _why(need, available)
             time.sleep(pause)
 
 

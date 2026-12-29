@@ -68,7 +68,7 @@ describe('KeepStyle', () => {
     await screen.findByRole('heading');
     expect(screen.queryByLabelText('Save to')).toBeNull(); // where to save is asked only once there is something to save
     await pick('Music', 'Always');
-    await fireEvent.change(screen.getByLabelText('Save to'), { target: { value: screen.getByRole<HTMLOptionElement>('option', { name: 'a new profile' }).value } });
+    await fireEvent.change(screen.getByLabelText('Save to'), { target: { value: screen.getByRole<HTMLOptionElement>('option', { name: 'a new taste' }).value } });
     await fireEvent.input(await screen.findByLabelText('Name'), { target: { value: 'My clips' } });
     await fireEvent.click(screen.getByRole('button', { name: 'Keep 1' }));
     await waitFor(() => expect(c.keepAnswer.mock.calls[0][2]).toMatchObject({ name: 'My clips' }));

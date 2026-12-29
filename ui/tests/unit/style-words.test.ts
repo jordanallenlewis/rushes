@@ -65,7 +65,7 @@ describe('what went wrong, for a person', () => {
     expect(trouble(error('publishing_rests', 503)).text).toContain('Publish again later.');
     for (const [code, status] of [['busy', 503], ['daily_limit', 429]] as const) {
       const t = trouble(error(code, status, 'x', { retry_after: 30000 }));
-      expect(`${t.title}. ${t.text}`).toBe('The site takes in no more today. Nothing was stored there. Finding and getting styles still works. Try again tomorrow.');
+      expect(`${t.title}. ${t.text}`).toBe('The site takes in no more today. Nothing was stored there. Finding and getting tastes still works. Try again tomorrow.');
       expect(trouble(error(code, status, 'x', { retry_after: 600 })).text).toContain('Try again in 10 minutes.');
     }
     expect(trouble(error('account_again', 429, 'x', { retry_after: 18000 })).text).toContain('Sign in again in 5 hours.');
@@ -161,13 +161,13 @@ describe('the link of a style', () => {
 });
 
 describe('one word for it', () => {
-  it('the pages of the shared styles say "style", never "profile"', () => {
+  it('the pages of shared tastes use the same word throughout', () => {
     const src = join(process.cwd(), 'src');
     const names = [...['components/styles', 'views/styles'].flatMap((d) => readdirSync(join(src, d)).map((f) => `${d}/${f}`)), 'views/Styles.svelte', 'lib/styleWords.ts', 'lib/styleSettings.ts', 'lib/hub.svelte.ts'];
     const files = Object.fromEntries(names.map((f) => [f, readFileSync(join(src, f), 'utf8')]));
     expect(Object.keys(files).length).toBeGreaterThan(18);
     const found: string[] = [];
-    const look = (file: string, said: string) => { if (/\bprofiles?\b/i.test(said) && !/^(#\/profiles.*|api\/.*|profiles?|new|\.\.\/.*)$/i.test(said.trim())) found.push(`${file}: ${said.trim().slice(0, 80)}`); };
+    const look = (file: string, said: string) => { if (/(?<![./-])\b(?:profiles?|styles?)\b(?!\/)/i.test(said) && !/^(#\/(?:profiles|styles).*|api\/.*|(?:profiles?|styles?)(?:[-.:]\S*)?|new|\.\.\/.*|\/styles\/saved)$/i.test(said.trim())) found.push(`${file}: ${said.trim().slice(0, 80)}`); };
     for (const [file, text] of Object.entries(files)) {
       // what a person reads: the texts in quotes, and the text between tags once what is computed is out of it
       const code = text.replace(/<style>[\s\S]*<\/style>/, '').replace(/^\s*(\/\/|\*|\/\*\*).*$/gm, '').replace(/^\s*import .*$/gm, '');
@@ -179,7 +179,8 @@ describe('one word for it', () => {
     expect(found).toEqual([]);
   });
   it('what the server says is said in the same word', () => {
-    expect(sentence('you have a profile quick already')).toBe('You have a style quick already.');
-    expect(trouble(error('odd', 400, 'yours are: 2 profiles')).text).toBe('Yours are: 2 styles.');
+    expect(sentence('style paper-boat/style from /styles/paper-boat/style')).toBe('Taste paper-boat/style from /styles/paper-boat/style.');
+    expect(sentence('you have a profile quick already')).toBe('You have a taste quick already.');
+    expect(trouble(error('odd', 400, 'yours are: 2 profiles')).text).toBe('Yours are: 2 tastes.');
   });
 });

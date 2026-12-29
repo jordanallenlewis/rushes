@@ -2,6 +2,7 @@
 // Every URL is relative to the page, so the UI works on 127.0.0.1, on a LAN address and behind a path prefix.
 // The session token comes from the page URL (`?t=`); it is sent as a Bearer header on API calls and as `t=` on
 // media and WebSocket URLs (serve sets a per-port session cookie and redirects the first load to drop ?t=, which covers those as well).
+import type { Advice, HubAction, HubPage, HubStatus, ModelAction, ModelWork } from './localModels';
 import type { NewTable, NumbersTry } from './numbers';
 import type { LiveAnswer, LiveUrls } from './livePlan';
 import type { Going, VersionState } from './updateModel';
@@ -69,6 +70,7 @@ import type {
   VersionCompare,
   VersionReverted,
   HubAccount,
+  HubLibrary,
   HubSignin,
   HubState,
   SharedStyle,
@@ -85,7 +87,7 @@ import type {
   SpeechModel,
 } from './types';
 import type { Operation } from './editLog';
-import type { BoardAnswer, Making, PageShot, WebPage } from './storyboard';
+import type { BoardAnswer, LanguageChoice, Making, PageShot, WebPage } from './storyboard';
 import type { ThreadSay } from './thread';
 import type { Coming, FootageKind, FootagePanel, FoundList } from './footage';
 import type { Imports } from './imports';
@@ -174,6 +176,7 @@ export class Client {
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
         credentials: 'same-origin',
+        ...(path === 'api/local-models/hub' ? { redirect: 'error' } : {}),
         ...(signal ? { signal } : {}),
       });
     } catch {
@@ -231,6 +234,7 @@ export class Client {
       hardware_live: caps.hardware_live === true,
       workers: caps.workers === true,
       readiness: caps.readiness === true,
+      local_models: caps.local_models === true,
       sharing: caps.sharing === true,
       profile_keys: caps.profile_keys === true,
       profile_preview: caps.profile_preview === true,
@@ -438,12 +442,24 @@ export class Client {
   removeWorker(id: string): Promise<{ workers: PairedWorker[] }> {
     return this.post(`api/workers/${encodeURIComponent(id)}/remove`, {});
   }
+  modelProgress(): Promise<ModelWork[]> {
+    return this.get<ModelWork[]>('api/local-models', { progress: '1' });
+  }
+  localModels(profile: string, action?: ModelAction): Promise<Advice> {
+    return action ? this.post<Advice>('api/local-models', { profile, ...action }) : this.get<Advice>('api/local-models', { profile });
+  }
+  searchModels(profile: string, job: string, query: string, cursor?: string): Promise<HubPage> {
+    return this.post('api/local-models/hub', { profile, action: 'search', job, query, cursor });
+  }
+  hubModel(profile: string, action: HubAction): Promise<HubStatus> {
+    return this.post('api/local-models/hub', { profile, ...action });
+  }
   readiness(id: string, ids?: string[]): Promise<Readiness> {
     const url = `api/workers/${encodeURIComponent(id)}/readiness`;
     return ids ? this.post<Readiness>(url, { ids }) : this.get<Readiness>(url);
   }
-  /** Stop this computer's download, or take the graphics filters away. */
-  changeParts(body: { stop: true } | { remove: string }): Promise<Readiness> {
+  /** Pause, resume or stop this computer's download, or take the graphics filters away. */
+  changeParts(body: { pause: boolean } | { stop: true } | { remove: string }): Promise<Readiness> {
     return this.post<Readiness>('api/workers/local/readiness', body);
   }
   decide(body: { automatic: boolean } | { key: string; allow: boolean } | { stop: string }): Promise<Sharing> {
@@ -572,6 +588,7 @@ export class Client {
   discard(take: string, mine: string[] = []): Promise<{ removed: boolean }> { return this.post(`api/takes/${enc(take)}/discard`, mine.length ? { mine } : undefined); }
   speech(profile: string, take?: string): Promise<SpeechModel> { return this.get<SpeechModel>('api/speech', { profile, take }); }
   fetchSpeech(profile: string): Promise<SpeechModel> { return this.post<SpeechModel>('api/speech', { profile }); }
+  pauseSpeech(profile: string, pause: boolean): Promise<SpeechModel> { return this.post<SpeechModel>('api/speech', { profile, pause }); }
   stopSpeech(profile: string): Promise<SpeechModel> { return this.post<SpeechModel>('api/speech', { profile, stop: true }); }
   /** The styles with what their cards are drawn from. */
   stylesDrawn(): Promise<ProfileRow[]> { return this.get<ProfileRow[]>('api/profiles', { facts: '1' }); }
@@ -608,7 +625,7 @@ export class Client {
     return env.data;
   }
   pagePicture(take: string, page: string): string { return this.url(`media/${enc(take)}/@page/${page}.jpg`, {}, true); }
-  storyboardMake(take: string, profile: string, how: { stop?: true; silent?: true } = {}): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...how }); }
+  storyboardMake(take: string, profile: string, how: { stop?: true; silent?: true; language?: LanguageChoice } = {}): Promise<{ making: Making | null }> { return this.post(`api/takes/${enc(take)}/storyboard/make`, { profile, ...how }); }
   /** Approve exactly the version the page shows (`approval.seen`), or take the approval back. */
   storyboardApprove(take: string, profile: string, seen: string | null): Promise<{ approved: boolean }> { return this.post(`api/takes/${enc(take)}/storyboard/approve`, { profile, ...(seen === null ? { withdraw: true } : { seen }) }); }
   // ---- free footage (#1100). The server asks the libraries; the page never does.
@@ -629,9 +646,11 @@ export class Client {
   hub(): Promise<HubState> { return this.get('api/hub'); }
   hubSwitch(enabled: boolean): Promise<HubState> { return this.post('api/hub', { enabled }); }
   hubAccount(): Promise<HubAccount> { return this.get('api/hub/account'); }
-  hubSignIn(): Promise<HubSignin> { return this.post('api/hub/signin', {}); }
+  hubLibrary(list: 'saved' | 'published', cached = false): Promise<HubLibrary> { return this.get('api/hub/library', { list, cached: cached ? 1 : undefined }); }
+  changeLibrary(choice: { clear: true } | { picture: boolean }): Promise<unknown> { return this.post('api/hub/library', choice); }
+  hubSignIn(method: 'browser' | 'code' = 'browser', session_only = false, unlock = false): Promise<HubSignin> { return this.post('api/hub/signin', { method, session_only, unlock }); }
   /** Whether the account is the person's own. No ends the sign-in, at any time. */
-  hubSignInAnswer(yes: boolean, handle = ''): Promise<HubState> { return this.post('api/hub/signin/answer', yes ? { yes, handle } : { yes }); }
+  hubSignInAnswer(yes: boolean, handle = '', attempt?: string): Promise<HubState> { return this.post('api/hub/signin/answer', yes && handle ? { yes, handle, attempt } : { yes, attempt }); }
   hubSignOut(): Promise<{ signed_out: boolean; told?: boolean }> { return this.post('api/hub/signout', {}); }
   sharedStyles(query: { q?: string; kind?: string; pace?: string; screen?: string; sort?: string; page?: number; /** 1: the first page with a shelf for each kind of video. */ shelves?: 1 }, signal?: AbortSignal): Promise<StyleList> { return this.request('GET', 'api/hub/styles', query, undefined, signal); }
   stylesBy(handle: string, page = 1): Promise<StyleList> { return this.get(`api/hub/people/${enc(handle)}`, { page }); }

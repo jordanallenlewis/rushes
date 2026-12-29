@@ -39,12 +39,29 @@ class Going:
         self._requests: Counter[str] = Counter()
         self._uploaded = float("-inf")
         self._closed_until = float("-inf")
+        self._switching = False
         #: name of a kind -> how many go on now, outside a request
         self.sources: list[tuple[str, Callable[[], int]]] = []
 
     @property
     def closed(self) -> bool:
-        return time.monotonic() < self._closed_until
+        return self._switching or time.monotonic() < self._closed_until
+
+    def activate_if_idle(self, publish: Callable[[], None]) -> bool:
+        """Only publish a checked runtime between edits. Gate both local and paired starts
+        during the final check and marker write. Never clear a concurrent updater's close."""
+        with self._lock:
+            if self.closed or any(self._requests.values()):
+                return False
+            self._switching = True
+        try:
+            if any(ask() for kind, ask in self.sources if kind != "download"):
+                return False
+            publish()
+            return True
+        finally:
+            with self._lock:
+                self._switching = False
 
     def enter(self, kind: str) -> bool:
         """Count a request in, or say that nothing new is taken now."""

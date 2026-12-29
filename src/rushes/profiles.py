@@ -48,13 +48,13 @@ SERVICE_KEYS = ("provider", "model", "api_key_env", "detect", "routing", "servic
 ONE_PROFILE = "chosen in the studio, for this profile only"
 ONE_PROFILE_ELSE_OFF = f"{ONE_PROFILE}. No AI for profiles built on it"  # the file named a service or No AI for them before
 NAME_BYTES = 200  # a file name has at most 255 bytes, and the trash adds the time to a run folder's
-NAME_FIX = "the names are in `rushes profile list` (GET /api/profiles in the web API)"
+NAME_FIX = "the names are in `rushes taste list` (GET /api/profiles in the web API)"
 
 
 class ProfileError(Exception):
     """A profile that cannot be used; ``fix`` and ``file`` go into the error every command and the studio report."""
 
-    fix = "run `rushes profile validate <name>` or `rushes profile explain <name>`"
+    fix = "run `rushes taste validate <name>` or `rushes taste explain <name>`"
     file: str | None = None
 
 
@@ -66,7 +66,7 @@ class BrandFileMissing(ProfileError):
     """A profile that is there but whose ``brand`` line names a file that is not."""
 
     def __init__(self, brand: Path, profile: Path):
-        super().__init__(f"the brand file {brand.name} is missing from {brand.parent}; the profile {profile.name} uses it")
+        super().__init__(f"the brand file {brand.name} is missing from {brand.parent}; the taste {profile.name} uses it")
         self.fix = f"Put {brand.name} back in {brand.parent}, or change the brand line in {profile}."
         self.file = str(brand)
 
@@ -291,7 +291,7 @@ def _found_guard(layers: list[Path], extra: list[str] | None, by_path: Path | No
         if bad := _not_theirs(flat):
             raise ProfileError(
                 f"{f} came with the folder you are in and sets {', '.join(bad)}. If it is yours, move it to "
-                f"{Path.home() / '.config' / 'rushes' / 'profiles'}, or name its folder with --profile-path"
+                f"{Path.home() / '.config' / 'rushes' / 'profiles'}, or name its folder with --taste-path"
             )
 
 
@@ -339,10 +339,10 @@ def asked_name(name: str) -> str:
 
 def _find_hub(name: str, sub: str) -> Path:
     if sub:
-        raise ProfileError(f"'{name}' is a shared style, not a {sub.rstrip('/')} file")
+        raise ProfileError(f"'{name}' is a shared taste, not a {sub.rstrip('/')} file")
     f = _share().hub_file(name)
     if not f.is_file():
-        raise ProfileNotFound(f"the shared style {name.removeprefix(HUB)} is not on this computer (a run never downloads one)")
+        raise ProfileNotFound(f"the shared taste {name.removeprefix(HUB)} is not on this computer (a run never downloads one)")
     return f.resolve()
 
 
@@ -355,7 +355,7 @@ def _same_kind(p: Path, extra: list[str] | None = None, by_path: bool = False) -
         if _within(p.parent.resolve(), found) and not _within(real, [*found, *chosen]):
             raise ProfileError(f"{p} came with the folder you are in and is a link to a file elsewhere")
     if shared_file(p) and not shared_file(real):
-        raise ProfileError(f"{p.name} is a link to a file that is not a shared style")
+        raise ProfileError(f"{p.name} is a link to a file that is not a shared taste")
     return real
 
 
@@ -365,11 +365,11 @@ def find(name: str, extra: list[str] | None = None, sub: str = "") -> Path:
     if name.startswith("builtin:"):
         builtin_name = name.removeprefix("builtin:")
         if not builtin_name or Path(builtin_name).name != builtin_name or Path(builtin_name).suffix:
-            raise ProfileError(f"invalid built-in profile name '{name}'")
+            raise ProfileError(f"invalid built-in taste name '{name}'")
         candidate = BUILTIN / sub / f"{builtin_name}.toml" if sub else BUILTIN / f"{builtin_name}.toml"
         if candidate.is_file():
             return candidate.resolve()
-        raise ProfileError(f"no built-in {sub.rstrip('/') or 'profile'} named '{builtin_name}'")
+        raise ProfileError(f"no built-in {sub.rstrip('/') or 'taste'} named '{builtin_name}'")
     p = Path(name).expanduser()
     if p.suffix == ".toml" and _exists(p):
         return _same_kind(p, extra, by_path=True)
@@ -380,7 +380,7 @@ def find(name: str, extra: list[str] | None = None, sub: str = "") -> Path:
     avail = sorted({q.stem for d in search_path(extra) for q in ((d / sub) if sub else d).glob("*.toml")})
     hint = difflib.get_close_matches(name, avail, n=1)
     raise ProfileNotFound(
-        f"no {sub.rstrip('/') or 'profile'} named '{name}'"
+        f"no {sub.rstrip('/') or 'taste'} named '{name}'"
         + (f" (did you mean '{hint[0]}'?)" if hint else "")
         + f". Available: {', '.join(avail)}"
     )
@@ -413,7 +413,7 @@ def name_problem(name: object) -> str | None:
 def checked_name(name: object) -> str:
     """``name`` when it can be the name of a profile, else a ``RushesError`` that says why (`name_problem`)."""
     if why := name_problem(name):
-        raise RushesError("usage", f"{name!r} is not a profile name: {why}", fix=NAME_FIX)
+        raise RushesError("usage", f"{name!r} is not a taste name: {why}", fix=NAME_FIX)
     assert isinstance(name, str)
     return name
 
@@ -429,7 +429,7 @@ def list_profiles(extra: list[str] | None = None) -> list[tuple[str, Path, str]]
             except tomllib.TOMLDecodeError as e:
                 desc = f"(invalid TOML: {e})"
             except ProfileError:
-                desc = "(not a valid shared style)"
+                desc = "(not a valid shared taste)"
             if why := name_problem(q.stem):
                 desc = f"(rename the file: {why})"
             seen[q.stem] = (q.stem, q, desc)
@@ -529,6 +529,10 @@ class Profile:
     entries: dict[str, dict[str, str]] = field(default_factory=dict)  # MERGED_KEYS: key -> entry -> file it came from
     made: dict[str, str] = field(default_factory=dict)  # flat key -> the shared style whose lock says it (still inherited)
 
+    # Run-only model decisions never become profile keys or travel with a style.
+    model_decisions: dict[str, dict] | None = field(default=None, repr=False, compare=False)
+    matte_defaults: dict = field(default_factory=dict, repr=False, compare=False)
+
     def get(self, key: str, default: Any = None) -> Any:
         return self.values.get(key, default)
 
@@ -618,7 +622,7 @@ def links(path: Path, extra: list[str] | None = None) -> Iterator[Path]:
         yield p
         ext = _read(p).get("extends")
         if ext and not isinstance(ext, str):
-            raise ProfileError(f"{p}: extends must be the name of a profile, in quotes")
+            raise ProfileError(f"{p}: extends must be the name of a taste, in quotes")
         if ext:
             # a profile may extend a same-named built-in (e.g. a private talking-head.toml extending the built-in one)
             home, stem = _home(p)
@@ -690,7 +694,7 @@ def load(
             if not isinstance(data["brand"], str):
                 raise ProfileError(
                     f"{f.name} has a [brand] table, so it is a brand file, not a profile: point a profile at it with "
-                    f'brand = "{f.name}" and validate that profile (rushes profile validate <profile>)'
+                    f'brand = "{f.name}" and validate that profile (rushes taste validate <profile>)'
                 )
             brand_file = (_home(f)[0] / data["brand"]).expanduser().resolve()
             branded = f
@@ -744,7 +748,7 @@ def load(
     if os.environ.get("RUSHES_AGENT_GUARD") == "1" and (blocked := _locked(cli_values, flat.get("locks") or [])):
         # an agent's --set is a proposal, and no proposal changes a key the creator owns (style.lock); theirs may
         raise ProfileError(
-            f"blocked_by_lock: {', '.join(blocked)} locked in profile '{name_of(path)}' (locks); an agent may not change it"
+            f"blocked_by_lock: {', '.join(blocked)} locked in taste '{name_of(path)}' (locks); an agent may not change it"
         )
     _merge_values(flat, source, cli_values, "--set")
     if (
@@ -772,7 +776,7 @@ def load(
     if validate_it:
         errs = validate(prof)
         if errs:
-            raise ProfileError(f"profile '{own_name}' is invalid:\n  " + "\n  ".join(errs))
+            raise ProfileError(f"taste '{own_name}' is invalid:\n  " + "\n  ".join(errs))
     for plat in flat.get("platforms", []) or []:
         try:
             prof.platforms[plat] = _read(find(plat, extra, sub="platforms"))
@@ -806,7 +810,7 @@ def _find_extends(ext: str, profile: Path, extra: list[str] | None) -> Path:
     if not any(target.is_relative_to(r) for r in roots):
         raise ProfileError(
             f"{profile}: extends {ext!r} leaves the profile folders ({', '.join(map(str, roots))}); "
-            "in an agent session a profile may only extend a profile inside them"
+            "in an agent session a taste may only extend a taste inside them"
         )
     if not _exists(target):
         raise ProfileError(f"{profile}: extends {ext!r}: no such profile ({target})")
@@ -836,8 +840,8 @@ def _from_platform(prof: Profile, extra: list[str] | None) -> None:
         fb = PLATFORM_FALLBACK[key]
         where = f"platform {hit}" if hit else "no listed platform (" + (", ".join(prof.platforms) or "none") + ")"
         log(
-            f'WARNING: profile {prof.name}: {key} = "platform", but {where} gives {field_}; using {fb:g}. '
-            f"Set {key} to a number in the profile to choose it."
+            f'WARNING: taste {prof.name}: {key} = "platform", but {where} gives {field_}; using {fb:g}. '
+            f"Set {key} to a number in the taste to choose it."
         )
         prof.values[key] = fb
         prof.source[key] = f"default ({field_} not given by any listed platform)"
@@ -847,7 +851,7 @@ def _find_in(name: str, dirs: list[Path], extra: list[str] | None = None) -> Pat
     for d in dirs:
         if _exists(d / f"{name}.toml"):
             return _same_kind(d / f"{name}.toml", extra)
-    raise ProfileError(f"extends '{name}': no other profile with that name on the search path")
+    raise ProfileError(f"extends '{name}': no other taste with that name on the search path")
 
 
 def validate(prof: Profile) -> list[str]:
@@ -986,13 +990,13 @@ def new(name: str, extends: str, dest_dir: Path, description: str = "", extra: l
     edit = importlib.import_module("rushes.profile_edit")  # kept out of the static stage-code graph
     proposal = importlib.import_module("rushes.profile_proposal")
     if why := name_problem(name):
-        raise ProfileError(f"{name!r} is not a profile name: {why}")
+        raise ProfileError(f"{name!r} is not a taste name: {why}")
     p = dest_dir / f"{name}.toml"
     if p.exists():
         raise ProfileError(f"{p} already exists")
     find(extends, extra)  # must exist
     value, where = edit.toml_value, [str(dest_dir), *(extra or [])]
-    text = f"""# {name}: your profile. Only write what differs from {value(extends)}; `rushes profile explain {name}` shows every
+    text = f"""# {name}: your taste. Only write what differs from {value(extends)}; `rushes taste explain {name}` shows every
 # effective value and where it came from. Keys: docs/profile-reference.md.
 description = {value(description or f"My {extends} videos")}
 extends = {value(extends)}

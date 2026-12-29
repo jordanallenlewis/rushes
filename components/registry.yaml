@@ -1237,11 +1237,11 @@ components:
   licence_flags:
   - weights-separate
   licence_fit_for_core: core
-  pinned_version: diffusers 0.43.0 (Flux2KleinPipeline); weights from the model repository's main branch
+  pinned_version: diffusers 0.43.0 (Flux2KleinPipeline); weights e7b7dc27f91deacad38e78976d1f2b499d76a294
   update_source:
     type: hf
     id: black-forest-labs/FLUX.2-klein-4B
-  install: pip install "rushes[generate-local]"; hf download black-forest-labs/FLUX.2-klein-4B (the user runs it; Rushes never downloads the weights)
+  install: rushes tools install best
   used_by:
   - thumbnails
   fallback: the thumbnails stage's frame-and-plate recipe; next local image provider
@@ -1569,6 +1569,23 @@ components:
   - cpu
   notes: Use only Lottie animations whose licence allows commercial use (LottieFiles "Simple License" per file).
   contract: {none: "not called by Rushes: no call"}
+- id: uniseg
+  stage: captions
+  name: uniseg
+  repo: https://bitbucket.org/emptypage/uniseg-py
+  homepage: https://uniseg-py.readthedocs.io/
+  licence: MIT
+  licence_flags: []
+  licence_fit_for_core: core
+  pinned_version: 0.10.1
+  update_source: {type: pypi, id: uniseg}
+  install: pip install uniseg
+  used_by: [captions]
+  fallback: Keep the cue together.
+  format_coverage: [all]
+  hardware_profiles: [cpu]
+  notes: Unicode grapheme clusters and line breaking for multilingual captions.
+  contract: {none: "pure Python text boundaries, no external program"}
 - id: pysubs2-libass
   stage: captions
   name: pysubs2 + libass
@@ -3302,3 +3319,142 @@ models:
     sha256: afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c
     size: 99060839
   notes: Per-frame, so it needs the temporal filter. URL pinned to an HF commit.
+# Caption fonts use the same verified, opt-in downloader as weights. Each pack includes the unmodified fonts and OFL.
+- id: noto-hi
+  name: Noto Sans Devanagari (Hindi captions)
+  licence: OFL-1.1
+  tier: core
+  pinned_version: e0ddd89f2ace818daaa29029b6f19374b8ce4d77
+  update_source:
+    type: github-commits
+    id: notofonts/notofonts.github.io
+  used_by: captions, render, Studio preview
+  files:
+  - name: NotoSansDevanagari-Regular.ttf
+    url: https://raw.githubusercontent.com/notofonts/notofonts.github.io/e0ddd89f2ace818daaa29029b6f19374b8ce4d77/fonts/NotoSansDevanagari/full/ttf/NotoSansDevanagari-Regular.ttf
+    sha256: 573e525d9f4923d34645fe752475419f45f8dec5a8e43f3e83c5c5f43d1f2ff9
+    size: 277680
+  - name: NotoSansDevanagari-Bold.ttf
+    url: https://raw.githubusercontent.com/notofonts/notofonts.github.io/e0ddd89f2ace818daaa29029b6f19374b8ce4d77/fonts/NotoSansDevanagari/full/ttf/NotoSansDevanagari-Bold.ttf
+    sha256: 6caddbb6add29ac171bc243181647fe427f4a7ed35c47cad42e3f79b37305373
+    size: 274920
+  - name: OFL.txt
+    url: https://raw.githubusercontent.com/notofonts/devanagari/7810f785f3e530048852cd14c226e8b3d3b4654f/OFL.txt
+    sha256: a216f6f8d85c7228093e0ee5e258d9d377e6671f68acb4db1930b29583d0f331
+    size: 4386
+  notes: Copyright 2022 The Noto Project Authors. Full face with Latin characters for mixed speech.
+- id: noto-ar
+  name: Noto Sans Arabic (Arabic captions)
+  licence: OFL-1.1
+  tier: core
+  pinned_version: e0ddd89f2ace818daaa29029b6f19374b8ce4d77
+  update_source:
+    type: github-commits
+    id: notofonts/notofonts.github.io
+  used_by: captions, render, Studio preview
+  files:
+  - name: NotoSansArabic-Regular.ttf
+    url: https://raw.githubusercontent.com/notofonts/notofonts.github.io/e0ddd89f2ace818daaa29029b6f19374b8ce4d77/fonts/NotoSansArabic/full/ttf/NotoSansArabic-Regular.ttf
+    sha256: 7ed3fe069312aceac454f17cf613a30f95271d6ed7ce58005ed4d016bd3823d7
+    size: 271652
+  - name: NotoSansArabic-Bold.ttf
+    url: https://raw.githubusercontent.com/notofonts/notofonts.github.io/e0ddd89f2ace818daaa29029b6f19374b8ce4d77/fonts/NotoSansArabic/full/ttf/NotoSansArabic-Bold.ttf
+    sha256: 5ccd1a8914f7c7e8aa8050f2c7c37b10fc5e855f06583c2a2248a436aad3fc0f
+    size: 298372
+  - name: OFL.txt
+    url: https://raw.githubusercontent.com/notofonts/arabic/f1ba474be91d6a5d2cfcc4374bb03cc5f1011088/OFL.txt
+    sha256: a7a5a25eb188bf1cd96982030d53e23c33485c69b1044a562254226857ee13af
+    size: 4382
+  notes: Copyright 2022 The Noto Project Authors. Full face with Latin characters for mixed speech.
+- id: noto-ja
+  name: Noto Sans JP (Japanese captions)
+  licence: OFL-1.1
+  tier: core
+  pinned_version: f8d157532fbfaeda587e826d4cd5b21a49186f7c
+  update_source:
+    type: github-commits
+    id: notofonts/noto-cjk
+  used_by: captions, render, Studio preview
+  files:
+  - name: NotoSansJP-Regular.otf
+    url: https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/SubsetOTF/JP/NotoSansJP-Regular.otf
+    sha256: dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073
+    size: 4533028
+  - name: NotoSansJP-Bold.otf
+    url: https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/SubsetOTF/JP/NotoSansJP-Bold.otf
+    sha256: 1b0edfb500b73a4fa8a4fcaae1bbbd403994e08e73e3e0da37e70d3853f42c5f
+    size: 4656448
+  - name: OFL.txt
+    url: https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/LICENSE
+    sha256: 6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2
+    size: 4301
+  notes: Copyright 2014-2021 Adobe. Upstream region-specific subset of Noto Sans CJK.
+- id: noto-ko
+  name: Noto Sans KR (Korean captions)
+  licence: OFL-1.1
+  tier: core
+  pinned_version: f8d157532fbfaeda587e826d4cd5b21a49186f7c
+  update_source:
+    type: github-commits
+    id: notofonts/noto-cjk
+  used_by: captions, render, Studio preview
+  files:
+  - name: NotoSansKR-Regular.otf
+    url: https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/SubsetOTF/KR/NotoSansKR-Regular.otf
+    sha256: 69975a0ac8472717870aefeab0a4d52739308d90856b9955313b2ad5e0148d68
+    size: 4644748
+  - name: NotoSansKR-Bold.otf
+    url: https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/SubsetOTF/KR/NotoSansKR-Bold.otf
+    sha256: 5a6ceb287ed2fc6cfc6213144ebea68cbd94b20fc9eb873d8486493bf02d9bda
+    size: 4816044
+  - name: OFL.txt
+    url: https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/LICENSE
+    sha256: 6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2
+    size: 4301
+  notes: Copyright 2014-2021 Adobe. Upstream region-specific subset of Noto Sans CJK.
+- id: noto-zh-hans
+  name: Noto Sans SC (Simplified Chinese captions)
+  licence: OFL-1.1
+  tier: core
+  pinned_version: f8d157532fbfaeda587e826d4cd5b21a49186f7c
+  update_source:
+    type: github-commits
+    id: notofonts/noto-cjk
+  used_by: captions, render, Studio preview
+  files:
+  - name: NotoSansSC-Regular.otf
+    url: https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf
+    sha256: faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9
+    size: 8331336
+  - name: NotoSansSC-Bold.otf
+    url: https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/SubsetOTF/SC/NotoSansSC-Bold.otf
+    sha256: c6cb5a93abaa9edc8ee7463b7ebb7f42d618d40e6ed2f7a5371c97b0b64767c0
+    size: 8543168
+  - name: OFL.txt
+    url: https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/LICENSE
+    sha256: 6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2
+    size: 4301
+  notes: Copyright 2014-2021 Adobe. Upstream region-specific subset of Noto Sans CJK.
+- id: noto-zh-hant
+  name: Noto Sans TC (Traditional Chinese captions)
+  licence: OFL-1.1
+  tier: core
+  pinned_version: f8d157532fbfaeda587e826d4cd5b21a49186f7c
+  update_source:
+    type: github-commits
+    id: notofonts/noto-cjk
+  used_by: captions, render, Studio preview
+  files:
+  - name: NotoSansTC-Regular.otf
+    url: https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/SubsetOTF/TC/NotoSansTC-Regular.otf
+    sha256: 5bab0cb3c1cf89dde07c4a95a4054b195afbcfe784d69d75c340780712237537
+    size: 5683368
+  - name: NotoSansTC-Bold.otf
+    url: https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/SubsetOTF/TC/NotoSansTC-Bold.otf
+    sha256: 55420b259eb119bf5f2a0aadba10cf9d736c12d64ab93e78546d69ef5f43558b
+    size: 5839972
+  - name: OFL.txt
+    url: https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/LICENSE
+    sha256: 6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2
+    size: 4301
+  notes: Copyright 2014-2021 Adobe. Upstream region-specific subset of Noto Sans CJK.

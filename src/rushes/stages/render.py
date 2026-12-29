@@ -21,7 +21,7 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
-from .. import exposure_match, made_facts, mezzanine, nle
+from .. import caption_fonts, exposure_match, made_facts, mezzanine, nle
 from .. import join_style as J
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
@@ -85,7 +85,15 @@ def burn_fontsdir(ctx: Ctx, folder: Path | None = None) -> str:
     brand's folder does not have it. A brand folder is copied into ``folder`` (the render's own scratch by default; a stage that runs beside the render names one of its own)."""
     from ..captions_place import font_file  # noqa: PLC0415
 
-    brand = Path(caption_fontsdir(ctx)).expanduser()
+    # A separate renderer with its own scratch folder (Shorts) uses its own subtitles.
+    pack = caption_fonts.header(ctx.w("captions.ass"))[0] if folder is None else ""
+    if pack:
+        faces = caption_fonts.installed(pack)
+        if not faces:
+            raise StageFailed("The caption font is no longer installed.", fix=f"rushes models fetch {pack}")
+        brand = faces
+    else:
+        brand = Path(caption_fontsdir(ctx)).expanduser()
     if brand == INTER_DIR or not brand.is_dir():
         return str(INTER_DIR)
     folder = folder or ctx.w(RENDER_DIR) / "fonts"
@@ -825,6 +833,7 @@ def render(ctx: Ctx) -> None:
         bool(ctx.p("captions.burn", True))
         and ctx.p("captions.mode", "running") != "off"
         and ctx.w("captions.ass").exists()
+        and not caption_fonts.header(ctx.w("captions.ass"))[1]
         and bool(read_artifact(ctx.w("words_out.json"), "words_out"))
     )
     ass = ctx.w("captions.ass") if burn else None

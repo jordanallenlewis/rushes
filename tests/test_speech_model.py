@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from rushes import copies, profiles, readiness
+from rushes import copies, models, profiles, readiness
 from rushes import speech_model as S
 from rushes.contract import RushesError
 from rushes.engines.asr import ASR, MODEL_REVISIONS, AsrReq
@@ -55,6 +55,10 @@ def here(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr("rushes.stages.transcribe._a_worker", lambda: False)
     monkeypatch.setattr(hub.constants, "HF_HUB_OFFLINE", False)
+    monkeypatch.setattr(hub.constants, "HF_HUB_CACHE", str(tmp_path / "hub"))
+    files = tuple((name, len(data), hashlib.sha256(data).hexdigest()) for name, data in {**SMALL, S.BIG: WEIGHTS}.items())
+    for name in ("small", "small.en"):
+        monkeypatch.setitem(S.PACKAGES, name, (MODEL_REVISIONS[name], files))
     monkeypatch.setattr(S, "WAIT_S", 0.01)
     return fake
 
@@ -83,11 +87,19 @@ def test_the_state_follows_the_recogniser_that_will_run(tmp_path, monkeypatch):
         assert S.state(EN)["state"] == "ready"
     folder = tmp_path / "own-model"
     folder.mkdir()
+    assert S.state(_prof(**{"transcribe.model": str(folder)}))["state"] == "missing"
+    for file, body in {**SMALL, S.BIG: WEIGHTS}.items():
+        (folder / file).write_bytes(body)
     assert S.state(_prof(**{"transcribe.model": str(folder)}))["state"] == "ready"
     _put(tmp_path / "models", "small.en", names=(*SMALL,))  # without the weights it is not there
     assert S.state(EN)["state"] == "missing" and not readiness.speech_cached()
     _put(tmp_path / "models", "small.en")
-    assert S.state(EN)["state"] == "ready" and readiness.speech_cached()
+    assert S.state(EN)["state"] == "ready" and readiness.speech_cached("small.en")
+    assert not readiness.speech_cached()
+    auto = _prof(**{"transcribe.language": "auto"})
+    assert S.state(auto)["size"] == readiness.speech_part()["size"] == S.SIZES["small"]
+    _put(tmp_path / "models", "small")
+    assert readiness.speech_cached() and S.state(auto)["state"] == "ready"
 
 
 def test_the_language_decides_which_model(tmp_path):
@@ -145,13 +157,39 @@ def test_the_state_opens_no_connection(monkeypatch):
 def server(monkeypatch):
     """A hub on this computer: ``ask`` holds the range of every request, ``pace`` waits before each 64 KB, ``cut`` ends the
     next answers early, ``code`` refuses, ``body`` is what it sends."""
-    own = SimpleNamespace(ask=[], pace=lambda sent: None, cut=[], code=0, body=WEIGHTS, small=[], revisions=[])
+    own = SimpleNamespace(
+        ask=[],
+        pace=lambda sent: None,
+        cut=[],
+        code=0,
+        body=WEIGHTS,
+        small=[],
+        revisions=[],
+        helpers=dict(SMALL),
+        refused=False,
+        names=[],
+    )
 
     class Answer(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
 
         def do_GET(self):
+            repo, path = self.path.lstrip("/").split("/resolve/")
+            revision, name = path.split("/")
+            assert "Authorization" not in self.headers
+            own.names.append(name)
+            if name != S.BIG:
+                own.small.append(revision)
+                if own.refused:
+                    self.send_error(403)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(own.helpers[name])))
+                self.end_headers()
+                self.wfile.write(own.helpers[name])
+                return
+            own.revisions.append((repo, revision))
             own.ask.append(self.headers.get("Range"))
             if own.code:
                 self.send_error(own.code)
@@ -168,33 +206,21 @@ def server(monkeypatch):
             except OSError:
                 pass
 
-    class Api:
-        def model_info(self, repo, *, revision=None, files_metadata=False):
-            own.revisions.append((repo, revision))
-            files = [SimpleNamespace(rfilename=n, size=len(b), lfs=None) for n, b in SMALL.items()]
-            lfs = SimpleNamespace(size=len(WEIGHTS), sha256=hashlib.sha256(WEIGHTS).hexdigest())
-            files += [
-                SimpleNamespace(rfilename=S.BIG, size=lfs.size, lfs=lfs),
-                SimpleNamespace(rfilename="README.md", size=9, lfs=None),
-            ]
-            return SimpleNamespace(sha=revision or "f" * 40, siblings=files)
+    original = S.entry
 
-    def snapshot(repo, *, revision, cache_dir, allow_patterns, **kw):
-        assert S.BIG not in allow_patterns
-        own.small.append(revision)
-        folder = Path(cache_dir) / f"models--{repo.replace('/', '--')}" / "snapshots" / revision
-        folder.mkdir(parents=True, exist_ok=True)
-        for name, body in SMALL.items():
-            (folder / name).write_bytes(body)
+    def local(model):
+        record = original(model)
+        for f in record["files"]:
+            assert f["url"].startswith("https://huggingface.co/")
+            f["url"] = f["url"].replace("https://huggingface.co", f"http://127.0.0.1:{web.server_port}")
+        return record
 
     web = ThreadingHTTPServer(("127.0.0.1", 0), Answer)
     web.daemon_threads = True
     threading.Thread(target=web.serve_forever, daemon=True).start()
     for name in ("no_proxy", "NO_PROXY"):
         monkeypatch.setenv(name, "127.0.0.1")
-    monkeypatch.setattr(hub, "HfApi", Api)
-    monkeypatch.setattr(hub, "snapshot_download", snapshot)
-    monkeypatch.setattr(hub, "hf_hub_url", lambda repo, name, revision: f"http://127.0.0.1:{web.server_port}/{revision}/{name}")
+    monkeypatch.setattr(S, "entry", local)
     yield own
     web.shutdown()
     web.server_close()
@@ -214,7 +240,7 @@ def _ended(fetch, prof=EN):
 
 
 def _part(tmp_path) -> Path | None:
-    return next(iter((tmp_path / "models").rglob("*.part")), None)
+    return next(iter((tmp_path / "models").rglob(S.BIG + ".part")), None)
 
 
 def test_a_download_makes_the_model_ready(tmp_path, server):
@@ -222,8 +248,11 @@ def test_a_download_makes_the_model_ready(tmp_path, server):
     assert fetch.start(EN)["state"] in ("downloading", "ready")
     assert _ended(fetch)["state"] == "ready"
     pin = MODEL_REVISIONS["small.en"]
-    assert server.revisions == [("Systran/faster-whisper-small.en", pin)] and server.small == [pin]
-    folder = tmp_path / "models/models--Systran--faster-whisper-small.en/snapshots" / pin
+    assert server.revisions == [("Systran/faster-whisper-small.en", pin)] and server.small == [pin] * len(SMALL)
+    assert server.names == [*SMALL, S.BIG]
+    folder = tmp_path / "models" / S.entry("small.en")["id"]
+    assert folder == S.verified_path("small.en")
+    assert not list(folder.glob("*.part*"))
     assert (folder / S.BIG).read_bytes() == WEIGHTS and _part(tmp_path) is None
     assert fetch.start(EN)["state"] == "ready" and len(server.ask) == 1
 
@@ -255,10 +284,12 @@ def test_the_next_try_goes_on_where_it_stopped(tmp_path, server):
     assert _ended(fetch)["state"] == "ready" and server.ask == [None, f"bytes={1 << 20}-"]
     # and what an earlier program left behind is used as well
     done = next((tmp_path / "models").rglob(S.BIG))
-    sha = hashlib.sha256(WEIGHTS).hexdigest()
-    done.rename(done.parents[2] / f"{S.BIG}.{sha[:16]}.part")
+    record = S.entry("small.en")
+    part = done.rename(done.with_suffix(".bin.part"))
+    models._identity(part).write_text(models._pin(record, record["files"][-1]))
     with open(_part(tmp_path), "r+b") as f:
         f.truncate(1000)
+    assert S.remaining("small.en") == len(WEIGHTS) - 1000
     again = S.Fetch()
     again.start(EN)
     assert _ended(again)["state"] == "ready" and server.ask[-1] == "bytes=1000-"
@@ -292,13 +323,10 @@ def _plain(text: str) -> None:
     assert "Your footage is safe" in text
 
 
-@pytest.mark.parametrize("where", ["list", "file", "offline"])
+@pytest.mark.parametrize("where", ["helper", "file", "offline"])
 def test_a_refused_connection_is_told_in_plain_words(monkeypatch, server, where):
-    def refused(*a, **k):
-        raise hub.errors.LocalEntryNotFoundError(REFUSED)
-
-    if where == "list":
-        monkeypatch.setattr(hub.HfApi, "model_info", refused)
+    if where == "helper":
+        server.refused = True
     elif where == "file":
         server.code = 403
     else:
@@ -329,8 +357,11 @@ def test_a_full_disk_says_how_much_room_it_needs(monkeypatch, server):
 
 # ---------------------------------------------------------------------------------------------------- where it is needed
 @pytest.fixture
-def refused(here, monkeypatch):
+def refused(here, monkeypatch, tmp_path):
     """The recogniser is asked to load a model it cannot get."""
+    _put(tmp_path / "models", "small.en")
+    _put(tmp_path / "models", "small")  # new projects detect the spoken language
+    monkeypatch.setattr(models, "fetch", lambda *a, **k: pytest.fail("no network"))
     tried = []
 
     class WhisperModel:
@@ -359,6 +390,7 @@ def test_the_recogniser_names_the_missing_model(here, monkeypatch, tmp_path, err
     def load(*a, **k):
         raise error
 
+    _put(tmp_path / "models", "small.en")
     here.WhisperModel = type("WhisperModel", (), {"__init__": load})
     sf.write(tmp_path / "v.wav", np.zeros(1600, np.float32), 16000)
     with pytest.raises(Exception) as e:  # noqa: PT011 - which one is what is asked
@@ -428,3 +460,128 @@ def test_a_recording_without_sound_needs_no_model(tmp_path, monkeypatch):
         check=True,
     )
     assert S.state(profiles.load("talking-head"), tmp_path)["state"] in ("missing", "none")
+
+
+def test_english_only_cpp_weights_cannot_be_offered_for_detection(tmp_path, monkeypatch):
+    from rushes.pipeline import StageFailed
+
+    path = tmp_path / "ggml-small.en-q5_0.bin"
+    path.write_bytes(b"x")
+    monkeypatch.setenv("RUSHES_WHISPER_MODEL", str(path))
+    monkeypatch.setattr("rushes.stages.transcribe.which", lambda name: "/bin/true")
+    assert S.state(EN)["state"] == "ready"
+    with pytest.raises(StageFailed, match="only understands English"):
+        S.state(_prof(**{"transcribe.language": "auto"}))
+
+
+def test_pause_and_resume(server):
+    server.pace = lambda sent: time.sleep(0.025)
+    fetch = S.Fetch()
+    fetch.start(EN)
+    _until(lambda: fetch.view(EN).get("done", 0) > 100000)
+    fetch.pause(EN, True)
+    _until(lambda: fetch._job.over)
+    assert fetch.view(EN)["paused"] and not fetch.downloading()
+    assert fetch.start(EN)["paused"]
+    fetch.pause(EN, False)
+    assert _ended(fetch)["state"] == "ready"
+    assert server.ask[1].startswith("bytes=")
+
+
+@pytest.mark.parametrize("name", [*SMALL, S.BIG])
+def test_every_file_is_verified_in_the_read_only_hub_cache(tmp_path, name):
+    folder = _put(tmp_path / "hub", "small.en")
+    blobs = folder.parents[1] / "blobs"
+    blobs.mkdir()
+    file = folder / name
+    blob = file.rename(blobs / "hash")
+    file.symlink_to(blob)
+    assert S.verified_path("small.en") == folder
+    assert S.remaining("small.en") == 0
+    blob.write_bytes(b"!" * blob.stat().st_size)
+    assert not S.cached("small.en")
+    with pytest.raises(EngineError):
+        S.verified_path("small.en")
+    assert not (tmp_path / "models").exists()
+    assert not list(folder.glob("*.sha256"))
+
+
+def test_hub_links_cannot_leave_the_repository_and_extra_helpers_do_not_load(tmp_path):
+    folder = _put(tmp_path / "hub", "small.en")
+    config = folder / "config.json"
+    outside = config.rename(tmp_path / "personal")
+    config.symlink_to(outside)
+    assert not S.cached("small.en")
+    config.unlink()
+    outside.rename(config)
+    assert S.cached("small.en")
+    (folder / "preprocessor_config.json").write_text("{}")
+    assert not S.cached("small.en")
+
+
+def test_bad_helper_stops_before_the_large_download_and_changed_helpers_never_load(server):
+    server.helpers["tokenizer.json"] = b"[]"
+    with pytest.raises(RushesError, match="sha256"):
+        S.fetch_reviewed("small.en")
+    assert not server.ask and not S.cached("small.en")
+    server.helpers.update(SMALL)
+    seen = []
+    folder = S.fetch_reviewed("small.en", lambda *args: seen.append(args))
+    assert seen[-1] == (S.entry("small.en")["id"], S.BIG, len(WEIGHTS), len(WEIGHTS))
+    assert S.cached("small.en")
+    (folder / "vocabulary.txt").write_bytes(b"b\n")
+    assert not S.cached("small.en")
+
+
+def test_a_partial_from_another_revision_is_not_resumed(tmp_path, server):
+    record = S.entry("small.en")
+    part = tmp_path / "models" / record["id"] / "model.bin.part"
+    part.parent.mkdir(parents=True)
+    part.write_bytes(WEIGHTS[:1000])
+    old = {**record, "pinned_version": "a" * 40}
+    models._identity(part).write_text(models._pin(old, record["files"][-1]))
+    assert S.remaining("small.en") == len(WEIGHTS) + sum(map(len, SMALL.values()))
+    assert S.fetch_reviewed("small.en") == part.parent
+    assert server.ask == [None] and not models._identity(part).exists()
+
+
+def test_first_use_only_fetches_the_reviewed_default(monkeypatch, server):
+    from rushes.engines import remote
+
+    for model in ("unreviewed/repository", "medium", "tiny", "large-v3-turbo"):
+        assert not S.auto_fetch(model)
+        with pytest.raises(EngineError, match="transcript"):
+            S.verified_path(model, fetch=True)
+        assert S.Fetch().start(_prof(**{"transcribe.model": model}), automatic=True)["state"] == "failed"
+    assert S.Fetch().start(_prof(**{"transcribe.model": "unreviewed/repository"}))["state"] == "failed"
+    for variable in (remote.SERVING_ENV, "RUSHES_AGENT_GUARD"):
+        with monkeypatch.context() as m:
+            m.setenv(variable, "1")
+            with pytest.raises(EngineError, match="transcript"):
+                S.verified_path("small.en", fetch=True)
+    assert not server.names
+    assert S.auto_fetch("small") and S.auto_fetch("small.en")
+    assert S.verified_path("small.en", fetch=True) == S.verified_path("small.en")
+    assert server.names == [*SMALL, S.BIG]
+
+
+def test_the_speech_bar_finishes_only_after_the_last_file_check(tmp_path, monkeypatch):
+    # Publishing the final stamp makes the model readable just before the installer returns.
+    seen = threading.Event()
+    release = threading.Event()
+
+    def finish(job):
+        _put(tmp_path / "models", job.model)
+        seen.set()
+        release.wait(5)
+
+    monkeypatch.setattr(S, "_fetch", finish)
+    fetch = S.Fetch()
+    fetch.start(EN)
+    try:
+        assert seen.wait(5)
+        assert S.cached("small.en")
+        assert fetch.view(EN)["state"] == "downloading"
+    finally:
+        release.set()
+    assert _ended(fetch)["state"] == "ready"

@@ -22,11 +22,13 @@ Cfg = Callable[[str, Any], Any]  # a profile lookup: cfg("graphics.enabled", Fal
 Ready = dict[str, tuple[bool, str]]  # tool -> (can run here, how to get it)
 
 
-def machine(cfg: Cfg, section: Callable[[str], dict] | None = None) -> Ready:
+def machine(cfg: Cfg, section: Callable[[str], dict] | None = None, decisions: dict | None = None) -> Ready:
     """Whether each first-choice tool can run on this machine, and the command or key that gets it. No network, no
     model load. ``section``: a profile's ``section(name)`` (its values are flat dotted keys, which ``cfg("generate")``
     does not gather); without it the section is looked up as one value."""
-    from . import align, generate, models, tools  # noqa: PLC0415
+    from . import align, generate, models, speech_model, tools  # noqa: PLC0415
+    from .contract import RushesError  # noqa: PLC0415
+    from .engines.asr_model import profile_model  # noqa: PLC0415
     from .engines.graphics_cinetic import cinetic_status  # noqa: PLC0415
     from .mediapipe_runtime import mediapipe_available  # noqa: PLC0415
     from .util import find_deep_filter  # noqa: PLC0415
@@ -43,11 +45,19 @@ def machine(cfg: Cfg, section: Callable[[str], dict] | None = None) -> Ready:
     blocked = align.readiness()
     cpp_model = os.environ.get("RUSHES_WHISPER_MODEL") or cfg("transcribe.whisper_cpp_model", "")
     cpp = shutil.which(os.environ.get("RUSHES_WHISPER_BIN") or "whisper-cli")
+    chosen = (decisions or {}).get("speech", {})
+    speech = (False, "install rushes[asr] or supply transcript.json")
+    if chosen.get("reason"):
+        speech = (False, chosen["reason"])
+    elif importlib.util.find_spec("faster_whisper") is not None:
+        try:
+            name = profile_model(cfg)
+            first_use = not chosen.get("computer") and speech_model.auto_fetch(name)
+            speech = (speech_model.cached(name) or first_use, speech_model.CHOOSE)
+        except RushesError as exc:
+            speech = (False, exc.fix)
     ready = {
-        "faster-whisper": (
-            importlib.util.find_spec("faster_whisper") is not None,
-            "install rushes[asr] or supply transcript.json",
-        ),
+        "faster-whisper": speech,
         "whisper.cpp": (
             bool(cpp and cpp_model and Path(cpp_model).expanduser().is_file()),
             "install whisper-cli and set transcribe.whisper_cpp_model",

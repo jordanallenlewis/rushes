@@ -278,7 +278,8 @@ class Speech:
     def view(self, prof, take=None):
         return dict(self.now)
 
-    def start(self, prof):
+    def start(self, prof, *, automatic=False):
+        self.automatic = automatic
         self.started += 1
         self.now = {"state": "downloading", "done": 10, "total": 100, "left": 9}
         return self.now
@@ -317,7 +318,7 @@ def test_the_storyboard_waits_for_the_speech_model(waiting):
     got = w.making(lambda m: m.get("waits"))
     assert (got["state"], got["step"], got["waits"]["done"], got["waits"]["total"]) == ("running", "speech-model", 10, 100)
     post(w.c, f"{w.url}/make", profile="talking-head")
-    assert w.speech.started == 1 and not w.ran.exists()
+    assert w.speech.started == 1 and w.speech.automatic and not w.ran.exists()
     assert w.c.get("/api/takes", headers=AUTH).json()["data"][0]["making"] == "talking-head"  # the list says so, too
     w.speech.now = {"state": "ready"}
     got = w.making(lambda m: m["state"] != "running")
@@ -592,7 +593,7 @@ def test_styles_for_start_include_the_caption_lock_and_mode(beach):
     rows = beach.c.get("/api/profiles?facts=1", headers=AUTH).json()["data"]
     silent = next(r for r in rows if r["name"] == "silent")
     assert silent["facts"]["captions.mode"] == "off"
-    assert silent["captionLock"] == "This style makes no subtitles."
+    assert silent["captionLock"] == "This taste makes no subtitles."
     row = next(r for r in rows if r["name"] == "quiet")
     assert row["facts"]["captions.mode"] == "off"
-    assert row["captionLock"] == "Choose another style to change subtitles."
+    assert row["captionLock"] == "Choose another taste to change subtitles."

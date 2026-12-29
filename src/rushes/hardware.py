@@ -209,6 +209,16 @@ def vulkan_devices(summary: str) -> list[dict]:
 
 def cpu_name(cpuinfo: str | None = None) -> str | None:
     """The processor's name ("AMD Ryzen 7 7840HS w/ Radeon 780M Graphics"); ``cpuinfo`` is /proc/cpuinfo's text."""
+    if cpuinfo is None and platform.system() == "Windows":
+        # platform.processor() usually gives only a family, model number and stepping here.
+        with contextlib.suppress(ImportError, OSError):
+            import winreg  # noqa: PLC0415
+
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+                name = winreg.QueryValueEx(key, "ProcessorNameString")[0]
+                if isinstance(name, str) and name.strip():
+                    return " ".join(name.split())
+        return platform.processor() or None
     if cpuinfo is None and platform.system() == "Darwin":
         return _cmd(["sysctl", "-n", "machdep.cpu.brand_string"]).strip() or None
     if cpuinfo is None:
@@ -218,6 +228,19 @@ def cpu_name(cpuinfo: str | None = None) -> str | None:
             cpuinfo = ""
     m = re.search(r"^model name\s*:\s*(.+)$", cpuinfo, re.M)
     return " ".join(m[1].split()) if m else (platform.processor() or None)
+
+
+NO_NVIDIA_DRIVER = "Rushes found the card, but the NVIDIA driver did not report it. Models run on the processor."
+
+
+def nvidia_download_mb() -> int:
+    """The size the desktop bundled for this OS. Call only for a detected NVIDIA card."""
+    if os.getenv("RUSHES_DESKTOP") != "cpu" or os.getenv("RUSHES_MANAGED") != "1":
+        return 0
+    if os.getenv("CUDA_VISIBLE_DEVICES", "0").strip() in ("", "-1"):
+        return 0
+    size = os.getenv("RUSHES_GRAPHICS_MB", "")
+    return int(size) if size.isdecimal() and len(size) <= 6 else 0
 
 
 def graphics() -> tuple[dict[str, dict], list[str]]:
@@ -233,7 +256,7 @@ def graphics() -> tuple[dict[str, dict], list[str]]:
         if q and "failed" not in q.lower():
             gpus["nvidia"] = {"devices": [x.strip() for x in q.splitlines()]}
     if "0x10de" in vendors and "nvidia" not in gpus:
-        gpus["nvidia"] = {"devices": ["NVIDIA GPU (driver tools not found)"]}
+        gpus["nvidia"] = {"devices": ["NVIDIA GPU (driver tools not found)"], "driver_missing": True}
     if "0x1002" in vendors:
         info: dict = {"devices": ["AMD GPU"]}
         if which("rocminfo"):
@@ -1329,6 +1352,9 @@ def stage_plan(profile, caps: dict, remote=None) -> dict[str, dict]:  # noqa: AN
     from .engines.ports import device_label, required_models  # noqa: PLC0415
     from .engines.select import plan_family  # noqa: PLC0415
 
+    decision_api = importlib.import_module(".model_decision", __package__)
+    if hasattr(profile, "model_decisions"):
+        profile = decision_api.apply(profile)
     cap_mem = max_memory_gb(profile.get("hardware.max_memory_gb", 0))
     from .compute import available_cores  # noqa: PLC0415
 
@@ -1346,13 +1372,15 @@ def stage_plan(profile, caps: dict, remote=None) -> dict[str, dict]:  # noqa: AN
         }
 
         def order(eng, backends):  # noqa: ANN001, ANN202
-            return rm.plan_backends(eng, backends, accel, worker.client, **opts)
+            return rm.plan_backends(eng, backends, accel, worker.client, decision=decision, **opts)
 
     plan: dict[str, dict] = {}
     for fam, prt in PORTS.items():
         if not prt.core or not prt.engines():
             continue
         try:
+            job = "speech" if fam == "asr" else fam
+            decision = (getattr(profile, "model_decisions", None) or {}).get(job, {})
             offered = (lambda e, o=order: any(b.startswith("remote:") for b in o(e, ()))) if order else None
             eid, backends, man = plan_family(prt, profile, caps, offered)
             eng = prt.engines()[eid]
@@ -1395,6 +1423,10 @@ def stage_plan(profile, caps: dict, remote=None) -> dict[str, dict]:  # noqa: AN
                 if model_ids
                 else "none"
             )
+            if decision.get("revision"):
+                plan[fam]["revision"] = decision["revision"]
+            if decision.get("reason"):
+                plan[fam]["warnings"].append(decision["reason"])
             if remote_warning:
                 plan[fam]["warnings"].append(remote_warning)
             if model_ids and not backends[0].startswith("remote:"):

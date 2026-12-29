@@ -3,7 +3,7 @@
 The whole screen, always. Small captions sit low, the pace leaves time to read, and your camera waits in a corner.
 
 File: [`screen-lesson.rushes-profile.toml`](../../examples/styles/screen-lesson.rushes-profile.toml). It builds on the built-in `screen-tutorial`; what the
-file does not name comes from there. [How to use a starter style](README.md#use-one).
+file does not name comes from there. [How to use a starter taste](README.md#use-one).
 
 ## What it is for
 
@@ -13,14 +13,14 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 ## What it is not for
 
 - Fast product videos: take [product-demo](product-demo.md).
-- Upright video. A screen does not fit an upright frame, so this style makes no Shorts.
+- Upright video. A screen does not fit an upright frame, so this taste makes no Shorts.
 - Screens with very small text, see below.
 
 ## What you need
 
-- Screen recording: 1920 x 1080 with the program enlarged to 125 or 150 percent. **Rushes will not zoom in for you in this style**, so text must be large in the recording itself.
+- Screen recording: 1920 x 1080 with the program enlarged to 125 or 150 percent. **Rushes will not zoom in for you in this taste**, so text must be large in the recording itself.
 - Camera: optional, a second file with `cam` in its name. It goes into a corner and now and then fills the frame.
-- Microphone: one close to the mouth. The style evens out a voice but does not repair a room full of echo.
+- Microphone: one close to the mouth. The taste evens out a voice but does not repair a room full of echo.
 - Graphics memory: none. Everything here runs on the processor. A graphics card only makes speech recognition and the export faster.
 - Optional: `rushes[asr,align,face]` and the core models.
 
@@ -41,7 +41,7 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 | `cut.pre_roll = 0.3` | The picture is there before the voice explains it. |
 | `cut.post_roll = 0.6` | The result stays visible after the last word. |
 | `cut.min_piece = 1.5` | A screen that jumps often is hard to follow. |
-| `captions.size = 0.058` | Smaller than in the other styles, because captions cover part of the program. |
+| `captions.size = 0.058` | Smaller than in the other tastes, because captions cover part of the program. |
 | `captions.position = 0.955` | As low as it reads well: most programs keep only a status line there. |
 | `brand_values.accent_color = "#4FD8FF"` | Light blue reads on white windows and on dark ones, inside the dark edge. |
 | `camoverlay.size = 0.18` | A small camera. The screen is the subject. |

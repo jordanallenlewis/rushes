@@ -202,7 +202,7 @@
     return true;
   }
   function rejectGroup(id: string, name: string) {
-    if (!canWrite) return app.toast('info', 'Choose a writable profile to reject decisions.');
+    if (!canWrite) return app.toast('info', 'Choose a writable taste to reject decisions.');
     const changeId = `agent-group:${id}`;
     s.edit((fb, changes) => ({ fb, changes: [...changes.filter((x) => x.id !== changeId), { id: changeId, value: { reject: id }, label: `reject: ${name}` }] }));
     app.toast('ok', `Marked ${name} for a change. Save feedback to send it.`);
@@ -245,7 +245,7 @@
       request(d.id, d.ask + ' ' + value, words, { at: 0, id: 'board:' });
     }
   }
-  const YES = 'Put it in my profile', NO = 'No, keep asking';
+  const YES = 'Put it in my taste', NO = 'No, keep asking';
   let kept = $state<{ about: string; chosen: string; profile: string; undo: number | null; keys: string[]; own: boolean; undone: boolean } | null>(null);
   let keeping = $state(false);
   /** The answer goes into the person's own profile, or is never offered again. Nothing about this video changes. */
@@ -522,7 +522,7 @@
     <div class="msg" data-testid="agent-kept" tabindex="-1" bind:this={keptLine}>
       {#if kept.undone}<p>Taken back. I keep asking about {lower(kept.about)}.</p>
       {:else}
-        <p>{kept.about}: “{kept.chosen}” is now part of <b>{kept.profile}</b>, so I stop asking. {#if !kept.own}<span class="why">It is a new profile of your own. Choose it for your next video.</span>{/if}</p>
+        <p>{kept.about}: “{kept.chosen}” is now part of <b>{kept.profile}</b>, so I stop asking. {#if !kept.own}<span class="why">It is a new taste of your own. Choose it for your next video.</span>{/if}</p>
         {#if kept.undo}<div class="acts"><button class="btn sm" disabled={keeping} onclick={takeBack}>Undo</button></div>{/if}
       {/if}
     </div>
@@ -538,7 +538,7 @@
         <small>Optional, {answered + 1} of {answered + remaining}. {live || s.active ? "I'll keep working." : s.board ? '' : 'A change makes a new version.'}</small>
         {#if offer}
           <p>{offer.about}: “{offer.chosen}”, the same answer in your last {offer.times} videos. Should I always do it like this and stop asking?
-            <span class="why">{offer.own ? `It goes into your profile ${offer.name}. You can change it there.` : `The profile you use stays as it is. I make your own from it: ${offer.name}.`}</span></p>
+            <span class="why">{offer.own ? `It goes into your taste ${offer.name}. You can change it there.` : `The taste you use stays as it is. I make your own from it: ${offer.name}.`}</span></p>
           <div class="acts">
             <button class="btn sm" disabled={keeping} onclick={() => keep(true)}>{YES}</button>
             <button class="btn sm ghost" disabled={keeping} onclick={() => keep(false)}>{NO}</button>

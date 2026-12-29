@@ -87,7 +87,7 @@ def test_a_picture_added_after_the_approval_is_named(it, monkeypatch):
     gate = SimpleNamespace(run=it.run, left_out=[])
     approve.Gate._name_left_out(gate, ctx)
     assert [(r["file"], r["part"]) for r in gate.left_out] == [("boat.mp4", 1), ("wall.mp4", 2)]
-    assert "2 pictures of your style are not in the approved storyboard: boat.mp4 (part 1), wall.mp4 (part 2)" in told[0]
+    assert "2 pictures of your taste are not in the approved storyboard: boat.mp4 (part 1), wall.mp4 (part 2)" in told[0]
 
 
 def test_the_report_of_a_run_names_them(tmp_path, monkeypatch):
@@ -398,6 +398,6 @@ def test_a_clip_that_came_later_gets_its_light_copy_once(take, monkeypatch):  # 
 def test_plain_words():
     text = Path(offers.__file__).read_text(encoding="utf-8")
     assert not re.search(r"\bbeat\b", " ".join(re.findall(r'f"([^"]*)"', text.split("def say")[1])))
-    assert offers.say([{"file": "a.mp4", "part": 2}]).startswith("1 picture of your style is not in")
+    assert offers.say([{"file": "a.mp4", "part": 2}]).startswith("1 picture of your taste is not in")
     rows = [{"file": "a (part 9), b.png", "part": 2}, {"file": "c.png", "part": 3}]
     assert offers.say(rows).endswith('"a (part 9), b.png" (part 2), c.png (part 3)')

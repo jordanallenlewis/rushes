@@ -36,26 +36,66 @@ async function shellBridge(page: Page) {
 }
 const READY = { phase: 'ready', next: '0.5.0', summary: 'Rushes 0.5 cuts faster.', asked: false, later: false };
 
+test('the NVIDIA choice and its download stay in the studio across views', async ({ page }) => {
+  const app = await shellBridge(page);
+  const actions: string[] = [];
+  await page.addInitScript(() => { Object.assign(window, { __TAURI_INTERNALS__: {} }); });
+  await page.route('**/desktop/parts/*', route => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('key') === 'k3y') actions.push(url.pathname.split('/').at(-1)!);
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto('');
+  await expect.poll(() => actions).toEqual(['hello']);
+  await app.tell({ phase: 'idle' });
+  const tell = (job: unknown) => page.evaluate(job => {
+    (window as unknown as { __RUSHES_PARTS__: (p: unknown) => void }).__RUSHES_PARTS__({
+      nvidia: 'offer', mb: 1824, ffmpeg: false, extras: false, job,
+    });
+  }, job);
+  await tell(null);
+  const n = card(page, 'NVIDIA support');
+  await expect(n.getByRole('button', { name: 'Stay on the processor' })).toBeVisible();
+  await n.getByRole('button', { name: 'Install', exact: true }).click();
+  await expect.poll(() => actions.at(-1)).toBe('nvidia');
+  const job = { part: 'nvidia', state: 'downloading', done: 0, total: 0, message: 'Downloading NVIDIA support.', log: ['Getting packages'] };
+  await tell(job);
+  await expect(n.getByRole('progressbar')).toHaveJSProperty('position', -1);
+  await n.getByRole('button', { name: 'View in Hardware' }).click();
+  const section = page.getByRole('region', { name: 'NVIDIA support' });
+  await expect(section.getByText('Getting packages')).toBeHidden();
+  await tell({ ...job, state: 'failed', message: 'The download stopped.' });
+  await expect(section.getByText('Getting packages')).toBeVisible();
+  await section.getByRole('button', { name: 'Stay on the processor' }).click();
+  await expect.poll(() => actions.at(-1)).toBe('processor');
+  await expect(page).toHaveURL(/#\/hardware$/);
+});
+
 test('one press updates: ready, progress, and after the restart it says so once', async ({ page }) => {
   const app = await shellBridge(page);
   await page.goto('');
   await expect.poll(() => app.asked).toEqual(['hello']);
   await expect(version(page)).toHaveText('Rushes 0.4.0b2');
-  await app.tell(READY);
-  const c = card(page, 'Rushes 0.5.0 is ready');
-  await expect(c).toContainText('Rushes 0.5 cuts faster.');
-  await expect(c.getByRole('link', { name: "What's new" })).toHaveAttribute('href', /releases\/tag\/v0\.5\.0$/);
+  await app.tell({ ...READY, next: '0.4.1', summary: 'Rushes 0.4.1 cuts faster.' });
+  const c = card(page, 'Rushes 0.4.1 is ready');
+  await expect(c).toContainText('Rushes 0.4.1 cuts faster.');
+  await expect(c.getByRole('link', { name: "What's new" })).toHaveAttribute('href', /releases\/tag\/v0\.4\.1$/);
   await expect(version(page)).toContainText('Update ready');
   await expect(page.locator('body')).toBeFocused(); // it took no focus
   await c.getByRole('button', { name: 'Update and restart' }).click();
-  await expect(card(page, 'Installing Rushes 0.5.0')).toBeVisible();
+  await expect(card(page, 'Checking for updates').getByRole('progressbar')).toHaveJSProperty('position', -1);
   await expect.poll(() => app.asked.at(-1)).toBe('install');
-  await set(page, 'updates', { version: '0.5.0', notes: 'https://example.org/0.5.0' });
+  await app.tell({ phase: 'downloading', next: '0.4.2', asked: true, done: 100e6, total: 200e6 });
+  await expect(card(page, 'Downloading Rushes 0.4.2').getByRole('progressbar')).toHaveJSProperty('position', 0.5);
+  await app.tell({ phase: 'installing' });
+  await expect(card(page, 'Installing Rushes 0.4.2').getByRole('progressbar')).toHaveJSProperty('position', -1);
+  expect(app.asked.filter((action) => action === 'install')).toHaveLength(1);
+  await set(page, 'updates', { version: '0.4.2', notes: 'https://example.org/0.4.2' });
   await page.reload();
-  await expect(card(page, 'Rushes 0.5.0 is installed.').getByRole('link', { name: "What's new" })).toBeVisible();
-  await expect(version(page)).toHaveText('Rushes 0.5.0');
+  await expect(card(page, 'Rushes 0.4.2 is installed.').getByRole('link', { name: "What's new" })).toBeVisible();
+  await expect(version(page)).toHaveText('Rushes 0.4.2');
   await page.reload();
-  await expect(version(page)).toHaveText('Rushes 0.5.0');
+  await expect(version(page)).toHaveText('Rushes 0.4.2');
   await expect(page.locator('.notice')).toHaveCount(0);
 });
 
@@ -66,6 +106,8 @@ test('an edit that is going is never stopped for an update', async ({ page }) =>
   await expect.poll(() => app.asked).toContain('hello');
   await app.tell(READY);
   await card(page, 'is ready').getByRole('button', { name: 'Update when this edit finishes' }).click();
+  await expect.poll(() => app.asked.at(-1)).toBe('install');
+  await app.tell({ phase: 'waiting', asked: true });
   await expect(card(page, 'The update waits for your edit')).toBeVisible();
   await app.tell({ phase: 'soon', seconds: 8, asked: true });
   await card(page, 'Rushes restarts in 8 s').getByRole('button', { name: 'Not now' }).click();
@@ -78,7 +120,8 @@ test('a failed update says what to do, and Later is told to the app', async ({ p
   await page.goto('');
   await expect.poll(() => app.asked).toContain('hello');
   await app.tell({ ...READY, phase: 'downloading', asked: true, done: 120e6, total: 340e6 });
-  await expect(card(page, '120 of 340 MB').getByRole('progressbar')).toHaveAttribute('aria-valuenow', '35');
+  const bar = card(page, '120 of 340 MB').getByRole('progressbar');
+  await expect.poll(() => bar.evaluate((e) => (e as HTMLProgressElement).position)).toBeCloseTo(120 / 340);
   await app.tell({ phase: 'failed', during: 'download', why: 'GitHub could not be reached.' });
   const c = card(page, 'The update was not downloaded');
   await expect(c).toContainText('Rushes works as before.');
@@ -97,7 +140,7 @@ test('the settings show every state with the app, and keep the switch in step', 
   await state.getByRole('button', { name: 'Check for updates' }).click();
   await expect.poll(() => app.asked.at(-1)).toBe('check');
   for (const [told, says] of [
-    [{ phase: 'checking' }, 'Checking…'], [{ phase: 'newest', asked: true }, 'You have the newest version'], [{ ...READY, phase: 'available' }, 'Rushes 0.5.0 is available'],
+    [{ phase: 'checking' }, 'Checking for updates'], [{ phase: 'newest', asked: true }, 'You have the newest version'], [{ ...READY, phase: 'available' }, 'Rushes 0.5.0 is available'],
     [{ phase: 'downloading', done: 1e6, total: 2e6 }, '1 of 2 MB'], [READY, 'Rushes 0.5.0 is ready'],
     [{ phase: 'failed', during: 'check', why: 'GitHub could not be reached.' }, 'GitHub could not be reached.'],
   ] as const) {
@@ -327,10 +370,10 @@ const faults = (page: Page, where: string) => page.locator(where).evaluate((root
       const [a, b] = [light(rgb(getComputedStyle(e).color)), light(behind(e))].sort((x, y) => y - x);
       if ((a + 0.05) / (b + 0.05) < 4.5) out.push(`contrast ${((a + 0.05) / (b + 0.05)).toFixed(1)}: ${e.textContent!.trim().slice(0, 30)}`);
     }
-    if (e.matches('button, a[href], [role="switch"], [role="progressbar"]')) {
+    if (e.matches('button, a[href], [role="switch"], [role="progressbar"], progress')) {
       if (!(e.innerText.trim() || e.getAttribute('aria-label') || e.getAttribute('aria-labelledby'))) out.push(`no name: ${e.outerHTML.slice(0, 60)}`);
       const r = e.getBoundingClientRect();
-      if (!e.matches('[role="progressbar"], .switch') && (r.height < 20 || r.width < 20)) out.push(`small: ${e.outerHTML.slice(0, 60)}`);
+      if (!e.matches('[role="progressbar"], progress, .switch') && (r.height < 20 || r.width < 20)) out.push(`small: ${e.outerHTML.slice(0, 60)}`);
     }
   }
   return out;

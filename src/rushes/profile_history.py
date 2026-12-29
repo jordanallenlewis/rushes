@@ -96,7 +96,7 @@ def version_file(profile_file: Path, n: int) -> Path:
         raise RushesError(
             "usage",
             f"{Path(profile_file).stem} has {len(vs)} saved version(s), not @{n}",
-            fix=f"rushes profile history {Path(profile_file).stem} lists them",
+            fix=f"rushes taste history {Path(profile_file).stem} lists them",
         )
     return Path(vs[n - 1]["path"])
 

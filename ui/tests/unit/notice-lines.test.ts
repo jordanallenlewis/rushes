@@ -20,6 +20,9 @@ describe('the notices the stages can write', () => {
     }
   });
   it('keeps the wordings of older runs', () => {
+    const old = 'This style crops about 68% of the picture from the top and bottom (360x640 to 1138x640). Try --profile short-vertical.';
+    expect(noticeLine(old)).toContain('make the video upright');
+    expect(noticeLine(old.replace('style', 'taste').replace('--profile', '--taste'))).toBe(noticeLine(old));
     expect(noticeLine('no face track on piece 4: the camera moves leave it static')).toBe('I lost track of your face, so the camera stays still here.');
     expect(noticeLine('no headroom for punch-ins (scale cap 1.010)')).toMatch(/top of your head/);
     expect(noticeLine('no camera moves: 3 candidate(s) refused')).toBe('I kept the framing still.');
@@ -39,7 +42,7 @@ describe('the notices the stages can write', () => {
     expect(noticeLine('Storyboard: 1 of 4 parts as approved. Part 2: no sti')).toBe('1 of 4 storyboard parts is as you approved. Look at part 2 and the rest.');
   });
   it('does not take a part number from a picture name', () => {
-    expect(noticeLine('1 picture of your style is not in the approved storyboard: a (part 9), b.png (part 2)')).toBe('1 picture of your style is not in the storyboard you approved. Look at part 2.');
+    expect(noticeLine('1 picture of your style is not in the approved storyboard: a (part 9), b.png (part 2)')).toBe('1 picture of your taste is not in the storyboard you approved. Look at part 2.');
   });
   it('says so when the list of storyboard differences was cut short', () => {
     expect(noticeLine('Storyboard: 1 of 5 parts as approved. Part 2: no still. Part 3: no sti')).toBe('1 of 5 storyboard parts is as you approved. Look at parts 2, 3 and the rest.');

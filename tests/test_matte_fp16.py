@@ -87,6 +87,58 @@ def test_fp16_conversion_keeps_float32_io_and_caches_by_source_and_converter(tmp
     assert np.allclose(out, 1 / (1 + np.exp(-np.array([[0.0, 2.0]]))), atol=1e-3)
 
 
+def test_only_verified_conversions_belong_to_a_model(tmp_path, monkeypatch):
+    import sys
+
+    from rushes import models
+    from rushes.engines import matte_birefnet as mb
+
+    monkeypatch.setenv("RUSHES_MODELS", str(tmp_path))
+    monkeypatch.setenv("RUSHES_CACHE", str(tmp_path / "cache"))
+    mid = mb.MODELS["portrait"]
+    source = tmp_path / mid / "portrait.onnx"
+    source.parent.mkdir()
+    source.write_bytes(b"abcd")
+    pin = mb._sha256(source)
+    models._stamp(source).write_text(pin)
+    monkeypatch.setattr(models, "load", lambda: [{"id": mid, "files": [{"name": source.name, "sha256": pin, "size": 4}]}])
+    monkeypatch.setattr(mb, "_fp16_recipe_version", lambda: "test.1")
+    monkeypatch.setitem(sys.modules, "onnx", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "onnxconverter_common", SimpleNamespace(float16=SimpleNamespace()))
+    builds = []
+
+    def build(model, dest, *_args, **_kwargs):
+        builds.append(model)
+        dest.write_bytes(b"copy")
+
+    monkeypatch.setattr(mb, "_build_valid_fp16", build)
+    dest, digest = mb._fp16_model(source)
+    assert mb._fp16_model(source) == (dest, digest) and builds == [source]
+    (source.parent / "other.onnx").write_bytes(b"other")
+    assert mb.managed_conversions(mid) == [dest, models._stamp(dest), mb._receipt(dest)]
+    assert not mb.managed_conversions("other")
+    dest.write_bytes(b"oops")
+    assert not mb.managed_conversions(mid)
+    assert mb._fp16_model(source) == (dest, digest) and builds == [source, source]
+    monkeypatch.setattr(mb, "FP16_RECIPE", mb.FP16_RECIPE + 1)
+    renamed = mb._fp16_cache_path(source, pin, "test.1")
+    for path in (dest, models._stamp(dest), mb._receipt(dest)):
+        path.rename(path.with_name(path.name.replace(dest.name, renamed.name)))
+    assert not mb.managed_conversions(mid)  # moving the stamp and the graph does not update the recipe
+    assert mb.prepare_fp16(source) == renamed and len(builds) == 3
+    source.write_bytes(b"efgh")  # matching old stamp and size, different bytes
+    with pytest.raises(mb.EngineError, match="model has changed"):
+        mb.prepare_fp16(source)
+    assert len(builds) == 3
+    other = tmp_path / "personal.onnx"
+    renamed.rename(other)
+    try:
+        renamed.symlink_to(other)
+    except OSError:
+        return  # Windows may not allow creating a symlink
+    assert not mb.managed_conversions(mid)
+
+
 def test_cuda_session_options_and_tensorrt_cache_are_forwarded(tmp_path, monkeypatch):
     from rushes import hardware
     from rushes.engines import matte_birefnet as mb

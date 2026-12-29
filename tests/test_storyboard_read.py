@@ -103,11 +103,11 @@ def test_a_second_read_is_a_cache_hit(tmp_path, monkeypatch, heard):
     ctx = _ctx(tmp_path)
     _clip(ctx.take / "a.mp4")
     first = _reader(ctx, monkeypatch)[0].read()
-    assert len(heard) == 1 and heard[0].all_threads
+    assert len(heard) == 2 and heard[0].detect_only and all(req.all_threads for req in heard)
     ran = []
     monkeypatch.setattr(read, "run", lambda *a, **k: ran.append(a))
     second = _reader(ctx, monkeypatch)[0].read()
-    assert len(heard) == 1 and not ran
+    assert len(heard) == 2 and not ran
     assert json.dumps(second["files"], sort_keys=True) == json.dumps(first["files"], sort_keys=True)
 
 
@@ -138,7 +138,7 @@ def test_the_sketch_reads_a_recording_in_its_own_language(tmp_path, monkeypatch)
     look = _reader(ctx, monkeypatch)[0].read()
     board.number_shots(look)
     text = " ".join(u["text"] for u in board.units_of(look, ctx.profile))
-    assert text == "Er geht um das Haus herum. Sie wohnt in der Schule."
+    assert text == " ".join(said)  # a plausible false start is no licence to remove a word
 
 
 def test_the_read_measures_where_the_video_can_start_and_end(tmp_path, monkeypatch, heard):
@@ -150,7 +150,7 @@ def test_the_read_measures_where_the_video_can_start_and_end(tmp_path, monkeypat
 
 
 def test_a_line_the_recogniser_dropped_is_heard_again(tmp_path, monkeypatch, heard):
-    ctx = _ctx(tmp_path)
+    ctx = _ctx(tmp_path, **{"transcribe.language": "en"})
     _clip(ctx.take / "a.mp4", seconds=20)
     late = [{"w": w, "t0": 4.2 + k, "t1": 4.8 + k} for k, w in enumerate("nobody saw the red boats".split())]
     asked = []
@@ -172,7 +172,7 @@ def test_a_line_the_recogniser_dropped_is_heard_again(tmp_path, monkeypatch, hea
 def test_speech_nobody_understood_is_told(tmp_path, monkeypatch, heard):
     from rushes.storyboard import board
 
-    ctx = _ctx(tmp_path)
+    ctx = _ctx(tmp_path, **{"transcribe.language": "en"})
     _clip(ctx.take / "a.mp4", seconds=12)
     monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda wav: [(0.0, 2.6), (6.0, 10.0)])
     first = [{"w": w, "t0": 0.2 * k, "t1": 0.2 * k + 0.15} for k, w in enumerate(SENTENCE)]
@@ -225,7 +225,7 @@ def test_a_recogniser_that_fails_on_one_file_does_not_stop_the_others(tmp_path, 
 
 def test_clean_speech_is_listened_to_once(tmp_path, monkeypatch, heard):
     """Listening again costs a second storyboard: only a stretch with speech and no words is worth it."""
-    ctx = _ctx(tmp_path)
+    ctx = _ctx(tmp_path, **{"transcribe.language": "en"})
     _clip(ctx.take / "a.mp4")
     monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda wav: [(0.0, 2.6)])
     assert _reader(ctx, monkeypatch)[0].read()["files"][0]["words"] and len(heard) == 1
@@ -328,6 +328,7 @@ def test_a_sound_is_heard_with_the_model_loaded_once(tmp_path, monkeypatch):
             word = types.SimpleNamespace(word=" hello", start=0.2, end=0.9, probability=1.0)
             return iter([types.SimpleNamespace(words=[word])]), types.SimpleNamespace(language="en")
 
+    monkeypatch.setattr("rushes.speech_model.verified_path", lambda model, **kw: tmp_path)
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
     monkeypatch.setattr(asr, "release_model", freed.append)
     monkeypatch.setattr(asr, "cuda_devices", lambda: 0)
@@ -335,7 +336,7 @@ def test_a_sound_is_heard_with_the_model_loaded_once(tmp_path, monkeypatch):
     monkeypatch.setattr("rushes.transcript_fit.speech_spans", lambda wav: [(0.1, 1.0), (8.0, 11.0)])
     wav = tmp_path / "a.wav"
     sf.write(wav, np.zeros(16000 * 12, "float32"), 16000)
-    ctx = _ctx(tmp_path)
+    ctx = _ctx(tmp_path, **{"transcribe.language": "en"})
     for n in (1, 2):
         got = T.hear(ctx, wav, "faster-whisper", "none", local=True)
         assert got["words"] and len(asked) == 3 * n and len(loaded) == n == len(freed)
@@ -357,6 +358,7 @@ def test_more_threads_never_change_what_is_asked(tmp_path, monkeypatch):
             seen.append(k)
             return iter([]), types.SimpleNamespace(language="en")
 
+    monkeypatch.setattr("rushes.speech_model.verified_path", lambda model, **kw: tmp_path)
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
     seeds = []
     monkeypatch.setitem(sys.modules, "ctranslate2", types.SimpleNamespace(set_random_seed=seeds.append))
@@ -377,7 +379,7 @@ def test_a_shout_in_one_of_several_clips_leaves_them_all_footage():
     still = {"name": "map.png", "kind": "still", "duration": 0.0, "words": [], "shots": []}
 
     def roles(*rows):
-        rows = [dict(r) for r in rows]
+        rows = [dict(r, language="en") for r in rows]
         give_roles(rows)
         return [r["role"] for r in rows]
 
@@ -389,7 +391,7 @@ def test_a_shout_in_one_of_several_clips_leaves_them_all_footage():
 def test_only_the_recording_with_sound_gets_the_transcript(tmp_path, monkeypatch, heard):
     from rushes import speech_model
 
-    ctx = _ctx(tmp_path)
+    ctx = _ctx(tmp_path, **{"transcribe.language": "en"})
     _clip(ctx.take / "view.mp4", tone=False)
     _clip(ctx.take / "talk.mp4")
     (ctx.take / "transcript.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nWelcome aboard.\n")

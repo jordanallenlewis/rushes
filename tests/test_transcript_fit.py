@@ -289,6 +289,7 @@ def test_seed_precedes_every_model_load(tmp_path, monkeypatch):
             return [], SimpleNamespace(language="en")
 
     monkeypatch.setitem(sys.modules, "ctranslate2", SimpleNamespace(set_random_seed=events.append))
+    monkeypatch.setattr("rushes.speech_model.verified_path", lambda model, **kw: tmp_path)
     monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=Model))
     wav = tmp_path / "voice.wav"
     sf.write(wav, np.zeros(16000), 16000)

@@ -11,11 +11,13 @@ For understanding. These pages say how Rushes works and why it was built this wa
 | [pipeline-order.md](pipeline-order.md) | Why do the steps run in this order? |
 | [caching.md](caching.md) | How does Rushes know what to make again after a change? |
 
-## Your style
+<a id="your-style"></a>
+
+## Your taste
 
 | Page | The question it answers |
 |---|---|
-| [../profiles.md](../profiles.md) | What is a profile, and how do profiles build on each other? |
+| [../profiles.md](../profiles.md) | What is a taste, and how do tastes build on each other? |
 | [house-style.md](house-style.md) | How does Rushes learn to edit like you? |
 
 ## Cutting a person out

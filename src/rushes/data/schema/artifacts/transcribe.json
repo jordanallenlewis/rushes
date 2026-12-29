@@ -36,6 +36,11 @@
       "const": true,
       "description": "Words made up where nobody speaks were looked for and left out (rushes.voice_activity)."
     },
+    "requested": {"type": "string"},
+    "detected": {"type": "string"},
+    "confidence": {"type": ["number", "null"]},
+    "confirmed": {"type": "string", "description": "Full speech tag, empty for mixed or uncertain speech."},
+    "languages": {"type": "object", "description": "Speech decisions per recording."},
     "language": {
       "type": "string",
       "description": "Resolved transcript language. For auto, the recogniser's detected language; empty when unavailable."

@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import HardwareView from '../../src/views/Hardware.svelte';
-import * as platform from '../../src/lib/platform';
+import { managed } from '../../src/lib/managed.svelte';
 import { app, hashFor, parseHash } from '../../src/lib/app.svelte';
+import { updates } from '../../src/lib/updates.svelte';
 import { clock, computerGroups, deviceRows, gb, jobTime, lastJobs, otherApps, pairedRows, workerUrl } from '../../src/lib/hardware';
 import { modelsRunOn, sectionOf, sectionShown, SETTINGS_SECTIONS } from '../../src/lib/settings';
 import type { DeviceLive, Hardware, HardwareChoice, HardwareGpu, HardwareLive, PairedWorker, SharingFirewall } from '../../src/lib/types';
 
-vi.mock('../../src/lib/platform', async (original) => ({ ...await original<typeof platform>(), chrome: 'native', requestGraphicsInstall: vi.fn() }));
+vi.mock('../../src/lib/platform', async (original) => ({ ...await original<typeof import('../../src/lib/platform')>(), chrome: 'native' }));
 
 const hw = (more: Partial<Hardware> = {}): Hardware => ({
   gpus: [
@@ -67,7 +68,7 @@ describe('paired workers as rows', () => {
       paired({ id: 'env', source: 'environment' }),
     ]);
     expect(row(rows, 'paired-abc123')).toMatchObject({ toggles: null, state: { text: 'Offline', tone: 'danger' } });
-    expect(row(rows, 'paired-up-cuda').state).toEqual({ text: 'Update the other device', tone: 'danger' });
+    expect(row(rows, 'paired-up-cuda').state).toEqual({ text: 'The paired device needs an update', tone: 'danger' });
     expect(rows.some((r) => r.id.startsWith('paired-env'))).toBe(false);
   });
 });
@@ -201,7 +202,7 @@ describe('small texts', () => {
 describe('the parts of the settings', () => {
   it('opens the part the address names, and General for one that is not listed', () => {
     const all = { ai_services: true, setup: true };
-    expect(SETTINGS_SECTIONS.map((x) => x.label)).toEqual(['General', 'Account', 'Appearance', 'AI services', 'Models', 'Updates', 'Notices', 'Shortcuts', 'Advanced']);
+    expect(SETTINGS_SECTIONS.map((x) => x.label)).toEqual(['General', 'Account', 'Appearance', 'AI services', 'Local models', 'Updates', 'Notices', 'Shortcuts', 'Advanced']);
     expect(sectionOf('shortcuts', all)).toBe('shortcuts');
     expect(sectionOf(undefined, all)).toBe('general');
     expect(sectionOf('nothing', all)).toBe('general');
@@ -234,13 +235,17 @@ describe('the parts of the settings', () => {
 it('asks the app to install from the Hardware button', async () => {
   const before = app.caps.setup;
   app.caps.setup = app.caps.readiness = true;
+  managed.parts = { nvidia: 'offer', mb: 1500, extras: false, ffmpeg: false, job: null };
+  const ask = vi.spyOn(managed, 'ask').mockImplementation(() => undefined);
   vi.spyOn(app.client, 'hardware').mockResolvedValue(hw({ graphics_mb: 1500 }));
   vi.spyOn(app.client, 'readiness').mockResolvedValue({ tasks: [], parts: [{ id: 'nvidia-cuda-libraries', name: 'NVIDIA support', licence: 'NVIDIA', size: 1500e6, download: false, finish: true, fix: 'In Hardware choose Install NVIDIA support.' }] });
   try {
     render(HardwareView);
-    await fireEvent.click(await screen.findByRole('button', { name: 'Install NVIDIA support (1.5 GB)' }));
-    expect(platform.requestGraphicsInstall).toHaveBeenCalledOnce();
+    await fireEvent.click(await screen.findByRole('button', { name: 'Install' }));
+    expect(screen.getByText(/About 1.5 GB/)).toBeVisible();
+    expect(ask).toHaveBeenCalledWith('nvidia');
   } finally {
+    managed.parts = null;
     cleanup();
     app.caps.setup = before;
     app.caps.readiness = false;
@@ -259,6 +264,35 @@ it('explains the processor fallback without an install button when no graphics p
   } finally {
     cleanup();
     app.caps.setup = before;
+    vi.restoreAllMocks();
+  }
+});
+
+it('offers a local update only when this computer is behind, even without a parts report', async () => {
+  const before = { ...app.caps };
+  Object.assign(app.caps, { setup: true, workers: true, readiness: false });
+  const workers = [
+    paired({ name: 'Tower', version: '0.4.2', state: 'update', update: 'this computer' }),
+    paired({ id: 'older', name: 'Spare', version: '0.4.0b2', state: 'update', update: 'the other device' }),
+  ];
+  const sharing = { on: false, address: null, code: null, code_s: null, about: '', error: null };
+  vi.spyOn(app.client, 'hardware').mockResolvedValue(hw());
+  vi.spyOn(app.client, 'workers').mockResolvedValue({ workers, sharing });
+  const navigate = vi.spyOn(app, 'go').mockImplementation(() => {});
+  const check = vi.spyOn(updates, 'check').mockResolvedValue();
+  try {
+    const { container } = render(HardwareView);
+    const button = await screen.findByRole('button', { name: 'Check for updates' });
+    const tower = container.querySelector('[data-computer="abc123"]')!;
+    expect(tower).toHaveTextContent('This computer needs an update');
+    expect(tower).toContainElement(button);
+    expect(container.querySelector('[data-computer="older"]')).toHaveTextContent('The paired device needs an update');
+    await fireEvent.click(button);
+    expect(check).toHaveBeenCalledOnce();
+    expect(navigate).toHaveBeenCalledWith({ view: 'settings', section: 'updates' });
+  } finally {
+    cleanup();
+    app.caps = before;
     vi.restoreAllMocks();
   }
 });

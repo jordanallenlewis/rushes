@@ -518,13 +518,15 @@ def birefnet_model(accel: str = "auto", model: str = "auto", *, downloaded: bool
     return MODELS[model if model in MODELS else (downloaded_model if downloaded else auto_model)(accel)[0]]
 
 
-def best_plan() -> dict:
+def best_plan(profile=None) -> dict:  # noqa: ANN001
     """Offline inventory shared by setup and the CLI. Package and browser sizes are estimates."""
-    from . import deps, hardware, models, toolreport  # noqa: PLC0415
+    from . import deps, hardware, model_decision, models, profiles, toolreport  # noqa: PLC0415
     from .engines.graphics_cinetic import cinetic_status  # noqa: PLC0415
     from .generate.scene import MIN_GPU_GB, ram_reason  # noqa: PLC0415
 
-    ready = toolreport.machine({"audio.chain": "simple"}.get)
+    base = profile or profiles.load("base", overrides=["audio.chain=simple", "matte.enabled=true"])
+    effective = model_decision.apply(base)
+    ready = toolreport.machine(effective.get, effective.section, effective.model_decisions)
     registry = {c["id"]: c for c in deps.load()}
     items = []
     guides = []
@@ -553,9 +555,15 @@ def best_plan() -> dict:
     elif not ready["earshot"][0]:
         guides.append("For earshot, install Git from git-scm.com, restart Rushes and install first-choice tools again.")
     offer("ffmpeg-normalize", "ffmpeg-normalize", "~2 MB", registry["ffmpeg-normalize"]["licence"])
-    mid = birefnet_model()
-    model = next(m for m in models.listing() if m["id"] == mid)
-    offer(model["id"], "BiRefNet cut-out", f"{model['size'] / 1e6:.1f} MB + runtime", model["licence"])
+    matte = (effective.model_decisions or {}).get("matte", {})
+    if (
+        not matte.get("reason")
+        and effective.get("matte.engine") in ("auto", "birefnet", "matte/birefnet")
+        and matte.get("computer") in (None, "", "local")
+    ):
+        mid = birefnet_model(effective.get("hardware.accel"), effective.get("matte.params.model"))
+        model = next(m for m in models.listing() if m["id"] == mid)
+        offer(model["id"], "BiRefNet cut-out", f"{model['size'] / 1e6:.1f} MB + runtime", model["licence"])
     if any((hardware.gpu_vram_gb(b) or 0) >= MIN_GPU_GB for b in ("cuda", "rocm")):
         if short := ram_reason():
             guides.append(f"Pictures made on this machine: {short}.")
@@ -623,22 +631,14 @@ def _install_best_item(key: str) -> None:
         if not (status := cin.cinetic_status())["ok"]:
             raise RuntimeError(status["reason"])
     elif key == "flux2-klein":
-        import sys  # noqa: PLC0415
-
-        from .generate.scene import MODEL  # noqa: PLC0415
+        from . import picture_models  # noqa: PLC0415
 
         _packages("diffusers>=0.43", "torch>=2.2", "transformers>=4.56", "accelerate>=1.10")
-        _run(
-            [
-                sys.executable,
-                "-P",
-                "-c",
-                "from huggingface_hub import snapshot_download; import sys; snapshot_download(sys.argv[1])",
-                MODEL,
-            ],
-            Path.home(),
-            closed.install_env("huggingface"),
-        )
+        try:
+            with picture_models.verified(key):
+                return
+        except (OSError, RuntimeError):
+            models.fetch(key, registry=[picture_models.entry(key)])
     else:
         raise ValueError(key)
 

@@ -284,7 +284,29 @@ def subprocess_sounds(_isolated_user_cache):
 
 
 @pytest.fixture
-def fake_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def fake_store(monkeypatch: pytest.MonkeyPatch):
+    """Never touch the test runner's own credentials."""
+    from rushes import credential_store, hub, hub_credentials
+
+    values = {}
+
+    def access(action, name, value="", *, unlock=False):
+        if action == "write":
+            values[name] = value
+        if action == "delete":
+            values.pop(name, None)
+        return values.get(name, "")
+
+    monkeypatch.setattr(credential_store, "access", access)
+    monkeypatch.setattr(hub_credentials, "_MEMORY", {})
+    monkeypatch.setattr(hub_credentials, "_SESSIONS", {})
+    monkeypatch.setattr(hub, "_LOCKED", set())
+    monkeypatch.setattr(hub, "_rests", {})
+    return values
+
+
+@pytest.fixture
+def fake_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store):
     """A hub on loopback with one style in it, a signed-in-to-nothing person and an empty profiles folder."""
     pytest.importorskip("cryptography", exc_type=ImportError)
     from tests.hub_fake import FakeHub

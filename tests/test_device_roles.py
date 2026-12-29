@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 import time
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -166,6 +168,23 @@ def test_vulkan_names_each_gpu_and_whether_it_is_built_in():
 def test_the_processor_name_comes_from_cpuinfo():
     assert hardware.cpu_name(f"processor\t: 0\nmodel name\t: {RYZEN}\nflags\t: x\n") == RYZEN
     assert hardware.cpu_name("processor\t: 0\n") in (None, hardware.platform.processor() or None)
+
+
+def test_windows_uses_the_processor_name_for_local_and_paired_devices(monkeypatch):
+    registry = MagicMock()
+    monkeypatch.setitem(sys.modules, "winreg", registry)
+    monkeypatch.setattr(hardware.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(hardware.platform, "processor", lambda: "Intel64 Family 6 Model 167")
+    registry.QueryValueEx.return_value = ("   Intel(R) Core(TM)   i5-1240P  ", 1)
+    c = caps({}, cpu=hardware.cpu_name(), os="Windows")
+    assert devices.describe(c, accel="cpu", encode="cpu", usable=None)["cpu"]["name"] == CORE
+    assert devices.worker_components([], c)[0]["name"] == CORE
+    registry.OpenKey.assert_called_once_with(registry.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0")
+    assert registry.QueryValueEx.call_args.args[1] == "ProcessorNameString"
+    registry.QueryValueEx.return_value = ("   ", 1)
+    assert hardware.cpu_name() == hardware.platform.processor()
+    registry.OpenKey.side_effect = PermissionError()
+    assert hardware.cpu_name() == hardware.platform.processor()
 
 
 # ------------------------------------------------------------------------------------------------ the same words
@@ -368,11 +387,23 @@ def test_desktop_cuda_needs_both_speech_libraries_and_model_execution(monkeypatc
 
 
 def test_desktop_retry_size_is_only_for_the_managed_processor_engine(monkeypatch):
-    monkeypatch.setattr(hardware, "detect", lambda **kw: caps({}, cpu=CORE))
+    gpus = {}
+    monkeypatch.setattr(hardware, "detect", lambda **kw: caps(gpus, cpu=CORE))
     monkeypatch.setattr(devices, "usable_gpu", lambda: None)
     monkeypatch.setattr(devices.settings, "read", dict)
     monkeypatch.setenv("RUSHES_GRAPHICS_MB", "1800")
     monkeypatch.setenv("RUSHES_DESKTOP", "cpu")
+    monkeypatch.setenv("RUSHES_MANAGED", "1")
+    assert "graphics_mb" not in devices.report()
+    gpus["nvidia"] = {"devices": ["Example GPU"]}
     assert devices.report()["graphics_mb"] == 1800
+    assert "NVIDIA support is available" in devices._no_runtime("nvidia", "Windows")
+    gpus["nvidia"]["driver_missing"] = True
+    report = devices.report()
+    assert "graphics_mb" not in report and "NVIDIA driver" in report["gpus"][0]["why"]
+    del gpus["nvidia"]["driver_missing"]
+    monkeypatch.delenv("RUSHES_MANAGED")
+    assert "graphics_mb" not in devices.report()
+    monkeypatch.setenv("RUSHES_MANAGED", "1")
     monkeypatch.setenv("RUSHES_DESKTOP", "cuda")
     assert "graphics_mb" not in devices.report()

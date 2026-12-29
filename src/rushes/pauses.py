@@ -38,9 +38,9 @@ NEAR_VOICE_DB = 15.0  # an even sound this close to the voice is part of the pla
 AROUND = 3  # words named on each side of a pause
 
 WHY = {
-    "pace": "within the longest pause of this style",
+    "pace": "within the longest pause of this taste",
     "point": "a beat after an important line",
-    "sound": "the sound of the place fills it, with no silence longer than this style allows",
+    "sound": "the sound of the place fills it, with no silence longer than this taste allows",
     "picture": "the shot was chosen for its picture",
     "whole": "this edit cuts nothing out",
     "loud": "something much louder than the voice happens in it",

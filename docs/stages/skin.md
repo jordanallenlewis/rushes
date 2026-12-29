@@ -146,7 +146,7 @@ head motion, face about 200 px wide), compensated shimmer is 0.138/255 at 0.5, 0
 (no margin) and 0.276/255 at 1.0. The fixed-position numbers are 0.198, 0.317, 0.357 and 0.396.
 
 The `talking-head` and `screen-tutorial` built-ins use the subtler `0.21` strength and turn
-`skin.protect_beard = true` on. `base` remains disabled and retains the neutral `0.3` value for derived profiles.
+`skin.protect_beard = true` on. `base` remains disabled and retains the neutral `0.3` value for derived tastes.
 
 ## Speed
 

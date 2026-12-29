@@ -41,6 +41,9 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/hardware", None),
     ("POST", "/api/hardware", None),
     ("POST", "/api/hardware/release", "setup"),
+    ("GET", "/api/local-models", None),
+    ("POST", "/api/local-models", None),
+    ("POST", "/api/local-models/hub", None),
     ("GET", "/api/workers", None),
     ("POST", "/api/workers", None),
     ("POST", "/api/workers/search", None),
@@ -102,6 +105,8 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/hub/styles/{handle}/{name}/withdraw", "profile withdraw"),
     ("GET", "/api/hub/updates", "profile update"),
     ("GET", "/api/hub/account", None),
+    ("GET", "/api/hub/library", None),
+    ("POST", "/api/hub/library", None),
     ("POST", "/api/hub/signin", "profile sign-in"),
     ("POST", "/api/hub/signin/answer", None),
     ("POST", "/api/hub/signout", "profile sign-out"),
@@ -238,6 +243,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         # GET/POST /api/workers (pair with a code), .../{worker}/name|test|device|remove, /api/sharing (+ /code, /pairs) (#776)
         "workers": True,
         "readiness": True,
+        "local_models": True,  # Only the person at this computer may see and change these choices.
         "going": True,  # GET/POST /api/going: everything that stopping this server would end
         "updates": True,  # GET/POST /api/updates and POST .../check; per request: true only for a loopback client
         "sharing": True,

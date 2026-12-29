@@ -21,15 +21,16 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib
 import os
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
-from functools import partial
+from functools import lru_cache, partial
 from http.client import HTTPException, IncompleteRead
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .cache import atomic_write, file_lock
 from .contract import RushesError
@@ -68,8 +69,58 @@ def _entry(id: str, registry: list[dict] | None) -> dict:
 
 
 def _files(m: dict) -> list[Path]:
-    root = models_dir() / m["id"]
-    return [root / f["name"] for f in m["files"]]
+    # Two tools use the same landmarker. Keep old installs usable in either location.
+    mid = m["id"]
+    if mid in ("face-landmarker", "mediapipe-face-landmarker"):
+        mid = "mediapipe-face-landmarker"
+        if not (models_dir() / mid).exists() and (models_dir() / "face-landmarker").exists():
+            mid = "face-landmarker"
+    return [models_dir() / mid / f["name"] for f in m["files"]]
+
+
+def _safe(p: Path) -> bool:
+    """A managed file must stay under the model store, without links to personal files."""
+    try:
+        rel = p.relative_to(models_dir())
+        if not rel.parts or ".." in rel.parts:
+            return False
+        at = models_dir()
+        for part in rel.parts:
+            at = at / part
+            if at.is_symlink() or getattr(at, "is_junction", lambda: False)():
+                return False
+        return not p.exists() or (p.is_file() and p.stat().st_nlink == 1)
+    except (ValueError, OSError):
+        return False
+
+
+def _identity(part: Path) -> Path:
+    return part.with_name(part.name + ".identity")
+
+
+def _pin(m: dict, f: dict) -> str:
+    pin = "|".join(str(x) for x in (m["id"], m.get("pinned_version", ""), f["name"], f["size"], f["sha256"]))
+    return pin + "|" + f["git"] if f.get("git") else pin
+
+
+def _held(part: Path, identity: str) -> int:
+    try:
+        if part.is_file() and _identity(part).read_text(encoding="utf-8") == identity:
+            return part.stat().st_size
+    except (OSError, UnicodeError):
+        pass
+    return 0
+
+
+@lru_cache(maxsize=256)
+def _checked(p: Path, fingerprint: tuple) -> str:
+    return _sha256(p)
+
+
+def digest(p: Path) -> str:
+    """Reuse a hash only for unchanged bytes on the same file; never trust just the size or the stamp."""
+    st = p.stat()
+    return _checked(p, (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
 
 
 def _stamp(p: Path) -> Path:
@@ -77,15 +128,26 @@ def _stamp(p: Path) -> Path:
 
 
 def _intact(p: Path, f: dict, *, deep: bool) -> bool:
-    """Right size and a stamp (written only after a verified fetch) that matches the pin; ``deep`` re-hashes the file."""
-    if not p.is_file() or p.stat().st_size != f["size"]:
+    """Check both the verification stamp and content. A deep check bypasses the process hash cache."""
+    if not p.is_file() or not _safe(p) or not _safe(_stamp(p)) or p.stat().st_size != f["size"]:
         return False
     try:
         if _stamp(p).read_text(encoding="utf-8").strip() != f["sha256"]:
             return False
-    except OSError:
+    except (OSError, UnicodeError):
         return False
-    return not deep or _sha256(p) == f["sha256"]
+    return (_sha256(p) if deep else digest(p)) == f["sha256"] and _git_matches(p, f)
+
+
+def _git_matches(path: Path, f: dict) -> bool:
+    """An ordinary Git helper must satisfy its Hub blob ID as well as the pinned SHA-256."""
+    if not f.get("git"):
+        return True
+    blob = hashlib.sha1(f"blob {f['size']}\0".encode(), usedforsecurity=False)
+    with path.open("rb") as content:
+        while chunk := content.read(CHUNK):
+            blob.update(chunk)
+    return blob.hexdigest() == f["git"]
 
 
 def _sha256(p: Path) -> str:
@@ -97,7 +159,7 @@ def _sha256(p: Path) -> str:
 
 
 def status(m: dict) -> str:
-    """``fetched`` (right size on disk), ``unavailable`` (upstream removed it) or ``missing``."""
+    """``fetched`` (all bytes verified), ``unavailable`` (upstream removed it) or ``missing``."""
     if all(_intact(p, f, deep=False) for p, f in zip(_files(m), m["files"], strict=True)):
         return "fetched"
     return "unavailable" if m.get("unavailable") else "missing"
@@ -123,7 +185,7 @@ def model_path(id: str, *, registry: list[dict] | None = None) -> Path:
     if status(m) != "fetched":
         raise RushesError("missing_tool", f"model {id} is not downloaded", fix=f"rushes models fetch {id}")
     files = _files(m)
-    return files[0] if len(files) == 1 else files[0].parent
+    return files[0] if len(files) == 1 else models_dir() / m["id"]
 
 
 def remaining(id: str, *, registry: list[dict] | None = None) -> int:
@@ -133,7 +195,8 @@ def remaining(id: str, *, registry: list[dict] | None = None) -> int:
     for p, f in zip(_files(m), m["files"], strict=True):
         if not _intact(p, f, deep=False):
             part = p.with_name(p.name + ".part")
-            left += max(0, f["size"] - (part.stat().st_size if part.is_file() else 0))
+            held = _held(part, _pin(m, f))
+            left += f["size"] - (held if held <= f["size"] else 0)
     return left
 
 
@@ -149,17 +212,18 @@ def drop_partial(id: str, *, registry: list[dict] | None = None) -> None:
     with contextlib.suppress(Going), _one_at_a_time(id, going):
         for p in _files(_entry(id, registry)):
             with contextlib.suppress(OSError):
-                p.with_name(p.name + ".part").unlink(missing_ok=True)
+                part = p.with_name(p.name + ".part")
+                if _safe(part) and _safe(_identity(part)):
+                    part.unlink(missing_ok=True)
+                    _identity(part).unlink(missing_ok=True)
 
 
 @contextlib.contextmanager
 def _one_at_a_time(id: str, waiting: Callable[[], None] = lambda: None) -> Iterator[None]:
     """Two downloads of one model would write into the same ``.part``: the second waits (and can be stopped: ``waiting``
-    may raise), then finds the file. Where no lock can be had it goes on without one; a file of the wrong size is never
-    used."""
-    with contextlib.ExitStack() as held:
-        with contextlib.suppress(OSError):
-            held.enter_context(file_lock(user_cache_dir() / "locks" / f"model-{id}.lock", waiting))
+    may raise), then finds the file. The two landmarker IDs share a lock."""
+    key = "mediapipe-face-landmarker" if id == "face-landmarker" else id
+    with file_lock(user_cache_dir() / "locks" / f"model-{key}.lock", waiting):
         yield
 
 
@@ -188,34 +252,78 @@ def _partial(part: Path) -> Iterator[Path]:
         if not isinstance(e.__cause__, HTTPException):  # wrong content: nothing of it is worth keeping
             part.unlink(missing_ok=True)
         raise
-    os.replace(part, part.with_suffix(""))
 
 
-def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *, resume: bool = False) -> None:
+def _publish(dest: Path, f: dict) -> None:
+    """The last stamp makes the whole set visible to model_path."""
+    part = dest.with_name(dest.name + ".part")
+    if part.is_file():
+        os.replace(part, dest)
+    _identity(part).unlink(missing_ok=True)
+    with atomic_write(_stamp(dest)) as stamp:
+        stamp.write_text(f["sha256"] + "\n", encoding="utf-8")
+
+
+def _download(
+    f: dict,
+    dest: Path,
+    mid: str,
+    progress: Progress | None = None,
+    *,
+    resume: bool = False,
+    response: Callable[[Any], None] | None = None,
+    identity: str = "",
+    authorize: Callable[[urllib.request.Request], None] | None = None,
+) -> None:
     """``resume`` keeps an interrupted download as ``<dest>.part`` and goes on from there."""
     _check_url(f["url"])
     headers = {"user-agent": "rushes-models"}
     part = dest.with_name(dest.name + ".part")
-    held = part.stat().st_size if resume and part.is_file() else 0
+    if not all(map(_safe, (dest, part, _identity(part), _stamp(dest)))):
+        raise RushesError(
+            "usage", "The model folder contains a link or an unexpected file.", fix="Choose a separate model folder."
+        )
+    held = _held(part, identity) if resume else 0
     if resume:
         # A full disk can interrupt either the last progress check or the stamp after the rename.
         for path in (dest, part):
             if path.is_file() and path.stat().st_size == f["size"] and _sha256(path) == f["sha256"]:
-                if path == part:
-                    os.replace(part, dest)
-                _stamp(dest).write_text(f["sha256"] + "\n", encoding="utf-8")
+                if not _git_matches(path, f):
+                    raise RushesError("stage_failed", "The Git file changed.", fix="Check the revision again.")
+                if path == dest:
+                    part.unlink(missing_ok=True)
+                elif dest.exists() and not _stamp(dest).is_file():
+                    raise RushesError("usage", "A file here does not belong to Rushes.", fix="Choose a separate model folder.")
                 return
+        if dest.exists():
+            if not _stamp(dest).is_file():
+                raise RushesError("usage", "A file here does not belong to Rushes.", fix="Choose a separate model folder.")
+            # Keep a damaged managed file out of the loader's folder. Never replace a personal file.
+            bad = dest.with_name(dest.name + ".damaged")
+            if not _safe(bad) or bad.exists():
+                raise RushesError("usage", "A damaged copy is already here.", fix="Move the damaged copy and try again.")
+            os.replace(dest, bad)
+            _stamp(dest).unlink()
+        if part.exists() and not held:
+            part.unlink()
     if held >= f["size"]:
         part.unlink()
         held = 0
     if held:
         headers["range"] = f"bytes={held}-"
     req = urllib.request.Request(f["url"], headers=headers)
+    if authorize:
+        authorize(req)
     try:
         with (
             urllib.request.build_opener(_HttpsOnly).open(req, timeout=TIMEOUT_S) as r,
             _partial(part) if resume else atomic_write(dest) as tmp,
         ):
+            if response:
+                response(r)
+            if resume and not held:
+                with atomic_write(_identity(part)) as marker:
+                    marker.write_text(identity, encoding="utf-8")
             h, n = hashlib.sha256(), 0
             promised = str((getattr(r, "headers", None) or {}).get("content-length") or "")
             if held and r.status == 206:
@@ -224,7 +332,7 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
                         h.update(chunk)
                 n = held
             with open(tmp, "ab" if n else "wb") as out:
-                while chunk := r.read(CHUNK):
+                while chunk := (r.read1(CHUNK) if response else r.read(CHUNK)):
                     h.update(chunk)
                     n += len(chunk)
                     out.write(chunk)
@@ -243,13 +351,14 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
                     f"{mid}: {f['name']} is {'more than ' if n > f['size'] else ''}{n} bytes, the registry pins {f['size']}; nothing stored",
                     fix=f"retry `rushes models fetch {mid}`; if it persists upstream changed the file, run `rushes deps check`",
                 )
+            if not _git_matches(tmp, f):
+                raise RushesError("stage_failed", "The Git file changed.", fix="Check the revision again.")
             if h.hexdigest() != f["sha256"]:
                 raise RushesError(
                     "stage_failed",
                     f"{mid}: {f['name']} sha256 {h.hexdigest()} does not match the pinned {f['sha256']}; nothing stored",
                     fix="retry; if it persists upstream replaced the file, so the registry pin needs a reviewed update",
                 )
-        _stamp(dest).write_text(f["sha256"] + "\n", encoding="utf-8")
     except RushesError:
         raise
     except urllib.error.HTTPError as e:
@@ -263,8 +372,37 @@ def _download(f: dict, dest: Path, mid: str, progress: Progress | None = None, *
     except (urllib.error.URLError, HTTPException, TimeoutError, OSError) as e:
         raise RushesError("stage_failed", f"{mid}: download failed: {e}", fix="check the network and retry") from e
 
+    finally:
+        if response:
+            response(None)
+        if resume and not part.exists():
+            _identity(part).unlink(missing_ok=True)
 
-def fetch(id: str, *, accept_licence: bool = False, registry: list[dict] | None = None, progress: Progress | None = None) -> Path:
+
+def _room(left: int) -> None:
+    # Free-space policy affects installation, not a stage's output fingerprint.
+    disk_room = importlib.import_module(".copies", __package__).disk_room
+
+    root = models_dir()
+    free, keep = disk_room(next(p for p in (root, *root.parents) if p.exists()))
+    if left > max(0, free - keep):
+        import errno  # noqa: PLC0415
+
+        raise RushesError(
+            "missing_tool", "There is not enough space to install this model.", fix="Free some space and try again."
+        ) from OSError(errno.ENOSPC, "Disk full")
+
+
+def fetch(
+    id: str,
+    *,
+    accept_licence: bool = False,
+    registry: list[dict] | None = None,
+    progress: Progress | None = None,
+    response: Callable[[Any], None] | None = None,
+    retry: Callable | None = None,
+    authorize: Callable[[urllib.request.Request], None] | None = None,
+) -> Path:
     """Download and verify a model (the only network use); returns :func:`model_path`. Safe to repeat."""
     m = _entry(id, registry)
     if m["tier"] != "core" and not accept_licence:
@@ -279,9 +417,22 @@ def fetch(id: str, *, accept_licence: bool = False, registry: list[dict] | None 
         )
     if not all(_intact(p, f, deep=True) for p, f in zip(_files(m), m["files"], strict=True)):
         with _one_at_a_time(id, lambda: progress(id, "", 0, 0) if progress else None):
+            verified = []
             for p, f in zip(_files(m), m["files"], strict=True):
                 if not _intact(p, f, deep=True):
-                    retry_download(partial(_download, f, p, id, progress, resume=True), f"{id}: {f['name']}")
+                    download = partial(
+                        _download, f, p, id, progress, resume=True, response=response, identity=_pin(m, f), authorize=authorize
+                    )
+
+                    def once(run: Callable = download) -> None:
+                        _room(remaining(id, registry=[m]))
+                        run()
+
+                    (retry or retry_download)(once, f"{id}: {f['name']}")
+                    verified.append((p, f))
+            # Keep even complete helpers as resumable parts until all pins have passed.
+            for p, f in verified:
+                _publish(p, f)
     return model_path(id, registry=registry)
 
 

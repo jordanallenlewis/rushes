@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ThinBar from '../ThinBar.svelte';
   // The first page, the project list and setup all open the same example. Leaving the page stops it too.
   import { onDestroy } from 'svelte';
   import { app } from '../../lib/app.svelte';
@@ -52,13 +53,11 @@
 {#if pending}
   <div class="example">
     <span role="status">Rushes is downloading the interview.</span>
-    <progress aria-label="Example interview" max={progress.total || 1} value={progress.total ? progress.done : undefined}></progress>
-    <span class="num">{ofBytes(progress.done, progress.total)}</span>
+    <ThinBar label="Example interview" done={progress.done} total={progress.total} text={ofBytes(progress.done, progress.total)} />
     <button class="btn sm" onclick={cancel}>Cancel download</button>
   </div>
 {/if}
 
 <style>
   .example { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--s-4); padding: var(--s-4); }
-  progress { accent-color: var(--c-text); }
 </style>

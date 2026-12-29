@@ -5,6 +5,7 @@ import type { Part, Readiness } from './types';
 
 /** What a model brings, in words for somebody who never heard its name. Only these are suggested. */
 const BRINGS: { id: RegExp; title: string; text: string }[] = [
+  { id: /^noto-/, title: 'Caption font', text: 'Download the letters for the preview and the finished video. Without them, use the separate subtitle files.' },
   { id: /^wav2vec2-base-960h-onnx$/, title: 'Cleaner cuts between words', text: 'Rushes finds where every word starts and ends, so filler words and repeats come out cleanly.' },
   { id: /^birefnet-/, title: 'Cleaner cut-outs of people', text: 'Rushes separates a person from the background, down to the hair.' },
   { id: /^(yunet|mediapipe-face-detector)$/, title: 'Face detection', text: 'Rushes finds faces so captions can stay clear.' },
@@ -12,6 +13,19 @@ const BRINGS: { id: RegExp; title: string; text: string }[] = [
   { id: /^video-depth-/, title: 'Blur that follows the distance', text: 'Rushes measures how far away things are, so the background blurs like through a lens.' },
   { id: /^ced-/, title: 'Rushes hears more than words', text: 'It recognises laughter, applause and music, so the cut can keep them.' },
 ];
+/** Only offer the packs needed by the speaking files, before the first edit. */
+export function captionPacks(tags: string[]): string[] {
+  const ids = new Set<string>();
+  for (const tag of tags) {
+    const [code, ...variants] = tag.toLowerCase().split('-');
+    if (['hi', 'ar', 'ko', 'ja'].includes(code)) ids.add(`noto-${code}`);
+    if (code === 'zh') {
+      const traditional = !variants.includes('hans') && variants.some((v) => ['hant', 'tw', 'hk', 'mo'].includes(v));
+      ids.add(traditional ? 'noto-zh-hant' : 'noto-zh-hans');
+    }
+  }
+  return [...ids];
+}
 /** Every edit with speech is better with it: it may be suggested before the first run. */
 export const BEFORE_AN_EDIT = ['wav2vec2-base-960h-onnx'];
 /** The graphics filters (PyTorch), a download of the desktop app. */
@@ -33,11 +47,12 @@ export function suggestion(report: Readiness, wanted: readonly string[], hushed:
     const brings = BRINGS.find((b) => b.id.test(id));
     if (!brings || !parts.has(id) || (hushed[id] ?? 0) > now) continue;
     const task = report.tasks?.find((t) => t.state === 'missing' && t.missing.includes(id));
-    const all = task?.missing.map((m) => parts.get(m));
+    const font = id.startsWith('noto-') ? parts.get(id) : null;
+    const all = font ? [font] : task?.missing.map((m) => parts.get(m));
     // the graphics filters are gigabytes and only make this faster: they are offered in Hardware, never suggested
     if (!all || all.some((p) => p?.id === FILTERS) || !all.every((p): p is Part => !!p?.download && !!p.size)) continue;
     const size = all.reduce((n, p) => n + p.size!, 0);
-    return { ids: all.map((p) => p.id), title: brings.title, text: brings.text, size, detail: `${bytes(size)}, free, licence ${[...new Set(all.map((p) => p.licence))].join(' and ')}. It stays on this device.` };
+    return { ids: all.map((p) => p.id), title: font?.name ?? brings.title, text: brings.text, size, detail: `${bytes(size)}, free, licence ${[...new Set(all.map((p) => p.licence))].join(' and ')}. It stays on this device.` };
   }
   return null;
 }

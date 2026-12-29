@@ -83,7 +83,7 @@ def test_a_newer_file_says_to_update_and_nothing_else():
     text = setting("cut.a_setting_of_tomorrow", "1").replace("schema = 1", "schema = 2")
     with pytest.raises(share.ShareError) as e:
         share.read(text.encode())
-    assert [p.code for p in e.value.problems] == ["newer"] and e.value.fix == "Update Rushes to use this style"
+    assert [p.code for p in e.value.problems] == ["newer"] and e.value.fix == "Update Rushes to use this taste"
 
 
 def test_an_emoji_in_the_description_survives(tmp_path):
@@ -152,7 +152,7 @@ def test_plain_descriptions_are_not_refused():
 
 
 def test_a_built_in_profile_is_not_exported():
-    with pytest.raises(RushesError, match="is a built-in profile"):
+    with pytest.raises(RushesError, match="is a built-in taste"):
         share.export(P.load("builtin:vlog"))
 
 
@@ -304,7 +304,7 @@ def test_a_changed_built_in_is_found_and_the_look_kept(tmp_path, monkeypatch, ca
     _changed_rushes(tmp_path, monkeypatch, fillers=FILLERS, pause=PAUSE)
     assert main(["profile", "import", str(exported), "--dir", str(tmp_path / "p")]) == 0
     said = capsys.readouterr().out
-    assert "Rushes changed 2 settings this style builds on since it was made; kept as it was made" in said
+    assert "Rushes changed 2 settings this taste builds on since it was made; kept as it was made" in said
     assert 'cut.fillers: "remove" -> "keep"' in said
     prof = P.load("mine", [str(tmp_path / "p")])
     assert share.effective(prof) == made  # "as it was made" gives equal effective values
@@ -337,7 +337,7 @@ def test_the_report_has_the_check_that_is_installed(tmp_path, monkeypatch, capsy
     prof = P.load("mine", [str(tmp_path / "p")])
     assert data["checks"] == {"qa.max_pause": 1.6} and prof.get("qa.max_pause") == 1.6
     assert data["lock"]["changed"] == [["cut.key_pause", key_pause, 1.8]] and prof.get("cut.key_pause") == key_pause
-    assert main(argv) == 0 and "this check follows the style: qa.max_pause = 1.6" in capsys.readouterr().out
+    assert main(argv) == 0 and "this check follows the taste: qa.max_pause = 1.6" in capsys.readouterr().out
 
 
 def test_the_files_are_the_bytes_that_were_hashed_on_every_system(tmp_path, monkeypatch, capsys):
@@ -398,7 +398,7 @@ def test_a_setting_of_another_rushes_is_reported_not_written(tmp_path, capsys):
     assert main(argv) == 0
     said = capsys.readouterr().out  # the words a person reads name both, not only the JSON
     assert "no longer has these settings" in said and "  cut.setting_of_old\n" in said
-    assert "newer than the style" in said and "  moves.flow" in said
+    assert "newer than the taste" in said and "  moves.flow" in said
     assert "setting_of_old" not in (tmp_path / "p" / "old.toml").read_text(encoding="utf-8")
     assert main([*argv, "--yes", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)["data"]["lock"]

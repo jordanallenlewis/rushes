@@ -14,10 +14,10 @@ my-tutorial/
 ```
 
 ```bash
-rushes run my-tutorial --profile screen-tutorial
+rushes run my-tutorial --taste screen-tutorial
 ```
 
-In `screen-tutorial` all of this is on. In another profile, set `cam = "*cam*"` under `[ingest]` and `enabled = true`
+In `screen-tutorial` all of this is on. In another taste, set `cam = "*cam*"` under `[ingest]` and `enabled = true`
 under both `[layout]` (you large) and `[camoverlay]` (you in the corner). Without a camera file nothing happens: the log says
 `needs a camera rush`.
 
@@ -52,14 +52,14 @@ The numbers in brackets are those of `screen-tutorial`.
 `screen-tutorial` opens on your face. To keep the first 30 seconds on the screen:
 
 ```bash
-rushes run my-tutorial --profile screen-tutorial --set layout.first_beat_s=30
+rushes run my-tutorial --taste screen-tutorial --set layout.first_beat_s=30
 ```
 
 ## Only the screen, or only you
 
 ```bash
-rushes run my-tutorial --profile screen-tutorial --set layout.mode=screen
-rushes run my-tutorial --profile screen-tutorial --set layout.mode=face
+rushes run my-tutorial --taste screen-tutorial --set layout.mode=screen
+rushes run my-tutorial --taste screen-tutorial --set layout.mode=face
 ```
 
 `screen` never shows you large; you stay in the corner. `face` shows you large wherever the camera can. The default is
@@ -90,9 +90,9 @@ To keep one moment on the screen, reject its id from the log in `my-tutorial/fee
 ```
 
 ```bash
-rushes review-pack my-tutorial --profile screen-tutorial
-rushes feedback apply my-tutorial --profile screen-tutorial
-rushes run my-tutorial --profile screen-tutorial
+rushes review-pack my-tutorial --taste screen-tutorial
+rushes feedback apply my-tutorial --taste screen-tutorial
+rushes run my-tutorial --taste screen-tutorial
 ```
 
 To choose a moment yourself, write it in `my-tutorial/edits.json`. The times are seconds in your recording, not in the

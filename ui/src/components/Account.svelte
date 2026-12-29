@@ -1,17 +1,18 @@
 <script lang="ts">
-  // Settings, Account: who is signed in to the site for shared styles, what this Rushes may do in that name, and the way
-  // out. Nothing in the editor needs an account. Opening this part asks the site once whether the sign-in still counts.
   import { onMount, tick, untrack } from 'svelte';
+  import { styleHref } from '../lib/app.svelte';
   import { hub } from '../lib/hub.svelte';
-  import { when } from '../lib/styleWords';
+  import { styleName, when } from '../lib/styleWords';
   import AccountMark from './AccountMark.svelte';
   import Icon from './Icon.svelte';
   import SignedOutHere from './styles/SignedOutHere.svelte';
   import SignIn from './styles/SignIn.svelte';
   import ToAccount from './styles/ToAccount.svelte';
 
-  let box = $state<HTMLElement>(); let leaving = $state(false); let ready = $state(false);
+  let box = $state<HTMLElement>(); let leaving = $state(false); let changing = $state(false); let ready = $state(false);
   const about = $derived(hub.about);
+  const recent = $derived(hub.webSaves && hub.libraryKind === 'saved' && !hub.library?.offline ? hub.library?.styles[0] : null);
+  const temporary = $derived(hub.state?.legacy ? 'This session only. The site may still list this computer after you quit.' : 'This session only. Up to one hour.');
   const line = $derived(about === 'offline' ? `${hub.site} cannot be reached right now. This is what this computer remembers.` : about && about.since ? `Signed in on this computer. Your account is from ${when(about.since)}.` : 'Signed in on this computer.');
   const stop = $derived.by(() => {
     const no = about && about !== 'offline' ? about.why_not : null;
@@ -19,7 +20,13 @@
     return no?.message || `${hub.site} takes nothing new from you right now. Your account page can say why.`;
   });
   onMount(async () => { await hub.load(); ready = true; });
-  $effect(() => { if (ready && hub.handle) untrack(() => void hub.look()); }); // now, and after a sign-in here
+  const connected = $derived(hub.connection);
+  $effect(() => { if (ready && connected) untrack(() => void hub.look()); }); // now, and after a sign-in here
+  async function picture() {
+    changing = true;
+    await hub.changeLibrary({ picture: !hub.state?.picture_on });
+    changing = false;
+  }
   async function out() {
     leaving = true;
     await hub.signOut();
@@ -36,32 +43,63 @@
     <p class="lede">{hub.elsewhereWhy}</p>
   {:else}
     <SignedOutHere />
-    {#if hub.handle}
+    {#if hub.signedIn}
       <div class="who">
-        <AccountMark handle={hub.handle} size={40} />
-        <div><p class="name">{hub.handle}</p><p class="dim" role="status">{line}</p></div>
-      </div>
-      {#if about && about !== 'offline' && !about.may_write}<p class="note"><Icon name="warn" size={14} /><span>{stop}</span>{#if about.why_not?.code !== 'read_only'}<ToAccount />{/if}</p>{/if}
-      <div class="set-rows">
-        <div class="set-row">
-          <div class="set-what"><span>What this computer may do</span><small>Publish and withdraw your styles, rate, comment and report, as {hub.handle}, each time you confirm it.</small><small>This sign-in is only for shared styles on {hub.site}. Rushes cannot see your e-mail address or change your account.</small></div>
+        <AccountMark size={44} />
+        <div>
+          <p class="name">{hub.state.maker || hub.label}{#if hub.state.maker}<span class="dim"> {hub.label}</span>{/if}</p>
+          <p class="dim" role="status">{hub.state.session_only ? temporary : line}</p>
         </div>
-        {#if hub.accountPage}
+      </div>
+      {#if about && about !== 'offline' && about.may_write === false && hub.handle}
+        <p class="note"><Icon name="warn" size={14} /><span>{stop}</span>{#if about.why_not?.code !== 'read_only'}<ToAccount />{/if}</p>
+      {/if}
+      <div class="set-rows airy">
+        {#if hub.state.enabled}
           <div class="set-row">
-            <div class="set-what"><span>Your account on {hub.site}</span><small>Your styles, and the apps that are signed in. Opens in the browser.</small></div>
-            <a class="btn" href={hub.accountPage} target="_blank" rel="noopener noreferrer">Open account<Icon name="external" size={14} /></a>
+            <div class="set-what"><span>Website saves · {hub.webSaves ? 'On' : 'Off'}</span>
+              {#if hub.state.legacy}
+                <small>This sign-in only supports sharing. If the site offers website saves, sign out and sign in again to allow them.</small>
+              {:else if recent}
+                <small>Saved on the website · <a href={styleHref(recent.id)}>{styleName(recent.name)}</a></small>
+              {:else}<small>{hub.webSaves ? 'Read saved tastes in your library. Local saves stay here.' : 'Allow this computer to read website saves in Connected apps.'}</small>{/if}
+            </div>
+            {#if hub.webSaves}
+              <a class="btn" href="#/styles/saved">Saved tastes</a>
+              {#if hub.savedPage}<a class="btn" aria-label="Manage website saves" href={hub.savedPage} target="_blank" rel="noopener noreferrer">Manage<Icon name="external" size={14} /></a>{/if}
+            {/if}
+            {#if !hub.state.legacy}<button class="btn" disabled={changing} onclick={() => hub.look()}>Refresh</button>{/if}
+          </div>
+          {#if hub.handle}
+            <div class="set-row">
+              <div class="set-what"><span id="public-picture">Public picture and name</span><small>Show your maker page picture and name here.</small></div>
+              <button class="switch" role="switch" aria-labelledby="public-picture" aria-checked={!!hub.state.picture_on} disabled={changing} onclick={picture}></button>
+            </div>
+          {/if}
+          <div class="set-row">
+            <div class="set-what"><span>Sharing</span><small>{hub.handle ? 'You can publish, withdraw, rate, comment and report. You choose each time.' : 'Choose a public name on the website before you post.'}</small></div>
+            {#if !hub.handle}<ToAccount />{/if}
+          </div>
+        {:else}
+          <p class="dim">Shared tastes are off. Rushes will only contact the site to sign out.</p>
+        {/if}
+        {#if hub.appsPage}
+          <div class="set-row">
+            <div class="set-what"><span>Connected computers</span><small>Manage permissions or sign out another computer on {hub.site}.</small></div>
+            <a class="btn" href={hub.appsPage} target="_blank" rel="noopener noreferrer">Connected apps<Icon name="external" size={14} /></a>
           </div>
         {/if}
         <div class="set-row">
-          <div class="set-what"><span>Sign out on this computer</span><small>{about === 'offline' ? `${hub.site} cannot be told right now. Rushes tells it the next time.` : `Ends the sign-in here and on ${hub.site}.`} Your profiles and videos stay.</small></div>
-          <button class="btn" disabled={leaving} onclick={out}>{leaving ? 'Signing out…' : 'Sign out'}</button>
+          <div class="set-what"><span>This computer</span><small>Signing out keeps your projects and local tastes.</small></div>
+          <button class="btn" disabled={leaving} onclick={out}>{leaving ? 'Signing out…' : 'Sign out here'}</button>
         </div>
       </div>
     {:else if !hub.state.enabled}
-      <p class="lede">Shared styles are switched off, and an account is only for them. Rushes does not contact the site while they are off.</p>
+      <p class="lede">Shared tastes are off. You can still edit offline.</p>
       {#if hub.state.address}<button class="btn lg" onclick={() => hub.turn(true)}>Switch on</button>{/if}
     {:else}
-      <SignIn plain why="With an account you can share your styles, and rate and comment on other people's. Everything else in Rushes works without one." />
+      <SignIn plain why="Sign in to see tastes you saved on the website and share your own." />
+      <p class="privacy"><Icon name="lock" size={14} />No account needed to edit, export or browse public tastes.</p>
     {/if}
   {/if}
 </div>
@@ -78,5 +116,10 @@
   .note { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); padding: var(--s-4) var(--s-5); border-radius: var(--r-md); background: var(--c-raised); }
   .note :global(svg) { flex: none; } .note span { flex: 1 1 240px; }
   .set-row { padding: var(--s-4) 0; }
+  .privacy { display: flex; align-items: center; gap: var(--s-3); color: var(--c-muted); padding-top: var(--s-6); border-top: 1px solid var(--c-line); }
+  .privacy :global(svg) { flex: none; }
+  .set-what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .set-what a { color: var(--c-text); text-decoration: underline; text-underline-offset: 2px; }
+  @media (max-width: 719px) { .set-row { flex-wrap: wrap; gap: var(--s-4); } .set-what { flex-basis: 160px; } }
   .skeleton { height: 120px; }
 </style>

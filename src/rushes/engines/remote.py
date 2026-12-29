@@ -37,6 +37,9 @@ it onto full-resolution frames or sends the whole rush and low alpha to a worker
 A client and worker with different protocol majors refuse each other up front with a clear error.
 
 The worker must run the same engine **version** (it is part of the cache fingerprint); a mismatch fails the probe.
+A selected model also requires an engine's ``model_digests`` entry matching the revision and file digest.
+The client sends these with the model ID in ``model_pin``. The worker checks its files and returns the same
+fields with the result. An older worker can still run jobs without a selected model.
 A remote GPU result counts as the ``gpu`` backend class, like a local GPU result (ADR 0011).
 
 Configuration (environment; the token never goes in a profile):
@@ -70,6 +73,7 @@ progress event and records a ``remote_busy`` notice (with a CPU time estimate fr
 record, which qa lists. The policy is never part of a stage key: it changes when and where a result is made, not what.
 
 Invariants:
+- A worker only gets a selected model when all its files match. Test: tests/test_model_worker.py::test_only_workers_with_the_same_files_join
 - The fail policy reports a busy worker as unavailable without waiting or falling back. Test: tests/test_remote_busy.py::test_fail_policy_is_unavailable_without_fallback
 - A worker whose model did not start is asked again for the same piece before the run leaves it. Test: tests/test_remote_start_retry.py::test_pieces_go_back_to_the_worker_after_a_failed_start
 - Several workers get their pieces by earliest finish, and one without the model of a request gets none of it. Test: tests/test_lanes.py::test_a_worker_without_the_model_gets_no_piece_of_it
@@ -113,7 +117,7 @@ from ..contract import RushesError
 from ..events import model_ready, tick
 from ..secrets import SECRETS
 from ..util import log, user_cache_dir
-from . import lanes
+from . import lanes, model_pin
 from .ports import (
     ENGINE_BACKENDS,
     ENGINE_ERROR_KINDS,
@@ -970,6 +974,10 @@ class Client:
                     raise
             time.sleep(min(3.0, max(0.1, deadline - time.monotonic())))
 
+    def model_health(self) -> dict:
+        """Only the model chooser asks the worker to verify its model inventory. Never reuse a saved answer."""
+        return self._ask_health(live=True, models=True)
+
     def live_health(self) -> dict:
         """Ask once for optional meters. Never wake a worker or cache its readings."""
         return self._health_once(0, live=True)
@@ -1006,9 +1014,11 @@ class Client:
             h["checking"] = [c for c in checking(h) if c != "engines"]
         return h
 
-    def _ask_health(self, wait_s: int = 0, *, live: bool = False) -> dict:
+    def _ask_health(self, wait_s: int = 0, *, live: bool = False, models: bool = False) -> dict:
         path = "/v1/health?partial=1" + ("&live=1" if live else "")
-        timeout = min(1.5, self.cfg.probe_timeout) if live else self.cfg.probe_timeout
+        if models:
+            path += "&models=1"
+        timeout = min(1.5, self.cfg.probe_timeout) if live and not models else self.cfg.probe_timeout
         with self._req("GET", path, timeout=timeout, wait_s=wait_s) as r:
             try:
                 raw = r.read()
@@ -1380,14 +1390,14 @@ def _lines(r: Any) -> Iterator[dict]:
 
 # ------------------------------------------------------------------------------------------------- the engine
 def _gate(
-    engine: Engine, accel: str, env: Mapping[str, str], remote: str, families: Sequence[str] | None
+    engine: Engine, accel: str, env: Mapping[str, str], remote: str, families: Sequence[str] | None, decision: dict | None = None
 ) -> tuple[list[RemoteConfig], str] | None:
     """``(configs, model backend of accel)`` when a configured worker may run ``engine`` at all, else None: the profile
     did not switch it off, a worker is set up (``RUSHES_REMOTE_URL`` or paired, `configs_from_env`), the family is
     allowed (environment and profile), the engine
     is in-process with a GPU backend and ``hardware.accel`` is not ``cpu``. ``remote = "on"`` (the user chose the
     worker): ``hardware.accel`` speaks for this machine only, and the worker offers what it has."""
-    if remote == "off":
+    if remote == "off" or (decision or {}).get("computer") == "local":
         return None
     m = engine.manifest
     if m.isolation != "inproc" or (families and m.family not in families):
@@ -1397,6 +1407,8 @@ def _gate(
     if SERVING.get() or os.environ.get(SERVING_ENV):
         return None  # this is another device's work: it is done here and never sent on
     cfgs = [c for c in configs_from_env(env) if c.families is None or m.family in c.families]
+    if computer := (decision or {}).get("computer"):
+        cfgs = [c for c in cfgs if (c.worker_id or "env") == computer]
     if not cfgs:
         return None
     from ..hardware import model_backend  # noqa: PLC0415
@@ -1414,6 +1426,7 @@ def offers(
     *,
     remote: str = "auto",
     families: Sequence[str] | None = None,
+    decision: dict | None = None,
 ) -> bool:
     """The configured worker advertises a GPU backend for ``engine`` (same id and version) that ``hardware.accel``
     allows (any under ``auto``; only that one when it names a model backend). Engine selection counts such an engine
@@ -1421,12 +1434,12 @@ def offers(
     worker answers from its last known health (K2), so a cache key and the run choose the same engine (a refusal at run
     time then goes to the local choice, `BoundEngine.local`). It asks the worker's health once per process, so a
     worker that does not answer may run the wake hook (``RUSHES_REMOTE_WAKE``) once, as engine selection always did."""
-    g = _gate(engine, accel, env, remote, families)
+    g = _gate(engine, accel, env, remote, families, decision)
     if g is None:
         return False
     cfgs, acc = g
     for cfg in cfgs:
-        rb = all_remote_backends(engine, shared_client(cfg))
+        rb = all_remote_backends(engine, shared_client(cfg), decision)
         if rb if acc not in ENGINE_BACKENDS else [b for b in rb if b == PREFIX + acc]:
             return True
     return False
@@ -1437,7 +1450,7 @@ def engine_matches(manifest: Manifest, info: Mapping[str, Any]) -> bool:
     return info.get("version") == manifest.version
 
 
-def all_remote_backends(engine: Engine, client: Client) -> tuple[str, ...]:
+def all_remote_backends(engine: Engine, client: Client, decision: dict | None = None) -> tuple[str, ...]:
     """Every ``remote:<b>`` backend the worker offers for this engine (same id and version), GPU only, or ``()``."""
     if engine.manifest.id in client.blocked_engines:
         return ()
@@ -1457,8 +1470,15 @@ def all_remote_backends(engine: Engine, client: Client) -> tuple[str, ...]:
             client.said_mismatches.add(m.id)
             log(f"remote: {_version_mismatch(m, info, client.cfg)}")
         return ()
+    if decision and not model_pin.matches(info, decision):
+        return ()
     off = client.cfg.off  # the devices the user switched off on this worker
-    return tuple(PREFIX + b for b in info.get("backends") or () if b != "cpu" and b in ENGINE_BACKENDS and b not in off)
+    tested = (decision or {}).get("backend")
+    return tuple(
+        PREFIX + b
+        for b in info.get("backends") or ()
+        if b != "cpu" and b in ENGINE_BACKENDS and b not in off and (not tested or b == tested)
+    )
 
 
 def _rushes_mismatch(client: Client, health: Mapping[str, Any]) -> str | None:
@@ -1488,9 +1508,9 @@ def _version_mismatch(manifest: Manifest, worker_info: Mapping[str, Any], cfg: R
     return f"worker {manifest.id} version {worker_version}, client {client_version}: update the worker"
 
 
-def remote_backends(engine: Engine, client: Client) -> tuple[str, ...]:
+def remote_backends(engine: Engine, client: Client, decision: dict | None = None) -> tuple[str, ...]:
     """``("remote:<b>",)`` for the worker's best GPU backend for this engine (same id and version), or ``()``."""
-    return all_remote_backends(engine, client)[:1]
+    return all_remote_backends(engine, client, decision)[:1]
 
 
 def machine_label(client: Client) -> str:
@@ -1652,7 +1672,11 @@ class RemoteEngine:
         members: Sequence[Client] = (),
         resume: Callable[[], None] | None = None,
         ledger: Ledger | None = None,
+        decision: dict | None = None,
+        stop_missing: bool = False,
     ):
+        self.pin = model_pin.identity(decision) if decision else None
+        self.stop_missing = stop_missing
         self.inner = inner
         self.ledger = ledger or Ledger()
         self.outside: tuple[tuple[Client, dict[str, Any]], ...] = ()  # the workers that take no piece of it, and why
@@ -2100,6 +2124,10 @@ class RemoteEngine:
             else:  # no local backend here: the stage's local engine choice (`BoundEngine.to_local`) says where it went
                 e.notice = renotice(rid, "a local engine")
             raise
+        except EngineError as e:
+            if self.pin and e.kind == "unavailable" and (self.stop_missing or self.policy.mode == "fail"):
+                e.fallback = False
+            raise
 
     def _run_remote(self, req: Any, ctx: EngineCtx, wait_s: int) -> Any:
         """Send ``req`` to the worker. An engine with a ``remote_split`` (``matte/birefnet``) sends its own, smaller
@@ -2279,6 +2307,8 @@ class RemoteEngine:
             "params": ctx.params,
             "req": wire,
         }
+        if self.pin:
+            msg["model_pin"] = self.pin
         if ctx.must_fit:
             msg["must_fit"] = True  # an older worker ignores it and starts the job
         self._check_cancelled(ctx, stop)
@@ -2338,6 +2368,8 @@ class RemoteEngine:
         if requested_job and job != requested_job:
             raise EngineError("protocol", "remote worker returned a different job id")
         try:
+            if self.pin and r.get("model_pin") != self.pin:
+                raise EngineError("protocol", "The worker did not confirm that it ran the selected model.")
 
             def fetch(kind: str, ref: dict) -> Path:
                 if kind == "$blob":
@@ -2394,6 +2426,8 @@ def wrap(
     warn: Callable[[str], None] | None = None,
     resume: Callable[[], None] | None = None,
     ledger: Ledger | None = None,
+    decision: dict | None = None,
+    stop_missing: bool = False,
 ) -> tuple[Engine, tuple[str, ...]]:
     """``(engine, backends)`` with the configured worker's backend first, or unchanged when no worker applies.
 
@@ -2407,15 +2441,29 @@ def wrap(
     ``probe`` (cache keys, `pipeline._engine_fp`): ask the health once, never wait, never fail. A busy worker keeps
     its remote backend in front, from its last known health answer (or as ``remote:<accel or gpu>`` without one), so
     a busy worker never changes a stage key: a cached re-run stays a hit, whatever the policy."""
-    g = _gate(engine, accel, env, remote, families)
-    if g is None:
-        return engine, backends
-    cfgs, acc = g
     m = engine.manifest
     pol = policy or BusyPolicy(mode="fallback")
+    named = (decision or {}).get("computer") not in (None, "", "local") and remote != "off"
+
+    def missing(reason: str) -> None:
+        if not probe and named and (stop_missing or pol.mode == "fail"):
+            error = EngineError("unavailable", reason, fix="Check the selected computer or choose another in Local models.")
+            error.fallback = False
+            raise error
+
+    g = _gate(engine, accel, env, remote, families, decision)
+    if g is None:
+        if named and not probe:
+            reason = "The selected computer is unavailable for this job."
+            missing(reason)
+            _unused(m.id, accel, backends, "not_offered", reason, notices, warn)
+        return engine, backends
+    cfgs, acc = g
     say = notify or (lambda s: None)
     book = ledger or Ledger()
-    if len(cfgs) > 1 and (pooled := _pool(engine, [shared_client(c) for c in cfgs], backends, acc, probe=probe)):
+    if len(cfgs) > 1 and (
+        pooled := _pool(engine, [shared_client(c) for c in cfgs], backends, acc, probe=probe, decision=decision)
+    ):
         primary, rb, others, out = pooled
         if not probe:
             for c, why in out:
@@ -2428,7 +2476,16 @@ def wrap(
                 if lacks and memory > most:
                     book.could(c, lacks)
         rem = RemoteEngine(
-            engine, primary, policy=pol, notify=say, local=backends, warn=warn, members=others, resume=resume, ledger=book
+            engine,
+            primary,
+            policy=pol,
+            notify=say,
+            local=backends,
+            warn=warn,
+            members=others,
+            resume=resume,
+            ledger=book,
+            decision=decision,
         )
         rem.outside = tuple(out)
         return _front(engine, rem, rb, backends, acc)
@@ -2439,17 +2496,28 @@ def wrap(
             book.idle(c, m.id, left_out(engine, c), say=False)
         if left_out(engine, lead)["code"] != "busy":  # a busy one may still be waited for
             lead, nobody = _nobody(engine, clients)
-    rem = RemoteEngine(engine, lead, policy=pol, notify=say, local=backends, warn=warn, resume=resume, ledger=book)
+    rem = RemoteEngine(
+        engine,
+        lead,
+        policy=pol,
+        notify=say,
+        local=backends,
+        warn=warn,
+        resume=resume,
+        ledger=book,
+        decision=decision,
+        stop_missing=stop_missing and named,
+    )
     if probe:
         try:
             rem.client.health()
         except WorkerBusy:
-            if rem.client.known() is None:  # nothing kept: still a GPU backend in the key
+            if not decision and rem.client.known() is None:  # nothing kept: still a GPU backend in the key
                 return _front(engine, rem, (PREFIX + (acc if acc in ENGINE_BACKENDS else "gpu"),), backends, acc)
         except EngineError as e:
             _say_local(rem.client, m.id, e, backends)
             return engine, backends
-        return _front(engine, rem, remote_backends(engine, rem.client), backends, acc)
+        return _front(engine, rem, remote_backends(engine, rem.client, decision), backends, acc, named)
     try:
         rem.client.health_for(pol, rem._on_wait, rem.resume)
     except WorkerBusy as e:
@@ -2466,17 +2534,25 @@ def wrap(
         return engine, backends
     except EngineError as e:
         book.idle(rem.client, m.id, left_out(engine, rem.client), say=False)
+        missing(e.message)
         _say_local(rem.client, m.id, e, backends)  # unreachable or refused: local backends, said once
         _unused(m.id, acc, backends, e.kind, nobody or e.message, notices, warn)
         return engine, backends
-    rb = remote_backends(engine, rem.client)
+    rb = remote_backends(engine, rem.client, decision)
     if not rb:
-        kind, why = why_not_offered(engine, rem.client)
-        book.idle(rem.client, m.id, left_out(engine, rem.client), say=False)
+        if decision and remote_backends(engine, rem.client):
+            kind, why = "model_missing", "The worker could not confirm the selected model files."
+            nobody = ""
+            detail = {"code": kind, "why": why, "fix": "Check Local models on that computer."}
+        else:
+            kind, why = why_not_offered(engine, rem.client)
+            detail = left_out(engine, rem.client)
+        missing(why)
+        book.idle(rem.client, m.id, detail, say=False)
         _unused(m.id, _worker_gpu(engine, rem.client, acc), backends, kind, nobody or why, notices, warn)
     else:
         book.joined(rem.client, m.id)
-    return _front(engine, rem, rb, backends, acc)
+    return _front(engine, rem, rb, backends, acc, named)
 
 
 def _own_model(engine: Engine, client: Client, backend: str) -> tuple[float, list[str]]:
@@ -2508,7 +2584,7 @@ def _lead(engine: Engine, found: list[tuple[Client, tuple[str, ...]]]) -> list[t
 
 
 def _pool(
-    engine: Engine, clients: Sequence[Client], backends: tuple[str, ...], acc: str, *, probe: bool
+    engine: Engine, clients: Sequence[Client], backends: tuple[str, ...], acc: str, *, probe: bool, decision: dict | None = None
 ) -> tuple[Client, tuple[str, ...], list[Client], list[tuple[Client, dict[str, Any]]]] | None:
     """Several workers: ``(first, its remote backends, the others, those left out and why)`` of those that can run
     ``engine`` now, or None when none can (then `wrap` asks the first configured one as it always did: its busy policy, its notices).
@@ -2531,7 +2607,19 @@ def _pool(
         except EngineError as e:
             out.append((c, left_out(engine, c, e)))
             continue
-        rb = remote_backends(engine, c)
+        rb = remote_backends(engine, c, decision)
+        if decision and not rb and remote_backends(engine, c):
+            out.append(
+                (
+                    c,
+                    {
+                        "code": "model_missing",
+                        "why": f"{computer_name(c)} could not confirm the selected model files",
+                        "fix": "Check Local models on that computer.",
+                    },
+                )
+            )
+            continue
         if rb and _order(rb, backends, acc) is not None:
             found.append((c, rb))
         else:
@@ -2576,12 +2664,17 @@ def missing_models(engine_id: str, needed: Sequence[str], client: Client) -> lis
 
 def model_missing(client: Client, models: Sequence[str]) -> dict[str, Any]:
     """Why a worker without ``models`` is left out, as `left_out` says it."""
+    from ..speech_files import PACKAGES  # noqa: PLC0415
+
     name, what = computer_name(client), ("the model " if len(models) == 1 else "the models ") + ", ".join(models)
     run = "; ".join(f"rushes models fetch {m}" for m in models)
+    fix = f"On {name}, run: {run}"
+    if any(m in PACKAGES for m in models):
+        fix = f"On {name}, install {what} in Settings under Local models."
     return {
         "code": "model_missing",
         "why": f"{name} does not have {what}",
-        "fix": f"On {name}, run: {run}",
+        "fix": fix,
         "models": list(models),
     }
 
@@ -2725,15 +2818,15 @@ def _say_local(client: Client, engine_id: str, e: EngineError, backends: tuple[s
 
 
 def _front(
-    engine: Engine, rem: RemoteEngine, rb: tuple[str, ...], backends: tuple[str, ...], acc: str
+    engine: Engine, rem: RemoteEngine, rb: tuple[str, ...], backends: tuple[str, ...], acc: str, named: bool = False
 ) -> tuple[Engine, tuple[str, ...]]:
     """The remote backends ``rb`` (only ``remote:<acc>`` when ``hardware.accel`` names a model backend) with the local
     ``backends``, through ``rem``; the plain engine when none is left (`_order`)."""
-    order = _order(rb, backends, acc)
+    order = _order(rb, backends, acc, named)
     return (engine, backends) if order is None else (rem, order)
 
 
-def _order(rb: tuple[str, ...], backends: tuple[str, ...], acc: str) -> tuple[str, ...] | None:
+def _order(rb: tuple[str, ...], backends: tuple[str, ...], acc: str, named: bool = False) -> tuple[str, ...] | None:
     """The remote backends ``rb`` placed among the local ``backends``, or None when no remote backend is left.
 
     In front when the worker's best backend ranks at least as high as the best local one (`_rank`: the
@@ -2743,7 +2836,7 @@ def _order(rb: tuple[str, ...], backends: tuple[str, ...], acc: str) -> tuple[st
         rb = tuple(b for b in rb if b == PREFIX + acc)
     if not rb:
         return None
-    if not backends or _rank(rb[0][len(PREFIX) :]) <= _rank(backends[0]):
+    if named or not backends or _rank(rb[0][len(PREFIX) :]) <= _rank(backends[0]):
         return rb + backends
     gpu = tuple(b for b in backends if b != "cpu")
     return gpu + rb + tuple(b for b in backends if b == "cpu")
@@ -2919,13 +3012,17 @@ def plan_backends(
     *,
     remote: str = "auto",
     families: Sequence[str] | None = None,
+    decision: dict | None = None,
 ) -> tuple[str, ...]:
     """The backends a run would try for ``engine``, best first, with ``client``'s worker placed as `wrap` places it
     (same gate and ranking): what `rushes doctor` shows. ``backends`` unchanged when the worker does not apply."""
-    g = _gate(engine, accel, env, remote, families)
+    g = _gate(engine, accel, env, remote, families, decision)
     if g is None:
         return backends
-    order = _order(all_remote_backends(engine, client), backends, g[1])
+    named = (decision or {}).get("computer")
+    if named and named != computer_id(client):
+        return backends
+    order = _order(all_remote_backends(engine, client, decision), backends, g[1], bool(named))
     return backends if order is None else order
 
 

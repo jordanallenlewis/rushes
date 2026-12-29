@@ -146,7 +146,7 @@ def value(entry: dict, current: Any) -> Any:
     if op == "at_least":
         return v if not isinstance(current, (int, float)) or isinstance(current, bool) or current < v else current
     if op in ("mul", "add", "fewer") and (isinstance(current, bool) or not isinstance(current, (int, float))):
-        raise ValueError(f"{entry['key']}: {op} needs a number, the profile has {current!r}")
+        raise ValueError(f"{entry['key']}: {op} needs a number, the taste has {current!r}")
     return style_value(entry["key"], op, v, current, _bounds(entry["key"]))
 
 
@@ -179,7 +179,7 @@ def propose(prof: Any, text: str, provider: Any = None) -> dict:
     from .profiles import value_errors  # noqa: PLC0415
 
     if len(text) > MAX_NOTES_CHARS:
-        raise ValueError(f"style notes hold at most {MAX_NOTES_CHARS} characters, got {len(text)}")
+        raise ValueError(f"taste notes hold at most {MAX_NOTES_CHARS} characters, got {len(text)}")
     ps = phrases(text)
     rows: dict[str, dict] = {}
     unchanged: list[dict] = []
@@ -254,7 +254,7 @@ def approved(prof: Any, rows: Any) -> list[dict]:
         if key == "review.level":  # no wish maps to it: a person chose it beside the notes
             not_an_agent()
         elif key not in proposable():
-            raise usage(f"{key!r} is not a setting style notes can change")
+            raise usage(f"{key!r} is not a setting taste notes can change")
         if not isinstance(r["value"], (str, int, float)):  # bool is an int
             raise usage(f"{key}: the value must be text, a number, or true or false")
         phrase = " ".join(r.get("phrase", "").split())[:200]
@@ -262,7 +262,7 @@ def approved(prof: Any, rows: Any) -> list[dict]:
     _open, blocked = locked(prof, list(out.values()))
     if blocked:
         raise RushesError(
-            "usage", f"locked: {', '.join(r['key'] for r in blocked)}", fix="take it out of the profile's locks, or untick it"
+            "usage", f"locked: {', '.join(r['key'] for r in blocked)}", fix="take it out of the taste's locks, or untick it"
         )
     return list(out.values())
 
@@ -355,7 +355,7 @@ def _ask_model(prof: Any, phrases_: list[str], provider: Any) -> tuple[list[dict
         else:
             reply = ask_json(provider, SYSTEM, question(*everything), _schema(len(ask)), retries=0)
     except LLMError as e:
-        log(f"style notes: {e}")
+        log(f"taste notes: {e}")
         slow = time.monotonic() - start >= MODEL_SECONDS * 0.95
         what = f"the AI did not finish within {MODEL_SECONDS:g} seconds" if slow else "the AI gave no usable answer"
         return [], {"state": "failed", "message": f"{what}: only the phrases Rushes knows were matched", "calls": calls}
@@ -363,7 +363,7 @@ def _ask_model(prof: Any, phrases_: list[str], provider: Any) -> tuple[list[dict
     for x in reply["rows"]:
         key, new, phrase = x["key"], x["value"], ask[x["n"] - 1]
         if errs := value_errors(prof, {key: new}):
-            log(f"style notes: dropped {key} = {new!r} for {phrase!r}: {'; '.join(errs)}")
+            log(f"taste notes: dropped {key} = {new!r} for {phrase!r}: {'; '.join(errs)}")
             continue  # the phrase stays unmapped
         row = {
             "phrase": phrase,
