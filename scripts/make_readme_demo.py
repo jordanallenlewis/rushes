@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the README before/after loop from a finished Rushes run and its raw take.
+"""Build a before/after loop from a finished Rushes run and the original recording.
 
 The loop is a time-aligned split: the left side plays the raw take, the right side plays the Rushes master, at the
 same moment of speech (the run's EDL maps each output frame to its source frame). A strip under the picture draws
@@ -8,7 +8,7 @@ the whole raw take with the kept pieces solid and the removed time dim, and a pl
   python scripts/make_readme_demo.py RUN_DIR RAW_VIDEO OUT_DIR --font Inter-Variable.ttf [--start 0 --length 24]
 
 Writes OUT_DIR/before-after.mp4 (H.264, faststart, silent), OUT_DIR/before-after.webp (animated) and
-OUT_DIR/poster.png. Only run it on footage you may redistribute (the README uses public-domain NASA footage).
+OUT_DIR/poster.png. Only run it on footage you may redistribute.
 The font is any variable Inter build (OFL-1.1), e.g. ui/node_modules/@fontsource-variable/inter/files/
 inter-latin-wght-normal.woff2 after `npm ci` in ui/.
 """

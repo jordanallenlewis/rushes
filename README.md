@@ -11,13 +11,13 @@ See why every cut was made, and change any of them.</b></p>
 <p align="center">Rushes is a free and open source AI video editor that runs on your own computer.<br>
 No account, no AI plan needed.</p>
 
-<!-- HERO: a 10-second loop (docs/assets/demo/hero.webp, provenance in docs/assets/demo/MANIFEST.md), linked to
-     rushes.cloud, where the current films play. -->
+<!-- This 11.6-second loop illustrates three cuts in a NASA interview. See docs/assets/demo/MANIFEST.md. -->
 <p align="center">
   <a href="https://rushes.cloud"><img src="docs/assets/demo/hero.webp" width="800"
-    alt="An animated loop. The name Rushes, its letters filled with a rocket on its launch pad, opens onto the long recording laid out as a strip of pictures over its sound. The dull parts dim, are cut and drop out, and the strip gets shorter. The engines light. A pointer drags a part that was cut back into the strip, and the liftoff plays. A gold frame closes on the climbing rocket and lifts it out as an upright video, and the name closes over the picture again."></a><br>
-  <sub><a href="#example">See the example run</a><br>
-  Footage in the loop: NASA / Kennedy Space Center (public domain).</sub>
+    alt="A pointer clicks “uh” three times in an interview transcript. Each blue highlight disappears with the word and the waveform shrinks. The speaker fills the screen. Captions light up in gold as Venus and Jupiter appear."></a><br>
+  <sub><a href="#example">Compare the two versions</a><br>
+  NASA interview · Venus by NASA/JPL · <a href="docs/assets/demo/MANIFEST.md#sources">Jupiter by Kevin M. Gill (CC BY), NASA/JPL-Caltech/SwRI/MSSS</a><br>
+  NASA does not endorse Rushes.</sub>
 </p>
 
 <p align="center">
@@ -64,7 +64,7 @@ rushes serve --open             # the studio, in your browser
 
 Rather use the command line? `rushes run ./my-footage --profile talking-head` does the whole edit.
 
-No footage at hand? The [first video tutorial](docs/tutorials/first-video.md) uses a short sample take.
+No footage at hand? The [first video tutorial](docs/tutorials/first-video.md) uses a short sample recording.
 
 ## Install
 
@@ -101,18 +101,19 @@ Want the details? [How it works](docs/architecture.md) · [every stage and its t
 
 <p align="center">
   <img src="docs/assets/demo/before-after.webp" width="800"
-    alt="Before and after: a wipe moves between a raw interview take and the same moment edited by Rushes, with the pauses and fillers cut, captions, a blurred background and a temperature-map B-roll with the speaker cut out in front of it. A strip below marks the 10 cuts across the 52-second raw take."><br>
-  <sub>Raw take on the left, the same moment after <code>rushes run</code> on the right: 52 s in, 46 s out, one profile.</sub>
+    alt="Two versions of an interview play side by side. On the left, blue labels mark each “uh” in the waveform. On the right, the waveform is shorter. Captions light up word by word over the speaker, Venus and Jupiter."><br>
+  <sub>The original sentence on the left lasts 5.93 seconds. Cutting “uh” three times and trimming the pauses leaves 4.51 seconds on the right.<br>
+  NASA interview · Venus by NASA/JPL · <a href="docs/assets/demo/MANIFEST.md#sources">Jupiter by Kevin M. Gill (CC BY), NASA/JPL-Caltech/SwRI/MSSS</a><br>
+  NASA does not endorse Rushes.</sub>
 </p>
 
-Real footage from a public NASA interview, edited in one run. [Make it yourself](docs/how-to/reproduce-examples.md#the-example-in-the-readme),
-with the measurements and sources.
+Both animations illustrate the cuts. [Try Rushes on another answer from the interview](docs/how-to/reproduce-examples.md#edit-a-nasa-interview).
 
 ## FAQ
 
 **Do I need a graphics card?** No. One makes the picture steps much faster ([hardware](docs/hardware.md)).
 
-**Does my footage leave my computer?** Only if you connect something that needs it, such as a hosted AI service.
+**Does my footage leave my computer?** Only if you connect something that needs it, such as an online AI service.
 [Every case is listed](SECURITY.md#what-can-use-the-network). Rushes itself sends no usage data.
 
 **Do I need an AI model or an API key?** No. If you want AI suggestions, use a local model, an API or a program you are
@@ -177,7 +178,10 @@ Rushes is in beta. Things can still change between versions; the [changelog](CHA
 ## License and thanks
 
 Rushes is made by [Jordan Allen Lewis](https://jordanallenlewis.com/?utm_source=github&utm_medium=readme&utm_campaign=rushes)
-and its contributors. The code is [Apache-2.0](LICENSE) and stays open source: nothing in it will move behind a paywall.
+and its contributors.
+
+Rushes stays free and complete under [Apache-2.0](LICENSE). Nothing is moved out of it or put behind a paywall, now or later.
+
 It stands on [other people's excellent work](docs/components/README.md), FFmpeg, whisper.cpp, auto-editor and HyperFrames
 among them. The [name and logo](TRADEMARKS.md) have their own rules.
 

@@ -153,7 +153,8 @@ If no engine is available the stage writes an empty transcript and logs a warnin
 
 ## Verbatim words and aligned times (word-level cuts)
 
-Whisper drops most fillers and stretches the neighbouring words over them; on the README demo take (52.3 s, 11
+Whisper drops most fillers and stretches the neighbouring words over them. On the
+[NASA interview about temperature anomalies](../how-to/reproduce-examples.md#edit-a-nasa-interview) (52.3 s, 11
 fillers, 2 false starts) whisper.cpp large-v3-turbo wrote 0 fillers and drifted up to 1.4 s from the audio. With
 `transcribe.verbatim` it wrote all 11, and the CTC alignment put every word back on its onset. Both are what
 `cut.fillers = "remove"` needs, so both switch on with it (`auto`). Filler cuts need **both**: aligned word times and the

@@ -12,6 +12,7 @@ The script reads a fixed text with deliberate retakes ("The first thing you need
 talk to the editor ("Oops, let me say that again.") and long pauses, so every word-level stage has something to do.
 The transcript is committed so tests and CI run without an ASR model; delete it to make Rushes transcribe the take itself.
 
-Rules for any media added to this repository: CC0 or public domain only, provenance recorded in a MANIFEST.md like this
-one, and never footage of a real, identifiable person without a written release. The one exception is the README's
-public-domain NASA example (US government footage, maintainer decision 2026-12-10; see docs/assets/demo/MANIFEST.md).
+Use only CC0 or public-domain media, record the source in a MANIFEST.md like this one and get a written release
+for anyone identifiable. The maintainer approved both README clips on 2026-12-28. Their
+[manifest](../../docs/assets/demo/MANIFEST.md#maintainer-approval) covers the exception for the NASA interview
+and the CC BY credit for the Jupiter image.

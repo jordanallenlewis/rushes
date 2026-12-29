@@ -2,7 +2,7 @@
 
 Rushes keeps example media out of the repository. For an example you can download, a checked-in `media.toml` pins every
 public source file by exact byte count and SHA-256; `SOURCE.md` carries its licence and attribution. No such example is
-registered yet: `rushes examples list` says so. The [README example](#the-example-in-the-readme) below is made by hand.
+registered yet: `rushes examples list` says so. You can still [edit a NASA interview](#edit-a-nasa-interview) with Rushes.
 
 List examples without using the network, then explicitly fetch one:
 
@@ -27,16 +27,17 @@ least 98%, every QA gate must pass, and integrated loudness may differ by 0.5 LU
 equal. Titles and chapter names from an optional model tier are reported but never fail the comparison. When a run
 belongs to a known example, `rushes doctor <run>` prints the check command as a hint.
 
-## The example in the README
+## Edit a NASA interview
 
-The before/after picture in the [README](../../README.md#example) is a reproducible example: one
-complete, unscripted answer from a public-domain NASA science interview, 52 seconds with fillers, false starts, pauses and quiet audio, plus a 30-second temperature-map animation
-as B-roll. Rushes edited it in one run with one profile, an earlier version of
+The [README animations](../assets/demo/MANIFEST.md) illustrate three cuts in a sentence about Venus and Jupiter.
+Here you can run Rushes on a different answer from the same interview. The speaker explains temperature anomalies.
+The recording includes fillers, false starts, pauses and quiet audio. A 30-second animated map shows the data.
+
+Rushes made the edit below in one run with an earlier version of
 [`examples/profiles/nasa-interview.toml`](../../examples/profiles/nasa-interview.toml). Today's version of that
-profile draws no cards, so a new run has no link card and its numbers can differ from the table. The clip wipes between the raw take
-and the same moment of the edit, and its strip marks the cuts across the raw take.
+profile draws no cards, so a new run has no link card and its numbers can differ from the table.
 
-| | Raw take | Rushes |
+| | Original | Rushes |
 |---|---|---|
 | Length | 52.3 s | 46.1 s (10 cuts: pauses, fillers and a false start) |
 | Loudness | -27.6 LUFS integrated | -14.0 LUFS, true peak -2.8 dBTP |
@@ -45,8 +46,15 @@ and the same moment of the edit, and its strip marks the cuts across the raw tak
 
 Footage: [NASA SVS 14553](https://svs.gsfc.nasa.gov/14553/) (the interview, 129.45-181.75 s) and
 [NASA SVS 5207](https://svs.gsfc.nasa.gov/5207/) (the map), NASA Goddard Space Flight Center / Scientific
-Visualization Studio, public domain (US government work); map data: NASA GISS GISTEMP. No NASA logo is shown or
-added, and NASA does not endorse Rushes. Full provenance, hashes and credits: [docs/assets/demo/MANIFEST.md](../assets/demo/MANIFEST.md).
+Visualization Studio, public domain (US government work). Robert B. Schmunk (NASA/GSFC GISS) provided the GISTEMP
+map data. No NASA logo is shown or added, and NASA does not endorse Rushes.
+
+SHA-256 of the two source files, before trimming or scaling
+
+```text
+035a49b9893665a3eb41139e03b67271a0afd2ae1c6116f67abb57d9d41d42db  Gavin_SVS_Final_Questions_2.mp4
+888c5d450880de8fd0831a5809ce1c693108347ea0d98a3dde240a7de922a42e  2023GISTEMP_Map_HD.mp4
+```
 
 Re-make it from a checkout of this repository. `ffmpeg` range-seeks into NASA's file, so you download about the 52
 seconds you need rather than the whole 5.9 GB interview. The profile uses word-level cuts, the filler aligner and the
@@ -66,7 +74,8 @@ rushes run ./take --profile nasa-interview --profile-path examples/profiles
 rushes showcase ./take/_rushes/nasa-interview      # 60-90 s layer-by-layer reel of what each stage did
 ```
 
-The before/after clip is built from that run by [`scripts/make_readme_demo.py`](../../scripts/make_readme_demo.py).
+To compare the recording and your edit with a sliding divider, use
+[`scripts/make_readme_demo.py`](../../scripts/make_readme_demo.py).
 
 ## Build the layer reel
 

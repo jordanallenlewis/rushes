@@ -483,9 +483,9 @@ in, whichever was chosen last. If a file written by hand names it in both `cut_w
 When `cut.fillers`, `cut.false_starts` or `cut.repeats` is `remove` only because a built-in profile says so (no profile of yours,
 and no `--set`, set it), the cut logs one line naming the profile and the keys that opt out.
 
-On the README demo take (NASA GSFC interview, 52.3 s; hand-labelled fixture in
-`tests/fixtures/disfluency/`): 13 candidates, every labelled filler and false start, all 13 cut, precision 1.0,
-recall 1.0; 52.3 s -> 43.7 s.
+In a test on the [NASA interview about temperature anomalies](../how-to/reproduce-examples.md#edit-a-nasa-interview),
+Rushes found and removed all 13 fillers and false starts labelled in `tests/fixtures/disfluency/`.
+Precision and recall were both 1.0. The recording went from 52.3 s to 43.7 s in this test.
 
 ## Earned-value selection (opt-in)
 
