@@ -192,6 +192,6 @@ def test_remove_fillers_keeps_the_sentence_through_the_next_cut(tmp_path, capsys
     assert not edits.get("cut") and not edits.get("cut_words"), edits
     assert edits["profile"] == {"cut.fillers": "remove"}
     assert env["data"]["rerun_from"] == "transcribe"
-    assert "trim filler words" in env["data"]["reply"]["text"]
+    assert "trim filler words" in env["data"]["reply"]["text"].lower()
     again = Ctx(ctx.take, ctx.outdir, load("vlog"))
     assert playing(again) == "So the way we keep track of it."

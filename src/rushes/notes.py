@@ -209,7 +209,7 @@ def _style_change(i: str, before: Any, value: Any) -> str:
         return f"At most {value:g} zooms per minute"
     if key == "sound.sfx_max_per_min":
         return f"At most {value:g} sound effects per minute"
-    return {"no_music": "Music off", "no_sfx": "Sound effects off", "remove_fillers": "Filler removal on"}[i]
+    return {"no_music": "Music off", "no_sfx": "Sound effects off", "remove_fillers": "Trim filler words where timing allows"}[i]
 
 
 def seconds_in(text: str) -> float:
