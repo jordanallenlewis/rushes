@@ -48,6 +48,7 @@ UI_INPUTS = (
     "desktop/",
     "docs/assets/thumbs-target/nasa-ice-age/plate.jpg",
     "docs/design/GLOSSARY.md",
+    "examples/example-interview/setup.json",
     "examples/sample-take/",
     "scripts/ci/",
     "scripts/licence_check_js.mjs",

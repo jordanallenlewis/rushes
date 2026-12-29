@@ -57,6 +57,7 @@ const WHOLE_LINE = new RegExp(`(?:^|\\.) (${Object.keys(WHOLE).join('|')}): `, '
 /** Why a paired computer did no part of a step (rushes.engines.remote.left_out). */
 const AWAY: [RegExp, (name: string) => string][] = [
   [/^(.+?) does not have the models? /, (n) => `${n} is missing a model`],
+  [/^(.+?) could not confirm the selected model files/, (n) => `${n} couldn’t check its model files`],
   [/^(.+?) is busy \(/, (n) => `${n} was busy`],
   [/^(.+?) does not answer \(/, (n) => `${n} didn’t answer`],
   [/^(.+?) runs another (?:Rushes version|version of )/, (n) => `${n} has another version of Rushes`],
@@ -153,6 +154,7 @@ const RULES: Rule[] = [
   { on: /^short (\d+): layout checks failed/, say: (m) => `Some graphics may be hard to see in short ${m[1]}.` },
   { on: /^short .*layout checks failed/, say: 'Some graphics may be hard to see in the short video.' },
   { on: /^short (\d+): .+; the Short is built from the source pieces/, say: (m) => `Short ${m[1]} may look different from the video, because I made it from the original recording.` },
+  { on: /^Skipped the chosen thumbnail because the recording is damaged at ([\d.]+) s\.$/, say: (m) => `I made another thumbnail, because the recording is damaged at ${fmtTime(Number(m[1]))}, where you chose the picture.` },
   { on: /^thumbnails: (\d+) of (\d+) made: (.+)$/, say: (m) => `I made ${m[1]} of ${many(m[2], 'thumbnail')}. ${THUMBS.find(([on]) => on.test(m[3]))?.[1] ?? ''}`.trim() },
   { on: /^thumbnails: no subject cut-out/, say: 'I couldn’t cut you out for the thumbnails, because a model is missing.' },
   { on: /^thumbnails: the subject is cut out on this computer's processor/, say: `This computer’s processor cuts you out for the thumbnails. ${slower}` },

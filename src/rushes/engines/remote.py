@@ -2541,9 +2541,8 @@ def wrap(
     rb = remote_backends(engine, rem.client, decision)
     if not rb:
         if decision and remote_backends(engine, rem.client):
-            kind, why = "model_missing", "The worker could not confirm the selected model files."
-            nobody = ""
-            detail = {"code": kind, "why": why, "fix": "Check Local models on that computer."}
+            detail = not_confirmed(rem.client)
+            kind, why, nobody = detail["code"], detail["why"], ""
         else:
             kind, why = why_not_offered(engine, rem.client)
             detail = left_out(engine, rem.client)
@@ -2612,11 +2611,7 @@ def _pool(
             out.append(
                 (
                     c,
-                    {
-                        "code": "model_missing",
-                        "why": f"{computer_name(c)} could not confirm the selected model files",
-                        "fix": "Check Local models on that computer.",
-                    },
+                    not_confirmed(c),
                 )
             )
             continue
@@ -2726,6 +2721,12 @@ def left_out(engine: Engine, client: Client, error: EngineError | None = None) -
         return lacks
     why = f"{name} cannot run {eid} on a graphics card"
     return {"code": "not_offered", "why": why, "fix": f"On {name}, run: rushes doctor"}
+
+
+def not_confirmed(client: Client) -> dict:
+    """Why a computer that offers the engine is left out: the chosen model is not known to be there, whole."""
+    why = f"{computer_name(client)} could not confirm the selected model files"
+    return {"code": "model_missing", "why": why, "fix": "Check Local models on that computer."}
 
 
 def why_not_offered(engine: Engine, client: Client) -> tuple[str, str]:

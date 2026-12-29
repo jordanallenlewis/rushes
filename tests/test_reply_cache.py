@@ -202,6 +202,7 @@ def test_each_stage_runs_with_the_runs_store(tmp_path: Path, monkeypatch: pytest
     store = ReplyStore(tmp_path, "replay")
 
     class Ctx:
+        outdir = tmp_path
         _shared = {"reply_cache": store}
 
     class Stage:

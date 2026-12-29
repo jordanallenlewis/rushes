@@ -26,6 +26,8 @@ BASE = load("talking-head")
 class Style:
     """The built-in profile with footage of its own."""
 
+    model_decisions = {}  # the models are chosen already
+
     def __init__(self, folder, inserts, **more):
         self.own = {"broll.enabled": True, "broll.inserts": inserts, "broll.library": str(folder), **more}
 

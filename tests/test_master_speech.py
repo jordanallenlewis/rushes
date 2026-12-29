@@ -145,6 +145,7 @@ def test_selected_but_missing_engine_skips(ctx_factory, monkeypatch, engine):
     monkeypatch.delenv("RUSHES_REMOTE_URL", raising=False)
     monkeypatch.delenv("RUSHES_WHISPER_MODEL", raising=False)
     monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
+    monkeypatch.delitem(sys.modules, "faster_whisper", raising=False)  # another test may have loaded it
     ctx = ctx_factory(**{"transcribe.engine": engine})
     r = qa.QARun(ctx=ctx, Q={"retranscribe": True}, master=Path("unused.mp4"), probe={})
     qa.master_speech_family(r)

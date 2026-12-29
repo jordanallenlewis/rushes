@@ -28,6 +28,8 @@ examples
 !examples/sample-take/MANIFEST.md
 !examples/example-interview/media.toml
 !examples/example-interview/MANIFEST.md
+!examples/example-interview/setup.mp4
+!examples/example-interview/setup.json
 docs
 !docs/assets/thumbs-target/nasa-2-degrees/plate.jpg
 !docs/assets/thumbs-target/nasa-2-degrees/subject.jpg

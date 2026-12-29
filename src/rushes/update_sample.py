@@ -32,11 +32,9 @@ def check(eid: str, root: Path, first: str) -> None:
         if rate == 48000 and len(result) >= 47000 and np.isfinite(result).all() and np.ptp(result) > 0:
             return
     elif path.suffix == ".onnx":
-        import onnxruntime as ort
+        from rushes.hardware import ort_session
 
-        opts = ort.SessionOptions()
-        opts.intra_op_num_threads = 2
-        session = ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
+        session = ort_session(path, ["cpu"], threads=2)
         data = {}
         for port in session.get_inputs():
             defaults = {2: [1, 16000], 3: [1, 128, 128], 4: [1, 3, 224, 224], 5: [1, 8, 3, 224, 224]}[len(port.shape)]

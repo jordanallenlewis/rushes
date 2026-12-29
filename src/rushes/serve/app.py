@@ -2736,7 +2736,7 @@ def build_app(cfg: Config) -> Starlette:
     from . import hub_models  # noqa: PLC0415
 
     local_models = LocalModels(local_parts, speech)
-    exports = hub_models.HubModels()
+    hub_work = hub_models.HubModels()
 
     @handle("serve local models")
     async def hub_models_ep(request: Request) -> Response:
@@ -2744,7 +2744,7 @@ def build_app(cfg: Config) -> Starlette:
             raise _Answer(403, "usage", "Choose local models on this computer.", "Open Settings on that computer.")
         body = await _small_body(request)
         name = checked_name(body.pop("profile")) if "profile" in body else profile_of(None)
-        result = await anyio.to_thread.run_sync(hub_models.answer, exports, shared.get("on"), name, profile_dirs(), body)
+        result = await anyio.to_thread.run_sync(hub_models.answer, hub_work, shared.get("on"), name, profile_dirs(), body)
         return _ok("serve local models", result)
 
     @handle("serve local models")
@@ -2752,7 +2752,7 @@ def build_app(cfg: Config) -> Starlette:
         if not local_models.available(_loopback(request)):
             raise _Answer(403, "usage", "Choose local models on this computer.", "Open Settings on that computer.")
         if request.method == "GET" and request.query_params.get("progress") == "setup":
-            return _ok("serve local models", local_models.progress(exports))
+            return _ok("serve local models", local_models.progress(hub_work))
         if request.method == "GET" and request.query_params.get("progress") == "1":
             return _ok("serve local models", local_models.work.view())
         action = await _small_body(request) if request.method == "POST" else None
@@ -3537,7 +3537,7 @@ def build_app(cfg: Config) -> Starlette:
 
         def stop_services() -> None:
             closing.set()
-            exports.stop()
+            hub_work.stop()
             local_models.work.stop()
             tidier.stop()
             keeper.stop()

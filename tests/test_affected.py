@@ -357,6 +357,7 @@ def test_rushes_itself_names_no_folder_outside_the_package():
     known = {
         "newest.py": "docs/newest.toml of a checkout",
         "examples.py": "examples/",
+        "serve/local_models.py": "uv.lock: is this a checkout that installs its own parts",
         "serve/main.py": "ui/dist, built here",
         "serve/spec.py": "examples/",
         "deps.py": "components/registry.yaml",

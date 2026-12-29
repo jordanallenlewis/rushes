@@ -87,7 +87,7 @@ def _column(img: np.ndarray, p: np.ndarray, k: float, paper: np.ndarray, face: n
     # Compute one colour per row, then copy it across, leaving a fine highlight on the leading edge.
     mask = np.zeros((y1 - y0, x1 - x0), np.uint8)
     cv2.fillConvexPoly(mask, p - np.array([x0, y0], np.int32) * _ONE, 1, shift=_BITS)
-    patch = cv2.repeat(np.round(colours).astype(np.uint8)[:, None, :], 1, x1 - x0)
+    patch = np.repeat(np.round(colours).astype(np.uint8)[:, None, :], x1 - x0, axis=1)
     edge = max(0, round(left + min(wide / 4, 1.2 * k)) - x0)
     if edge:
         patch[:, :edge] = np.round(colours + (cap - colours) * 0.26)[:, None, :]
@@ -148,7 +148,7 @@ class Painter:
 
     def _moment(self, img: np.ndarray, t: float, f: int, jx: float, jy: float) -> None:
         if self.sky is not None:
-            cv2.resize(self.sky, (self.w, self.h), dst=img)
+            cv2.resize(self.sky, (self.w, self.h), dst=img, interpolation=cv2.INTER_LINEAR)
         else:
             img[:] = np.round(self.palette["paper"]).astype(np.uint8)
         cx, cy, z = play.camera(self.score, t)

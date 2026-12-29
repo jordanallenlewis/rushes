@@ -52,7 +52,11 @@ def licence_of(dist: metadata.Distribution) -> str | None:
     md = dist.metadata
     if md.get("License-Expression"):
         return md["License-Expression"].strip()
-    found = [CLASSIFIERS.get(c.split(" :: ")[-1]) or c.split(" :: ")[-1] for c in md.get_all("Classifier") or [] if c.startswith("License ::")]
+    found = [
+        CLASSIFIERS.get(c.split(" :: ")[-1]) or c.split(" :: ")[-1]
+        for c in md.get_all("Classifier") or []
+        if c.startswith("License ::")
+    ]
     found = [f for f in found if f not in ("OSI Approved",)]
     if found:
         return " OR ".join(sorted(set(found)))
@@ -91,7 +95,9 @@ def closure(reqs: list[str]) -> dict[str, metadata.Distribution]:
         try:
             dist = metadata.distribution(req.name)
         except metadata.PackageNotFoundError:
-            raise SystemExit(f"licence check: {req.name} is not installed; install the extra first (uv sync --extra ...)") from None
+            raise SystemExit(
+                f"licence check: {req.name} is not installed; install the extra first (uv sync --extra ...)"
+            ) from None
         seen[name] = dist
         for r in dist.requires or []:
             rr = Requirement(r)
@@ -129,7 +135,9 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"extras": a.extras, "packages": rows, "ok": not bad}, indent=1))
     else:
         for r in rows:
-            print(f"{'ok ' if r['ok'] else 'BAD'} {r['package']:<24} {r['version']:<12} {r['licence'] or '(no licence metadata)'}")
+            print(
+                f"{'ok ' if r['ok'] else 'BAD'} {r['package']:<24} {r['version']:<12} {r['licence'] or '(no licence metadata)'}"
+            )
         print(f"licence check {'passed' if not bad else 'FAILED'}: {len(rows)} packages for extras {', '.join(a.extras)}")
     return 1 if bad else 0
 
