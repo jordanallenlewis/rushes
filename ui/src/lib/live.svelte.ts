@@ -8,6 +8,7 @@ import type { LiveAnswer, LivePlan, Waiting } from './livePlan';
 import type { FeedbackApplied } from './types';
 
 const STEP: [RegExp, string][] = [
+  [/^look:camera$/, 'camoverlay'], [/^look:caption$/, 'captions'],
   [/^(cut|removed|cold_open|split|intro):/, 'cut'], [/^(caption:|profile:captions)/, 'captions'], [/^graphic:/, 'graphics'], [/^(move|cover):/, 'moves'],
   [/^broll:/, 'broll'], [/^card:/, 'cards'], [/^layout:/, 'layout'], [/^overlay:/, 'camoverlay'],
 ];

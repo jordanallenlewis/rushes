@@ -206,7 +206,7 @@ test('withdrawn and blocked styles', async ({ page }) => {
 test('a style for a new project: found, got and picked there', async ({ page }) => {
   await page.goto('#/new/sample-take');
   await page.getByRole('radio', { name: /^Vlog/ }).check();
-  await page.getByRole('link', { name: 'Find more styles' }).click();
+  await page.getByRole('link', { name: 'Find more tastes' }).click();
   await expect(page.getByText('For your project Welcome to the sample take.')).toBeVisible();
   await tile(page, Q).getByRole('link').click();
   await expect(page.getByText('For your project Welcome to the sample take')).toBeVisible();
@@ -227,7 +227,7 @@ test('a style for a new project: found, got and picked there', async ({ page }) 
 
 test('only adding a style leaves you on its page, and it can be used later', async ({ page }) => {
   await page.goto('#/new/sample-take');
-  await page.getByRole('link', { name: 'Find more styles' }).click();
+  await page.getByRole('link', { name: 'Find more tastes' }).click();
   await tile(page, Q).getByRole('link').click();
   await page.getByRole('button', { name: 'Use this style' }).click();
   await page.getByRole('button', { name: 'Only add it' }).click();

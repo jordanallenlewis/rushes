@@ -104,6 +104,32 @@ test('the built-in example explains why it opened, and the list still offers the
   await expect(page.getByRole('menuitem', { name: 'Try the example' })).toBeVisible();
 });
 
+test('a protected drag counts videos, then the first frame stays with the project', async ({ page }) => {
+  test.skip(spawnSync('ffmpeg', ['-version']).status !== 0, 'needs ffmpeg');
+  const clip = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=4:d=1', '-c:v', 'libvpx', '-threads', '1', '-f', 'webm', '-']);
+  await page.goto('');
+  const zone = page.getByTestId('drop-zone');
+  const data = await page.evaluateHandle(bytes => {
+    const d = new DataTransfer();
+    d.items.add(new File([new Uint8Array(bytes)], 'sunset.webm', { type: 'video/webm' }));
+    return d;
+  }, [...clip]);
+  await zone.dispatchEvent('dragover', { dataTransfer: data });
+  await expect(zone).toContainText('Release to add 1 video');
+  await expect(zone).not.toContainText('sunset');
+  await zone.dispatchEvent('dragleave');
+  await expect(zone).toContainText('Drop a video here');
+  let ready!: () => void;
+  const pending = new Promise<void>(resolve => { ready = resolve; });
+  await page.route('**/api/takes', async route => { await pending; await route.continue(); });
+  await zone.dispatchEvent('drop', { dataTransfer: data });
+  try {
+    await expect(zone).toContainText('sunset.webm');
+    await expect(zone.locator('img')).toHaveJSProperty('naturalWidth', 160);
+  } finally { ready(); }
+  await expect(page.getByTestId('recording').locator('img')).toBeVisible();
+});
+
 test('a drop on the first screen starts a project; what is no recording starts none', async ({ page }) => {
   await page.goto('');
   const drop = async (name: string, type: string) => {
@@ -118,19 +144,23 @@ test('a drop on the first screen starts a project; what is no recording starts n
   await expect(page.getByText(/^Ubung am See 1\.mp4/)).toBeVisible();
 });
 
-test('one page holds the recording, the words, shape, length and style, with one white button', async ({ page }) => {
+test('one page holds the recording, the words, shape, length and taste, with one white button', async ({ page }) => {
   await page.goto('');
   await choose(page, TAKE);
   await expect(page.getByTestId('recording').locator('img')).toBeVisible();
   await expect(page.locator('.facts')).toHaveText('take.mp4, 0:51, 901 KB');
   await expect(page.getByLabel('What should this video be?')).toHaveValue('');
-  for (const name of ['Shape', 'Length', 'Style']) await expect(page.getByRole('group', { name })).toBeVisible();
+  for (const name of ['Shape', 'Length', 'Taste']) await expect(page.getByRole('group', { name })).toBeVisible();
   await expect(page.getByRole('radio', { name: /Wide/ })).toBeChecked();
   await expect(page.getByRole('radio', { name: /As needed/ })).toBeChecked();
   await expect(page.getByRole('radio', { name: /Talking head/ })).toBeChecked();
-  for (const name of ['Shape', 'Length', 'Style']) { // each card has a picture; the subtitle choice is words only
+  for (const name of ['Shape', 'Length', 'Taste']) { // each card has a picture; the subtitle choice is words only
     expect(await page.getByRole('group', { name }).getByRole('radio').evaluateAll((all) => all.filter((r) => !r.parentElement!.querySelector('svg, img, i')).length)).toBe(0);
   }
+  const tastes = page.getByRole('group', { name: 'Taste', exact: true });
+  const shots = tastes.locator('label svg image:first-of-type');
+  await expect(shots).toHaveCount(await tastes.getByRole('radio').count());
+  expect(await shots.evaluateAll(images => new Set(images.map(i => i.getAttribute('href'))).size)).toBeGreaterThan(1);
   await expect(page.getByRole('group', { name: 'Subtitles' }).getByRole('radio')).toHaveCount(3);
   await expect(page.getByRole('group', { name: 'Subtitles' }).locator('svg, img, i')).toHaveCount(0);
   expect(await white(page)).toBe(1);

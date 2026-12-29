@@ -12,7 +12,8 @@ import numpy as np
 from .. import shapes as S
 from ..build import disc
 from ..play import digits
-from .base import AXIS, NAME, NOTE, SETTLE_S, SMALLEST, Box, Page, column_shape
+from ..style import _mix
+from .base import AXIS, NAME, NOTE, SETTLE_S, SMALLEST, TEXT_CONTRAST, Box, Page, column_shape, contrast
 from .doc import Series
 from .table import MOST_DECIMALS
 
@@ -146,10 +147,12 @@ class Bars:
         """No bar comes near the title."""
         return not any(a < head[2] + 40 and b < head[3] + 24 for a, b, _, _ in self.boxes())
 
-    def draw(self, marks: list[int]) -> None:
+    def draw(self, marks: list[int], arrivals: np.ndarray | None = None) -> None:
         """The bars come from left to right, each growing from the zero line; the first ones stand on the first frame."""
         p, n = self.p, len(self.values)
-        done, p.spans = p.when.arrive(n, marks)
+        if arrivals is None:
+            arrivals, p.spans = p.when.arrive(n, marks)
+        done = arrivals
         for k in range(n):
             flat, full = column_shape(self.x[k], self.wide, self.zero, self.tip(k))
             f, d = float(done[k]), 0.0
@@ -177,7 +180,10 @@ class Bars:
                 made = p.text(self.labels[k], LABEL, self.x[k], y, "figure", bold=True, f=max(0.0, f + 0.55 * d), align=0.5)
                 p.stands_for(made, "text", k, format=p.format())
         p.scale = {"zero": self.zero, "one": self.one}
-        p.hair([p.area[0], self.zero, p.area[2], self.zero])
+        if self.roles[0] == "column":
+            p.hair([p.area[0], self.zero, p.area[2], self.zero], colour="quiet", width=2)
+        else:
+            p.hair([p.area[0], self.zero, p.area[2], self.zero])
 
     def names(self) -> None:
         self.under.draw(self.x, self.p.foot - self.under.deep, self.x[0] - self.wide / 2, self.x[-1] + self.wide / 2)
@@ -212,7 +218,130 @@ class Bars:
                     ]
 
 
+def _heading(p: Page, room: float) -> float:
+    """Keep the comparison and its source beside the live reading, above both bars and captions."""
+    x, top = p.area[:2]
+    y = top
+    for text, limit, role, bold in (
+        (p.doc["title"], 86, "ink", True),
+        (p.doc.get("note") or f"Baseline at {p.write(0)}", 41, "quiet", False),
+        (f"Source: {p.doc['source']}", 32, "mark", False),
+    ):
+        size = float(limit)
+        while size > (56 if bold else 34) and p.wide(text, size, bold) > room:
+            size -= 2
+        for line in p.wrap(text, size, room, bold):
+            y += size * 0.78
+            node = p.text(line, size, x, y, role, bold)
+            if role == "mark":
+                p.source = node["id"]
+            y += size * 0.37
+        y += 8
+    return y
+
+
+def _reading(p: Page, b: Bars, arrivals: np.ndarray, x: float, top: float) -> float:
+    """Show a whole table row as its bar lands. Never tween between samples or round a year."""
+    runs = {max(0, math.ceil(round(float(at), 1))): k for k, at in enumerate(arrivals)}
+    for m, f in zip(p.s.marks, p.when.marks):
+        runs[int(f)] = m["k"]
+    frames = sorted(runs)
+    order = [runs[f] for f in frames]
+    values = [b.values[k] for k in order]
+    names = [p.s.names[k] for k in order]
+    room = p.area[2] - x
+    fmt = p.format()
+    width = max(p.wide(digits({"format": fmt}, v), 1, True) for v in values)
+    size = min(146.0, room * 0.96 / width)
+    y = top + 0.8 * size
+    number = p.number([[f, v, "hold"] for f, v in zip(frames, values)], fmt, size, x, y, values)
+    p.stands_for(number, "reading", order[0], format=dict(fmt), rows=[p.s.rows[k] for k in order])
+    label = min(48.0, room / max(p.wide(t, 1, True) for t in names))
+    y += 0.24 * size + label
+    p.ticker(names, frames, label, x, y, 0)
+    bottom = y + 0.3 * label
+    marks = list(zip(p.s.marks, p.when.marks))
+    for i, (m, f) in enumerate(marks):
+        if m.get("label"):
+            for j, line in enumerate(p.wrap(m["label"], AXIS, room)):
+                base = y + (j + 1) * AXIS * 1.32
+                caption = p.text(line, AXIS, x, base, "quiet", f=f)
+                if i + 1 < len(marks):
+                    caption["on"][1] = int(marks[i + 1][1])
+                bottom = max(bottom, base + AXIS * 0.32)
+    return bottom
+
+
+def _grid(p: Page, b: Bars) -> None:
+    """Two or three round intervals. Name a line only where the first bars leave room for its label."""
+    lo, hi = min(0.0, *b.values), max(0.0, *b.values)
+    unit = 10 ** math.floor(math.log10((hi - lo) / 3))
+    step = next(n * unit for n in (1, 2, 5, 10) if n * unit >= (hi - lo) / 4)
+    x0, _, x1, _ = p.area
+    fmt = p.format()
+    fmt["decimals"] = max(0, -math.floor(math.log10(step)))
+    boxes = b.boxes()
+    for i in range(math.ceil(lo / step), math.floor(hi / step) + 1):
+        if not i:
+            continue
+        y = b.zero - i * step * b.one
+        name = digits({"format": fmt}, i * step)
+        width = p.wide(name, AXIS) + 20
+        if width < (x1 - x0) * 0.24 and all(
+            left > x0 + width or y + AXIS < top or y - AXIS > bottom for left, top, _, bottom in boxes
+        ):
+            p.text(name, AXIS, x0, y + 0.35 * AXIS, "quiet")
+        else:
+            width = 0
+        p.hair([x0 + width, y, x1, y], colour="rest", width=1.25)
+
+
+def _lit_bars(p: Page) -> None:
+    x0, y0, x1, _ = p.area
+    width = x1 - x0
+    p.palette["column"] = p.palette["mark"]
+    tint = _mix(p.palette["ink"], p.palette["column"], 0.44)
+    if contrast(tint, p.palette["paper"]) >= TEXT_CONTRAST:
+        p.palette["quiet"] = tint
+    p.palette["rest"] = _mix(p.palette["paper"], p.palette["column"], 0.20)
+    head = _heading(p, width if p.tall else width * 0.55)
+    b = Bars(p, ("column", "column"))
+    b.wide = min(64, b.each * 0.79)
+    marks = [m["k"] for m in p.s.marks]
+    arrivals, p.spans = p.when.arrive(len(b.x), marks)
+    bottom = _reading(p, b, arrivals, x0 if p.tall else x1 - 0.40 * width, head + 18 if p.tall else y0)
+    top = max(head, bottom) + 36
+    b.fit(top)
+    if b.low - top < 100:
+        raise ValueError("there is no room for the bars above the captions. Shorten the title or the note")
+    _grid(p, b)
+    b.draw(marks, arrivals)
+    b.names()
+    if not b.under.rows and not b.under.turned and len(b.x) > FEW:
+        last = x0
+        names = p.s.names
+        if all(re.fullmatch(r"[12]\d{3}", t) for t in names):
+            step = next(n for n in (5, 10, 20, 25, 40, 50, 100, 200, 500, 1000) if n * 4 >= abs(int(names[-1]) - int(names[0])))
+            ticks = [k for k, t in enumerate(names) if not int(t) % step]
+        else:
+            ticks = [round(j * (len(b.x) - 1) / 4) for j in range(1, 4)]
+        for k in ticks:
+            half = p.wide(p.s.names[k], AXIS) / 2
+            if last + 120 < b.x[k] - half and b.x[k] + half < x1 - 160:
+                p.text(p.s.names[k], AXIS, b.x[k], p.foot - b.under.deep + 1.3 * AXIS, "quiet", align=0.5)
+                last = b.x[k] + half
+    p.happens("start", p.spans[0][0] if p.spans else 0.0)
+    b.wave()
+    for k, f in zip(marks, p.when.marks):
+        # Even a row that was visible at the start must respond to its spoken cue.
+        flash = [[f, 0.0, "lin"], [f + p.when.fr(0.2), 0.55, "out"], [f + p.when.fr(0.65), 0.0, "io"]]
+        b.nodes[k]["mix"].append(["cap", flash])
+        p.happens("mark", f)
+
+
 def bars(p: Page) -> None:
+    if "cap" in p.palette:
+        return _lit_bars(p)
     x0, y0, x1, _ = p.area
     head = p.head(0.62 * (x1 - x0) if not p.tall else x1 - x0)
     alone = not p.s.marks

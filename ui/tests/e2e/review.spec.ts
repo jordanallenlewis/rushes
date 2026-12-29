@@ -633,3 +633,34 @@ test('an open inspector leaves room for the player below 1400 px', async ({ page
   await expect(video).toBeVisible();
   expect(await video.evaluate(v => v.getBoundingClientRect().right)).toBeLessThanOrEqual((await inspector.boundingBox())!.x);
 });
+
+test('one prepared frame compares camera and captions, including undo, without a run', async ({ page }) => {
+  let reads = 0, runs = 0;
+  await page.route('**/api/contract', async route => {
+    const json = await (await route.fetch()).json();
+    json.data.serve.capabilities.live_edit = true;
+    await route.fulfill({ json });
+  });
+  await page.route('**/look-frame?*', async route => {
+    reads++;
+    const img = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"><rect width="16" height="9" fill="white"/></svg>');
+    await route.fulfill({ json: { ok: true, data: { at: .5, main: img, cam: img, mask: img, role: 'cam', settings: {} } } });
+  });
+  page.on('request', r => { if (r.method() === 'POST' && /\/run(s)?\b/.test(r.url())) runs++; });
+  await page.reload();
+  const press = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  await press('Look');
+  for (const [name, id] of [['Rounded', 'rounded'], ['Circle', 'circle'], ['Cutout', 'cutout'], ['Background blur', 'blur']]) {
+    await press(name);
+    await expect(page.locator('.comparison svg')).toHaveAttribute('data-camera', id);
+  }
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.comparison svg')).toHaveAttribute('data-camera', 'cutout');
+  await page.getByRole('group', { name: 'Compare looks' }).getByText('Captions').click();
+  await press('Spoken word');
+  await expect(page.locator('.comparison svg')).toHaveAttribute('data-caption', 'spoken');
+  await expect(page.locator('.comparison text')).not.toBeEmpty();
+  await press('Look');
+  await expect(page.locator('.comparison')).toHaveCount(0);
+  expect([reads, runs]).toEqual([1, 0]);
+});

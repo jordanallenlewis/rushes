@@ -273,3 +273,35 @@ test.describe('on a phone', () => {
     await expect(field).toHaveValue('Welcome to this tiny sample take.');
   });
 });
+
+test('removing a word shortens the transport, closes the waveform and auditions only the join', async ({ page }) => {
+  await live(page);
+  await open(page);
+  await page.locator('li.dec[data-id="' + pack.cuts[0].id + '"] button.body').click();
+  const tc = page.getByTestId('timecode');
+  const original = (await tc.innerText()).split('/')[1];
+  const voice = page.locator('.lane.wave path').first();
+  const before = await voice.getAttribute('d');
+  await page.locator('.words .row button').nth(4).click();
+  await expect(page.locator('.join-info')).toContainText('after this change');
+  await expect(tc).not.toContainText('/' + original);
+  await expect(voice).not.toHaveAttribute('d', before!);
+  await expect(page.locator('.lane.wave .seam')).toHaveCount(1);
+  const detail = page.locator('.tl .detail');
+  expect(Number(await detail.getAttribute('data-t1')) - Number(await detail.getAttribute('data-t0'))).toBeLessThanOrEqual(4.01);
+  const playhead = page.getByRole('slider', { name: 'Playhead' });
+  await page.getByRole('button', { name: 'Listen to join' }).focus(); // arrows inside the transcript navigate words
+  const joinTime = await playhead.getAttribute('aria-valuetext');
+  await page.keyboard.press('ArrowLeft');
+  await expect(playhead).not.toHaveAttribute('aria-valuetext', joinTime!);
+  await page.keyboard.press('ArrowRight');
+  await expect(playhead).toHaveAttribute('aria-valuetext', joinTime!);
+  await page.getByRole('button', { name: 'Listen to join' }).click();
+  const play = page.locator('[data-command="review.play"]');
+  await expect(play).toHaveAccessibleName('Pause');
+  await expect(play).toHaveAccessibleName('Play');
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.join-info')).toHaveCount(0);
+  await expect(tc).toContainText('/' + original);
+  await expect(voice).toHaveAttribute('d', before!);
+});

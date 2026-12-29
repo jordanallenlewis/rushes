@@ -19,7 +19,7 @@
   import { StartSession } from '../lib/startSession.svelte';
   import type { CopilotLevel, ProfileRow, TakeFile } from '../lib/types';
   import { leftText, uploads } from '../lib/uploads.svelte';
-  import { emptyProject } from '../lib/dropped';
+  import { dragLabel, leftZone, emptyProject } from '../lib/dropped';
   import CopilotChoice from '../components/CopilotChoice.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
@@ -45,7 +45,7 @@
   // ---- the recordings
   let folder = $state(''); let other = $state(0); let listed = $state(false); let filesFailed = $state(false);
   let growing = $state<Set<string>>(new Set()); let importing = $state(false); let refused = $state('');
-  let picker = $state<HTMLInputElement | null>(null); let over = $state(false); let announce = $state('');
+  let picker = $state<HTMLInputElement | null>(null); let over = $state(''); let announce = $state('');
   let serverFiles = $state.raw<TakeFile[]>([]); // what has arrived
   let before = new Map<string, string>();
   const mine = $derived(take ? uploads.of(take).filter((u) => u.state !== 'done') : []);
@@ -87,7 +87,6 @@
     const no = uploads.add(take, [...list]);
     refused = no.join(' ');
   }
-  const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
 
   // ---- the styles
   let stylesFailed = $state(false);
@@ -186,7 +185,7 @@
     <DropZone>{#snippet more()}{#if arrived.length}<span class="help" role="status">{arrived.length === 1 ? `${arrived[0].name} is already in your account.` : `${arrived.length} recordings are already in your account.`}</span><button class="btn" onclick={emptyProject}>Use {arrived.length === 1 ? 'it' : 'one of them'}</button>{/if}{/snippet}</DropZone>
   </main>
 {:else}
-  <main class="new-project" class:over ondragover={(e) => { if (app.caps.upload && hasFiles(e)) { e.preventDefault(); over = true; } }} ondragleave={() => (over = false)} ondrop={(e) => { if (!app.caps.upload || !hasFiles(e)) return; e.preventDefault(); over = false; add(e.dataTransfer?.files); }}>
+  <main class="new-project" class:over ondragover={(e) => { if (app.caps.upload) over = dragLabel(e); }} ondragleave={(e) => { if (leftZone(e)) over = ''; }} ondrop={(e) => { if (!app.caps.upload || !e.dataTransfer?.types.includes('Files')) return; e.preventDefault(); over = ''; add(e.dataTransfer?.files); }}>
     <div class="page" class:alone={forBoard}>
       <section class="film" aria-label="Your recording">
         <div class="picture" data-testid="recording">
@@ -216,8 +215,8 @@
               <SubtitleChoice heading upright={s.shapeNow === 'upright'} value={s.subtitlesNow} lock={s.styleRow?.captionLock} onpick={(subtitles) => s.choose({ subtitles })} />
             {/if}
           {/if}
-          <StylePick styles={s.styles} picked={s.styleNow} mine={!!s.style} shape={app.caps.start ? s.shapeNow : 'wide'} failed={stylesFailed} take={s.take} onpick={(style) => s.choose({ style })} onagain={loadStyles} />
-          {#if autonomy.lowered}<p class="lowered" data-testid="asks-less"><span>{startsLower(autonomy.level, autonomy.lowered).replace('This profile', 'This style')}</span><button class="btn sm" onclick={() => autonomy.lowered && autonomy.set(autonomy.lowered)}>Work {autonomy.lowered}</button></p>{/if}
+          <StylePick {picture} styles={s.styles} picked={s.styleNow} mine={!!s.style} shape={app.caps.start ? s.shapeNow : 'wide'} failed={stylesFailed} take={s.take} onpick={(style) => s.choose({ style })} onagain={loadStyles} />
+          {#if autonomy.lowered}<p class="lowered" data-testid="asks-less"><span>{startsLower(autonomy.level, autonomy.lowered).replace('This profile', 'This taste')}</span><button class="btn sm" onclick={() => autonomy.lowered && autonomy.set(autonomy.lowered)}>Work {autonomy.lowered}</button></p>{/if}
           <details class="more" ontoggle={(e) => { if (e.currentTarget.open) e.currentTarget.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }); }}><summary>More<Icon name="chevron-down" size={14} /></summary>
             <div class="rows">
               <div><div><b>How often to ask</b><p data-testid="autonomy-says">{describeAutonomy(autonomy.level, null).text}</p></div><ModeChip inline={shell.phone} /></div>
@@ -240,7 +239,7 @@
       {#if forBoard}<button class="btn primary" disabled={sending || !listed} onclick={() => app.go({ view: 'storyboard', take, section: undefined })}>Back to the storyboard</button>
       {:else}<a class="btn ghost" href="#/">Finish later</a><button class="btn primary" data-command="start.make" aria-disabled={!!why || waits || saving} aria-busy={waits || saving} onclick={() => go('board')}>{waits ? (waitsFor ? 'Waiting for the file' : 'Starting') : primary}</button>{/if}
     </footer>
-    {#if over}<div class="dropping" aria-hidden="true"><p><Icon name="upload" size={20} />Drop to add this to the project</p></div>{/if}
+    {#if over}<div class="dropping" role="status"><p><Icon name="upload" size={20} />Release to add {over} to the project</p></div>{/if}
   </main>
 {/if}
 

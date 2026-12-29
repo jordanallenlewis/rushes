@@ -33,12 +33,16 @@ def _workers(rows: list[dict]) -> dict[str, str]:
         try:
             h = remote.Client(cfg).live_health()
             data = h.get("meters", {})
+            state = "busy" if h.get("busy") else "ready"
             backends = sorted({b for e in h["engines"].values() for b in e.get("backends", []) if b != "cpu"})
             # The environment worker has one row. Paired workers have a row per backend.
             for b in (backends if cfg.worker_id else backends[:1]) or ["cpu"]:
-                device = f"{key}-{b}" if cfg.worker_id and backends else key
-                rows.append(_row(device, data.get(b, {}), "busy" if h.get("busy") else "ready"))
+                device = f"{key}-{b}" if cfg.worker_id else key
+                rows.append(_row(device, data.get(b, {}), state))
                 machines.setdefault(h.get("machine", ""), []).append(device)
+            # A graphics worker also reports the host processor. It adds a meter, not a second graphics lane.
+            if cfg.worker_id and backends and "cpu" in data:
+                rows.append(_row(f"{key}-cpu", data["cpu"], state))
         except remote.WorkerBusy:
             rows.append(_row(key, {}, "busy"))
         except (remote.EngineError, OSError, KeyError, TypeError, AttributeError, ValueError):

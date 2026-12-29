@@ -2350,6 +2350,23 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/look-frame:
+    get:
+      tags: [serve]
+      summary: Compare camera and caption looks on one frame of the edit
+      description: |
+        Returns the source pictures as image data URLs (main and optional cam), the nearest available
+        luminance mask (mask and its role, main or cam), their shared edit time in seconds (at), and
+        camera and caption settings. When there is no mask the pictures follow the requested time.
+        No edit is written and no run starts.
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: at, in: query, schema: {type: number, minimum: 0, default: 0}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/live:
     get:
       tags: [serve]

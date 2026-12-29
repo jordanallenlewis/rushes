@@ -72,7 +72,9 @@ def test_stage_gates_distinct_concepts_and_records_scores(ctx_factory, tmp_path,
     record = next(item for item in decisions if item["id"] == "thumbnails:scores")
     assert [item["file"] for item in record["candidates"]] == [f"thumbnail_{i}.jpg" for i in range(1, len(cards) + 1)]
     assert all("expression" in item["metrics"] for item in record["candidates"])
-    assert sum(item["judged_best"] for item in record["candidates"]) == 1
+    winners = [item for item in record["candidates"] if item["judged_best"]]
+    assert len(winners) == int(any(card["pass"] for card in cards))
+    assert all(item["pass"] for item in winners)
 
 
 @ffmpeg_only

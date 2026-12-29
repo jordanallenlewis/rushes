@@ -128,7 +128,9 @@ rest of the job: it listens to and looks at the recording itself, shows a storyb
 every cut, lets you undo any one of them without starting again, keeps your style for the next video, and checks the
 result. A chat can also [drive Rushes](docs/how-to/mcp.md).
 
-**Can I edit by hand afterwards?** Yes, in the studio or in [your own editor](docs/how-to/nle-export.md).
+**Can I edit by hand afterwards?** Yes. In [Review](docs/how-to/gui.md#play-and-change-the-edit-before-it-is-made),
+compare camera and caption looks on your recording. Remove a word to see the new length and listen to the join.
+You can also finish in [your own editor](docs/how-to/nle-export.md).
 
 **How is it different from other editors?** [An honest comparison](docs/explanation/comparison.md).
 

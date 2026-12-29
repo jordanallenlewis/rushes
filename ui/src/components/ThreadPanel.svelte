@@ -20,7 +20,7 @@
   import { whileVisible } from '../lib/whileVisible';
   import Icon from './Icon.svelte';
 
-  let { take, profile, s, active = false, readOnly = false, onrun, items = [], join, item, tail, filled = false, examples = [], answering = null, question, text = $bindable(''), blocking = $bindable(false), waiting = $bindable([]), matchTake, timed, onsent }: {
+  let { take, profile, s, active = false, readOnly = false, onrun, items = [], join, item, tail, filled = false, examples = [], localExamples = [], answering = null, question, text = $bindable(''), blocking = $bindable(false), waiting = $bindable([]), matchTake, timed, onsent }: {
     take: string; profile: string; s?: Session; active?: boolean; readOnly?: boolean;
     onrun?: () => void | Promise<void>;
     /** the panel's own rows, placed among the messages by time */
@@ -29,7 +29,7 @@
     join?: (last: T, row: T) => T | null;
     /** what always stays at the bottom of the log; `filled` says that it shows something */
     tail?: Snippet; filled?: boolean;
-    examples?: string[];
+    examples?: string[]; localExamples?: string[];
     answering?: Answering | null; question?: Snippet; text?: string; blocking?: boolean;
     /** the questions whose answers wait in line; `onsent` says that one was delivered */
     waiting?: string[]; onsent?: (about: string) => void;
@@ -67,6 +67,7 @@
   let following = true;
   let fresh = $state(false);
   let noService = $state(false); let offHere = $state(false);
+  const hint = $props.id();
   const rows = $derived(merge(items, messages, join));
   const seconds = $derived(s ? estimate(s.run, s.lastSecs) : 0);
   const point = $derived(s?.point);
@@ -85,7 +86,8 @@
   $effect(() => keepWaiting(take, profile, { queue, undecided }));
   $effect(() => { if (s) s.unsent = queue.filter(q => !q.held).length + Number(!!undecided); });
   $effect(() => { if (point || answering?.id !== replyId) replyId = ''; });
-  const tries = $derived(enabled && !readOnly && !text && !point && !answering && !said && phase === 'ready' ? examples.slice(0, 2) : []);
+  const local = $derived(noService && !target && !readOnly);
+  const tries = $derived(enabled && !readOnly && !text && !point && !answering && !said && phase === 'ready' ? (local ? localExamples : examples).slice(0, 2) : []);
   export function writeAnswer(id: string) {
     if (s) s.point = null;
     replyId = id;
@@ -344,7 +346,7 @@
       {:else if phase === 'error'}
         <div class="msg" role="alert"><p>Could not load messages.</p><details class="more"><summary>Details <Icon name="chevron-down" size={12} /></summary>{problem}</details><button class="btn sm" onclick={load}>Try again</button></div>
       {:else if !rows.length && !filled && !queue.length}
-        <p class="quiet">Say what to change, or ask about the edit.</p>
+        <p class="quiet">{local ? 'Say what to change in the video.' : 'Say what to change, or ask about the edit.'}</p>
       {/if}
       {#each rows as row (row.key)}
         {#if row.item}
@@ -416,7 +418,12 @@
 {#if enabled || target}
   <form onsubmit={e => { e.preventDefault(); submit(); }}>
     {#if readOnly}<small>Choose an installed profile to send messages.</small>{/if}
-    {#if noService && !target}<small>{offHere ? 'AI is off for this profile. Choose a service in Profiles to ask questions.' : 'Choose a service in Settings for questions.'}</small>{/if}
+    {#if local}
+      <small id={hint}>
+        {board ? 'Move or remove parts and change the title without AI.' : 'Adjust captions, music and pauses without AI.'}
+        For questions, choose a service in {offHere ? 'Profiles' : 'Settings'}.
+      </small>
+    {/if}
     {#if enabled && active && !during}<small>Changes wait until this run ends</small>{/if}
     {#if point}
       {@const label = point.label && point.id && !point.part ? point.label + ', ' + fmtTime(point.at) : point.label ?? fmtTime(point.at)}
@@ -425,7 +432,7 @@
       <button class="chip" type="button" aria-label="Cancel reply" onclick={() => { replyId = ''; box?.focus(); }}><span>Answering: {target.label}</span><Icon name="x" size={12} /></button>
     {/if}
     <textarea bind:this={box} bind:value={text} rows="2" maxlength="2000" data-agent-box aria-label="Message to Rushes"
-      placeholder="Ask or request a change" onkeydown={e => {
+      aria-describedby={local ? hint : undefined} placeholder={local ? 'Request a change' : 'Ask or request a change'} onkeydown={e => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
     }}></textarea>
     <div class="send">

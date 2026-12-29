@@ -456,3 +456,47 @@ def test_thumbnail_candidates_leave_damaged_times_out(ctx_factory, tmp_path):
     for key in ("faces", "activity"):
         times = [row["t"] for row in got["rushes"]["main"][key]]
         assert times and not any(3.9 < t < 5.6 for t in times)
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("pick", ["manual", "pin", "legacy"])
+def test_thumbnail_cannot_reinsert_a_damaged_frame(ctx_factory, tmp_path, monkeypatch, pick):
+    """The chosen picture and a refined face pick both land inside the garbled stretch. Use the next clean picture."""
+    from rushes.stages import thumbnails
+    from rushes.storyboard import pins
+
+    from .test_thumbs import _small_ctx
+
+    ctx = _small_ctx(ctx_factory, tmp_path, face=True, **{"thumbnails.style": "band", "thumbnails.count": 1})
+    main = video(tmp_path / "camera.mkv", broken(240))
+    ingest = read_artifact(ctx.w("ingest.json"), "ingest")
+    ingest.update(main=str(main), offsets={"main": 0.5}, fps=FPS)
+    write_artifact(ctx.w("ingest.json"), "ingest", ingest)
+    analysis = read_artifact(ctx.w("analysis.json"), "analysis")
+    rush = analysis["rushes"]["main"]
+    rush.update(rush=main.name, offset=0.5)
+    if pick != "legacy":
+        rush["damaged"] = [
+            {"t0": 1.5, "t1": 100 / FPS - 0.5, "frame": 60, "frames": 40, "fps": FPS, "kinds": ["black", "banded"]}
+        ]
+    write_artifact(ctx.w("analysis.json"), "analysis", analysis)
+    if pick == "pin":
+        pins.write(ctx.work, {"thumbnails": [{"key": "thumbnail", "id": "", "file": main.name, "at": 2.4}]})
+    else:
+        (ctx.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "thumbnail": {"frame": 2.4}}))
+
+    def picks(*args, excluded, **kwargs):
+        assert any(a < 2.4 < b for a, b in excluded)
+        return [{"t": 2.9}, {"t": 4.1}]  # the picker's times include the camera offset
+
+    monkeypatch.setattr(thumbnails, "pick_frame_scores", picks)
+    monkeypatch.setattr(thumbnails, "_screen_pieces", lambda *_args: [])
+    notices = []
+    ctx.events.notice = lambda level, text, **_k: notices.append(text)
+    thumbnails.thumbnails(ctx)
+    cards = read_artifact(ctx.o("thumbnails.json"), "thumbnails")
+    assert [card["source_t"] for card in cards] == [4.1]
+    assert any("damaged" in text for text in notices)
+    if pick == "pin":
+        [answer] = read_artifact(ctx.w("followed/thumbnails.json"), "followed")["rows"]
+        assert answer["state"] == "not_possible" and "damaged" in answer["why"]

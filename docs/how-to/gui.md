@@ -40,14 +40,16 @@ up first; Rushes picks the hardware and the AI service by itself, and **Settings
 projects, the page lists them (each is a folder under `--root`) with the state each one is in. Drop a video anywhere on
 it, or press **New project** (or `N`).
 
-Rushes names the project after its file. Click the name to change it. If another project has that name, Rushes adds
+While you drag, the studio shows the file count or type the browser makes available. Release to see the
+recording and its filename. Rushes names the project after its file. Click the name to change it. If another project has that name, Rushes adds
 the first free number. The same page shows your choices.
 
 - **What should this video be?** is free text, for example "a 30 second video for my family, keep the harbour". It goes
   to the storyboard and stays readable there. “9:16 and 30 seconds long” chooses Upright and 30 seconds. Write
   “1:30 long” for a minute and a half. Your picks take priority. Rushes leaves out sentences about subjects you
   ask it to skip before fitting the rest to the length. If nothing would be left, it keeps the sentences and says why.
-- **Shape** (wide or upright), **Length** and **Style**. They count for this video only, not for the style.
+- **Shape** (wide or upright), **Length** and **Taste**. Each taste shows an example with your chosen shape.
+  These choices apply to this video only.
 - **More** has how often to ask, the co-pilot and the project's folder, for files you would rather copy in by hand.
 
 Press **Make storyboard**, also while the file is still on its way: it starts when the file is here, wherever
@@ -73,6 +75,9 @@ The studio follows your system's light or dark appearance. You can change it und
 
 To use the studio without a terminal, install the [desktop app](../desktop.md): the same studio in its own window.
 
+In **Hardware**, each computer shows its devices, readiness and the load it reports. Open **Details** to choose
+devices or see which downloads are available.
+
 ## Follow the edit
 
 **Run** shows a frame from the recording while the first preview is being made. The line above the video
@@ -96,6 +101,9 @@ A new project starts **guided**, at the level you chose last, or at the one [you
 **Hands-off** runs straight through. **Guided** waits for your approval of the storyboard, and after that stops only when
 the profile sets `review.signoff`. **Hands-on** stops after the cut, then waits for look and package approval before rendering.
 When you continue a run that stopped for [sign-off](sign-off.md), only **Hands-off** skips the remaining approvals.
+
+In **Outputs**, only a thumbnail that passes its checks can be **Best**. When you export the master,
+**Show in folder** opens the project copy on computers that support it. The browser saves a separate download.
 
 ## Finish in another editor
 
@@ -207,6 +215,10 @@ extra footage and sound, on top of a light copy of your recording. You do not ha
 the picture says what is not there yet, such as the cut-out of the person, the skin retouch or the background blur. Each
 of these appears as soon as it is made. **Master** plays the finished video.
 
+Open **Look** to compare camera and caption treatments on a frame of your recording. The camera choices
+depend on the available shots and subject mask. Choose a picture to see it in the player without starting a run.
+Undo restores the previous choice.
+
 The rows under the picture hold the cuts, camera, type, scenes, pictures and sound.
 
 - Click a part to select it and go to it. **Reject** (`R`) turns it off.
@@ -262,7 +274,14 @@ undoes the earlier change in `edits.json` instead of adding the opposite.
 
 ## Choose the pictures over a part
 
-On **Storyboard**, choose a part. **Seen** lists every picture over the voice there. Choose one to change it, start it a
+On **Storyboard**, choose a part. **Why** explains the choice even without a model. If the opening runs
+into speech, use **Start at** to try the nearest clean line. Undo restores the original opening.
+
+Choose **Show numbers here** to draw a chart from a table. Fill in **What is measured** with the comparison
+period or baseline and name the **Source**. On a dark taste, each bar brings its year or category and value
+into view. **Replay** repeats the preview. The chart follows the words in the selected part.
+
+**Seen** lists every picture over the voice there. Choose one to change it, start it a
 word earlier or later, show it longer or shorter, or remove it. **Add a picture** puts another one on the part.
 Where less than a second of you would show between two pictures, the first one runs on to the second. If its file is too
 short for that, the second one starts earlier.
@@ -318,7 +337,8 @@ Select a piece or a caption. Its words are listed in the pane on the right; a wo
   all of them. On a phone, tap.
 - With the keys: `Tab` into the words, the arrow keys to walk, `Shift` with them to mark several, `Space` or `Enter` to
   switch.
-- The line below says what happens to the word you touched. **Listen** plays from a second before it.
+- The new length appears immediately. The waveform closes at the cut and zooms in on the join.
+  **Listen** plays a second on either side where available.
 - Some words run into the word beside them without a gap, and you may hear that cut. The studio says so before you apply
   it, and **Only out of the captions** leaves the sound as it is.
 - **Cut it closer** is there for a word that the cut left out but that can still be heard a little.

@@ -6,10 +6,13 @@
   import type { BoardSession } from '../lib/boardSession.svelte';
   import { focusTrap } from '../lib/focusTrap';
   import { blank, bytes, drawing, KINDS, ofKind, onMap, orderedBy, readIn, tidy, unitOf, withUnit, type NewTable, type NumbersDoc, type NumbersTry } from '../lib/numbers';
-  import { paintScene } from '../lib/scenePlayer';
+  import { reducedMotion } from '../lib/motion';
+  import { paintScene, type Score } from '../lib/scenePlayer';
 
   let { b, id, now, onclose }: { b: BoardSession; id: string; now: { entry: string; data: NumbersDoc } | null; onclose: () => void } = $props();
-  const WAIT = 450, REST_S = 1.6;
+  const WAIT = 450;
+  let play = $state.raw<{ score: Score; animate: boolean } | null>(null);
+  let finished = $state(false);
   let tables = $state.raw(untrack(() => b.answer?.numbers?.tables ?? []));
   let doc = $state<NumbersDoc | null>(untrack(() => (now ? JSON.parse(JSON.stringify(now.data)) : null)));
   let before: NumbersDoc | null = null; // the last picture of rows, for when a map is left again
@@ -99,7 +102,7 @@
   async function attempt(): Promise<void> {
     if (!doc) return;
     if (open) { got = null; problem = 'Say first how this table is written.'; return; }
-    if (!doc.source.trim()) { got = null; problem = 'Say where the numbers come from. It is shown under the picture.'; return; }
+    if (!doc.source.trim()) { got = null; problem = 'Say where the numbers come from. It is shown on the picture.'; return; }
     if (!onMap(doc.kind) && !doc.y?.length) { got = null; problem = 'Choose the column to draw.'; return; }
     const answer = await send({ part: id, ...same, data: tidy($state.snapshot(doc) as NumbersDoc) });
     got = answer?.row ? answer : null;
@@ -144,16 +147,20 @@
     if (!score || !canvas) return;
     const [of, on] = [score, canvas];
     const last = of.frames - 1;
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { paintScene(on, of, last); return; }
-    let frame = 0;
+    const animate = play?.score === of ? play.animate : !reducedMotion();
+    finished = !animate;
+    if (!animate) { paintScene(on, of, last); return; }
+    let handle = 0, painted = -1;
     const from = performance.now();
     const tick = (t: number) => {
-      const at = ((t - from) / 1000) % (of.frames / of.fps + REST_S);
-      paintScene(on, of, Math.min(last, at * of.fps));
-      frame = requestAnimationFrame(tick);
+      const at = Math.max(0, Math.min(last, Math.floor((t - from) * of.fps / 1000)));
+      if (at !== painted) paintScene(on, of, at);
+      painted = at;
+      if (at < last) handle = requestAnimationFrame(tick);
+      else finished = true;
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    tick(from);
+    return () => cancelAnimationFrame(handle);
   });
 </script>
 
@@ -170,9 +177,16 @@
     <div class="cols">
       <div class="picture">
         <div class="stage" class:wait={busy}>
-          {#if score}<canvas bind:this={canvas} width={score.w > score.h ? 1600 : 900} height={Math.round((score.w > score.h ? 1600 : 900) * score.h / score.w)} aria-label="The picture as it will play"></canvas>
+          {#if score}<canvas bind:this={canvas} width={score.w > score.h ? 1600 : 900} height={Math.round((score.w > score.h ? 1600 : 900) * score.h / score.w)} aria-label="The picture as it will play" aria-describedby="numbers-description"></canvas>
           {:else}<p class="muted">{busy ? 'Drawing' : 'The picture plays here.'}</p>{/if}
         </div>
+        {#if score && got?.row}
+          {@const data = got.row.scene.data}
+          <div class="preview-line">
+            <span class="muted small" id="numbers-description">{data.note || data.title} · {data.source}</span>
+            <button class="btn sm" onclick={() => score && (play = { score, animate: finished })}>{finished ? 'Replay' : 'Show last frame'}</button>
+          </div>
+        {/if}
         {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
       </div>
       <div class="fields">
@@ -224,7 +238,7 @@
               {#each KINDS as [kind, name] (kind)}<option value={kind}>{name}</option>{/each}
             </Select></div>
           <label class="field"><span class="label">Title</span><input class="input" maxlength="60" bind:value={doc.title} oninput={() => change()} /></label>
-          <label class="field"><span class="label">What is measured</span><input class="input" maxlength="90" bind:value={doc.note} oninput={() => change()} /></label>
+          <label class="field"><span class="label">What is measured</span><input class="input" placeholder="Measure and reference period" maxlength="90" bind:value={doc.note} oninput={() => change()} /></label>
           <label class="field"><span class="label">Source</span><input class="input" maxlength="80" bind:value={doc.source} oninput={() => change()} placeholder="Who measured it" /></label>
           <div class="field"><span class="label" id="numbers-x">{onMap(doc.kind) ? 'Runs through' : 'One row for each'}</span>
             <Select aria-labelledby="numbers-x" value={x} onchange={(e) => change(orderedBy(doc!, e.currentTarget.value, table))}>
@@ -312,12 +326,14 @@
 
 <style>
   .backdrop { position: fixed; inset: 0; z-index: 100; display: grid; grid-template-rows: minmax(0, 1fr); place-items: center; padding: var(--s-6); background: color-mix(in srgb, var(--c-bg) 78%, transparent); }
-  .numbers { display: flex; flex-direction: column; gap: var(--s-6); width: min(1120px, 100%); max-height: 100%; padding: var(--s-8); box-shadow: var(--e-dialog); }
+  .numbers { display: flex; flex-direction: column; gap: var(--s-6); width: min(80rem, 100%); max-height: 100%; padding: var(--s-8); box-shadow: var(--e-dialog); }
   h2 { font-size: var(--fs-xl); line-height: var(--lh-xl); }
   .cols { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 380px; gap: var(--s-8); min-height: 0; }
   .fields { display: flex; flex-direction: column; gap: var(--s-5); min-width: 0; overflow-y: auto; padding: 2px; }
   .picture { display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; }
   .stage { display: grid; place-items: center; min-height: 0; aspect-ratio: 16 / 9; border-radius: var(--r-md); background: var(--c-bg); overflow: hidden; }
+  .preview-line { display: flex; gap: var(--s-4); align-items: center; justify-content: space-between; }
+  .preview-line button { flex: none; }
   .stage.wait canvas { opacity: 0.5; }
   canvas { display: block; max-width: 100%; max-height: 100%; }
   .field { display: grid; gap: var(--s-2); min-width: 0; }
@@ -351,5 +367,6 @@
     .fields { overflow: visible; }
     .picture { position: sticky; top: 0; z-index: 1; padding-bottom: var(--s-4); background: var(--c-surface); }
     .stage { flex: none; }
+    .preview-line button { min-height: var(--h-touch); }
   }
 </style>

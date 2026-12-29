@@ -22,7 +22,7 @@ test('footage dropped on the project list starts a project with it', async ({ pa
     return d;
   });
   await page.dispatchEvent('main.home', 'dragover', { dataTransfer: data });
-  await expect(page.getByText('Drop to start a project with this footage')).toBeVisible();
+  await expect(page.getByText('Release to start a project with 1 video')).toBeVisible();
   await page.dispatchEvent('main.home', 'drop', { dataTransfer: data });
   await expect(page).toHaveURL(/#\/new\/clip$/);
   await expect(page.getByText('clip.mp4').first()).toBeVisible();

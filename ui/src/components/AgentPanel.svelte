@@ -146,8 +146,15 @@
     }),
   ]);
   const filled = $derived(!!a.considering || !!a.resolved.length || !!a.uncertain.length || !!decisions.length || !!s.board?.now);
+  const canSuggest = $derived(!summary.needsYou && !a.considering && !answered);
+  const localExamples = $derived.by(() => {
+    if (!canSuggest) return [];
+    if (s.board) return s.board.now?.parts.some(p => p.n === 2) ? ['Open with part 2', 'Leave out part 2'] : [];
+    if (a.decisions.some(d => d.stage === 'moves')) return ['Fewer zooms', 'Bigger captions'];
+    return [r.stages.captions ? 'Bigger captions' : 'Add captions', 'No music'];
+  });
   const examples = $derived.by(() => {
-    if (summary.needsYou || a.considering || answered) return [];
+    if (!canSuggest) return [];
     if (s.board) return ['About 2 minutes', 'Open with part 2'];
     if (lead && /blur|background/i.test(activity(lead.name))) return ['Why blur the background?', 'Use less blur'];
     if (a.decisions.some(d => d.stage === 'moves')) return ['Why did you zoom in?', 'Fewer zooms'];
@@ -608,7 +615,7 @@
   {/if}
   {#if app.route.view !== 'run'}{@render current()}{/if}
   <ThreadPanel bind:this={thread} {s} {readOnly} take={s.take} profile={s.profile} active={live || !!s.active} onrun={() => s.refresh()}
-    items={rows} join={joinRepeats} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} {question} bind:text={s.draft} bind:blocking bind:waiting onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
+    items={rows} join={joinRepeats} item={row} {timed} {tail} {filled} {matchTake} {examples} {localExamples} answering={target} {question} bind:text={s.draft} bind:blocking bind:waiting onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
 </aside>
 {#if confirmReject}
   <ConfirmDialog title="Reject {confirmReject.count} {confirmReject.name.toLowerCase()} decisions?" message="This asks the agent to redo all {confirmReject.count} in the next run. You can undo it in Review before saving." confirmLabel="Reject all" cancelLabel="Keep them" destructive onconfirm={() => { const g = confirmReject!; confirmReject = null; rejectGroup(g.id, g.name); }} oncancel={() => (confirmReject = null)} />

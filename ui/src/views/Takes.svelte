@@ -12,7 +12,7 @@
   import { DOCS_URL, FIRST_VIDEO_URL, HOME_FILTERS, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, type HomeFilter, type HomeLayout, type ProjectState } from '../lib/home';
   import { expiresText, projectName, tabTitle, visibleTakes, type ProjectName } from '../lib/projects';
   import { deleteProjects, hideTake, restoreProjects, type DeleteItem, type DeleteTarget } from '../lib/projectActions';
-  import { projectFromFiles } from '../lib/dropped';
+  import { dragLabel, leftZone, projectFromFiles } from '../lib/dropped';
   import { fmtTime } from '../lib/runModel';
   import { takeSources } from '../lib/sources';
   import { shell } from '../lib/shell.svelte';
@@ -170,13 +170,12 @@
   ]));
 
   // Footage dropped on the list starts a project with it.
-  let over = $state(false);
+  let over = $state('');
   const canDrop = $derived(!behind && !!app.caps.new_take && !!app.caps.upload);
-  const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
-  function dragOver(e: DragEvent) { if (!canDrop || !hasFiles(e)) return; e.preventDefault(); over = true; }
+  function dragOver(e: DragEvent) { if (canDrop) over = dragLabel(e); }
   function drop(e: DragEvent) {
-    if (!canDrop || !hasFiles(e)) return;
-    e.preventDefault(); over = false;
+    if (!canDrop || !e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault(); over = '';
     void projectFromFiles([...(e.dataTransfer?.files ?? [])]);
   }
   const newKeys = $derived(commands.shown('project.new', 'Mod+N'));
@@ -229,7 +228,7 @@
     </div>
   </div>
 {/if}
-<main class="home" class:over ondragover={dragOver} ondragleave={() => (over = false)} ondrop={drop}>
+<main class="home" class:over ondragover={dragOver} ondragleave={(e) => { if (leftZone(e)) over = ''; }} ondrop={drop}>
   {#if takes === null && !failed}
     <div class="grid" aria-busy="true">{#each [0, 1, 2] as n (n)}<div class="card"><div class="ph skeleton"></div><div class="line skeleton"></div></div>{/each}</div>
   {:else if failed && takes === null}
@@ -296,7 +295,7 @@
       </details>
     {/if}
   {/if}
-  {#if over}<div class="dropping" aria-hidden="true"><p><Icon name="upload" size={20} />Drop to start a project with this footage</p></div>{/if}
+  {#if over}<div class="dropping" role="status"><p><Icon name="upload" size={20} />Release to start a project with {over}</p></div>{/if}
 </main>
 {#if selecting}
   {@const picked = (takes ?? []).filter((t) => selected.includes(t.take))}

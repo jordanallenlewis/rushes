@@ -72,7 +72,7 @@ test('without a site for shared styles, nothing leads to one', async ({ page }) 
   await expect(page.locator('[data-profile="my-own"]')).toBeVisible();
   await expect(page.locator('[data-profile]').first()).toBeVisible();
   await expect(page.locator('a[href*="#/styles"], a[href$="/share"]')).toHaveCount(0);
-  await expect(page.getByText(/find more styles|share this style|shared styles/i)).toHaveCount(0);
+  await expect(page.getByText(/find more (styles|tastes)|share this style|shared styles/i)).toHaveCount(0);
   await page.keyboard.press('Control+k');
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await palette.getByRole('combobox').fill('styles');

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { changesFrom, withChanges, type Change } from '../../src/lib/changes';
 import { changed, clock, notShown, type LivePlan } from '../../src/lib/livePlan';
+import { projectWords } from '../../src/lib/wordProjection';
 import { about, captionWithout, inCaptions, onlyCaptions, saidOf, setWords, withText, wordsOf, type ShownWord } from '../../src/lib/words';
 import { understoodLine } from '../../src/lib/conversation';
 import type { PackWord, ReviewPack } from '../../src/lib/types';
@@ -94,11 +95,64 @@ describe('the planned edit without a word', () => {
     expect(time.toPlay(2)).toBeCloseTo(2 - 0.4);
     expect(time.toPlan(time.toPlay(2))).toBeCloseTo(2);
     expect(time.toPlay(3.5)).toBeCloseTo(3.1);
+    expect(time.toPlay(5)).toBeCloseTo(4.6);
+    expect(time.toPlan(4.6)).toBeCloseTo(5);
   });
   it('lets a word back in, with the recorded sound', () => {
     const now = changed(plan, pack, setWords([], [cut()[4]], false), {});
     expect(now.pieces.map((p) => p.was)).toEqual([0, 1]);
     expect(now.pieces[0].src1).toBeCloseTo(13.3);
     expect(notShown(pack, plan, setWords([], [cut()[4]], false), {})).toContain('captions after the update');
+  });
+});
+
+describe('the timeline of a word change', () => {
+  const words = { schema: 'words', words: [[0.2, 0.4, 'We'], [0.8, 1, 'uh,'], [1.2, 1.5, 'went'], [3.1, 3.4, 'Then']] as [number, number, string][] };
+  const wave = { schema: 'peaks', source: 'mix', duration: 5, rate: 48000,
+    peaks: Array.from({ length: 50 }, (_, i): [number, number] => [-i / 50, i / 50]) };
+  it.each([true, false])('closes the bars on the join and retimes every following word (Live %s)', (live) => {
+    const changes = setWords([], [cut()[1]], true);
+    const now = changed(plan, pack, changes, {});
+    const p = projectWords(live ? plan : null, live ? now : null, changes, pack, wave, words, pack.cuts)!;
+    expect(p.duration).toBeCloseTo(4.6);
+    expect(p.join).toBeCloseTo(0.7);
+    expect(p.removed).toBeCloseTo(0.4);
+    expect(p.peaks?.peaks).toEqual([...wave.peaks.slice(0, 7), ...wave.peaks.slice(11)]);
+    expect(p.words?.words.map((w) => w[2])).toEqual(['We', 'went', 'Then']);
+    expect(p.words?.words[2][0]).toBeCloseTo(2.7);
+    expect(p.pieces.map((q) => q.f0)).toEqual([0, 21, 78]);
+    expect(p.toPlan(p.join)).toBeCloseTo(1.1);
+    expect(p.toPlay(5)).toBeCloseTo(4.6);
+    expect(wave.peaks).toHaveLength(50);
+  });
+  it('moves the bars even when a restoration exactly replaces the removed time', () => {
+    const adjusted = structuredClone(pack);
+    adjusted.cuts[0].words![4].src1 = 13.3;
+    const changes = setWords(setWords([], [cut()[1]], true), [cut()[4]], false);
+    const p = projectWords(plan, changed(plan, adjusted, changes, {}), changes, adjusted, wave, words, [])!;
+    expect(p.duration).toBe(5);
+    expect(p.peaks?.peaks[7]).toEqual(wave.peaks[11]);
+    expect(p.words?.words.map(w => w[2])).toEqual(['We', 'went', 'and', 'Then']);
+  });
+  it('focuses the latest join and sizes its own gap only', () => {
+    const changes = setWords(setWords([], [cut()[1]], true), [cut()[3]], true);
+    const p = projectWords(null, null, changes, pack, null, null, [])!;
+    expect(p.join).toBeCloseTo(1.5);
+    expect(p.removed).toBeCloseTo(0.8);
+    expect(p.duration).toBeCloseTo(3.8);
+  });
+  it('puts a restored word at its new time and leaves a gap in the old master waveform', () => {
+    const changes = setWords([], [cut()[4]], false);
+    const p = projectWords(plan, changed(plan, pack, changes, {}), changes, pack, wave, words, [])!;
+    expect(p.duration).toBeCloseTo(5.3);
+    expect(p.join).toBeCloseTo(3.02);
+    expect(p.removed).toBe(0);
+    expect(p.peaks?.peaks.slice(30, 33)).toEqual([[0, 0], [0, 0], [0, 0]]);
+    expect(p.words?.words.map((w) => w[2])).toEqual(['We', 'uh,', 'went', 'and', 'Then']);
+  });
+  it('keeps a caption correction, an undo and a missing word off the waveform', () => {
+    for (const changes of [[], withText([], pack.captions[0], 'Hello'), [{ id: pack.cuts[0].id, label: '', fb: { words: { out: ['missing'] } } }]]) {
+      expect(projectWords(null, null, changes, pack, wave, words, [])).toBeNull();
+    }
   });
 });

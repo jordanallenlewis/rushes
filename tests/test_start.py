@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 pytest.importorskip("starlette")
 pytest.importorskip("httpx")
@@ -126,6 +127,15 @@ def test_a_style_called_after_a_brand_can_be_picked(beach):
     rows = beach.c.get("/api/profiles?facts=1", headers=AUTH).json()["data"]
     assert next(r for r in rows if r["name"] == "Café 2.5")["facts"]
     assert post(beach.c, f"{beach.url}/start", style="Café 2.5").json()["data"]["style"] == "Café 2.5"
+
+
+def test_taste_picture_has_the_enabled_camera_shape(beach):
+    (beach.root / "profiles").mkdir()
+    (beach.root / "profiles" / "window.toml").write_text(
+        'extends = "screen-tutorial"\n[camoverlay]\nenabled = true\nstyle = "rounded"\n'
+    )
+    rows = beach.c.get("/api/profiles?facts=1", headers=AUTH).json()["data"]
+    assert next(r for r in rows if r["name"] == "window")["facts"]["camoverlay.style"] == "rounded"
 
 
 def test_two_pages_at_once_lose_nothing(beach):
@@ -516,6 +526,24 @@ def test_a_transcript_of_ones_own_can_be_sent(waiting, root):
     assert said["transcript"] == "transcript.srt"
     assert w.c.put(f"{url}/other.srt", content=b"x", headers=AUTH).status_code == 400
     assert w.c.put(f"{url}/transcript.vtt", content=b"x" * (start.TRANSCRIPT_MOST + 1), headers=AUTH).status_code == 413
+
+
+def test_new_project_taste_examples_are_small_distinct_cc0_stills():
+    root = Path(__file__).resolve().parents[1]
+    folder = root / "ui/src/tastes"
+    manifest = (folder / "MANIFEST.md").read_text("utf-8")
+    sources = (root / "examples/taste/MANIFEST.md").read_text("utf-8").splitlines()
+    pictures = list(folder.glob("*.webp"))
+    assert pictures and sum(p.stat().st_size for p in pictures) < 100 * 1024
+    frames = set()
+    for path in pictures:
+        row = next(line for line in manifest.splitlines() if line.startswith("| ") and path.stem in line.split("|")[2])
+        source = row.split("|")[1].strip()
+        assert any(f"`{source}`" in line and "CC0-1.0" in line for line in sources)
+        with Image.open(path) as shot:
+            assert shot.size == (320, 180) and not shot.is_animated
+            frames.add(shot.convert("RGB").tobytes())
+    assert len(frames) == len(pictures)
 
 
 def test_styles_come_with_what_their_cards_are_drawn_from(beach):

@@ -114,6 +114,9 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 def _key_values(ctx: Ctx, values: dict) -> dict:
     """The model and the image service join the key only where they are asked."""
+    if any(numbers.is_one(r.get("scene")) for r in ctx.edits().get("scenes") or []):
+        # Choosing paper explicitly changes the chart even though the inherited setting also reads "paper".
+        values = {**values, "chart_brand": M.chart_brand(ctx.profile)}
     if values.get("scenes.style") == ICONS or not (values.get("scenes.enabled") or ctx.edits().get("scenes")):
         values = {k: v for k, v in values.items() if not k.startswith("generate")}
     if not (values.get("scenes.enabled") and values.get("scenes.llm")):
@@ -129,7 +132,7 @@ def _record(
 
 @stage(
     "scenes",
-    version=2,  # 2: pictures of numbers and made charts share one look, and a number below zero is never drawn above it
+    version=3,  # 3: pictures of numbers follow the video's colours and type by default
     edits=("scenes",),
     reads=["scenes", "llm", "generate", "brand_values", "render.width", "render.height", "qa.min_text_px", *BAND_KEYS],
     inputs=_inputs,
@@ -154,7 +157,10 @@ def scenes(ctx: Ctx) -> None:
     fps = output_fps(edl, read_artifact(ctx.w("ingest.json"), "ingest") if ctx.w("ingest.json").exists() else None)
     size = (int(ctx.p("render.width")), int(ctx.p("render.height")))
     words, took = spoken(ctx)
-    style = M.style_of(ctx.profile.section("scenes"), str(ctx.p("brand_values.accent_color") or ""))
+    settings, accent = ctx.profile.section("scenes"), str(ctx.p("brand_values.accent_color") or "")
+    style = M.style_of(settings, accent)
+    brand = M.chart_brand(ctx.profile) if any(numbers.is_one(r.get("scene")) for r in rows) else None
+    chart = M.style_of(settings, accent, brand) if brand is not None else style
     cfg = {**ctx.profile.section("llm"), "job": "ideas"} if on and ctx.p("scenes.llm") else None
     rows, skipped = in_take_time(ctx, rows)
     most, apart = int(ctx.p("scenes.most", 3)), float(ctx.p("scenes.apart_s", 20.0))
@@ -176,8 +182,9 @@ def scenes(ctx: Ctx) -> None:
         about = {"t": round(took[s.i0], 3), "text": " ".join(w.text for w in part)[:200]}
         clip = ctx.w(DIR) / f"scene-{n:02d}.mkv"
         try:
+            chosen = chart if numbers.is_one(s.doc) else style
             made = M.make(
-                s, words, fps, total, style, size, band.y if band else None, float(ctx.p("qa.min_text_px", 30.0)), cfg, ctx.take
+                s, words, fps, total, chosen, size, band.y if band else None, float(ctx.p("qa.min_text_px", 30.0)), cfg, ctx.take
             )
             ctx.w(DIR).mkdir(parents=True, exist_ok=True)
             f0, f1, facts, text_px, more = made.f0, made.f1, made.score["facts"], made.text_px, {"style": ICONS}
@@ -227,7 +234,8 @@ def scenes(ctx: Ctx) -> None:
         )  # fmt: skip
         ctx.events.decided(f"scene at {s.t0:.1f} s", s.why, chosen=id_)
     reason = None if done else "no stretch of the words names enough to draw" if not skipped else "no scene could be drawn"
-    _record(ctx, reason, done, skipped, fps=fps, width=size[0], height=size[1], palette=style.palette)
+    used = chart if done and all(d["style"] == NUMBERS for d in done) else style
+    _record(ctx, reason, done, skipped, fps=fps, width=size[0], height=size[1], palette=used.palette)
     log(f"scenes: {len(done)} drawn, {len(skipped)} left out")
 
 

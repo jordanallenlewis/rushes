@@ -134,6 +134,7 @@ test('look sliders render a draft (polled, no events) and switch the player to i
   await page.goto('#/take/sample-take/talking-head/review');
   await waitIdle(page);
   await page.getByRole('button', { name: 'Look', exact: true }).click();
+  await page.getByText('Draft controls', { exact: true }).click();
   await page.getByRole('button', { name: /Preview draft/ }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Draft ready' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('tab', { name: /Draft/ })).toHaveAttribute('aria-selected', 'true');

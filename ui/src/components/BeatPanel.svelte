@@ -5,7 +5,7 @@
   import LargeWords from './LargeWords.svelte';
   import NumbersPanel from './NumbersPanel.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
-  import { laidOver, nameOf, seconds, seenLines, sourcesOf, step, tokens } from '../lib/storyboard';
+  import { laidOver, nameOf, seconds, seenLines, sourcesOf, step, tokens, whyOf } from '../lib/storyboard';
 
   let { b, id, head = true, onremove, onback, onmove, onstep, onfootage, onfind }: {
     b: BoardSession; id: string;
@@ -48,6 +48,7 @@
     {:else}
       <div><dt>Heard</dt><dd class="muted">Nobody speaks here</dd></div>
     {/if}
+    <div><dt>{part.keep ? 'Why' : 'Why it is out'}</dt><dd>{whyOf(b.doc!, beat, part)}</dd></div>
     {#if beat.seen || part.keep}
       <div><dt>Seen</dt>
         <dd>
@@ -69,7 +70,6 @@
         </dd></div>
     {/if}
     {#if part.keep}<LargeWords {b} {id} /><NumbersPanel {b} {id} />{/if}
-    <div><dt>{part.keep || beat.title ? 'Why' : 'Why it is out'}</dt><dd>{beat.why ? beat.why[0].toUpperCase() + beat.why.slice(1) : b.busy ? 'Rushes is still thinking about this one' : 'Picked by simple rules, without a reason'}</dd></div>
   </dl>
 
   {#if part.keep}

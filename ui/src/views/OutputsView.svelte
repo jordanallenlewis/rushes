@@ -36,17 +36,17 @@
   const TEXT_LIMIT = 256 * 1024; // a text file up to this size is shown; a larger one is named
   const wanted = (f: OutputFile) => /(description\.txt|meta\.json|thumbnails\.json|captions\.srt|short_\d+\.txt)$/.test(f.path);
   let listing = 0;
-  async function read(f: OutputFile, turn = listing) {
-    if (f.path in texts || !out?.text) return;
+  async function read(f: OutputFile, turn = listing, listingData = out, target = texts) {
+    if (f.path in target || !listingData?.text) return;
     if (/short_\d+\.txt$/.test(f.path)) {
-      const video = out.files.find((v) => v.kind === 'video' && shortText(v.path) === f.path);
+      const video = listingData.files.find((v) => v.kind === 'video' && shortText(v.path) === f.path);
       if (!video || (f.mtime != null && video.mtime != null && f.mtime < video.mtime)) return;
     }
     try {
       const r = await fetch(fileUrl(app.client, take, profile, f.path, false), { cache: 'no-store' });
       if (!r.ok) return;
       const text = await r.text();
-      if (turn === listing) texts[f.path] = text;
+      if (turn === listing) target[f.path] = text;
     } catch {
       /* shown as a plain file */
     }
@@ -56,7 +56,12 @@
     try {
       const latest = await loadOutputs(app.client, take, profile);
       if (turn !== listing) return;
-      texts = {};
+      // Know the ranking before resolving a file selection or a link into this gallery.
+      const scores = latest.text && latest.files.find(f => f.path === 'out/thumbnails.json');
+      const initial: Record<string, string> = {};
+      if (scores) await read(scores, turn, latest, initial);
+      if (turn !== listing) return;
+      texts = initial;
       out = latest;
       failed = false;
     } catch (e) {
@@ -68,7 +73,7 @@
     }
     for (const f of out.files) {
       if (turn !== listing) return;
-      if (wanted(f)) await read(f, turn);
+      if (wanted(f) && f.path !== 'out/thumbnails.json') await read(f, turn);
     }
     try {
       // out/qa.json (rushes.qa): gates {name: true | false}, pass, failed [names], warned [names].
@@ -82,7 +87,8 @@
 
   // ---- the list and what is selected in it
   const draftOk = $derived(!!runs.row(profile)?.draft && app.caps.draft);
-  const items = $derived(outputItems(out?.files ?? [], draftOk, app.caps.shorts));
+  const thumbInfo = $derived(thumbnailInfo(texts['out/thumbnails.json']));
+  const items = $derived(outputItems(out?.files ?? [], draftOk, app.caps.shorts, thumbInfo));
   const GROUPS: ItemGroup[] = ['Video', 'Package', 'Files'];
   let pick = $state<string | null>(null);
   let sub = $state(0); // which file of a row with several: the thumbnail, the caption format, the words file
@@ -158,7 +164,6 @@
   /** A Short that shows pictures of others has a text of its own, with their credit: title, empty line, description. */
   const shortBody = $derived(current?.kind === 'video' ? (texts[shortText(current.id)] ?? '').split('\n').slice(2).join('\n').trim() : '');
   const generated = $derived(generatedNote(texts['out/meta.json']));
-  const thumbInfo = $derived(thumbnailInfo(texts['out/thumbnails.json']));
   const fewer = $derived(thumbnailSummary(texts['out/thumbnails.json']));
   const cues = $derived(srtCues(texts['out/captions.srt'] ?? ''));
 
@@ -189,10 +194,10 @@
     }
     await copy(shortBody, 'the description');
   }
-  async function reveal() {
-    if (nativeShell?.reveal && file) return nativeShell.reveal(pathOf(file));
+  async function reveal(project = take, style = profile, selected = file, folder = outdir) {
     try {
-      const r = await app.client.openFolder(take, profile, 'out');
+      if (nativeShell?.reveal && selected && folder) return await nativeShell.reveal(diskPath(folder, selected.path));
+      const r = await app.client.openFolder(project, style, 'out');
       app.toast('ok', `Opened the folder “${fileName(r.path.replaceAll('\\', '/').replace(/\/+$/, ''))}”`);
     } catch (e) {
       app.error(e, 'Could not open the output folder');
@@ -234,7 +239,19 @@
     closeExport();
     // one saved file per click of a link the page makes: several are spaced so the browser takes each
     c.files.forEach((f, i) => setTimeout(download, i * 400, take, profile, f.path));
-    app.toast('ok', c.files.length === 1 ? `Saving ${fileName(c.files[0].path)}` : `Saving ${c.files.length} files`);
+    // The listing confirms the file in the project. A browser controls the separate download.
+    const [saved] = c.files;
+    if (c.files.length === 1 && saved.path === 'out/master.mp4') {
+      const project = take, style = profile, folder = outdir;
+      const canShow = app.caps.open_folder || (nativeShell?.reveal && folder);
+      notices.post({
+        key: `master:${project}/${style}`, weight: 'card', tone: 'ok', title: 'master.mp4 is saved',
+        text: `In the output folder for ${project}. Your browser handles the downloaded copy.`,
+        main: canShow ? { label: 'Show in folder', run: () => void reveal(project, style, saved, folder) } : undefined,
+      });
+    } else {
+      app.toast('ok', c.files.length === 1 ? `Saving ${fileName(saved.path)}` : `Saving ${c.files.length} files`);
+    }
   }
   const canFinish = $derived(app.caps.nle_export && !readOnly && (current?.id === 'out/master.mp4' || !out?.files.some(f => f.path === 'out/master.mp4')));
   const packing = $derived(notices.list.some(n => n.key?.startsWith('timeline:') && n.weight === 'progress'));
@@ -376,7 +393,7 @@
           <section class="older" aria-label="Files in the output folder">
             <p class="dim">This version of <span class="mono">rushes serve</span> sends images and videos only. A finished run also writes these; open the folder to get them.</p>
             <ul class="names">{#each missingText as p (p)}<li class="mono">{fileName(p)}</li>{/each}</ul>
-            <button class="btn sm" onclick={reveal}><Icon name="folder" size={14} />Open the output folder</button>
+            <button class="btn sm" onclick={() => reveal()}><Icon name="folder" size={14} />Open the output folder</button>
           </section>
         {/if}
       </div>
@@ -456,13 +473,14 @@
             {#each current.files as f, i (f.path)}
               {@const line = gateLine(thumbInfo[f.path])}
               {@const look = thumbInfo[f.path]?.needs_a_look}
+              {@const best = i === 0 && line?.bad === false}
+              {@const number = f.path.match(/thumbnail_(\d+)/)?.[1] ?? i + 1}
               <li>
-                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{i === 0 ? ', the best one' : ''}{look ? ', needs a look' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
+                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {number}{best ? ', the best one' : ''}{look ? ', needs a look' : line?.bad ? ', ' + line.text : ''}" tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
                   <img src={thumbOf(f.path)} alt="" loading="lazy" onload={(e) => sized(e, f.path)} />
-                  {#if i === 0}<span class="chip best">Best</span>{/if}
                   {#if look}<span class="chip look"><Icon name="warn" size={12} />Needs a look</span>{/if}
                 </button>
-                <p class="cap"><span>Thumbnail {i + 1}</span>{#if line && !look}<span class="gate" class:bad={line.bad}>{line.text}</span>{/if}</p>
+                <p class="cap"><span>Thumbnail {number}</span>{#if best}<strong class="best"><Icon name="check" size={12} />Best</strong>{:else if line && !look}<span class="gate" class:bad={line.bad}>{line.text}</span>{/if}</p>
               </li>
             {/each}
           </ol>
@@ -590,7 +608,7 @@
   .th { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: var(--r-md); overflow: hidden; background: var(--c-raised); outline: 2px solid transparent; outline-offset: 2px; }
   .th[aria-pressed='true'] { outline-color: var(--c-text); }
   .th img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
-  .best { position: absolute; top: var(--s-4); left: var(--s-4); background: var(--c-media-scrim); color: var(--c-on-media); }
+  .best { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--c-success); }
   .cap { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); margin-top: var(--s-4); font-size: var(--fs-sm); }
   .look { position: absolute; bottom: var(--s-4); left: var(--s-4); background: var(--c-media-scrim); color: var(--c-warning); }
   .gate { color: var(--c-muted); font-size: var(--fs-sm); }

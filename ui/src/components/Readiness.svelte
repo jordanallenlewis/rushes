@@ -10,7 +10,7 @@
   import Icon from './Icon.svelte';
 
   const EULA = 'https://docs.nvidia.com/cuda/eula/index.html';
-  let { id }: { id: string } = $props();
+  let { id, expanded }: { id: string; expanded?: boolean } = $props();
   let report = $state<Readiness>();
   let problem = $state('');
   let busy = $state(false);
@@ -64,21 +64,35 @@
       problem = e instanceof Error ? e.message : 'Could not reach this computer. Try again.';
     } finally { busy = false; }
   }
+  const brief = $derived.by(() => {
+    if (problem || report?.message) return 'Could not check this computer.';
+    if (!report) return 'Checking readiness…';
+    if (job?.state === 'waiting') return 'Waiting for approval.';
+    if (job?.state === 'paused') return 'Paused.';
+    if (job?.state === 'downloading') return `Downloading ${job.current || 'selected parts'}…`;
+    if (job?.state === 'failed') return 'Download failed.';
+    if (report.summary?.state === 'ready') return 'Ready to edit.';
+    const names = [...new Set(parts.filter(p => p.download || p.finish).map(p => p.name))];
+    if (names.length) return `Missing ${names.slice(0, 2).join(' and ')}${names.length > 2 ? ` plus ${names.length - 2} more` : ''}.`;
+    return report.summary?.text.split('. ')[0] || 'Readiness unavailable.';
+  });
   onMount(() => {
     void refresh();
-    let ticks = 0;
-    const timer = setInterval(() => {
-      if (problem || document.hidden) return;
-      // one that is off or has another version is asked again now and then: it may be back
-      if (active || (report?.message && ++ticks % 12 === 0)) void refresh();
-    }, 1200);
-    return () => {
-      clearInterval(timer);
-      if (here && active && job) void suggestions.download(null, job);
-    };
+    return () => { if (here && active && job) void suggestions.download(null, job); };
+  });
+  $effect(() => {
+    if (problem || (!active && !report?.message)) return;
+    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, active ? 1200 : 14400);
+    return () => clearInterval(timer);
   });
 </script>
 
+{#if expanded !== undefined}
+  <span class="brief" role="status" class:ready={report?.summary?.state === 'ready' && !problem && !active}>
+    {brief}
+  </span>
+{/if}
+{#if expanded !== false}
 <div class="readiness">
   <div role="status">
     {#if problem || report?.message}
@@ -148,7 +162,7 @@
       <button class="btn primary" disabled={busy || !selected.length} onclick={() => refresh(selected.map(p => p.id))}>{retryModels ? 'Try again' : "Download what's missing"} ({total ? size(total) : '0 MB'})</button>
     {/if}
     <details open={job?.state === 'failed'}>
-      <summary>Details</summary>
+      <summary>{expanded ? 'Tasks and licences' : 'Details'}</summary>
       {#each report.tasks ?? [] as task}
         <p>{task.name} · {task.state === 'ready' ? 'Ready' : task.state === 'missing' ? 'Missing ' + task.missing.map(i => parts.find(p => p.id === i)?.name).join(', ') : 'Not possible here'}</p>
       {/each}
@@ -161,8 +175,11 @@
     </details>
   {/if}
 </div>
+{/if}
 
 <style>
+  .brief { overflow-wrap: anywhere; }
+  .brief.ready { color: var(--c-success); }
   .readiness { display: grid; gap: var(--s-2); padding-block: var(--s-3); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
   label { display: flex; align-items: center; gap: var(--s-2); min-height: var(--h-md); }
   button { justify-self: start; white-space: normal; height: auto; min-height: var(--h-md); }

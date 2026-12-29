@@ -293,3 +293,15 @@ it('explains an export without a cut and clears the progress notice', async () =
     vi.restoreAllMocks();
   }
 });
+
+it('ranks only checked passes, including when a stale best flag contradicts individual gates', () => {
+  for (const bad of [{ pass: false }, { pass: true, gates: { skin: false } }, { fails: ['eyes'] }, { pass: true, needs_a_look: true }, {}]) {
+    const checks = { 'out/thumbnail_1.jpg': { ...bad, judged_best: true }, 'out/thumbnail_2.jpg': { pass: true } };
+    const items = outputItems(RUN, false, false, checks);
+    expect(items[0].thumb).toBe('out/thumbnail_2.jpg');
+    expect(items.find(i => i.kind === 'thumbnails')?.files[0].path).toBe('out/thumbnail_2.jpg');
+  }
+  const info = thumbnailInfo(JSON.stringify({ items: [{ pass: true, score: { rank: 2 } }, { pass: true, score: { rank: 1 } }] }));
+  expect(outputItems(RUN, false, false, info)[0].thumb).toBe('out/thumbnail_2.jpg');
+  expect(gateLine({})).toBeNull();
+});

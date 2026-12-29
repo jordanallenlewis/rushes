@@ -1891,6 +1891,25 @@ def build_app(cfg: Config) -> Starlette:
         kind = {"wav": "audio/wav", "webm": "video/webm"}.get(part.rsplit(".", 1)[-1], kind)
         return _send_beneath(t, f"_rushes/{story_mod.read.LOOK_DIR}/{key}/{part}", missing, LIGHT, kind)
 
+    @handle("serve look-frame")
+    async def look_frame_ep(request: Request) -> Response:
+        """The uncomposited pictures for comparing looks in Review. No run is started."""
+        take, prof = request.path_params["take"], profile_of(request.query_params.get("profile"))
+        t, run = run_dir(take, prof)
+        at = _float(request.query_params.get("at", "0"), "at")
+
+        def build() -> dict:
+            return media_mod.look_frame(root, history_mod.context(t, run, prof, profile_dirs())[0], at)
+
+        try:
+            async with heavy:
+                data = await anyio.to_thread.run_sync(build)
+        except media_mod.NotThere as e:
+            raise _NotFound(e.message, e.fix, plain=True) from None
+        result = _ok("serve look-frame", data)
+        result.headers["Cache-Control"] = "private, no-store"
+        return result
+
     @handle("serve live")
     async def live_plan_ep(request: Request) -> Response:
         """The edit as the studio plays it before it is rendered, and the changes that wait for the run."""
@@ -2045,6 +2064,7 @@ def build_app(cfg: Config) -> Starlette:
                         "captionLock": lock,
                         "captions.mode": mode,
                         "picture.fit": fit,
+                        "camoverlay.style": values.get("camoverlay.style") if values.get("camoverlay.enabled") else "",
                     }
                     kept = drawn_kept[str(path)] = (changed, _facts(values, DRAWN) | extra)
                 out[name] = dict(kept[1])
@@ -3314,6 +3334,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/api/takes/{take}/edits", edits_ep, methods=["GET"]),
         Route("/api/takes/{take}/edits", edits_step_ep, methods=["POST"]),
         Route("/api/takes/{take}/live", live_plan_ep, methods=["GET"]),
+        Route("/api/takes/{take}/look-frame", look_frame_ep, methods=["GET"]),
         Route("/api/takes/{take}/edits/compare", edits_compare_ep, methods=["GET"]),
         Route("/api/takes/{take}/storyboard/numbers", storyboard_numbers_ep, methods=["POST"]),
         Route("/api/takes/{take}/shorts", shorts_ep, methods=["GET", "POST"]),

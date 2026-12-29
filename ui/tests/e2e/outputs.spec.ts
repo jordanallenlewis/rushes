@@ -93,3 +93,49 @@ test('run switcher: every run of the take with its profile, status and time, new
   await page.keyboard.press('Escape');
   await expect(list).toBeHidden();
 });
+
+for (const passes of [true, false]) {
+  test(`thumbnail order and accessible best reflect passing checks (${passes})`, async ({ page }) => {
+    await page.route(/\/file\/thumbnails\.json/, route => route.fulfill({ json: { items: [
+      { pass: false, needs_a_look: true, judged_best: true },
+      { pass: passes, score: { rank: 2 } },
+      { pass: passes, score: { rank: 1 } },
+    ] } }));
+    await page.goto('#/take/sample-take/talking-head/outputs');
+    await page.getByRole('navigation', { name: 'Outputs' }).getByRole('button', { name: /^Thumbnails/ }).click();
+    const grid = page.locator('.grid3');
+    await expect(grid.getByText('Needs a look')).toBeVisible();
+    await expect(grid.getByText('Best', { exact: true })).toHaveCount(passes ? 1 : 0);
+    await expect(grid.getByRole('button', { name: /best/ })).toHaveCount(passes ? 1 : 0);
+    if (passes) {
+      await expect(grid.locator('button').first()).toHaveAccessibleName('Thumbnail 3, the best one');
+      await expect(grid.locator('button').first()).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('.head .fname')).toHaveText('thumbnail_3.jpg');
+    }
+  });
+}
+
+for (const canShow of [true, false]) {
+  test(`export identifies the saved master and respects folder access (${canShow})`, async ({ page }) => {
+    await page.route('**/api/contract', async route => {
+      const json = await (await route.fetch()).json();
+      json.data.serve.capabilities.open_folder = canShow;
+      await route.fulfill({ json });
+    });
+    await page.goto('#/take/sample-take/talking-head/outputs');
+    await page.getByRole('button', { name: 'Export…' }).click();
+    const [copy] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('menuitem', { name: /YouTube/ }).click(),
+    ]);
+    expect(copy.suggestedFilename()).toBe('master.mp4');
+    expect(await copy.failure()).toBeNull();
+    const card = page.getByRole('status', { name: 'master.mp4 is saved' });
+    await expect(card).toContainText('output folder for sample-take');
+    const button = card.getByRole('button', { name: 'Show in folder' });
+    if (!canShow) return expect(button).toHaveCount(0);
+    const open = page.waitForRequest('**/api/takes/sample-take/open');
+    await button.press('Enter');
+    expect((await open).postDataJSON()).toEqual({ profile: 'talking-head', what: 'out' });
+  });
+}
