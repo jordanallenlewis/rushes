@@ -51,8 +51,10 @@ def check(eid: str, root: Path, first: str) -> None:
         import mediapipe as mp
         from mediapipe.tasks.python import BaseOptions, vision
 
+        from rushes.mediapipe_runtime import model_option
+
         image = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.zeros((192, 192, 3), np.uint8))
-        base = BaseOptions(model_asset_path=str(path), delegate=BaseOptions.Delegate.CPU)
+        base = BaseOptions(**model_option(path), delegate=BaseOptions.Delegate.CPU)
         if "selfie" in eid:
             with vision.ImageSegmenter.create_from_options(vision.ImageSegmenterOptions(base_options=base)) as model:
                 masks = model.segment(image).confidence_masks

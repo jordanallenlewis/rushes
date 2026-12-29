@@ -122,7 +122,7 @@ def _over_budget(proc: subprocess.Popen, limits: JobLimits, folders: list[Path])
                         if os.getpgid(int(name)) == proc.pid:
                             pids.append(int(name))
         else:
-            groups = subprocess.check_output(["ps", "-axo", "pid=,pgid="], text=True, timeout=2)
+            groups = subprocess.check_output(["ps", "-axo", "pid=,pgid="], text=True, encoding="utf-8", timeout=2)
             pids = [int(pid) for pid, group in (line.split() for line in groups.splitlines()) if int(group) == proc.pid]
         if len(pids) > limits.processes:
             return "too many processes"
