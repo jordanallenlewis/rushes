@@ -342,6 +342,26 @@ def test_a_piece_the_system_stopped_is_made_again_alone(ctx, tmp_path, monkeypat
     assert told == sorted(told)  # the second attempt does not count back
 
 
+def test_the_count_only_goes_up_while_several_pieces_report(ctx, tmp_path, monkeypatch):
+    """A report that takes longer than the next one must not arrive after it."""
+    told = []
+
+    def slow(**k):
+        time.sleep(0.002 * (k["frames"] % 3))
+        told.append(k["frames"])
+
+    def act(w):
+        for n in range(1, 31):
+            time.sleep(0.001)
+            E.tick(n)
+
+    monkeypatch.setattr(E, "PIECE_EVERY_S", 0.0)
+    monkeypatch.setattr(ctx.events, "progress", slow)
+    Fake(monkeypatch, act)
+    run(ctx, windows_of(8), tmp_path)
+    assert told[-1] == 240 and told == sorted(told)
+
+
 def test_the_reckoning_covers_what_a_window_takes(ctx, tmp_path):
     """Against a real ffmpeg, small pictures and many files: never less than it takes, and not several times more."""
     if shutil.which("ffmpeg") is None or not rss_mb([os.getpid()]):
