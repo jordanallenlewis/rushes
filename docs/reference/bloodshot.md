@@ -8,10 +8,10 @@ a local model or a compiler on the editing computer.
 | System | ZIP file | Bytes | Release check |
 | --- | --- | ---: | --- |
 | Linux x64 with glibc 2.27 or newer | `bloodshot-scenes-linux-x64.zip` | 706,661 | Reviewed |
-| Windows x64 | `bloodshot-scenes-windows-x64.zip` | 774,498 | Waiting for the steward's Windows 11 run |
+| Windows x64 | `bloodshot-scenes-windows-x64.zip` | 774,498 | Passed on Windows 11 and awaiting release |
 | Mac with Apple silicon and macOS 13 or newer | `bloodshot-scenes-macos-arm64.zip` | 602,533 | Waiting for a hosted Mac run |
 
-Settings explains when a package is still being tested or missing for this computer. There is no package
+Settings explains when a package is awaiting release or missing for this computer. There is no package
 for Linux or Windows on ARM or for Intel Macs. The graphics card build has separate checks below.
 
 ## What ships
@@ -80,6 +80,9 @@ The `bloodshot-0.1.0` pre-release must keep the previous layers-only ZIP for old
 
 ## Check both scenes on each system
 
+The Windows 11 comparison with Linux passed for both scenes. That PC drew the layers in 0.20 seconds
+and the orbit in 0.36 seconds.
+
 On Windows 11 the steward can unpack the ZIP into a folder called `unpacked` beside
 [check-windows.ps1](../../scripts/bloodshot/check-windows.ps1). Windows PowerShell includes everything needed.
 
@@ -87,8 +90,9 @@ On Windows 11 the steward can unpack the ZIP into a folder called `unpacked` bes
 powershell.exe -NoProfile -File .\check-windows.ps1 .\unpacked
 ```
 
-The check runs these two commands in order and saves the complete byte streams as `layers.bin` and
-`orbit.bin`. It reads the pipe directly because Windows PowerShell can change binary data on redirection.
+The check runs these two commands in order and saves the output as `layers.bin` and `orbit.bin`.
+It keeps any existing files with those names and always reports the hashes of the new pictures.
+It reads the pipe directly because Windows PowerShell can change binary data on redirection.
 
 ```text
 film.exe --backend cpu --params-json [320,180,12,0.45,16764792,14018029,3957390]
@@ -106,10 +110,11 @@ when two processors round slightly differently. Output hashes alone cannot estab
 
 The [Windows workflow](../../.github/workflows/windows.yml) builds all three ZIPs on Linux, checks their
 digests and draws the reference pictures. Windows and Mac runners unpack those builds and run the same
-comparison. The Mac runner also checks the signature with `codesign`. Before publication, the installer can
-test a matching ZIP placed in `downloads/bloodshot` under the Rushes data folder. It makes no download for
-a package awaiting review. After the required run in the table passes for that exact ZIP, the steward can
-set that package's `reviewed` field to `true` and follow the [publication steps](updates.md#first-publication).
+comparison. The Mac runner also checks the signature with `codesign`. Before publication, you can test a
+matching ZIP in `downloads/bloodshot` under the Rushes data folder with `rushes plugins install graphics/bloodshot --yes`.
+Rushes skips this package in Setup and makes no download. After the required run in the table passes for
+that exact ZIP, the steward can set its `reviewed` field to `true`, record the approval in the
+[package test](../../tests/test_plugin_catalogue.py) and follow the [publication steps](updates.md#first-publication).
 The hosted Windows check does not replace the steward's run.
 
 ## Film input and output

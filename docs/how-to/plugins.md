@@ -140,8 +140,9 @@ The [registry](../../components/registry.yaml) lists the reviewed versions and t
   The browser needs its Linux runtime libraries, including NSS and NSPR.
 - **Bloodshot 0.1.0** draws three layers and an orbit on the processor with NumPy and OpenCV.
   The [reviewed Linux x64 film](../reference/bloodshot.md#reproduce-the-linux-release) needs glibc 2.27 or newer.
-  The Mac package needs Apple silicon and macOS 13 or newer. Before [release](../reference/bloodshot.md),
-  the Windows x64 package needs a check on a Windows 11 PC and the Mac package needs a check on a hosted Mac.
+  The Windows x64 package passed the [picture comparison](../reference/bloodshot.md#check-both-scenes-on-each-system)
+  on a Windows 11 PC and awaits release. The Mac package needs Apple silicon and macOS 13 or newer.
+  It still needs a test on a hosted Mac.
   There’s no package for Linux or Windows on ARM, or for Intel Macs.
 
 The following installation tests ran on Ubuntu 24.04 x64, Python 3.12.3, FFmpeg 6.1.1 and an existing Node 22.24.0,

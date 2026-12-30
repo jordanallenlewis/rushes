@@ -93,9 +93,9 @@
         </header>
         <p>{p.description}</p>
         <p class="muted">On this computer · {p.licence} · No fee</p>
-        {#if p.installed_bytes || p.installed_estimate_bytes}
+        {#if p.installed_bytes || p.installable}
           <p class="muted">
-            {#if p.download_bytes}About {amount(p.download_bytes)} to download · {/if}
+            {#if p.installable && p.download_bytes}About {amount(p.download_bytes)} to download · {/if}
             {p.installed_bytes ? `${amount(p.installed_bytes)} installed` : `About ${amount(p.installed_estimate_bytes)} after installation`}
           </p>
         {/if}

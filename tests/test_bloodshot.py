@@ -176,16 +176,17 @@ def test_old_mac(monkeypatch):
 @pytest.mark.parametrize("system", ["win-x64", "darwin-arm64"])
 def test_pending_release(tmp_path, monkeypatch, system):
     monkeypatch.setattr(tools, "_platform", lambda: system)
+    monkeypatch.setattr(platform, "mac_ver", lambda: ("13.0", (), "arm64"))
     monkeypatch.setattr(models, "_download", lambda *_a, **_kw: pytest.fail("unexpected network access"))
     spec = plugin_catalogue.plugin(EID)
     spec["files"]["reviewed"] = False
     monkeypatch.setattr(plugin_inventory, "plugin", lambda _: spec)
     offer = plugin_inventory.status(EID)
-    assert not offer["installable"] and "still being tested" in offer["reason"]
+    assert not offer["installable"] and "not yet available for download" in offer["reason"]
     archive = util.user_data_dir() / "downloads/bloodshot" / spec["files"]["name"]
     archive.parent.mkdir(parents=True)
     archive.write_bytes(bytes(spec["download_bytes"]))
-    with pytest.raises(RushesError, match="still being tested"):
+    with pytest.raises(RushesError, match="not yet available for download"):
         bloodshot.install(spec, tmp_path / "files")
 
     def unreadable(_):

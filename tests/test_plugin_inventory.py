@@ -100,6 +100,26 @@ def test_unsupported_setup(monkeypatch):
     assert all(not r["setup_suggested"] and not r["setup_eligible"] and "system" in r["setup_reason"] for r in rows)
 
 
+def test_pending_film_is_manual_only(monkeypatch):
+    monkeypatch.setattr(tools, "_platform", lambda: "darwin-arm64")
+    monkeypatch.setattr(inv.platform, "mac_ver", lambda: ("13.0", (), "arm64"))
+    eid = "graphics/bloodshot"
+    spec = inv.plugin(eid)
+    spec["files"]["reviewed"] = False
+    archive = util.user_data_dir() / "downloads/bloodshot" / spec["files"]["name"]
+    archive.parent.mkdir(parents=True)
+    archive.write_bytes(bytes(spec["download_bytes"]))
+    spec["files"]["archive_sha256"] = inv._file(archive)
+    monkeypatch.setattr(inv, "plugin", lambda _: spec)
+    room = spec["installed_estimate_bytes"] + spec["temp_bytes"]
+    monkeypatch.setattr(inv.copies, "disk_room", lambda _: (room, 0))
+    row = inv.status(eid)
+    assert row["installable"] and not row["ready"], row["reason"]
+    inv.setup_options([row])
+    assert not row["setup_suggested"] and not row["setup_eligible"]
+    assert "testing" in row["setup_reason"] and not row["download_bytes"]
+
+
 def test_personal(tmp_path):
     (tmp_path / "scripts").mkdir()
     for name in graphics_cinetic.NEEDED:
@@ -171,6 +191,37 @@ def test_receipt(monkeypatch, tmp_path):
     for broken in (None, [], {"id": TITLE}, {**receipt, "tested_at": "never"}, {**receipt, "sample_sha256": ""}):
         util.jsave(path, broken)
         assert not inv.status(TITLE)["managed"]
+
+
+def test_linux_film_receipt(monkeypatch, tmp_path):
+    """The original Linux receipt covered the same archive and files, before the other builds existed."""
+    from rushes.engines import bloodshot
+
+    eid = "graphics/bloodshot"
+    spec = inv.plugin(eid)
+    root = inv.managed_dir(eid)
+    root.mkdir(parents=True)
+    pins = spec["files"]
+    for name in pins["contents"]:
+        (root / name).write_bytes(name.encode())
+    (root / "film").chmod(0o755)
+    pins["contents"] = inv._files(root)[0]
+    monkeypatch.setattr(bloodshot, "PROGRAM", "film")
+    monkeypatch.setattr(bloodshot, "FILES", set(pins["contents"]))
+    monkeypatch.setattr(inv, "plugin", lambda _: spec)
+    monkeypatch.setattr(inv, "_helpers", lambda *_: {"ffmpeg": inv._file(tmp_path / "ffmpeg")})
+    inv.record_test(eid, tmp_path / "ffmpeg")
+    old_files = {k: pins[k] for k in ("archive_sha256", "contents")}
+    old = dict(spec, systems=["linux-x64"], licence_sha256="", files=old_files)
+    path = inv.receipt_path(eid)
+    util.jsave(path, dict(util.jload(path), manifest_sha256=inv._digest(old)))
+
+    assert inv.status(eid)["ready"]
+    spec["adapter"] += 1
+    assert inv.status(eid)["state"] == "update"
+    spec["adapter"] -= 1
+    (tmp_path / "ffmpeg").write_bytes(b"changed")
+    assert inv.status(eid)["state"] == "unverified"
 
 
 def test_hyperframes_receipt(tmp_path, monkeypatch):

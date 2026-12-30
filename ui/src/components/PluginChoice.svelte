@@ -129,7 +129,9 @@
       <p>Choose and preview plugins on the computer running Rushes.</p>
     {:else if mayChoose}
       {#if offer.installable && !offer.ready}
-        <button class="btn" disabled={tools.busy || !editable} onclick={() => tools.installPlugin(offer.id)}>Install here · {amount(offer.download_bytes)}</button>
+        <button class="btn" disabled={tools.busy || !editable} onclick={() => tools.installPlugin(offer.id)}>
+          Install here{offer.download_bytes ? ` · ${amount(offer.download_bytes)}` : ''}
+        </button>
       {/if}
       {#if !accepted && offer.ready}
         <label><input type="checkbox" bind:checked={fallback} disabled={!editable} /> Keep the recording if drawing fails</label>

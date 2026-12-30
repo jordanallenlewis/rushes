@@ -53,7 +53,8 @@ work offline. They start with a still and play while in view. **Pause examples**
 With reduced motion, the stills stay in place until you choose **Play examples**.
 
 Bloodshot draws an orbit or three layers on the processor. The Linux x64 package has passed review.
-The Windows x64 and Apple silicon packages still need [release checks](../reference/bloodshot.md).
+The Windows x64 package passed its Windows 11 check and awaits release.
+The package for Macs with Apple silicon still needs a [test on a hosted Mac](../reference/bloodshot.md).
 If there’s no package for this computer, the plugin’s entry explains why.
 
 **Install** downloads the reviewed version and draws a test card on this computer. You can leave this page and

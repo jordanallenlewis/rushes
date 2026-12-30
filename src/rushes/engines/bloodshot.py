@@ -45,7 +45,7 @@ def package_path(spec: dict) -> tuple[Path, bool]:
         raise RushesError("usage", "The Bloodshot download folder must not contain links.")
     cached = cache.is_file() and cache.stat().st_size == spec["download_bytes"] and models.digest(cache) == pins["archive_sha256"]
     if not cached and pins["reviewed"] is not True:
-        raise RushesError("missing_tool", "The Bloodshot package for this system is still being tested.")
+        raise RushesError("missing_tool", "The Bloodshot package for this system is not yet available for download.")
     return cache, cached
 
 

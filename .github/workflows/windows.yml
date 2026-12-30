@@ -41,6 +41,11 @@ jobs:
           unzip -q packages/bloodshot-scenes-linux-x64.zip -d linux
           pwsh -NoProfile -File scripts/bloodshot/check-windows.ps1 linux
           mv linux/*.bin packages/
+          # A second check must leave existing pictures alone and hash the new output.
+          echo keep > linux/layers.bin
+          pwsh -NoProfile -File scripts/bloodshot/check-windows.ps1 linux -Reference packages > check.log
+          grep -qx keep linux/layers.bin
+          grep -F "$(sha256sum packages/layers.bin | cut -d' ' -f1)" check.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: bloodshot-check, path: packages, if-no-files-found: error, retention-days: 1}
 

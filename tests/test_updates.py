@@ -544,7 +544,7 @@ def test_publish_catalogue(hub, monkeypatch, tmp_path):
     for size, data in ((3, b"film"), (4, b"fake")):
         linux["download_bytes"] = size
         archive.write_bytes(data)
-        with pytest.raises(SystemExit, match="SHA-256"):
+        with pytest.raises(SystemExit, match=archive.name):
             publisher.publish(archive, signed)
     archive.write_bytes(b"film")
     # Even a bad second ZIP must stop publication before the first network request.
@@ -552,7 +552,7 @@ def test_publish_catalogue(hub, monkeypatch, tmp_path):
     for data in (None, b"film"):
         if data:
             other.write_bytes(data)
-        with pytest.raises(SystemExit, match="SHA-256"):
+        with pytest.raises(SystemExit, match=other.name):
             publisher.publish(tmp_path, signed)
     other.write_bytes(b"draw")
     util.jsave(signed, envelope | {"signature": "bad"})

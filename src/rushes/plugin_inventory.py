@@ -2,9 +2,11 @@
 
 Invariants:
 - A private copy is ready only while its files, helpers, manifest and passing sample agree. Test: tests/test_plugin_inventory.py::test_receipt
+- Adding packages for other systems preserves a tested film. Test: tests/test_plugin_inventory.py::test_linux_film_receipt
 - Cinetic and Bloodshot bind their glow effects to the installed OpenCV build. Test: tests/test_plugin_inventory.py::test_glow_helpers
 - A personal copy is never a managed install. Test: tests/test_plugin_inventory.py::test_personal
 - Setup suggests only reviewed CPU builds that fit together. Test: tests/test_plugin_inventory.py::test_setup_space
+- A local film awaiting release stays out of Setup. Test: tests/test_plugin_inventory.py::test_pending_film_is_manual_only
 - A missing Bloodshot package never falls back to another system. Test: tests/test_bloodshot.py::test_no_package
 """
 
@@ -62,6 +64,15 @@ def _personal(eid: str) -> bool:
 
 def _digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _manifest_digest(spec: dict) -> str:
+    # Keep the original Linux receipt format. The licence hash is already in the file list.
+    if spec["id"] == "graphics/bloodshot" and "system" in spec["files"]:
+        pins = spec["files"]
+        files = {k: pins[k] for k in ("archive_sha256", "contents")}
+        spec = dict(spec, systems=[pins["system"]], files=files, licence_sha256="")
+    return _digest(spec)
 
 
 @lru_cache(maxsize=32768)
@@ -198,7 +209,7 @@ def record_test(eid: str, sample: Path) -> None:
     receipt = {
         "id": eid,
         "version": spec["version"],
-        "manifest_sha256": _digest(spec),
+        "manifest_sha256": _manifest_digest(spec),
         "files": files,
         "helpers": _helpers(eid, root),
         "sample_sha256": _file(sample),
@@ -246,11 +257,13 @@ def _why(spec: dict, root: Path, ready: bool, work: Path | None) -> str:
         if major.isdigit() and int(major) < 13:
             return "Bloodshot needs macOS 13 or newer."
     pins = spec["files"]
+    download = spec["download_bytes"]
     if spec["id"] == "graphics/bloodshot" and not ready and "tree_sha256" not in pins and pins.get("reviewed") is not True:
         from .engines import bloodshot
 
         try:
             bloodshot.package_path(spec)
+            download = 0  # A package awaiting release must already be on disk.
         except RushesError as exc:
             return exc.message
         except OSError:
@@ -265,7 +278,7 @@ def _why(spec: dict, root: Path, ready: bool, work: Path | None) -> str:
         return "The Cinetic plugin needs CPython 3.11 through 3.15."
     if hardware.free_memory_bytes() < spec["mem_gb"] * 1024**3:
         return f"Free at least {spec['mem_gb']:g} GB of memory to use this plugin."
-    need = 0 if ready else spec["download_bytes"] + spec["installed_estimate_bytes"]
+    need = 0 if ready else download + spec["installed_estimate_bytes"]
     disks: dict[int, tuple[int, int]] = {}
     try:
         for path, amount in ((root, need), (work or root, spec["temp_bytes"])):
@@ -305,7 +318,7 @@ def _runtime_problem(eid: str) -> str:
 
 
 def _setup_problem(row: dict) -> str:
-    if not (row["ready"] or row["installable"]):
+    if not (row["ready"] or row["installable"]) or row["files"].get("reviewed") is False:
         return row["reason"] or "Unavailable on this computer."
     if row["tier"] != "core" or not is_permissive(row["licence"]) or row["cost"]:
         return "Check this plugin’s licence and cost before installing it."
@@ -398,7 +411,7 @@ def _status(spec: dict, work: Path | None) -> dict:
         try:
             files, installed = _files(root)
             if files == receipt["files"]:
-                if receipt.get("manifest_sha256") != _digest(spec) or receipt["version"] != spec["version"]:
+                if receipt["manifest_sha256"] != _manifest_digest(spec) or receipt["version"] != spec["version"]:
                     state, reason = "update", "A different version has been tested with this Rushes release."
                 elif (
                     receipt.get("system") == tools._platform()
@@ -411,8 +424,11 @@ def _status(spec: dict, work: Path | None) -> dict:
     elif personal or root.exists():
         state, reason = "unverified", "Rushes has not verified this copy."
     verified = state == "ready"
+    pending = spec["files"].get("reviewed") is False
     if why := problem or update_catalogue.withdrawal(eid, spec["version"]) or _why(spec, root, verified, work):
         state, reason = "unavailable", why
+    elif pending and not reason:
+        reason = "This copy of Bloodshot is for local testing only."
     # HyperFrames records absolute browser and Node paths in its local install record.
     # That file must match here, but those paths do not identify the runtime on another machine.
     program = {k: v for k, v in receipt.get("files", {}).items() if k != tools.MANIFEST}
@@ -426,7 +442,7 @@ def _status(spec: dict, work: Path | None) -> dict:
         "managed": bool(receipt),
         "installed_bytes": installed,
         "installed_version": receipt.get("version", ""),
-        "download_bytes": 0 if verified else spec["download_bytes"],
+        "download_bytes": 0 if verified or pending else spec["download_bytes"],
         "files_sha256": _digest([program, receipt["helpers"]]) if verified else "",
         "sample_sha256": receipt.get("sample_sha256", "") if verified else "",
         "tested_at": receipt.get("tested_at", "") if verified else "",

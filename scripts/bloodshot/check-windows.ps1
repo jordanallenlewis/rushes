@@ -77,6 +77,8 @@ function Test-BloodshotScene([string]$Scene, [string]$Numbers) {
         $timer.Stop()
         if ($process.ExitCode -ne 0) { throw "The $Scene scene exited with code $($process.ExitCode)." }
         $bytes = $stream.ToArray()
+        $stream.Position = 0
+        $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
     } finally {
         if (!$process.HasExited) { $process.Kill() }
         $process.Dispose()
@@ -85,8 +87,12 @@ function Test-BloodshotScene([string]$Scene, [string]$Numbers) {
     $baseline = if ($Reference) { Join-Path $Reference "$Scene.bin" }
     [BloodshotCheck]::Check($bytes, $baseline)
     $path = Join-Path $Folder "$Scene.bin"
-    [IO.File]::WriteAllBytes($path, $bytes)
-    $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    if (Test-Path -LiteralPath $path) {
+        "The existing $Scene.bin was kept. The hash below is for the new pictures."
+    } else {
+        $output = [IO.File]::Open($path, [IO.FileMode]::CreateNew)
+        try { $output.Write($bytes, 0, $bytes.Length) } finally { $output.Dispose() }
+    }
     "$Scene rendered $($bytes.Length) bytes in $($timer.Elapsed.TotalSeconds) seconds. SHA256 $($hash.ToLowerInvariant())"
 }
 
