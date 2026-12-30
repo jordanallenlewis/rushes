@@ -18,6 +18,7 @@ user's secrets and without a network (`rushes.closed`); ``GraphicsRes.network`` 
 Invariants:
 - Pad a one-frame shortfall with transparency and reject a three-frame shortfall. Test: tests/test_graphics.py::test_conform_pads_short_render_with_transparent_frame_and_fails_beyond
 - Keep managed settings and render history out of the installation. Test: tests/test_plugin_install.py::test_private_browser_runtime
+- The desktop browser stays in the managed job until it ends. Test: tests/test_plugin_launcher.py::test_browser_children
 - Run the installed HyperFrames renderer with telemetry disabled. Test: tests/test_graphics.py::test_hyperframes_env_disables_telemetry
 """
 
@@ -209,7 +210,12 @@ def conform(clip: Path, n: int, fps: float) -> int:
     else:
         pad = f"format=yuva444p12le,tpad=stop_mode=add:stop={n - have}:color=black@0"
         cmd = ["-i", str(clip), "-map", "0:v:0", "-vf", pad, "-frames:v", str(n), *LOSSLESS]
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *cmd, str(tmp)], check=True, capture_output=True)
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", *cmd, str(tmp)],
+        check=True,
+        capture_output=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
     put_in_place(tmp, clip)
     return have
 
@@ -255,10 +261,20 @@ def _render_hyperframes(req: GraphicsReq, ctx: EngineCtx, *, managed_dir: Path |
         with closed.closed_proxy() as port, closed.closed_command(cmd) as shut:
             runtime = ctx.scratch / "runtime" if managed_dir else None
             env = tools.hyperframes_env(d, runtime=runtime, node=st["node"]) | closed.node_env(port)
+            if managed_dir and tools._platform() in tools.HYPERFRAMES_BUILDS:
+                env["RUSHES_RENDER_JOB"] = "1"
             limit = 120 + 30 * req.duration
             # Node writes UTF-8 whatever the system's code page is
-            said = {"capture_output": True, "encoding": "utf-8", "errors": "replace"}
-            r = subprocess.run(shut.command, cwd=str(project), env=env, timeout=limit, **said)
+            r = subprocess.run(
+                shut.command,
+                cwd=str(project),
+                env=env,
+                timeout=limit,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             network, why = shut.network, shut.why
     except subprocess.TimeoutExpired as e:
         raise EngineError("failed", f"HyperFrames render timed out after {e.timeout:.0f} s") from e

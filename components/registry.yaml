@@ -1290,8 +1290,9 @@ components:
     description: Animate your title between waves of light.
     jobs: {kinetic-text: title-card/clean, title-waves: title-card/waves}
     adapter: 1
-    systems: [linux-x64]
+    systems: [linux-x64, win-x64, darwin-arm64]
     mem_gb: 0.5
+    # Original Linux estimates are part of the receipt. Other builds use cinetic_wheels.
     download_bytes: 50000000
     installed_estimate_bytes: 100000000
     temp_bytes: 250000000
@@ -1315,7 +1316,7 @@ components:
   update_source:
     type: github
     id: Leonxlnx/cinetic
-  install: 'user-installed from upstream: npx skills add Leonxlnx/cinetic --skill cinetic-studio (or copy skills/cinetic-studio), then the rushes[cinetic] extra (skia-python, uharfbuzz)'
+  install: rushes plugins install graphics/cinetic --yes
   used_by:
   - motion
   fallback: HyperFrames when available
@@ -1323,7 +1324,10 @@ components:
   - all
   hardware_profiles:
   - cpu
-  notes: 'The plugin process loads kinetic.py and lettering.py from a verified copy or a personal install ($RUSHES_CINETIC_DIR or an agent skills folder). Its Python tools make no network calls; its Remotion kit (not used) fetches sounds and logos only when asked. Credit Cinetic (MIT) when it draws your cards.'
+  notes: >-
+    The installer keeps the MIT licence beside kinetic.py and lettering.py. Linux x64, Windows x64 and Macs with Apple
+    silicon have separate wheel locks for skia-python and pybind11 (BSD-3-Clause) and uharfbuzz (Apache-2.0).
+    Each wheel keeps its licence. Personal copies can use $RUSHES_CINETIC_DIR and the rushes[cinetic] extra.
   invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_graphics.py; kinetic.py and its lettering.py
     entry: rushes.engines.graphics_cinetic:render_brief
     checked: "2026-12-22"
@@ -1379,8 +1383,9 @@ components:
     description: Time your words to speech over a moonlit landscape.
     jobs: {timed-phrase: phrase-card/clean, night-landscape: phrase-card/night}
     adapter: 1
-    systems: [linux-x64]
+    systems: [linux-x64, win-x64, darwin-arm64]
     mem_gb: 1.0
+    # Original Linux estimates are part of the receipt. Other builds use tools.HYPERFRAMES_BUILDS.
     download_bytes: 250000000
     installed_estimate_bytes: 800000000
     temp_bytes: 600000000
@@ -1400,7 +1405,7 @@ components:
   update_source:
     type: npm
     id: hyperframes
-  install: npm i -D hyperframes   (Node >= 22.19)
+  install: rushes plugins install graphics/hyperframes --yes
   used_by:
   - motion
   - captions
@@ -1411,8 +1416,10 @@ components:
   - all
   hardware_profiles:
   - cpu
-  notes: 'HTML/CSS/GSAP seeked in headless Chrome + ffmpeg. ~450 blocks; Apache skills. Corporate open-core (HeyGen); media-use skill has PostHog telemetry and provider hooks: disable. Needs Node >= 22.19 (check with
-    rushes doctor). Not yet benchmarked inside Rushes.'
+  notes: >-
+    The installer checks Chrome Headless Shell 158.0.8127.107 on Linux x64, Windows x64 and Macs with Apple silicon
+    (macOS 13 or newer). The browser folder includes ABOUT and LICENSE.headless_shell. The plugin runs separately
+    with telemetry and automatic downloads off.
   invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_graphics.py
     entry: rushes.engines.graphics:hyperframes_command
     checked: "2026-12-22"
@@ -1429,7 +1436,7 @@ components:
     # HYPERFRAMES_CAPTURE_PROXY names, which is a port nothing answers on (rushes/closed.py, tests/test_closed.py); check
     # that variable still works at every bump
     folders: {HYPERFRAMES_CONFIG_DIR: config, HYPERFRAMES_CACHE_DIR: cache, HYPERFRAMES_HISTORY_ROOT: cache/history}
-    # at install: the pinned headless Chrome, through the @puppeteer/browsers that the lock file brings
+    # Linux and personal installs use @puppeteer/browsers. The other managed builds check the ZIP in tools.py.
     browser: {install: "chrome-headless-shell@{chrome}", --path: "{dir}"}
 - id: bloodshot
   studio_plugin:
@@ -1530,7 +1537,7 @@ components:
   - motion
   - captions
   - thumbnail
-  fallback: the system Node when it is 22.19 or newer; RUSHES_NODE names any other
+  fallback: Personal installs and Linux can use a system Node 22.19 or newer.
   format_coverage:
   - all
   hardware_profiles:
@@ -1554,9 +1561,9 @@ components:
     win-x64:
       url: https://nodejs.org/dist/v22.23.5/node-v22.23.5-win-x64.zip
       sha256: 4a191082e9706866830379d577d2cc8a50c776fcd9436a8d061b063ed0d9a0e3
-  notes: HyperFrames needs Node >= 22.19 and Debian 13 ships Node 20, so `rushes tools install hyperframes` offers this
-    pinned build, verified against the sha256 above and unpacked into the user data folder (~/.local/share/rushes/node/<version>).
-    RUSHES_NODE always wins; then the node recorded at install, this private build, node on PATH.
+  notes: Managed HyperFrames on Windows x64 and Apple silicon uses this private build and the included npm.
+    The Node distribution keeps its original LICENSE and third-party notices. On Linux and for personal installs,
+    RUSHES_NODE takes priority, followed by the recorded program, the private build and Node on PATH.
   invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_graphics.py
     entry: rushes.tools:find_node
     checked: "2026-12-22"

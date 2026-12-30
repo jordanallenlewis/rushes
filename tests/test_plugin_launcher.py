@@ -178,3 +178,56 @@ def test_group_limits(job):
         _engine("hang", limits=JobLimits(seconds=5, processes=1)).run(REQ, job)
     with pytest.raises(EngineError, match="memory limit exceeded"):
         _engine("hang", limits=JobLimits(seconds=5, memory=1024)).run(REQ, job)
+
+
+@pytest.mark.node
+def test_browser_children(tmp_path):
+    """Puppeteer asks for a separate group. A browser must still go with its renderer and start without a console."""
+    from rushes import tools
+
+    node, reason = tools.find_node()
+    if not node:
+        pytest.skip(reason)
+    check_browser_children(tmp_path, node)
+
+
+def check_browser_children(tmp_path, node):
+    from rushes import closed, procs
+
+    from .programs import end
+
+    script = tmp_path / "Navigateur privé.cjs"
+    script.write_text(
+        """
+        const { spawn } = require('node:child_process');
+        const child = spawn(process.argv[2], ['-c', process.argv[3]], {
+          detached: true, windowsHide: false, stdio: ['ignore', 'pipe', 'ignore']
+        });
+        child.stdout.once('data', message => {
+          console.log(process.pid, message.toString().trim());
+          child.stdout.destroy();
+          child.unref();
+        });
+        """,
+        encoding="utf-8",
+    )
+    code = (
+        "import ctypes, os, time\n"
+        "group = ctypes.windll.kernel32.GetConsoleWindow() if os.name == 'nt' else os.getpgrp()\n"
+        "print(os.getpid(), group, flush=True)\n"
+        "time.sleep(30)"
+    )
+    env = closed.page_env() | closed.node_env(9) | {"RUSHES_RENDER_JOB": "1"}
+    result = procs.run_group(
+        [node, str(script), sys.executable, code],
+        timeout=20,
+        env=env,
+        encoding="utf-8",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    assert result.returncode == 0, result.stderr
+    parent, child, group = map(int, result.stdout.split())
+    if not gone(child):
+        end(child)
+        pytest.fail("A browser process survived its renderer.")
+    assert group == (0 if os.name == "nt" else parent)

@@ -8,11 +8,11 @@ Generated from `components/registry.yaml`. Licence tiers: **core** (may be a har
 - **Licence:** MIT
 - **Pinned:** `v3.0.0`  **Update source:** `github:Leonxlnx/cinetic`
 - **Repo:** https://github.com/Leonxlnx/cinetic  **Home:** https://github.com/Leonxlnx/cinetic
-- **Install:** `user-installed from upstream: npx skills add Leonxlnx/cinetic --skill cinetic-studio (or copy skills/cinetic-studio), then the rushes[cinetic] extra (skia-python, uharfbuzz)`
+- **Install:** `rushes plugins install graphics/cinetic --yes`
 - **Used by:** motion  **Formats:** all  **Hardware:** cpu
 - **Fallback:** HyperFrames when available
 
-The plugin process loads kinetic.py and lettering.py from a verified copy or a personal install ($RUSHES_CINETIC_DIR or an agent skills folder). Its Python tools make no network calls; its Remotion kit (not used) fetches sounds and logos only when asked. Credit Cinetic (MIT) when it draws your cards.
+The installer keeps the MIT licence beside kinetic.py and lettering.py. Linux x64, Windows x64 and Macs with Apple silicon have separate wheel locks for skia-python and pybind11 (BSD-3-Clause) and uharfbuzz (Apache-2.0). Each wheel keeps its licence. Personal copies can use $RUSHES_CINETIC_DIR and the rushes[cinetic] extra.
 
 ## LUMEN (generative shader backdrops)
 
@@ -32,11 +32,11 @@ Optional local:lumen provider (docs/generate.md). Its own page is driven headles
 - **Licence:** Apache-2.0
 - **Pinned:** `0.10.63`  **Update source:** `npm:hyperframes`
 - **Repo:** https://github.com/heygen-com/hyperframes  **Home:** https://hyperframes.heygen.com
-- **Install:** `npm i -D hyperframes   (Node >= 22.19)`
+- **Install:** `rushes plugins install graphics/hyperframes --yes`
 - **Used by:** motion, captions, thumbnail, intro  **Formats:** all  **Hardware:** cpu
 - **Fallback:** Remotion (plugin), ffmpeg drawtext/overlay
 
-HTML/CSS/GSAP seeked in headless Chrome + ffmpeg. ~450 blocks; Apache skills. Corporate open-core (HeyGen); media-use skill has PostHog telemetry and provider hooks: disable. Needs Node >= 22.19 (check with rushes doctor). Not yet benchmarked inside Rushes.
+The installer checks Chrome Headless Shell 158.0.8127.107 on Linux x64, Windows x64 and Macs with Apple silicon (macOS 13 or newer). The browser folder includes ABOUT and LICENSE.headless_shell. The plugin runs separately with telemetry and automatic downloads off.
 
 ## Bloodshot (optional layers and orbit film, graphics/bloodshot)
 
@@ -70,9 +70,9 @@ The optional test build selects MIT and keeps that licence alongside the executa
 - **Repo:** https://github.com/nodejs/node  **Home:** https://nodejs.org
 - **Install:** `rushes tools install hyperframes --yes   (fetches the pinned build below only when no Node >= 22.19 is found)`
 - **Used by:** motion, captions, thumbnail  **Formats:** all  **Hardware:** cpu
-- **Fallback:** the system Node when it is 22.19 or newer; RUSHES_NODE names any other
+- **Fallback:** Personal installs and Linux can use a system Node 22.19 or newer.
 
-HyperFrames needs Node >= 22.19 and Debian 13 ships Node 20, so `rushes tools install hyperframes` offers this pinned build, verified against the sha256 above and unpacked into the user data folder (~/.local/share/rushes/node/<version>). RUSHES_NODE always wins; then the node recorded at install, this private build, node on PATH.
+Managed HyperFrames on Windows x64 and Apple silicon uses this private build and the included npm. The Node distribution keeps its original LICENSE and third-party notices. On Linux and for personal installs, RUSHES_NODE takes priority, followed by the recorded program, the private build and Node on PATH.
 
 ## Remotion
 

@@ -2,6 +2,7 @@
   import ProductLogo from './ProductLogo.svelte';
   import { app } from '../lib/app.svelte';
   import { amount } from '../lib/localModels';
+  import { pluginSystems } from '../lib/plugins';
   import { tools } from '../lib/tools.svelte';
   import { updates } from '../lib/updates.svelte';
   import type { Plugin } from '../lib/types';
@@ -12,9 +13,6 @@
   import PluginSample from './PluginSample.svelte';
 
   type Inventory = Awaited<ReturnType<typeof app.client.plugins>>;
-  const systems: Record<string, string> = {
-    'linux-x64': 'Linux x64', 'win-x64': 'Windows x64', 'darwin-arm64': 'Mac with Apple silicon',
-  };
   const playback = new Playback();
   let { onupdates, oninventory }: { onupdates?: () => void; oninventory?: (data: Inventory) => void } = $props();
   let inventory = $state.raw<Inventory>();
@@ -128,7 +126,7 @@
         {/if}
         <details>
           <summary>Requirements and licence</summary>
-          <p>{p.systems.map(s => systems[s] ?? s).join(', ')} · {p.mem_gb} GB of memory · {amount(p.temp_bytes)} of temporary space</p>
+          <p>{pluginSystems(p)} · {p.mem_gb} GB of memory · {amount(p.temp_bytes)} of temporary space</p>
           <p>{p.backends?.includes('gpu') ? 'This plugin can use a tested graphics card.' : 'This plugin runs on the processor without a graphics card.'}</p>
           <p>Uses {p.dependencies.join(', ')}.</p>
           {#if p.installed_version}<p>Installed version {p.installed_version}</p>{/if}

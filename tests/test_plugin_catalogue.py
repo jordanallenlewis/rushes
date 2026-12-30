@@ -101,3 +101,26 @@ def test_bounds_and_templates(tmp_path, style):
         assert exc.value.kind == "bad_input"
     with pytest.raises(EngineError, match="unsupported"):
         plugin_catalogue.check_request(plugin_catalogue.manifest("graphics/cinetic"), req)
+
+
+@pytest.mark.parametrize(
+    "system,download,expanded",
+    [("win-x64", 199_565_356, 514_254_289), ("darwin-arm64", 165_309_753, 512_555_220)],
+)
+def test_text_builds(monkeypatch, system, download, expanded):
+    from rushes import cinetic_wheels
+
+    monkeypatch.setattr(tools, "_platform", lambda: system)
+    cin, hf, _ = plugin_catalogue.catalogue()
+    assert cin["systems"] == hf["systems"] == ["linux-x64", "win-x64", "darwin-arm64"]
+    wheels = cinetic_wheels.build(system)
+    assert wheels and cin["wheel_lock_sha256"] == plugin_catalogue.digest(wheels.lock)
+    assert cin["download_bytes"] == wheels.download_bytes
+    assert cin["installed_estimate_bytes"] == wheels.installed_estimate_bytes
+    assert (hf["download_bytes"], hf["installed_estimate_bytes"]) == (download, expanded)
+    build = tools.HYPERFRAMES_BUILDS[system]
+    assert hf["files"]["browser_sha256"] == [build["browser_sha256"]]
+    assert hf["files"]["archive_sha256"] == build["archive_sha256"]
+    assert hf["files"]["node_sha256"] == build["node_sha256"]
+    assert hf["files"]["chrome"] == tools.CHROME_PIN
+    assert hf["files"]["node"] == tools.node_pin()["version"]

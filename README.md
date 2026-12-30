@@ -51,6 +51,7 @@ video with Shorts and thumbnails. For English speech it can also cut silences, r
   made again.
 - **Choose a plugin for a scene.** Setup selects compatible plugins for new projects. [Compare examples](docs/how-to/plugins.md)
   of Cinetic title waves, HyperFrames words timed to speech over a moonlit landscape and a Bloodshot orbit in 3D.
+  Cinetic and HyperFrames have [downloads for Linux x64, Windows x64 and Macs with Apple silicon](docs/how-to/plugins.md#what-was-tested).
   Bloodshot draws the orbit and three layers on the processor. It is ready for Linux x64 and
   Windows x64. Macs with Apple silicon still need a [test on a hosted Mac](docs/reference/bloodshot.md).
   You can untick any plugin you don’t want.

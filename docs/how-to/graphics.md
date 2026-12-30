@@ -8,7 +8,9 @@ that animate cleanly, never cover your face, the camera overlay or the captions,
 Studio setup selects Cinetic for animated titles, HyperFrames for phrases timed to speech and Bloodshot for
 3D scenes when they fit this computer. You can untick each one in **Extras** or install it later in
 [Settings → Plugins](gui.md#choose-plugins). All three can use the processor. Rushes can install Cinetic and
-HyperFrames on Linux x64. On other systems you can use the personal installs below.
+HyperFrames on Linux x64, Windows x64 and Macs with Apple silicon. Cinetic needs macOS 11 or newer
+and HyperFrames needs macOS 13 or newer. The [plugin guide](plugins.md#what-was-tested) lists the
+download sizes and pending Windows and Mac checks. You can also keep a personal install.
 [Bloodshot](plugins.md#what-was-tested) has reviewed packages for Linux x64
 and Windows x64. The package for Apple silicon still needs a test on a hosted Mac.
 The command line shows the same catalogue and explains any missing options.

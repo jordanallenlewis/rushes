@@ -99,6 +99,10 @@ if (process.platform === "win32") {
 }
 
 // ---- programs and threads that Node starts
+// Puppeteer normally detaches Chrome on macOS. Keep the whole managed render in the adapter's
+// process group or Windows job, including workers that supply an environment of their own.
+const job = process.env.RUSHES_RENDER_JOB === "1";
+const launch = job ? { detached: false, windowsHide: true } : {};
 const GUARD = `--require "${__filename.replaceAll("\\", process.platform === "win32" ? "/" : "\\\\").replaceAll('"', '\\"')}"`;
 const guarded = (env) => {
   const out = { ...env };
@@ -107,6 +111,7 @@ const guarded = (env) => {
   for (const k of names) delete out[k];
   out.NODE_OPTIONS = options.includes(GUARD) ? options : `${GUARD} ${options}`.trim();
   if (process.env[SHARES] !== undefined) out[SHARES] = process.env[SHARES];
+  if (job) out.RUSHES_RENDER_JOB = "1";
   return out;
 };
 // ffmpeg reads "file:" and "subfile,,...,,:" before a path
@@ -122,7 +127,7 @@ childProcess.ChildProcess.prototype.spawn = function (options) {
     return [pair.slice(0, at), pair.slice(at + 1)];
   }));
   const envPairs = Object.entries(guarded(env)).map(([k, v]) => `${k}=${v}`);
-  return spawn.call(this, { ...options, envPairs });
+  return spawn.call(this, { ...options, ...launch, envPairs });
 };
 for (const key of ["spawnSync", "execFileSync", "execSync"]) {
   const original = childProcess[key];
@@ -131,7 +136,7 @@ for (const key of ["spawnSync", "execFileSync", "execSync"]) {
     const options = rest.find((o) => o !== null && typeof o === "object") ?? {};
     const path = remoteArgument([file, text(options.cwd), ...(args ?? [])]);
     if (path !== undefined) throw missing(path);
-    const closed = { ...options, env: guarded(options.env ?? process.env) };
+    const closed = { ...options, ...launch, env: guarded(options.env ?? process.env) };
     return key === "execSync" ? original(file, closed) : original(file, args ?? [], closed);
   };
 }

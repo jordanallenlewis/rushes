@@ -3,6 +3,8 @@
 Invariants:
 - A private copy is ready only while its files, helpers, manifest and passing sample agree. Test: tests/test_plugin_inventory.py::test_receipt
 - Adding packages for other systems preserves a tested film. Test: tests/test_plugin_inventory.py::test_linux_film_receipt
+- New desktop packages leave both Linux text receipts unchanged. Test: tests/test_plugin_inventory.py::test_linux_text_receipts
+- Setup reserves only missing downloads for a pinned system. Test: tests/test_plugin_inventory.py::test_text_systems
 - Cinetic and Bloodshot bind their glow effects to the installed OpenCV build. Test: tests/test_plugin_inventory.py::test_glow_helpers
 - A personal copy is never a managed install. Test: tests/test_plugin_inventory.py::test_personal
 - Setup suggests only reviewed CPU builds that fit together. Test: tests/test_plugin_inventory.py::test_setup_space
@@ -25,7 +27,7 @@ from functools import lru_cache
 from importlib import metadata
 from pathlib import Path
 
-from . import copies, hardware, tools, update_catalogue, util, versions
+from . import cinetic_wheels, copies, hardware, tools, update_catalogue, util, versions
 from .contract import RushesError
 from .engines.ports import is_permissive
 from .plugin_catalogue import catalogue, plugin
@@ -67,7 +69,10 @@ def _digest(value: object) -> str:
 
 
 def _manifest_digest(spec: dict) -> str:
-    # Keep the original Linux receipt format. The licence hash is already in the file list.
+    # The list of other platforms is for display. Preserve both original and signed Linux receipts.
+    if spec["id"] in ("graphics/cinetic", "graphics/hyperframes") and tools._platform() == "linux-x64":
+        spec = dict(spec, systems=["linux-x64"])
+    # The Bloodshot licence hash is already in the file list.
     if spec["id"] == "graphics/bloodshot" and "system" in spec["files"]:
         pins = spec["files"]
         files = {k: pins[k] for k in ("archive_sha256", "contents")}
@@ -136,11 +141,28 @@ def _pinned(spec: dict, files: dict, root: Path) -> bool:
             files = {k: v for k, v in files.items() if k != tools.MANIFEST}
         return _digest(files) == pins["tree_sha256"]
     if spec["id"] == "graphics/cinetic":
+        system = tools._platform()
+        if system != "linux-x64" and (
+            files.get("LICENSE") != spec["licence_sha256"] or not cinetic_wheels.verify_licences(system, files)
+        ):
+            return False
         return all(files.get(f"scripts/{name}") == digest for name, digest in pins.items())
     man = util.jload(root / tools.MANIFEST)
     browser = Path(man["chrome"])
     if not browser.is_file() or not browser.resolve().is_relative_to(root.resolve()):
         return False
+    if "node_sha256" in pins:
+        system = tools._platform()
+        # The installer records absolute paths even when RUSHES_DATA is relative.
+        root = root.absolute()
+        node = tools.private_node_bin(pins["node"], system)
+        if (
+            Path(man["node"]) != node.absolute()
+            or not tools.private_node_ready(system)
+            or man["chrome_version"] != pins["chrome"]
+            or browser.name != ("chrome-headless-shell.exe" if system == "win-x64" else "chrome-headless-shell")
+        ):
+            return False
     prefix = browser.parent.relative_to(root).as_posix() + "/"
     lines = "".join(
         f"{name.removeprefix(prefix)}\0{files[name]}\n"
@@ -252,10 +274,11 @@ def _room(path: Path) -> tuple[int, int]:
 
 def _why(spec: dict, root: Path, ready: bool, work: Path | None) -> str:
     system = tools._platform()
-    if spec["id"] == "graphics/bloodshot" and system == "darwin-arm64":
+    if system == "darwin-arm64":
         major = platform.mac_ver()[0].partition(".")[0]
-        if major.isdigit() and int(major) < 13:
-            return "Bloodshot needs macOS 13 or newer."
+        minimum = 11 if spec["id"] == "graphics/cinetic" else 13
+        if major.isdigit() and int(major) < minimum:
+            return f"{spec['name']} needs macOS {minimum} or newer."
     pins = spec["files"]
     download = spec["download_bytes"]
     if spec["id"] == "graphics/bloodshot" and not ready and "tree_sha256" not in pins and pins.get("reviewed") is not True:
@@ -270,6 +293,11 @@ def _why(spec: dict, root: Path, ready: bool, work: Path | None) -> str:
             return "Rushes could not read the Bloodshot package on this computer."
     if system not in spec["systems"]:
         return f"{spec['name']} has no tested build for this system and processor."
+    if system != "linux-x64" and "tree_sha256" not in pins:
+        if spec["id"] == "graphics/cinetic" and not spec["wheel_lock_sha256"]:
+            return "Cinetic needs a standard 64-bit build of CPython 3.11 through 3.15 with matching packages."
+        if spec["id"] == "graphics/hyperframes" and "node_sha256" not in pins:
+            return "HyperFrames has no matching browser and Node package for this computer."
     if not _safe_root(root):
         return "The plugin folder is a link. Choose a local folder for Rushes."
     if not all(shutil.which(name) for name in ("ffmpeg", "ffprobe")):
@@ -424,6 +452,18 @@ def _status(spec: dict, work: Path | None) -> dict:
     elif personal or root.exists():
         state, reason = "unverified", "Rushes has not verified this copy."
     verified = state == "ready"
+    # Keep the cold installation in the contract. The adapter has a private home and cannot see shared downloads.
+    if not verified and eid == "graphics/hyperframes" and "node_sha256" in spec["files"]:
+        system = tools._platform()
+        if tools.private_node_ready(system, installing=True):
+            build = tools.HYPERFRAMES_BUILDS[system]
+            spec = dict(
+                spec,
+                download_bytes=spec["download_bytes"] - build["node_download_bytes"],
+                installed_estimate_bytes=spec["installed_estimate_bytes"] - build["node_installed_bytes"],
+            )
+        elif tools.private_node_bin(spec["files"]["node"], system).is_file():
+            problem = "The private Node or its npm files have changed. " + tools.NODE_REPAIR
     pending = spec["files"].get("reviewed") is False
     if why := problem or update_catalogue.withdrawal(eid, spec["version"]) or _why(spec, root, verified, work):
         state, reason = "unavailable", why

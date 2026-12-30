@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import tarfile
 import threading
 import zipfile
@@ -123,6 +124,143 @@ def test_node_component_is_core_mit_and_never_auto_bumped():
     assert c["licence"] == "MIT" and c["licence_fit_for_core"] == "core" and c["auto_bump"] is False
     assert c["pinned_version"] == tools.node_pin()["version"]
     assert deps.check_one(c)["status"] == "skip"  # bumped by a person (hashes for five platforms), never the nightly job
+
+
+@pytest.mark.parametrize(
+    ("system", "platform", "archive", "download", "installed"),
+    [
+        ("win-x64", "win64", "8d16d67cab7cd6a45a90af8cb56446c02afad7e5d6f2e3741f026054607b7de8", 199565356, 514254289),
+        ("darwin-arm64", "mac-arm64", "9ab7c86e4bee7ad5d0d6ae4eb7f23ebf82392cb404ed1e92664095bd152265e7", 165309753, 512555220),
+    ],
+)
+def test_hyperframes_builds(monkeypatch, system, platform, archive, download, installed):
+    assert set(tools.HYPERFRAMES_BUILDS) == {"win-x64", "darwin-arm64"}
+    build = tools.hyperframes_build(system)
+    assert build["platform"] == platform and build["archive_sha256"] == archive
+    assert build["browser_sha256"] in tools.CHROME_DIGESTS
+    assert build["download_bytes"] == download and build["installed_estimate_bytes"] == installed
+    for key in tuple(build):
+        with monkeypatch.context() as m:
+            m.delitem(build, key)
+            assert tools.hyperframes_build(system) is None
+    with monkeypatch.context() as m:
+        m.setattr(tools, "CHROME_PIN", "another")
+        assert tools.hyperframes_build(system) is None
+    node = tools.node_pin()
+    del node["files"][system]["url"]
+    monkeypatch.setattr(tools, "node_pin", lambda: node)
+    assert tools.hyperframes_build(system) is None
+    monkeypatch.setattr(tools, "_platform", lambda: system)
+    with pytest.raises(RushesError, match="no reviewed build"):
+        tools.install_hyperframes(directory=Path("unused"))
+
+
+@pytest.mark.parametrize("system", ["win-x64", "darwin-arm64"])
+def test_private_npm(tmp_path, monkeypatch, system):
+    monkeypatch.setenv("RUSHES_DATA", str(tmp_path / "Vidéo privée"))
+    node = tools.private_node_bin(VERSION, system)
+    node.parent.mkdir(parents=True)
+    root = tools.private_node_dir(VERSION)
+    npm = (root if system == "win-x64" else root / "lib") / "node_modules/npm"
+    cli = npm / "bin/npm-cli.js"
+    cli.parent.mkdir(parents=True)
+    licence = root / "LICENSE"
+    for file in (node, licence, cli):
+        file.write_bytes(file.name.encode())
+    build = tools.hyperframes_build(system)
+    monkeypatch.setitem(build, "node_sha256", tools._sha256(node))
+    monkeypatch.setitem(build, "node_licence_sha256", tools._sha256(licence))
+    monkeypatch.setitem(build, "npm_sha256", tools.shell_digest(npm))
+    assert tools.private_node_ready(system)
+    assert tools._managed_npm(system) == [str(node), str(cli)]
+    for file in (node, licence, cli):
+        file.write_bytes(b"changed")
+        with pytest.raises(RushesError, match="private Node") as exc:
+            tools._managed_npm(system)
+        assert f"node/{VERSION}" in exc.value.fix
+        file.write_bytes(file.name.encode())
+
+
+@pytest.mark.parametrize("system", ["win-x64", "darwin-arm64"])
+def test_managed_browser(tmp_path, monkeypatch, system):
+    build = tools.hyperframes_build(system)
+    platform = build["platform"]
+    folder = f"chrome-headless-shell-{platform}"
+    program = "chrome-headless-shell.exe" if platform == "win64" else "chrome-headless-shell"
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z:
+        for name in (program, "LICENSE.headless_shell", "ABOUT"):
+            z.writestr(f"{folder}/{name}", name.encode())
+    digest = hashlib.sha256(data.getvalue()).hexdigest()
+    with zipfile.ZipFile(data) as z:
+        z.extractall(tmp_path)
+    tree = tools.shell_digest(tmp_path / folder)
+    monkeypatch.setattr(tools, "CHROME_DIGESTS", {tree, "0" * 64})
+    monkeypatch.setitem(build, "archive_bytes", len(data.getvalue()))
+    monkeypatch.setitem(build, "archive_sha256", digest)
+    monkeypatch.setitem(build, "browser_sha256", tree)
+
+    class Chrome:
+        def open(self, req, timeout):
+            assert (
+                req.full_url
+                == f"https://storage.googleapis.com/chrome-for-testing-public/{tools.CHROME_PIN}/{platform}/{folder}.zip"
+            )
+            return io.BytesIO(data.getvalue())
+
+    dest = tmp_path / "Mon édition"
+    node = tmp_path / "Outils privés" / "node"
+    node.parent.mkdir()
+    node.write_bytes(b"node")
+    npm = [str(node), str(node.parent / "npm-cli.js")]
+
+    def run(cmd, cwd, env):
+        assert cmd[:3] == [*npm, "ci"] and {"--ignore-scripts", "--no-bin-links"} <= set(cmd)
+        assert env["PATH"].split(os.pathsep)[0] == str(node.parent)
+        cli = tools.hyperframes_bin(cwd)
+        cli.parent.mkdir(parents=True, exist_ok=True)
+        cli.write_bytes(b"entry point")
+        (cli.parents[1] / "package.json").write_text(json.dumps({"version": tools.HYPERFRAMES_PIN}), encoding="utf-8")
+
+    monkeypatch.setattr(tools.urllib.request, "build_opener", lambda *_: Chrome())
+    monkeypatch.setattr(tools, "_platform", lambda: system)
+    monkeypatch.setattr(tools, "_managed_npm", lambda *_: npm)
+    monkeypatch.setattr(tools, "find_node", lambda *_: pytest.fail("looked for a personal Node"))
+    monkeypatch.setattr(tools, "_run", run)
+    with monkeypatch.context() as m:
+        m.setitem(build, "archive_sha256", "0" * 64)
+        with pytest.raises(RushesError, match="sha256"):
+            tools.install_hyperframes(directory=dest)
+        assert not (dest / "chrome").exists()
+    with monkeypatch.context() as m:
+        m.setitem(build, "browser_sha256", "0" * 64)
+        with pytest.raises(RushesError, match="folder digest"):
+            tools.install_hyperframes(directory=dest)
+        assert not (dest / "chrome").exists()
+    status = tools.install_hyperframes(directory=dest)
+    exe = dest / "chrome" / folder / program
+    assert status["ok"] and Path(status["chrome"]) == exe and Path(status["node"]) == node
+    assert (exe.parent / "LICENSE.headless_shell").is_file()
+    assert not list(dest.glob("*.zip*"))
+    if system == "darwin-arm64":
+        assert os.access(exe, os.X_OK)
+
+
+def test_installers_and_probes_are_hidden_jobs(tmp_path, monkeypatch):
+    def run(cmd, **kwargs):
+        assert kwargs["creationflags"] == 0x08000000
+        assert kwargs["encoding"] == "utf-8" and kwargs["timeout"] > 0
+        if cmd == ["slow"]:
+            raise subprocess.TimeoutExpired(cmd, 10)
+        return subprocess.CompletedProcess(cmd, 0, stdout=VERSION)
+
+    monkeypatch.setattr(tools.sys, "platform", "win32")
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    monkeypatch.setattr(tools.procs, "run_group", run)
+    assert tools._version("node.exe") == (22, 23, 5)
+    assert tools._run(["node.exe", "npm-cli.js"], tmp_path, {}) == VERSION
+    with pytest.raises(RushesError, match="too long"):
+        tools._run(["slow"], tmp_path, {})
 
 
 @pytest.mark.parametrize(

@@ -158,6 +158,8 @@ def any_of(conditions: list[str]) -> str:
 def run(cmd: Iterable[Any], **k: Any) -> subprocess.CompletedProcess:
     k.setdefault("check", True)
     with fitting_command(cmd) as args:
+        if args and args[0] == "ffprobe" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+            k.setdefault("creationflags", subprocess.CREATE_NO_WINDOW)
         return subprocess.run(args, **k)
 
 

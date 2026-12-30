@@ -4157,6 +4157,7 @@ def _overlay_frame(clip: Path, frame_i: int, fps: float) -> np.ndarray:
         ],
         check=True,
         capture_output=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     return np.asarray(Image.open(io.BytesIO(p.stdout)).convert("RGBA"))
 

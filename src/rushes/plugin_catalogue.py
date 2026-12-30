@@ -3,6 +3,7 @@
 Invariants:
 - Never list or launch an unreviewed adapter. Test: tests/test_plugin_catalogue.py::test_only_reviewed_jobs
 - The launcher and installer agree on all template and helper pins. Test: tests/test_plugin_catalogue.py::test_manifest
+- The text renderers offer only the current system's helpers and sizes. Test: tests/test_plugin_catalogue.py::test_text_builds
 - Each Bloodshot film has its own size and hashes. Test: tests/test_plugin_catalogue.py::test_bloodshot_packages
 """
 
@@ -13,12 +14,12 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import __version__, deps, templates, tools
+from . import __version__, cinetic_wheels, deps, templates, tools
 from .engines.ports import Manifest, is_permissive
 from .engines.subprocess_adapter import PROTOCOL
 
 # Dispatch is closed even if another component has the same job, licence or executable name.
-WHEEL_LOCK = Path(__file__).resolve().parent / "data" / "cinetic-requirements.txt"
+WHEEL_LOCK = cinetic_wheels.WHEEL_LOCK
 JOBS = {
     "cinetic": {"kinetic-text": "title-card/clean", "title-waves": "title-card/waves"},
     "hyperframes": {"timed-phrase": "phrase-card/clean", "night-landscape": "phrase-card/night"},
@@ -88,15 +89,24 @@ def _manifest(c: dict) -> PluginManifest:
         raise ValueError(f"Unsupported plugin contract for {key}")
     version = c["pinned_version"].removeprefix("v")
     scene = key == "bloodshot"
+    system = tools._platform()
     if key == "cinetic":
         revision = spec.pop("revision")
         files = spec.pop("scripts")
-        spec["wheel_lock_sha256"] = digest(WHEEL_LOCK)
+        if system == "linux-x64":
+            spec["wheel_lock_sha256"] = digest(WHEEL_LOCK)
+        elif wheels := cinetic_wheels.build(system):
+            spec["wheel_lock_sha256"] = wheels.lock_sha256
+            spec["download_bytes"] = wheels.download_bytes
+            spec["installed_estimate_bytes"] = wheels.installed_estimate_bytes
+            if system == "win-x64":
+                spec["dependencies"].append("Microsoft Visual C++ runtime (x64)")
+        else:
+            spec.update(download_bytes=0, installed_estimate_bytes=0)
         kinds = KINDS
     elif scene:
         revision = spec.pop("revision")
         packages = spec.pop("packages")
-        system = tools._platform()
         spec["systems"] = list(packages)
         package = packages.get(system, {})
         spec["download_bytes"] = package.get("download_bytes", 0)
@@ -127,6 +137,20 @@ def _manifest(c: dict) -> PluginManifest:
             "browser_sha256": sorted(tools.CHROME_DIGESTS),
             "node": tools.node_pin()["version"],
         }
+        if system != "linux-x64":
+            build = tools.hyperframes_build(system)
+            if build:
+                files.update(
+                    archive_sha256=build["archive_sha256"],
+                    browser_sha256=[build["browser_sha256"]],
+                    node_sha256=build["node_sha256"],
+                )
+                spec["download_bytes"] = build["download_bytes"]
+                spec["installed_estimate_bytes"] = build["installed_estimate_bytes"]
+                spec["dependencies"][0] = f"Private Node {files['node']}"
+            else:
+                files["browser_sha256"] = []
+                spec.update(download_bytes=0, installed_estimate_bytes=0)
         kinds = (*templates.KINDS, "end-screen")
     supported = {
         str(d.relative_to(templates.BUILTIN_DIR).as_posix()): template_digest(d)

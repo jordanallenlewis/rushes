@@ -6,7 +6,8 @@ plan before running the individual installers. Status checks and edits never ins
 HyperFrames is installed **pinned** from the committed lockfile (``rushes/data/node/hyperframes/package-lock.json``)
 into ``<user cache>/node/hyperframes@<pin>`` (``RUSHES_HYPERFRAMES_DIR`` moves it) with ``npm ci --ignore-scripts``,
 together with the headless browser it renders in (``chrome-headless-shell`` at the version HyperFrames 0.10.63
-manages, downloaded by the pinned ``@puppeteer/browsers`` into the same folder). That command is the only network use;
+manages). The studio downloads the pinned ZIP on Windows x64 and Apple silicon and uses the locked
+``@puppeteer/browsers`` installer on Linux. Installation is the only network use;
 ``rushes run`` never downloads: the browser path is fixed by ``HYPERFRAMES_BROWSER_PATH`` and every invocation runs
 with telemetry, update checks and automatic installs turned off (`hyperframes_env`). Never ``npx <pkg>@latest``. A
 render gets only the variables a renderer needs and no way to a network (`rushes.closed`); an installer gets those, the
@@ -16,7 +17,12 @@ Node comes from ``RUSHES_NODE`` (a path to the ``node`` binary), else the node r
 private Node, else ``node`` on ``PATH``; it must be at least 22.19. When none is (Debian 13 ships Node 20), ``rushes
 tools install hyperframes`` offers to fetch the private Node: the build pinned in the component registry (``node``:
 version, and a url and sha256 per platform from nodejs.org, ADR 0015), verified and unpacked atomically into
-``<user data>/node/<version>`` (`fetch_node`). ``--yes`` fetches without asking.
+``<user data>/node/<version>`` (`fetch_node`). ``--yes`` fetches without asking. Managed Windows and Mac
+installs always use this private Node and its npm.
+
+Invariants:
+- Each managed browser matches its system, ZIP and extracted files. Test: tests/test_node_fetch.py::test_managed_browser
+- Only the verified private Node and its npm install the Windows and Mac plugins. Test: tests/test_node_fetch.py::test_private_npm
 """
 
 from __future__ import annotations
@@ -38,13 +44,45 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from . import closed
+from . import closed, procs
 from .contract import RushesError
 from .folders import move_folder
 from .util import deep_filter_path, log, user_cache_dir, user_data_dir
 
 HYPERFRAMES_PIN = "0.10.63"
 CHROME_PIN = "158.0.8127.107"  # chrome-headless-shell HyperFrames 0.10.63 manages (its CHROME_VERSION)
+# Clean installs, in bytes. Each total is Chrome for Testing + the private Node archive + npm ci.
+# npm 10.9.9 fetched 80 and 81 locked tarballs respectively, including two copies of string-width 7.2.0.
+_PRIVATE_NODE = "v22.23.5"
+NODE_REPAIR = f"You can move node/{_PRIVATE_NODE} out of the Rushes data folder and try the installation again."
+HYPERFRAMES_BUILDS: dict[str, dict[str, Any]] = {
+    "win-x64": {
+        "platform": "win64",
+        "archive_sha256": "8d16d67cab7cd6a45a90af8cb56446c02afad7e5d6f2e3741f026054607b7de8",
+        "browser_sha256": "35dc67c347e189859659dee776c0fe1850c1900b686d916b5809ce4b82bc6a57",
+        "node_sha256": "247e9693d316da9857e44990e5e11709f596f18112251b8026ec6eed80bdf38a",
+        "node_licence_sha256": "8cc9bb466b19fc7e7cc99d03e9df1132021fda8b01eea2624c58bb372dbef576",
+        "npm_sha256": "348406e4aa29d1c5958631171d05b8b5aa02dc505f42816817c76f776c3fd2fb",
+        "archive_bytes": 129_064_493,
+        "node_download_bytes": 35_630_346,
+        "node_installed_bytes": 99_162_991,
+        "download_bytes": 129_064_493 + 35_630_346 + 34_870_517,
+        "installed_estimate_bytes": 299_925_997 + 99_162_991 + 115_165_301,
+    },
+    "darwin-arm64": {
+        "platform": "mac-arm64",
+        "archive_sha256": "9ab7c86e4bee7ad5d0d6ae4eb7f23ebf82392cb404ed1e92664095bd152265e7",
+        "browser_sha256": "e145db2eb7e5c8d7fb85b2dcc403fc3e297c637f04a8e5f19ce830a62702cd3a",
+        "node_sha256": "ff9365ccf73e95b7ac69867418124973addde63043650c0db96bd6a722c53cd8",
+        "node_licence_sha256": "c738ae413cf561f174e34f6961f8ca458aae2369a73640dda6234c629b98bcc4",
+        "npm_sha256": "9edb3574a8e51413d33a30a69dcbe308a3c501882eb3796b96dc282f5d67cb0f",
+        "archive_bytes": 105_065_585,
+        "node_download_bytes": 25_919_840,
+        "node_installed_bytes": 184_580_662,
+        "download_bytes": 105_065_585 + 25_919_840 + 34_324_328,
+        "installed_estimate_bytes": 215_264_180 + 184_580_662 + 112_710_378,
+    },
+}
 # Folder digests of that build per platform, as HyperFrames 0.10.63 pins them (PINNED_SHELL_DIGESTS): sha256 over the
 # sorted lines "<relative path>\0<sha256 of the file>\n" of the folder holding the executable.
 CHROME_DIGESTS = frozenset(
@@ -90,10 +128,17 @@ def install_dir() -> Path:
     return Path(env) if env else user_cache_dir() / "node" / f"hyperframes@{HYPERFRAMES_PIN}"
 
 
+def _capture(cmd: list[str], **options: Any) -> subprocess.CompletedProcess:
+    options.update(capture_output=True, encoding="utf-8", errors="replace")
+    if sys.platform in ("win32", "darwin"):
+        options.setdefault("timeout", 1200)
+        return procs.run_group(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **options)
+    return subprocess.run(cmd, **options)
+
+
 def _version(node: str) -> tuple[int, int, int] | None:
     try:
-        said = {"capture_output": True, "encoding": "utf-8", "errors": "replace"}
-        probe = subprocess.run([node, "--version"], env=closed.page_env(), timeout=20, **said)
+        probe = _capture([node, "--version"], env=closed.page_env(), timeout=20)
         out = probe.stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
@@ -247,6 +292,56 @@ def private_node_dir(version: str) -> Path:
 def private_node_bin(version: str, plat: str) -> Path:
     d = private_node_dir(version)
     return d / "node.exe" if plat.startswith("win") else d / "bin" / "node"
+
+
+def hyperframes_build(system: str) -> dict | None:
+    """A version bump needs new download sizes and digests for each managed build."""
+    build = HYPERFRAMES_BUILDS.get(system)
+    if not build or CHROME_PIN != "158.0.8127.107" or HYPERFRAMES_PIN != "0.10.63":
+        return None
+    if build.get("platform") != {"win-x64": "win64", "darwin-arm64": "mac-arm64"}.get(system):
+        return None
+    sizes = ("archive_bytes", "node_download_bytes", "node_installed_bytes", "download_bytes", "installed_estimate_bytes")
+    if not all(isinstance(build.get(key), int) and build[key] > 0 for key in sizes):
+        return None
+    pin = node_pin()
+    node = pin["files"].get(system, {})
+    ext = "zip" if system == "win-x64" else "tar.xz"
+    if (
+        pin["version"] != _PRIVATE_NODE
+        or node.get("url") != f"https://nodejs.org/dist/{_PRIVATE_NODE}/node-{_PRIVATE_NODE}-{system}.{ext}"
+    ):
+        return None
+    fields = ("archive_sha256", "browser_sha256", "node_sha256", "node_licence_sha256", "npm_sha256")
+    hashes = [node.get("sha256"), *(build.get(key) for key in fields)]
+    if not all(isinstance(h, str) and re.fullmatch("[0-9a-f]{64}", h) for h in hashes):
+        return None
+    if build["browser_sha256"] not in CHROME_DIGESTS:
+        return None
+    if _sha256(LOCK_DIR / "package-lock.json") != "b05d2ebbd8967bba2fb743bc6993e95e2ececa1ef068538888fd7550d771d2b3":
+        return None
+    return build
+
+
+def _private_npm(system: str) -> Path:
+    root = private_node_dir(_PRIVATE_NODE)
+    return (root if system == "win-x64" else root / "lib") / "node_modules" / "npm"
+
+
+def private_node_ready(system: str, *, installing: bool = False) -> bool:
+    """Check the shared Node and its licence. Only installation needs the bundled npm files."""
+    from .models import digest
+
+    if not (build := hyperframes_build(system)):
+        return False
+    try:
+        return (
+            digest(private_node_bin(_PRIVATE_NODE, system)) == build["node_sha256"]
+            and digest(private_node_dir(_PRIVATE_NODE) / "LICENSE") == build["node_licence_sha256"]
+            and (not installing or shell_digest(_private_npm(system)) == build["npm_sha256"])
+        )
+    except OSError:
+        return False
 
 
 def _extract(archive: Path, dest: Path, zip_: bool) -> None:
@@ -495,45 +590,108 @@ def _run(cmd: list[str], cwd: Path, env: dict[str, str]) -> str:
     for a in cmd:
         if "@latest" in a or a in FORBIDDEN:
             raise RushesError("internal", f"refusing to run {' '.join(cmd)}: unpinned or uploading command")
-    r = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, encoding="utf-8", errors="replace")
+    try:
+        r = _capture(cmd, cwd=str(cwd), env=env)
+    except subprocess.TimeoutExpired as exc:
+        raise RushesError("stage_failed", "The installer took too long to finish.") from exc
     if r.returncode != 0:
         raise RushesError("stage_failed", f"{' '.join(cmd[:3])} failed: {(r.stderr or r.stdout).strip()[-800:]}")
     return r.stdout
 
 
+def _managed_browser(d: Path, build: dict) -> Path:
+    """Check the ZIP before unpacking. The caller also checks the digest of the browser folder."""
+    from .models import _download
+
+    platform = build["platform"]
+    folder = f"chrome-headless-shell-{platform}"
+    archive = d / f"{folder}.zip"
+    url = f"https://storage.googleapis.com/chrome-for-testing-public/{CHROME_PIN}/{platform}/{archive.name}"
+    pin = {"name": archive.name, "url": url, "sha256": build["archive_sha256"], "size": build["archive_bytes"]}
+    _download(pin, archive, "chrome-headless-shell")
+    try:
+        _extract(archive, d / "chrome", zip_=True)
+    finally:
+        archive.unlink()
+    browser = d / "chrome" / folder
+    if platform == "win64":
+        return browser / "chrome-headless-shell.exe"
+    # zipfile does not restore the executable bits from the Mac archive.
+    exe = browser / "chrome-headless-shell"
+    for path in (exe, *browser.glob("*.dylib")):
+        path.chmod(0o755)
+    return exe
+
+
+def _managed_npm(system: str) -> list[str]:
+    """Invoke the private npm script through its Node, with no command interpreter or .cmd shim."""
+    node = fetch_node(plat=system).absolute()
+    npm = _private_npm(system).absolute()
+    if not private_node_ready(system, installing=True):
+        raise RushesError(
+            "stage_failed",
+            "The private Node or its npm files differ from the reviewed release.",
+            fix=NODE_REPAIR,
+        )
+    return [str(node), str(npm / "bin" / "npm-cli.js")]
+
+
 def install_hyperframes(force: bool = False, *, directory: Path | None = None) -> dict[str, Any]:
     """Install the pinned HyperFrames and its browser (the only network use). Idempotent: a complete install is kept."""
     d = directory or install_dir()
-    node, why = find_node(d)
-    if node is None:
-        raise RushesError("missing_tool", why, fix="install Node 22.19 or newer (nodejs.org), or set RUSHES_NODE")
-    npm = Path(node).parent / ("npm.cmd" if os.name == "nt" else "npm")
-    npm_cmd = [str(npm)] if npm.exists() else [shutil.which("npm") or "npm"]
-    st = hyperframes_status(directory) if directory else hyperframes_status()
+    system = _platform()
+    build = None
+    if directory and system != "linux-x64":
+        build = hyperframes_build(system)
+        if not build:
+            raise RushesError("missing_tool", "HyperFrames has no reviewed build for this system.")
+        npm_cmd = _managed_npm(system)
+        node = npm_cmd[0]
+        st = hyperframes_status(directory, recorded_node=True)
+    else:
+        node, why = find_node(d)
+        if node is None:
+            raise RushesError("missing_tool", why, fix="install Node 22.19 or newer (nodejs.org), or set RUSHES_NODE")
+        npm = Path(node).parent / ("npm.cmd" if os.name == "nt" else "npm")
+        npm_cmd = [str(npm)] if npm.exists() else [shutil.which("npm") or "npm"]
+        st = hyperframes_status(directory) if directory else hyperframes_status()
     if st["ok"] and not force:
         log(f"hyperframes {HYPERFRAMES_PIN}: already installed in {d}")
         return st
     d.mkdir(parents=True, exist_ok=True)
     for f in ("package.json", "package-lock.json"):
         shutil.copyfile(LOCK_DIR / f, d / f)
-    env = hyperframes_env(d, closed.install_env("npm"))
-    env["PATH"] = str(Path(node).parent) + os.pathsep + env.get("PATH", "")
+    if build:
+        env = hyperframes_env(d, closed.install_env("npm"), node=node)
+    else:
+        env = hyperframes_env(d, closed.install_env("npm"))
+        env["PATH"] = str(Path(node).parent) + os.pathsep + env.get("PATH", "")
     log(f"hyperframes {HYPERFRAMES_PIN}: npm ci into {d}")
-    _run([*npm_cmd, "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--omit=dev"], d, env)
+    args = ["ci", "--ignore-scripts", "--no-audit", "--no-fund", "--omit=dev"]
+    if build:
+        args.append("--no-bin-links")  # The studio calls the locked entry point directly.
+    _run([*npm_cmd, *args], d, env)
     got = json.loads((d / "node_modules" / "hyperframes" / "package.json").read_text(encoding="utf-8")).get("version")
     if got != HYPERFRAMES_PIN:
         raise RushesError("stage_failed", f"installed hyperframes {got}, expected {HYPERFRAMES_PIN}", fix="re-run with --force")
-    browsers = d / "node_modules" / "@puppeteer" / "browsers" / "lib" / "main-cli.js"
     log(f"hyperframes {HYPERFRAMES_PIN}: chrome-headless-shell {CHROME_PIN} into {d / 'chrome'}")
-    env = hyperframes_env(d, closed.install_env())  # the registry's sign-in was for npm alone
-    out = _run([node, str(browsers), "install", f"chrome-headless-shell@{CHROME_PIN}", "--path", str(d / "chrome")], d, env)
-    exe = next(
-        (Path(t) for t in out.split() if t.endswith("chrome-headless-shell") or t.endswith("chrome-headless-shell.exe")), None
-    )
-    if exe is None or not exe.is_file():
-        raise RushesError("stage_failed", f"chrome-headless-shell {CHROME_PIN} did not install: {out.strip()[-400:]}")
+    if build:
+        exe = _managed_browser(d, build)
+    else:
+        browsers = d / "node_modules" / "@puppeteer" / "browsers" / "lib" / "main-cli.js"
+        env = hyperframes_env(d, closed.install_env())  # the registry's sign-in was for npm alone
+        out = _run([node, str(browsers), "install", f"chrome-headless-shell@{CHROME_PIN}", "--path", str(d / "chrome")], d, env)
+        if system in HYPERFRAMES_BUILDS:
+            # Personal installations still use Puppeteer. Everything after the build ID is one path.
+            prefix = f"chrome-headless-shell@{CHROME_PIN} "
+            paths = [line.removeprefix(prefix) for line in out.splitlines() if line.startswith(prefix)]
+        else:
+            paths = out.split()
+        exe = next((Path(t) for t in paths if t.endswith(("chrome-headless-shell", "chrome-headless-shell.exe"))), None)
+        if exe is None or not exe.is_file():
+            raise RushesError("stage_failed", f"chrome-headless-shell {CHROME_PIN} did not install: {out.strip()[-400:]}")
     digest = shell_digest(exe.parent)
-    if digest not in CHROME_DIGESTS:
+    if digest not in ({build["browser_sha256"]} if build else CHROME_DIGESTS):
         shutil.rmtree(d / "chrome", ignore_errors=True)
         raise RushesError(
             "stage_failed", f"chrome-headless-shell {CHROME_PIN}: folder digest {digest[:16]} is not a pinned build; removed"
@@ -548,7 +706,7 @@ def install_hyperframes(force: bool = False, *, directory: Path | None = None) -
         "node": node,
     }
     (d / MANIFEST).write_text(json.dumps(man, indent=1) + "\n", encoding="utf-8")
-    st = hyperframes_status(directory) if directory else hyperframes_status()
+    st = hyperframes_status(directory, recorded_node=bool(build)) if directory else hyperframes_status()
     if not st["ok"]:
         raise RushesError("stage_failed", f"hyperframes install incomplete: {st['reason']}")
     return st

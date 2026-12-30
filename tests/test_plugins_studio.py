@@ -127,3 +127,31 @@ def test_cli_allowlist(monkeypatch):
     assert cli.call(["plugins", "install", EID])[1] == 2
     assert cli.call(["plugins", "install", EID, "--yes"])[1] == 0
     assert seen == [EID]
+
+
+def test_windows_install_has_no_console(tmp_path, monkeypatch):
+    import subprocess
+
+    from rushes import media, procs
+    from rushes.serve import runs
+    from rushes.stages import qa
+
+    hidden = 0x08000000
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", hidden, raising=False)
+    flags = []
+
+    def start(_cmd, **kwargs):
+        flags.append(kwargs["creationflags"])
+        raise OSError("test launch")
+
+    monkeypatch.setattr(subprocess, "Popen", start)
+    monkeypatch.setattr(runs, "os", SimpleNamespace(name="nt", environ={}, getpid=lambda: 123))
+    monkeypatch.setattr(runs, "_locked", lambda _: None)
+    monkeypatch.setattr(runs, "_key", str)
+    with pytest.raises(runs.RushesError, match="could not start"):
+        runs.Runs(tmp_path).start("setup", "tools", tmp_path, ["plugins", "install", EID], False)
+    clip = tmp_path / "clip.mov"
+    for check in (media.probe, media.count_frames, lambda p: qa._overlay_frame(p, 1, 30)):
+        with pytest.raises(OSError, match="test launch"):
+            check(clip)
+    assert flags == [procs.start_flags() | hidden, hidden, hidden, hidden]

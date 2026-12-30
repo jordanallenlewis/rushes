@@ -3,7 +3,7 @@ name: Windows
 # files that are open, programs that go on after Stop. None of these jobs is a required check; the required names are
 # in ci.yml.
 #
-# - Every pull request: tests/test_text_and_commands.py, the studio's unit tests and the Bloodshot comparison.
+# - Every pull request: tests/test_text_and_commands.py, the studio's unit tests and all three plugin comparisons.
 # - Every push to main, every release PR, and "Run workflow": also the whole Python suite in 8 parts. It is red when a test fails.
 #
 # PYTHONUTF8 stays unset here, on purpose: with it Python uses UTF-8 everywhere and hides every fault of the first kind,
@@ -77,6 +77,56 @@ jobs:
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             ./scripts/bloodshot/check-windows.ps1 unpacked -Reference packages
           }
+
+  text-plugin-reference:
+    name: Draw the reviewed Cinetic and HyperFrames samples on Linux
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {python-version: "3.13", enable-cache: false}
+      - run: command -v ffmpeg || .github/scripts/apt-install.sh ffmpeg
+      - name: Install from the Linux pins and keep the installer films
+        env: {RUSHES_TEST_PLUGIN_SYSTEM: linux-x64}
+        run: |
+          uv run --frozen --extra serve python -m pytest -q -s tests/test_plugin_samples.py::test_sample_recipe \
+            tests/test_text_plugin_systems.py::test_clean_install
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: text-plugin-films, path: plugin-films, if-no-files-found: error, retention-days: 1}
+
+  text-plugins:
+    needs: text-plugin-reference
+    runs-on: ${{ matrix.os }}
+    permissions: {contents: read}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, target: win-x64}
+          - {os: macos-latest, target: darwin-arm64}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {python-version: "3.13", enable-cache: false}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: text-plugin-films, path: plugin-films}
+      - name: Install FFmpeg and ffprobe
+        run: |
+          case "$RUNNER_OS" in
+            macOS) brew install ffmpeg-full && echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH" ;;
+            Windows) choco install ffmpeg -y --no-progress && echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH" ;;
+          esac
+      - name: Install, compare with Linux, update and undo
+        env: {RUSHES_TEST_PLUGIN_SYSTEM: "${{ matrix.target }}"}
+        run: |
+          uv run --frozen --extra serve python -m pytest -q -s --basetemp=plugin-tmp \
+            tests/test_text_plugin_systems.py::test_clean_install tests/test_plugins_studio.py::test_windows_install_has_no_console \
+            tests/test_plugin_launcher.py::test_cancel_stops_children tests/test_plugin_launcher.py::test_windows_hides_adapter_and_film
 
   text-and-commands:
     name: windows text and commands

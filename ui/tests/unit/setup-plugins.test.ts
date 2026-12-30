@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import PluginChoice from '../../src/components/PluginChoice.svelte';
 import PluginSettings from '../../src/components/PluginSettings.svelte';
+import PluginExamples from '../../src/components/setup/PluginExamples.svelte';
 import { app } from '../../src/lib/app.svelte';
 import { planPlugins } from '../../src/lib/setupPlugins';
 import { SetupDownloads } from '../../src/lib/setupDownloads.svelte';
@@ -18,6 +19,29 @@ const storage = { ram: 16, desktop: true, disks: [{ label: 'Models', path: '', d
 const online = { offline: false, metered: false };
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it.each([
+  ['cinetic', 11, 13057338, '14 MB'],
+  ['cinetic', 11, 16664556, '17 MB'],
+  ['hyperframes', 13, 199565356, '200 MB'],
+  ['hyperframes', 13, 165309753, '166 MB'],
+] as const)('names the supported systems and local download for %s in Setup and Settings (case %#)', async (name, floor, bytes, size) => {
+  const plugin = {
+    ...fresh, id: 'graphics/' + name, name, systems: ['linux-x64', 'win-x64', 'darwin-arm64'],
+    dependencies: [], download_bytes: bytes, setup_available_bytes: 2e9,
+  };
+  const label = `Linux x64, Windows x64, Mac with Apple silicon (macOS ${floor} or newer)`;
+  const plan = planPlugins([plugin], undefined, undefined, 0, online);
+  render(PluginExamples, { plan, onchange: vi.fn(), disabled: false });
+  const extras = screen.getByRole('group', { name: 'Plugins for new projects' });
+  expect(extras).toHaveTextContent(label);
+  expect(extras).toHaveTextContent(size + ' to download');
+  vi.spyOn(app.client, 'plugins').mockResolvedValue({ owner: true, plugins: [plugin] });
+  render(PluginSettings);
+  const row = await screen.findByRole('region', { name });
+  expect(row).toHaveTextContent(label);
+  expect(row).toHaveTextContent(size + ' to download');
+});
 
 it.each([
   [706345, 706661, ''],

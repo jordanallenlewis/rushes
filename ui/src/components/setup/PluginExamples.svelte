@@ -1,5 +1,6 @@
 <script lang="ts">
   import { amount } from '../../lib/localModels';
+  import { pluginSystems } from '../../lib/plugins';
   import type { PluginPlan } from '../../lib/setupPlugins';
   import PluginPlayback, { Playback } from '../PluginPlayback.svelte';
   import PluginSample from '../PluginSample.svelte';
@@ -39,6 +40,9 @@
         </span>
         {#if !summary}
           <span class="description" id={uid + p.id}>{p.description}</span>
+          {#if p.systems?.length && p.id !== 'graphics/bloodshot'}
+            <span class="terms">{pluginSystems(p)}</span>
+          {/if}
           <span class="terms">{p.licence} · No fee</span>
           {#if blocked}<span class="reason">{blocked}</span>
           {:else if p.personal && !p.ready}<span class="reason">Install a verified copy alongside your own.</span>{/if}

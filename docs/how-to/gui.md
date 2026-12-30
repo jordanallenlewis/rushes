@@ -52,6 +52,9 @@ to speech over a moonlit landscape and Bloodshot draw an orbit in 3D. These [sil
 work offline. They start with a still and play while in view. **Pause examples** stops all three.
 With reduced motion, the stills stay in place until you choose **Play examples**.
 
+Cinetic and HyperFrames have downloads for Linux x64, Windows x64 and Macs with Apple silicon.
+On Mac, Cinetic needs macOS 11 or newer and HyperFrames needs macOS 13 or newer. The
+[plugin guide](plugins.md#what-was-tested) lists download sizes and pending checks.
 Bloodshot draws an orbit or three layers on the processor. It is ready for Linux x64 and Windows x64.
 The package for Macs with Apple silicon still needs a [test on a hosted Mac](../reference/bloodshot.md).
 If there’s no package for this computer, the plugin’s entry explains why.

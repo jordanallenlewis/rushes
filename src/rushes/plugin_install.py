@@ -4,6 +4,7 @@ Invariants:
 - A job and a change to the plugin it uses cannot overlap. Test: tests/test_plugin_install.py::test_install_and_remove
 - Neither a failed sample nor a broken download can replace a working copy. Test: tests/test_plugin_install.py::test_failed_update
 - Personal installs and shared programs are never removed. Test: tests/test_plugin_install.py::test_install_and_remove
+- Each desktop install uses its own locked helpers. Test: tests/test_plugin_install.py::test_desktop_helpers
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import cache, folders, plugin_inventory, tools, update_catalogue, util, versions
+from . import cache, cinetic_wheels, folders, plugin_inventory, tools, update_catalogue, util, versions
 from .contract import RushesError
 from .plugin_catalogue import WHEEL_LOCK, plugin
 
@@ -89,6 +90,13 @@ def _download(url: str, digest: str, target: Path) -> None:
 
 
 def _cinetic(spec: dict, dest: Path) -> None:
+    system = tools._platform()
+    lock = WHEEL_LOCK
+    if system != "linux-x64":
+        wheels = cinetic_wheels.build(system)
+        if not wheels or wheels.lock_sha256 != spec["wheel_lock_sha256"]:
+            raise RushesError("missing_tool", "Cinetic has no matching Python packages for this computer.")
+        lock = wheels.lock
     scripts = dest / "scripts"
     scripts.mkdir(parents=True)
     source = f"https://raw.githubusercontent.com/Leonxlnx/cinetic/{spec['revision']}"
@@ -96,9 +104,7 @@ def _cinetic(spec: dict, dest: Path) -> None:
     for name in ("kinetic.py", "lettering.py"):
         _download(f"{source}/skills/cinetic-studio/scripts/{name}", spec["files"][name], scripts / name)
     util.log("Installing Cinetic lettering tools.")
-    tools._packages(
-        "--target", str(dest / "python"), "--only-binary=:all:", "--no-deps", "--require-hashes", "-r", str(WHEEL_LOCK)
-    )
+    tools._packages("--target", str(dest / "python"), "--only-binary=:all:", "--no-deps", "--require-hashes", "-r", str(lock))
 
 
 def _prepare(eid: str, dest: Path, root: Path) -> None:
@@ -110,7 +116,7 @@ def _prepare(eid: str, dest: Path, root: Path) -> None:
 
         bloodshot.install(spec, dest)
     elif eid == "graphics/hyperframes":
-        if not tools.find_node(dest)[0]:
+        if tools._platform() == "linux-x64" and not tools.find_node(dest)[0]:
             tools.fetch_node()
         tools.install_hyperframes(directory=dest)
         # The existing installer records absolute paths. Its browser moves with this copy.

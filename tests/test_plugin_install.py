@@ -142,12 +142,15 @@ def test_browser_reuses_locked_installer(tmp_path, monkeypatch):
     assert not tools.install_dir().exists()
 
 
-def test_private_browser_runtime(tmp_path, monkeypatch):
+@pytest.mark.parametrize("system", ["linux-x64", "win-x64", "darwin-arm64"])
+def test_private_browser_runtime(tmp_path, monkeypatch, system):
     from rushes.engines import graphics
     from rushes.engines.ports import EngineCtx
     from rushes.plugin_samples import request
 
-    root = tmp_path / "managed"
+    monkeypatch.setattr(tools, "_platform", lambda: system)
+    monkeypatch.setattr(graphics.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    root = tmp_path / "Vidéo privée"
     root.mkdir()
     node = tmp_path / "node"
     node.write_bytes(b"tested node")
@@ -170,6 +173,8 @@ def test_private_browser_runtime(tmp_path, monkeypatch):
 
     def capture(cmd, *, env, **kwargs):
         assert cmd[0] == str(node)
+        assert kwargs["creationflags"] == 0x08000000
+        assert env.get("RUSHES_RENDER_JOB") == (None if system == "linux-x64" else "1")
         for key in ("CONFIG_DIR", "CACHE_DIR", "HISTORY_ROOT"):
             assert env[f"HYPERFRAMES_{key}"].startswith(str(scratch))
         assert env["HYPERFRAMES_BROWSER_PATH"] == str(chrome)
@@ -184,3 +189,39 @@ def test_private_browser_runtime(tmp_path, monkeypatch):
         graphics._render_hyperframes(request(WORDS), ctx, managed_dir=root)
     node.unlink()
     assert not tools.hyperframes_status(root, recorded_node=True)["ok"]
+
+
+@pytest.mark.parametrize("system", ["win-x64", "darwin-arm64"])
+def test_desktop_helpers(tmp_path, monkeypatch, system):
+    from rushes import cinetic_wheels
+
+    monkeypatch.setattr(tools, "_platform", lambda: system)
+    dest = tmp_path / "Vidéo du jour"
+    monkeypatch.setattr(installer, "_download", lambda *_: None)
+    packages = []
+    monkeypatch.setattr(tools, "_packages", lambda *args: packages.append(args))
+    installer._prepare(TITLE, dest, tmp_path / "final")
+    assert packages == [
+        (
+            "--target",
+            str(dest / "python"),
+            "--only-binary=:all:",
+            "--no-deps",
+            "--require-hashes",
+            "-r",
+            str(cinetic_wheels.build(system).lock),
+        )
+    ]
+    monkeypatch.setattr(cinetic_wheels, "build", lambda _: None)
+    with pytest.raises(RushesError, match="no matching"):
+        installer._prepare(TITLE, tmp_path / "bad", tmp_path / "final")
+
+    node = tools.private_node_bin(tools.node_pin()["version"], system)
+    monkeypatch.setattr(tools, "find_node", lambda *_: pytest.fail("probed a personal Node"))
+
+    def prepare(*, directory):
+        util.jsave(directory / tools.MANIFEST, {"node": str(node), "chrome": str(directory / "chrome" / "bin")})
+
+    monkeypatch.setattr(tools, "install_hyperframes", prepare)
+    installer._prepare(WORDS, dest, tmp_path / "Café privé")
+    assert util.jload(dest / tools.MANIFEST) == {"node": str(node.absolute()), "chrome": str(tmp_path / "Café privé/chrome/bin")}

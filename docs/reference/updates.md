@@ -93,7 +93,10 @@ single relative `name`, byte `size`, lowercase `sha256` and HTTPS `url`.
   Exclude caches and the local `rushes-install.json`. Compute the tree hash as SHA-256 over the canonical
   JSON map from slash-separated relative names to file SHA-256 values. Sum the uncompressed file sizes.
   Cinetic needs its scripts and Python wheels installed privately. HyperFrames needs a complete locked
-  installation including `runtime/node` and `runtime/browser/chrome-headless-shell` on Linux.
+  installation including `runtime/node` and `runtime/browser/chrome-headless-shell` on Linux and macOS.
+  Windows uses `runtime/node.exe` and `runtime/browser/chrome-headless-shell.exe`.
+  Keep Node's `LICENSE` in `runtime`, the browser's `ABOUT` and `LICENSE.headless_shell` beside the
+  executable, and the original npm and Python wheel licences with their packages.
 - For a local model, keep the registry filenames in order. The original version is the first file's
   SHA-256. Only approved core formats with a local check qualify. For speech, include the model,
   vocabulary, configuration, tokenizer and a reviewed `check.wav` containing “Long silences” from

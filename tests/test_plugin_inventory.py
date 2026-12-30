@@ -224,25 +224,49 @@ def test_linux_film_receipt(monkeypatch, tmp_path):
     assert inv.status(eid)["state"] == "unverified"
 
 
-def test_hyperframes_receipt(tmp_path, monkeypatch):
+@pytest.mark.parametrize("system", ["linux-x64", "win-x64", "darwin-arm64"])
+def test_hyperframes_receipt(tmp_path, monkeypatch, system):
+    monkeypatch.setattr(tools, "_platform", lambda: system)
+    monkeypatch.setattr(inv.platform, "mac_ver", lambda: ("15.0", (), "arm64"))
+    if system != "linux-x64":
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("RUSHES_DATA", "Vidéos du jour")
     root = inv.managed_dir(WORDS)
     binary = tools.hyperframes_bin(root)
     binary.parent.mkdir(parents=True)
     binary.write_bytes(b"checked")
     util.jsave(binary.parent.parent / "package.json", {"version": tools.HYPERFRAMES_PIN})
-    node = tmp_path / "node"
+    node = tools.private_node_bin(tools.node_pin()["version"], system)
+    node.parent.mkdir(parents=True)
     node.write_bytes(b"runtime")
-    chrome = root / "chrome" / "binary"
+    chrome = root / "chrome" / ("chrome-headless-shell.exe" if system == "win-x64" else "chrome-headless-shell")
     chrome.parent.mkdir()
     chrome.write_bytes(b"browser")
     lock = root / "package-lock.json"
     lock.write_bytes((tools.LOCK_DIR / lock.name).read_bytes())
     digest = tools.shell_digest(chrome.parent)
     monkeypatch.setattr(tools, "CHROME_DIGESTS", {digest})
-    util.jsave(
-        root / tools.MANIFEST,
-        {"node": str(node), "chrome": str(chrome), "chrome_digest": digest, "lock_sha256": inv._file(lock)},
-    )
+    record = {
+        "node": str(node.absolute()),
+        "chrome": str(chrome.absolute()),
+        "chrome_digest": digest,
+        "lock_sha256": inv._file(lock),
+    }
+    if system != "linux-x64":
+        build = tools.HYPERFRAMES_BUILDS[system]
+        licence = tools.private_node_dir(tools.node_pin()["version"]) / "LICENSE"
+        licence.write_bytes(b"notices")
+        monkeypatch.setitem(build, "node_sha256", inv._file(node))
+        monkeypatch.setitem(build, "node_licence_sha256", inv._file(licence))
+        monkeypatch.setitem(build, "browser_sha256", digest)
+        record["chrome_version"] = tools.CHROME_PIN
+        personal = tmp_path / "other"
+        personal.write_bytes(node.read_bytes())
+        for changed in ({"node": str(personal)}, {"chrome_version": "older"}):
+            util.jsave(root / tools.MANIFEST, record | changed)
+            with pytest.raises(ValueError, match="reviewed release"):
+                inv.record_test(WORDS, binary)
+    util.jsave(root / tools.MANIFEST, record)
     inv.record_test(WORDS, binary)
     assert inv.status(WORDS)["ready"]
     node.write_bytes(b"different")
@@ -251,6 +275,10 @@ def test_hyperframes_receipt(tmp_path, monkeypatch):
     assert inv.status(WORDS)["ready"]
     chrome.write_bytes(b"broken")
     assert not inv.status(WORDS)["ready"]
+    if system != "linux-x64":
+        chrome.write_bytes(b"browser")
+        licence.unlink()
+        assert not inv.status(WORDS)["ready"]
 
 
 def test_local_limits(monkeypatch):
@@ -278,3 +306,60 @@ def test_folder_link(tmp_path):
     assert not inv.status(TITLE)["installable"]
     with pytest.raises(ValueError):
         inv.record_test(TITLE, tmp_path / "ffmpeg")
+
+
+def test_linux_text_receipts():
+    # Digests captured before adding any desktop systems, with the application version fixed for this test.
+    for eid, before in (
+        (TITLE, "3aa4f831cfe1b6def4f66df976c2403c083c50d3fb88775507f101f7be691f30"),
+        (WORDS, "99c4def213af2452f1b39fa27e65e71113e768b83f5d4703c862f865cabdfda5"),
+    ):
+        spec = dict(inv.plugin(eid), rushes="0.4.4")
+        assert inv._manifest_digest(spec) == before
+        updated = dict(spec, files={"tree_sha256": "a" * 64}, revision="b" * 64)
+        assert inv._manifest_digest(updated) == inv._digest(dict(updated, systems=["linux-x64"]))
+
+
+@pytest.mark.parametrize("system", ["win-x64", "darwin-arm64"])
+def test_text_systems(monkeypatch, system):
+    monkeypatch.setattr(tools, "_platform", lambda: system)
+    monkeypatch.setattr(inv.platform, "mac_ver", lambda: ("15.0", (), "arm64"))
+    title, words = rows = [inv.status(eid) for eid in (TITLE, WORDS)]
+    inv.setup_options(rows)
+    assert all(row["installable"] and row["setup_suggested"] for row in rows)
+    build = tools.HYPERFRAMES_BUILDS[system]
+    assert words["download_bytes"] == build["download_bytes"]
+    node = tools.private_node_bin(words["files"]["node"], system)
+    node.parent.mkdir(parents=True)
+    node.write_bytes(b"changed")
+    damaged = inv.status(WORDS)
+    assert not damaged["installable"] and tools.NODE_REPAIR in damaged["reason"]
+    monkeypatch.setattr(tools, "private_node_ready", lambda _, *, installing: installing)
+    warm = inv.status(WORDS)
+    assert warm["download_bytes"] == words["download_bytes"] - build["node_download_bytes"]
+    assert warm["installed_estimate_bytes"] == words["installed_estimate_bytes"] - build["node_installed_bytes"]
+    assert inv.plugin(WORDS)["download_bytes"] == words["download_bytes"]
+    assert inv.status(TITLE)["download_bytes"] == title["download_bytes"]
+    monkeypatch.setattr(inv.cinetic_wheels, "build", lambda _: None)
+    monkeypatch.setattr(tools, "hyperframes_build", lambda _: None)
+    rows = [inv.status(eid) for eid in (TITLE, WORDS)]
+    inv.setup_options(rows)
+    assert all(not row["installable"] and not row["setup_eligible"] and not row["download_bytes"] for row in rows)
+    assert "CPython" in rows[0]["reason"] and "browser" in rows[1]["reason"]
+
+
+@pytest.mark.parametrize("system", ["win-arm64", "darwin-x64", "linux-arm64"])
+def test_no_desktop_fallback(monkeypatch, system):
+    monkeypatch.setattr(tools, "_platform", lambda: system)
+    for eid in (TITLE, WORDS):
+        row = inv.status(eid)
+        assert not row["installable"] and not row["download_bytes"] and "system" in row["reason"]
+
+
+def test_mac_chrome_floor(monkeypatch):
+    monkeypatch.setattr(tools, "_platform", lambda: "darwin-arm64")
+    monkeypatch.setattr(inv.platform, "mac_ver", lambda: ("12.3", (), "arm64"))
+    assert inv.status(TITLE)["installable"]
+    assert "macOS 13" in inv.status(WORDS)["reason"]
+    monkeypatch.setattr(inv.platform, "mac_ver", lambda: ("10.15", (), "arm64"))
+    assert "macOS 11" in inv.status(TITLE)["reason"]

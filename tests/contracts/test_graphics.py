@@ -99,6 +99,7 @@ def _probe_nodes(monkeypatch, versions: dict[str, str], env_node: str) -> tuple[
     monkeypatch.setattr(tools, "_private_candidate", lambda: None)
     monkeypatch.setattr(tools.shutil, "which", lambda _name: "path-node")
     monkeypatch.setattr(tools.subprocess, "run", run)
+    monkeypatch.setattr(tools.procs, "run_group", run)
     return tools.find_node(Path("unused"))[0], calls
 
 
@@ -117,9 +118,11 @@ def test_node_is_asked_its_version_and_must_be_new_enough(monkeypatch):
 
 # ------------------------------------------------------------------------------------------------- Node: the install
 @pytest.fixture
-def install(monkeypatch, tmp_path):
+def install(monkeypatch, tmp_path, request):
     """Runs the installer with a recorder for every command; returns [(argv, env), ...]."""
-    d, calls = tmp_path / "hyperframes", []
+    system = getattr(request, "param", "linux-x64")
+    monkeypatch.setattr(tools, "_platform", lambda: system)
+    d, calls = tmp_path / ("hyperframes" if system == "linux-x64" else "Vidéos privées"), []
     node = str(tmp_path / "bin" / "node")
     status = iter([{"ok": False}, {"ok": True}])
 
@@ -130,7 +133,7 @@ def install(monkeypatch, tmp_path):
             pkg.mkdir(parents=True)
             (pkg / "package.json").write_text(json.dumps({"version": tools.HYPERFRAMES_PIN}))
             return ""
-        exe = d / "chrome" / "chrome-headless-shell"
+        exe = d / "chrome" / ("chrome-headless-shell.exe" if system == "win-x64" else "chrome-headless-shell")
         exe.parent.mkdir(parents=True)
         exe.write_bytes(b"")
         return f"chrome-headless-shell@{tools.CHROME_PIN} {exe}\n"
@@ -144,6 +147,7 @@ def install(monkeypatch, tmp_path):
     return {"calls": calls, "node": node, "d": d}
 
 
+@pytest.mark.parametrize("install", ["linux-x64", "win-x64", "darwin-arm64"], indirect=True)
 def test_the_install_honours_the_contract(install):
     (npm, env), (browser, _env) = install["calls"]
     assert contracts.argv_mismatches(npm, NODE["npm"]) == []

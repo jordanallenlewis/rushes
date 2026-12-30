@@ -306,7 +306,8 @@ class Runs:
                     env[INHERITED_LOCK_ENV] = str(fd)
                     run.proc = paused.Watch(cmd, lock_fd=fd, pass_fds=(fd, w_fd) if w_fd is not None else (fd,), **options)
                 else:
-                    run.proc = subprocess.Popen(cmd, startupinfo=startup, creationflags=procs.start_flags(), **options)
+                    flags = procs.start_flags() | subprocess.CREATE_NO_WINDOW
+                    run.proc = subprocess.Popen(cmd, startupinfo=startup, creationflags=flags, **options)
                     procs.put_in_job(run.proc)
             except BaseException as exc:
                 if lock is not None:

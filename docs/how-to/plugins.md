@@ -132,21 +132,41 @@ Add `--offline` to an update to use complete cached downloads only.
 
 ## What was tested
 
-All three plugins need FFmpeg and ffprobe. Rushes installs the two text plugins on Linux x64.
-They use the Inter fonts supplied with Rushes.
+All three plugins need FFmpeg and ffprobe. The two text plugins use the Inter fonts supplied with Rushes.
 The [registry](../../components/registry.yaml) lists the reviewed versions and terms.
 
-- **Cinetic Studio 3.0.0** uses the two pinned MIT scripts and the [locked wheels](../../src/rushes/data/cinetic-requirements.txt)
-  for Skia, HarfBuzz and pybind11. It shares NumPy with Rushes.
+- **Cinetic Studio 3.0.0** has separate Python packages for
+  [Linux x64](../../src/rushes/data/cinetic-requirements.txt),
+  [Windows x64](../../src/rushes/data/cinetic-win-x64-requirements.txt) and
+  [Apple silicon](../../src/rushes/data/cinetic-darwin-arm64-requirements.txt) (macOS 11 or newer).
+  The Windows and Mac packages need standard 64-bit CPython 3.11 through 3.15.
+  Windows also needs the Microsoft Visual C++ runtime for x64.
+  Rushes checks the two MIT scripts and installs Skia, HarfBuzz and pybind11 privately. It shares NumPy and OpenCV.
 - **HyperFrames 0.10.63** uses the [npm lock](../../src/rushes/data/node/hyperframes/package-lock.json),
-  Chrome Headless Shell 158.0.8127.107 and Node 22.19 or newer. Rushes can install private Node 22.23.5.
-  The browser needs its Linux runtime libraries, including NSS and NSPR.
+  Chrome Headless Shell 158.0.8127.107 and a private Node 22.23.5 on Windows x64 and Apple silicon
+  (macOS 13 or newer). Rushes checks the browser ZIP and its extracted files for this processor.
+  Linux x64 can also use an existing Node 22.19 or newer and needs NSS and NSPR.
 - **Bloodshot 0.1.0** draws three layers and an orbit on the processor with NumPy and OpenCV.
   The [reviewed Linux x64 film](../reference/bloodshot.md#reproduce-the-linux-release) needs glibc 2.27 or newer.
   The Windows x64 package passed the [picture comparison](../reference/bloodshot.md#check-both-scenes-on-each-system)
   on a Windows 11 PC. The Mac package needs Apple silicon and macOS 13 or newer.
   It still needs a test on a hosted Mac.
   There’s no package for Linux or Windows on ARM, or for Intel Macs.
+
+The macOS versions above apply to the plugins. The [desktop app](../desktop.md) needs macOS 15 or newer.
+The Windows and Mac text plugins still need the [hosted comparison](#repeat-the-checks).
+These download sizes use the desktop app's Python 3.13 and empty caches.
+
+| System | Cinetic wheels | HyperFrames including Chrome and Node | HyperFrames with private Node already verified |
+| --- | ---: | ---: | ---: |
+| Windows x64 | 13,057,338 bytes | 199,565,356 bytes | 163,935,010 bytes |
+| Mac with Apple silicon | 16,664,556 bytes | 165,309,753 bytes | 139,389,913 bytes |
+
+Settings and Setup round up to whole MB. Cinetic also downloads two small scripts and their licence.
+Its [package sizes](../../src/rushes/cinetic_wheels.py) vary with Python. The
+[HyperFrames sizes](../../src/rushes/tools.py) count the browser ZIP, locked npm packages and any missing
+private Node distribution. A package cache can reduce the transfer. After installation, Settings measures the
+private files on disk. Removing HyperFrames leaves the shared Node installation in place.
 
 The following installation tests ran on Ubuntu 24.04 x64, Python 3.12.3, FFmpeg 6.1.1 and an existing Node 22.24.0,
 with three logical CPUs available to the test. Each plugin drew 75 silent ProRes 4444 frames with transparency at 30 fps.
@@ -158,12 +178,25 @@ with three logical CPUs available to the test. Each plugin drew 75 silent ProRes
 | Bloodshot | 260 × 260 | 0.7 MB | 7.94 s | 130 MiB |
 
 Private file sizes come from `rushes plugins list --json` after clean installs and exclude shared programs and
-package caches. Download sizes in the studio remain estimates. Sample time includes startup, drawing and checking
+package caches. Linux keeps its original download estimates. Sample time includes startup, drawing and checking
 the result with `rushes.plugin_render.sample`. Peak RSS is the largest individual process reported by GNU time
 (`%M`), so a whole job can use more memory. These measurements cannot predict how long another scene will take.
 Windows, macOS, other architectures and graphics cards were outside this test.
 
 ## Repeat the checks
+
+The [Windows workflow](../../.github/workflows/windows.yml) uses the studio installer on Linux x64,
+Windows x64 and Apple silicon. The Windows and Mac runners start with empty plugin folders whose names
+include spaces and accents. The [comparison](../../tests/test_text_plugin_systems.py) checks all 75 frames
+of each installer clip and all 300 frames of the five-second waves and night scenes at 320 × 180.
+Linux draws the references from the reviewed project templates with the same word timings on all three systems.
+The compressed previews in Settings have their own loop timing.
+
+Each frame must reach the graphics similarity threshold of 0.98 SSIM and meet the
+[Bloodshot limits](../reference/bloodshot.md#check-both-scenes-on-each-system) on mean absolute error.
+These are 0.001 for each linear colour channel and 0.0001 for transparency. The log records the worst frames.
+The runners check the installer clips again after a locally signed test update and after undoing it.
+These checks use a temporary test key and publish nothing.
 
 In a source checkout with the development environment active, install the text plugins in the studio or use the
 [terminal commands](graphics.md#1-install-the-renderer-once). For Bloodshot, follow the
