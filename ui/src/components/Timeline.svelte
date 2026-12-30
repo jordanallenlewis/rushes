@@ -42,6 +42,7 @@
     duration,
     time = $bindable(0),
     span = $bindable(0),
+    join = null,
     peaks = null,
     words = null,
     pieces = [],
@@ -69,6 +70,7 @@
     time?: number;
     /** Seconds the detail tracks show; 0 picks a span from the video's length. */
     span?: number;
+    join?: { join: number; removed: number } | null;
     peaks?: Peaks | null;
     words?: WordsOut | null;
     pieces?: EdlPiece[];
@@ -142,7 +144,7 @@
   const moves = $derived(liveMove ? [...target.filter((m) => m.i !== liveMove.i || m.edge !== liveMove.edge), liveMove] : settling ? between(settling.from, target, settling.k) : target);
   const open = $derived(openings(moves, pieces));
   const viewDur = $derived(dur + open.reduce((n, o) => n + o.len, 0));
-  const rest = (list: Opening[]) => windowAt(toView(list, time, dur), dur + list.reduce((n, o) => n + o.len, 0), shown).t0;
+  const rest = (list: Opening[]) => join ? Math.min(dur - shown, Math.max(0, time - shown / 2)) : windowAt(toView(list, time, dur), dur + list.reduce((n, o) => n + o.len, 0), shown).t0;
   const slide = $derived.by(() => {
     if (cutDrag && liveMove) return cutDrag.win0 + (cutDrag.edge === 'in' ? Math.max(0, liveMove.by) - cutDrag.len0 : 0) - rest(open);
     return settling ? settling.slide * (1 - settling.k) : 0;
@@ -150,7 +152,7 @@
   const win = $derived.by(() => { const t0 = rest(open) + slide; return { t0, t1: t0 + shown }; });
   const headAt = $derived(toView(open, time, dur));
   /** The two playheads are one line except while the detail is held by a drag or settles after it. */
-  const split = $derived(Math.abs(slide) > 1e-6);
+  const split = $derived(!!join || Math.abs(slide) > 1e-6);
   const strip = $derived(`width:${(dur / shown) * 100}%;transform:translateX(${-(win.t0 / dur) * 100}%)`);
   // what is drawn around the window, in edit time; it stays as it is during a drag of an edge
   const around = $derived(cutDrag ? cutDrag.near : { t0: toEdit(open, win.t0 - shown), t1: toEdit(open, win.t1 + shown) });
@@ -199,7 +201,7 @@
   const leftOf = (o: Opening) => o.at + o.before + (o.edge === 'out' ? Math.min(0, o.by) : 0);
   const vpct = (v: number) => `${(v / viewDur) * 100}%`;
   const ticks = $derived.by(() => {
-    const step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => shown / s <= 10) ?? 600;
+    const step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => shown / s <= Math.max(2, Math.min(10, laneW / 64))) ?? 600;
     const from = Math.floor(Math.max(0, around.t0) / step);
     const to = Math.ceil(Math.min(dur, around.t1) / step);
     return { step, list: Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => (from + i) * step).filter((t) => t <= dur + 1e-6) };
@@ -212,6 +214,18 @@
     if (!p?.peaks?.length) return null;
     const secs = p.duration > 0 ? Math.min(dur, p.duration) : dur;
     return segments.map((s, k) => bars(p.peaks, secs, k ? s.t0 : -1, k < segments.length - 1 ? s.t1 : Infinity, 0, dur, top));
+  });
+  // Clip the two halves at the actual splice. The right half slides in once, without
+  // resampling the entire waveform per animation frame or moving the playhead.
+  const seam = $derived(join ? pct(join.join) : null);
+  const splice = $derived(join ? [join.join, join.removed, dur].join('/') : '');
+  let tail = $state<SVGSVGElement>();
+  $effect(() => {
+    if (!splice || !tail || reducedMotion()) return;
+    const distance = untrack(() => Math.min(shown * .42, join!.removed) * pxPerS);
+    if (distance <= 0 || !tail.animate) return;
+    const move = tail.animate([{ transform: `translateX(${distance}px)` }, { transform: 'translateX(0)' }], { duration: SETTLE_MS, easing: 'cubic-bezier(.2,0,0,1)' });
+    return () => move.cancel();
   });
   const wavePath = $derived(!!waves);
   // What a dragged edge can bring back, drawn once from the recording: the opening shows as much of it as is pulled in.
@@ -534,7 +548,13 @@
         <div class="strip" style={strip}>
           {#each segments as seg, k (k)}
             <div class="stretch" class:live={!!cutDrag || running} style={segStyle(k)}>
-              {#if waves}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d={waves[k]} /></svg>{/if}
+              {#if waves}
+                <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true" style:clip-path={seam ? `inset(0 calc(100% - ${seam}) 0 0)` : undefined}><path d={waves[k]} /></svg>
+                {#if seam}
+                  <svg bind:this={tail} viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true" style:clip-path="inset(0 0 0 {seam})"><path d={waves[k]} /></svg>
+                  <i class="seam" style:left={seam}></i>
+                {/if}
+              {/if}
               {#each flags.pauses as p (p.t0)}
                 {@const [a, b] = [k ? Math.max(p.t0, seg.t0) : p.t0, k < segments.length - 1 ? Math.min(p.t1, seg.t1) : p.t1]}
                 {#if b > a}<i class="pause" style="left:{pct(a)};width:{pct(b - a)}" title="A pause of {(p.t1 - p.t0).toFixed(1)} s"></i>{/if}
@@ -683,6 +703,7 @@
   .ruler { position: relative; overflow: hidden; color: var(--c-faint); font: 500 var(--fs-micro) / 20px 'JetBrains Mono Variable', monospace; cursor: ew-resize; touch-action: none; }
   .ruler span { position: absolute; padding-left: var(--s-2); border-left: 1px solid var(--c-line); white-space: nowrap; }
   .lane { position: relative; min-width: 0; overflow: hidden; border-radius: var(--r-xs); background: var(--c-raised); }
+  .seam { position: absolute; inset-block: 0; width: 2px; background: var(--c-you); }
   .wave { cursor: ew-resize; touch-action: none; }
   .wave svg { position: absolute; inset: 0; width: 100%; height: 100%; }
   .wave path { stroke: var(--c-muted); stroke-width: 1.2; vector-effect: non-scaling-stroke; }

@@ -287,12 +287,14 @@ def finish_subject(
 
 
 # ------------------------------------------------------------------------------------------------- face on a still
-def detect_faces(img: Image.Image) -> list[list[float]] | None:
+def detect_faces(img: Image.Image, *, engine: str = "") -> list[list[float]] | None:
     """Faces on one picture as ``[x, y, w, h, score]`` (normalised, largest first) from the first ``face`` engine whose
     probe passes; None when no face engine can run here."""
     from ..engines.face import FACE, FaceReq  # noqa: PLC0415
 
     for eng in FACE.engines().values():
+        if engine and eng.manifest.id != engine:
+            continue
         if eng.manifest.isolation != "inproc" or not eng.probe("cpu"):
             continue
         with tempfile.TemporaryDirectory(prefix="rushes-face-") as td:
@@ -339,10 +341,10 @@ def _run_matte(
     threads: int = 1,
     frames: int = 1,
     on_backend: Callable[[str], None] | None = None,
+    *,
+    pinned: bool = False,
 ) -> tuple[Any, str]:
-    """The mattes and the backend that made them; ``engine_params`` keeps what that backend really ran with. A worker
-    whose card is too small for the 2048 px model (it says so before loading it) runs the 1024 px one before this
-    computer does: the local fallback uses that model too, on its processor (160 s instead of seconds for three stills)."""
+    """Keep the model when moving to another device. Only an automatic choice can try a smaller variant."""
     last: EngineError | None = None
     tried = ""
     attempts: list[tuple[str, dict[str, Any], bool]] = []  # backend, params, and whether a smaller model comes next
@@ -350,7 +352,7 @@ def _run_matte(
         params = dict((engine_params or {}).get(b) or matte.manifest.param_defaults())
         large = b.startswith("remote:") and params.get("model") == "hr-matting"
         attempts.append((b, params, large))
-        if large:
+        if large and not pinned:
             attempts.append((b, {**params, "model": "portrait"}, False))
     for b, params, must_fit in attempts:
         if b == tried and last is not None and last.kind != "oom":
@@ -378,10 +380,10 @@ def _run_matte(
                 engine_params[b] = params
             return res, b
         except EngineError as e:
-            if e.kind not in ("unavailable", "oom"):
+            if e.kind not in ("unavailable", "oom") or not e.fallback:
                 raise
             model = params.get("model") or "its model"
-            if must_fit and e.kind == "oom":
+            if must_fit and not pinned and e.kind == "oom":
                 log(f"thumbnails: no room for {model} on {b} ({e.message}); portrait is next")
             else:
                 log(f"WARNING: thumbnails: cut-out on {b} with {model} failed ({e.message})")
@@ -400,6 +402,7 @@ def _finish_cutout(
     engine_params: dict[str, dict[str, Any]] | None,
     defringe_px: float,
     refine_head: bool = False,
+    face_engine: str = "",
 ) -> tuple[Path, dict]:
     img = Image.open(frame).convert("RGB")
     rgb = np.asarray(img)
@@ -423,7 +426,9 @@ def _finish_cutout(
     if solid.any():
         ys, xs = np.nonzero(solid)
         bbox = [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]
-    faces = detect_faces(img) if face_box is None else None
+    faces = None
+    if face_box is None:
+        faces = detect_faces(img, engine=face_engine) if face_engine else detect_faces(img)
     face = list(face_box) if face_box is not None else None
     if faces:
         x, y, w, h = faces[0][:4]
@@ -435,9 +440,10 @@ def _finish_cutout(
         "coverage": round(coverage, 4),
         "bbox": bbox,
         "face": face,
-        "face_engine": "supplied" if face_box is not None else (None if faces is None else "face"),
+        "face_engine": "supplied" if face_box is not None else (None if faces is None else face_engine or "face"),
         "finish": finish,
-        "model": (engine_params or {}).get(backend, {}).get("model"),
+        "model": (engine_params or {}).get(backend, {}).get("model")
+        or (engine_params or {}).get(backend, {}).get("mediapipe_model"),
         "defringe_px": round(float(defringe_px) * k, 2),
         "source_size": [W, H],
     }
@@ -460,6 +466,8 @@ def cutouts(
     skin_strength: float = 0.0,
     accent: str | None = None,
     engine_params: dict[str, dict[str, Any]] | None = None,
+    model_material: dict | None = None,
+    face_material: dict | None = None,
     defringe_px: float = RIM_BAND_AT_2160P,
     threads: int = 1,
     head_crop: bool = False,
@@ -508,13 +516,22 @@ def cutouts(
         clip = _still_batch_clip(frames, scratch)
         started = time.monotonic()
         try:
-            res, backend = _run_matte(matte, clip, scratch, engine_params, threads, len(frames), on_backend)
+            res, backend = _run_matte(
+                matte, clip, scratch, engine_params, threads, len(frames), on_backend, pinned=bool(model_material)
+            )
         except EngineError as e:
-            if matte.local is None or e.kind not in ("unavailable", "oom") or not e.fallback:
+            if (
+                matte.local is None
+                or e.kind not in ("unavailable", "oom")
+                or not e.fallback
+                or (model_material and matte.local.manifest.id != matte.manifest.id)
+            ):
                 raise
             used = matte.local
             log(f"{matte.manifest.id}: {e.message}; cutting out with {used.manifest.id} on {used.backend} instead")
-            res, backend = _run_matte(used, clip, scratch, engine_params, threads, len(frames), on_backend)
+            res, backend = _run_matte(
+                used, clip, scratch, engine_params, threads, len(frames), on_backend, pinned=bool(model_material)
+            )
         alphas = list(read_alpha(Path(res.alpha)))
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -540,6 +557,7 @@ def cutouts(
             engine_params,
             defringe_px,
             refine_head=head_crop,
+            face_engine=(face_material or {}).get("engine", ""),
         )
 
     finished = picture_map(finish, list(range(len(frames))), workers)
@@ -594,6 +612,8 @@ def _cache_key(frame: Path, matte: BoundEngine, face: list[float] | None, kwargs
         "accent": kwargs.get("accent"),
         "matte": matte.fingerprint() if hasattr(matte, "fingerprint") else str(matte),
         "engine_params": kwargs.get("engine_params"),
+        "model": kwargs.get("model_material"),
+        "face_model": kwargs.get("face_material") if face is None else None,
         "algorithm": THUMB_MATTE_ALGO,
     }
     return hashlib.sha256(json.dumps(key_input, sort_keys=True).encode()).hexdigest()[:24]

@@ -45,21 +45,82 @@ In **Saved**, bookmarks on this computer stay separate from website saves.
 You can make a taste, edit and export without an account. To see website saves or recover a published taste,
 [sign in](account.md) from the sidebar and confirm once in your browser.
 
+## Choose plugins
+
+In **Settings → Plugins**, watch Cinetic animate a title between waves of light, HyperFrames time words
+to speech over a moonlit landscape and Bloodshot draw an orbit in 3D. These [silent examples](../../src/rushes/data/plugin-samples/MANIFEST.md)
+work offline. They start with a still and play while in view. **Pause examples** stops all three.
+With reduced motion, the stills stay in place until you choose **Play examples**.
+
+Bloodshot draws an orbit or three layers on the processor. It is ready for Linux x64 and Windows x64.
+The package for Macs with Apple silicon still needs a [test on a hosted Mac](../reference/bloodshot.md).
+If there’s no package for this computer, the plugin’s entry explains why.
+
+**Install** downloads the reviewed version and draws a test card on this computer. You can leave this page and
+return to the same progress bar in Setup or Hardware. Use **Details** to see what happened if the test fails.
+A plain edit needs no plugins.
+
+**Update** opens the [list of tested versions](plugins.md#check-for-updates). **Remove** shows projects under the open folder
+that use the plugin, the space recovered and which shared programs stay. Remove a Rushes copy only when idle.
+An approved project keeps its choice if the plugin is missing. Reinstall it to draw that scene again.
+**Keep my copy** leaves an earlier personal installation in place. **Disconnect my copy** stops Rushes using it
+without deleting its files. You can also install a verified copy alongside it.
+
+On the storyboard, select a part to see [what a plugin could add](plugins.md#choose-what-helps-on-one-part).
+Compare the example with the recording, choose a plugin for this part or hide the suggestion. Check what
+appears in the finished picture in **Review**.
+
+## Set up Rushes
+
+Setup fills the studio window on your first visit. An update leaves existing projects alone.
+Check the suggested edit, download size and estimated time. **Set up everything suggested** saves the
+choices shown, starts the downloads and takes you to your first video. You can try the interview offline.
+Signing in, pairing a computer, letting a plugin draw a scene and sending reports are separate choices.
+
+Choose **Step by step** to review each suggestion. **Change** opens more choices.
+
+1. Choose the [spoken language](languages.md) or let Rushes listen for it in each recording. Menus are in English.
+2. See what this computer can do. To share work, choose [Add device](two-computers.md). Editing on another
+   computer can copy whole recordings there. Each owner chooses whether to share.
+3. Check the projects folder and choose when to review the edit. The folder is on the computer running Rushes.
+   [Sign in](account.md) if you want to load tastes you saved online.
+4. Compare three tastes on the same interview. Choose **Use this taste** for new projects. Existing edits keep
+   their choices. See [Studio credits](credit-footage.md#studio-credits) for the interview and pictures.
+5. Review [speech and writing tools](../models.md#local-models). **Details** shows sizes, licences and computers.
+   Choose **Install missing tools** if offered. You can keep going while the progress bar moves or find the
+   downloads later in Tasks. Choose **Change** to compare models or search Hugging Face.
+6. In **Extras**, watch the [plugin examples](plugins.md). The same plugins are ticked here and on the
+   first page. Untick any to see the download total change. Choose **Install and continue**, or untick
+   them all and choose **Keep built-in tools**. If a download fails, continue with your first edit.
+   You can try the install again in **Settings → Plugins**.
+7. Review [automatic update checks](plugins.md#check-for-updates) and privacy. Rushes waits for you to choose
+   which updates to install. The desktop keeps the answer you gave during installation.
+8. Play the finished interview with sound to hear the cut. **All checks and choices** shows whether Rushes
+   used the supplied transcript. Scroll to the end of the checks to see which tools ran and try them again.
+   Drop your recording below the player, choose
+   **Try the example project** or select **Finish setup** to return to the studio.
+
+Press Enter on a page title to continue. **Back** returns to the previous step. **Skip for now** on the first
+page takes you to Projects. Choose **Finish later** or press Escape to leave. If choices are open, Escape
+closes them first. Return with **Finish setup** in Projects or **Run setup again** in Settings → Advanced or Help.
+
 ## Start a new project
 
-Without a project the home page is a place for a video: drop one on it, or press **Choose a video**. Nothing has to be set
-up first; Rushes picks the hardware and the AI service by itself, and **Settings** and **Hardware** hold both. With
+Without a project the home page is a place for a video: drop one on it, or press **Choose a video**. You can do this
+even if you skipped setup. With
 projects, the page lists them (each is a folder under `--root`) with the state each one is in. Drop a video anywhere on
 it, or press **New project** (or `N`).
 
-Rushes names the project after its file. Click the name to change it. If another project has that name, Rushes adds
+While you drag, the studio shows the file count or type the browser makes available. Release to see the
+recording and its filename. Rushes names the project after its file. Click the name to change it. If another project has that name, Rushes adds
 the first free number. The same page shows your choices.
 
 - **What should this video be?** is free text, for example "a 30 second video for my family, keep the harbour". It goes
   to the storyboard and stays readable there. “9:16 and 30 seconds long” chooses Upright and 30 seconds. Write
   “1:30 long” for a minute and a half. Your picks take priority. Rushes leaves out sentences about subjects you
   ask it to skip before fitting the rest to the length. If nothing would be left, it keeps the sentences and says why.
-- **Shape** (wide or upright), **Length** and **Taste**. They count for this video only, not for the taste.
+- **Shape** (wide or upright), **Length** and **Taste**. Each taste shows an example with your chosen shape.
+  These choices apply to this video only.
 - **More** has how often to ask, the co-pilot and the project's folder, for files you would rather copy in by hand.
 
 Press **Make storyboard**, also while the file is still on its way: it starts when the file is here, wherever
@@ -68,7 +129,7 @@ you make them, and **Finish later** keeps the project in the list, with or witho
 an upload; **Tasks** and the project's card show how far it is, and after a lost connection it goes on by itself.
 
 The first storyboard needs a speech model once, about 486 MB for multilingual `small` on a CPU. The page offers it beforehand.
-Otherwise **Make storyboard** fetches it first and goes on by itself. Without a network, **Use my own transcript** takes
+Unless you deferred it, **Make storyboard** can fetch it on first use. Without a network, **Use my own transcript** takes
 an `.srt` or `.vtt` file when just one recording has a sound track. You can include silent clips alongside it.
 **Nobody speaks in it** goes on without words. **Change** beside your words on the
 storyboard leads back to the page.
@@ -87,6 +148,9 @@ Rushes opens the built-in recording and explains why. NASA does not endorse Rush
 The studio follows your system's light or dark appearance. You can change it under **Settings**, **Appearance**.
 
 To use the studio without a terminal, install the [desktop app](../desktop.md): the same studio in its own window.
+
+In **Hardware**, each computer shows its devices, readiness and the load it reports. Open **Details** to choose
+devices or see which downloads are available.
 
 ## Follow the edit
 
@@ -111,6 +175,10 @@ A new project starts **guided**, at the level you chose last, or at the one [you
 **Hands-off** runs straight through. **Guided** waits for your approval of the storyboard, and after that stops only when
 the taste sets `review.signoff`. **Hands-on** stops after the cut, then waits for look and package approval before rendering.
 When you continue a run that stopped for [sign-off](sign-off.md), only **Hands-off** skips the remaining approvals.
+
+In **Outputs**, only a thumbnail that passes its checks can be **Best**. Select **View picture** to inspect a
+rejected thumbnail, or **Make another** to run the thumbnail step again. When you export the master,
+**Show in folder** opens the project copy on computers that support it. The browser saves a separate download.
 
 ## Finish in another editor
 
@@ -222,6 +290,10 @@ extra footage and sound, on top of a light copy of your recording. You do not ha
 the picture says what is not there yet, such as the cut-out of the person, the skin retouch or the background blur. Each
 of these appears as soon as it is made. **Master** plays the finished video.
 
+Open **Look** to compare camera and caption treatments on a frame of your recording. The camera choices
+depend on the available shots and subject mask. Choose a picture to see it in the player without starting a run.
+Undo restores the previous choice.
+
 The rows under the picture hold the cuts, camera, type, scenes, pictures and sound.
 
 - Click a part to select it and go to it. **Reject** (`R`) turns it off.
@@ -277,7 +349,14 @@ undoes the earlier change in `edits.json` instead of adding the opposite.
 
 ## Choose the pictures over a part
 
-On **Storyboard**, choose a part. **Seen** lists every picture over the voice there. Choose one to change it, start it a
+On **Storyboard**, choose a part. **Why** explains the choice even without a model. If the opening runs
+into speech, use **Start at** to try the nearest clean line. Undo restores the original opening.
+
+Choose **Show numbers here** to draw a chart from a table. Fill in **What is measured** with the comparison
+period or baseline and name the **Source**. On a dark taste, each bar brings its year or category and value
+into view. **Replay** repeats the preview. The chart follows the words in the selected part.
+
+**Seen** lists every picture over the voice there. Choose one to change it, start it a
 word earlier or later, show it longer or shorter, or remove it. **Add a picture** puts another one on the part.
 Where less than a second of you would show between two pictures, the first one runs on to the second. If its file is too
 short for that, the second one starts earlier.
@@ -333,7 +412,8 @@ Select a piece or a caption. Its words are listed in the pane on the right; a wo
   all of them. On a phone, tap.
 - With the keys: `Tab` into the words, the arrow keys to walk, `Shift` with them to mark several, `Space` or `Enter` to
   switch.
-- The line below says what happens to the word you touched. **Listen** plays from a second before it.
+- The new length appears immediately. The waveform closes at the cut and zooms in on the join.
+  **Listen** plays a second on either side where available.
 - Some words run into the word beside them without a gap, and you may hear that cut. The studio says so before you apply
   it, and **Only out of the captions** leaves the sound as it is.
 - **Cut it closer** is there for a word that the cut left out but that can still be heard a little.
@@ -408,7 +488,9 @@ close the page, with what you can still do about them. What is going on right no
 **Settings, Notices** switches kinds off: edits, updates, downloads that help, devices, storage and shared tastes. What went
 wrong always shows.
 
-The version is at the foot of the sidebar. Click it for **Settings, Updates**, where you can check for a newer one.
+Click the version at the foot of the sidebar for **Settings → Updates**. This page covers Rushes, plugins,
+local models and supporting programs. A quiet notice tells you when an update is ready. Use **Update**
+for one item or **Update all** for the eligible items. See [how checks and undo work](plugins.md#check-for-updates).
 
 ## If the page says the studio is missing
 

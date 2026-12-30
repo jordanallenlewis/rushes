@@ -53,6 +53,23 @@ _CODE_FINGERPRINT_EXCLUDE = frozenset(
         "rushes.wake",
         "rushes.generated_media",  # the upload detail, from what the stages noted (made_facts): no stage reads its answer
         "rushes.agent_rights",  # who may sign: it holds a render back, and changes nothing in one
+        # Setting up, updating and choosing on this computer. The answer is in the keys already: the model's name and revision
+        # (model_decision.material, the engine's fingerprint) and the plugin's version (its engine's fingerprint).
+        "rushes.first_setup",
+        "rushes.model_advice",
+        "rushes.model_choices",
+        "rushes.model_decision",
+        "rushes.model_devices",
+        "rushes.paired_hub",
+        "rushes.paired_trial",
+        "rushes.plugin_install",
+        "rushes.plugin_inventory",
+        "rushes.plugin_preferences",
+        "rushes.serve.hub_models",
+        "rushes.serve.model_work",
+        "rushes.serve.start",
+        "rushes.update_catalogue",
+        "rushes.versions",
     }
 )
 # The generation layer (rushes#259) keys what it makes itself: every generated asset is cached under the hash of its

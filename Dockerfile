@@ -24,6 +24,8 @@ ENV DO_NOT_TRACK=1 npm_config_fund=false npm_config_audit=false npm_config_updat
 COPY ui/package.json ui/package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY ui/ ./
+COPY docs/assets/thumbs-target/ /src/docs/assets/thumbs-target/
+COPY src/rushes/data/fonts/ /src/src/rushes/data/fonts/
 RUN npm run build
 
 # --- the wheel (pure Python) and a hash-pinned requirements file from uv.lock, both built on the build platform ----------

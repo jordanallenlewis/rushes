@@ -464,6 +464,7 @@ def test_install_best_is_a_fixed_studio_job(client, monkeypatch):
     import anyio
     import httpx
 
+    from rushes import tools
     from rushes.serve.runs import Runs
 
     seen = []
@@ -473,6 +474,7 @@ def test_install_best_is_a_fixed_studio_job(client, monkeypatch):
         return SimpleNamespace(view=lambda: {"run_id": "install"})
 
     monkeypatch.setattr(Runs, "start", start)
+    monkeypatch.setattr(tools, "can_install_runtimes", lambda: True)
 
     async def inline(fn, *args):
         return fn(*args)
@@ -486,6 +488,10 @@ def test_install_best_is_a_fixed_studio_job(client, monkeypatch):
             assert (await api.head("/api/setup/tools")).status_code == 200 and not seen
             assert (await api.post("/api/setup/tools", json={"tool": "other"})).status_code == 400
             assert (await api.post("/api/setup/tools", json={})).status_code == 202
+            for bad in ([], {}, ["arbitrary-package"], ["onnxruntime", "onnxruntime"], [[]], "faster-whisper"):
+                assert (await api.post("/api/setup/tools", json={"runtimes": bad})).status_code == 400
+            runtimes = {"runtimes": ["faster-whisper", "onnxruntime"]}
+            assert (await api.post("/api/setup/tools", json=runtimes)).status_code == 202
             monkeypatch.setenv("RUSHES_DESKTOP", "cpu")
             monkeypatch.delenv("RUSHES_MANAGED", raising=False)
             blocked = (await api.get("/api/setup/tools")).json()["data"]
@@ -493,4 +499,5 @@ def test_install_best_is_a_fixed_studio_job(client, monkeypatch):
             assert (await api.post("/api/setup/tools", json={})).status_code == 400
 
     asyncio.run(check())
-    assert seen == [(["tools", "install", "best", "--yes"], False)]
+    base = ["tools", "install", "best", "--yes"]
+    assert seen == [(base, False), ([*base, "--setup-runtime", "faster-whisper", "--setup-runtime", "onnxruntime"], False)]

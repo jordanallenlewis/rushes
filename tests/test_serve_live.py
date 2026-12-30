@@ -105,6 +105,33 @@ def test_remote_meters(tmp_path, monkeypatch):
     assert device["util"] == 21 and "secret" not in device
 
 
+def test_paired_cpu_meters_are_addressed_by_device_even_beside_a_gpu(monkeypatch):
+    from rushes.engines import remote
+    from rushes.serve import live
+
+    configs = [remote.RemoteConfig("https://worker.example", worker_id=name) for name in ("quiet", "mixed")]
+    monkeypatch.setattr(remote, "configs_from_env", lambda: configs)
+
+    def health(client):
+        mixed = client.cfg.worker_id == "mixed"
+        return {
+            "machine": client.cfg.worker_id,
+            "busy": mixed,
+            "engines": {"matte_finish/tiles": {"backends": ["cpu", "cuda"] if mixed else ["cpu"]}},
+            "meters": {"cpu": {"util": 35 if mixed else 0, "used_mib": 512, "total_mib": 2048}, "cuda": {"util": 68}},
+        }
+
+    monkeypatch.setattr(remote.Client, "live_health", health)
+    rows = []
+    assert live._workers(rows) == {"quiet": "paired-quiet-cpu", "mixed": "paired-mixed-cuda"}
+    assert [(row["id"], row["util"], row["state"]) for row in rows] == [
+        ("paired-quiet-cpu", 0, "ready"),
+        ("paired-mixed-cuda", 68, "busy"),
+        ("paired-mixed-cpu", 35, "busy"),
+    ]
+    assert rows[0]["used_mib"] == 512 and rows[0]["total_mib"] == 2048
+
+
 def test_worker_only_samples_for_live_health(monkeypatch):
     import io
     from types import SimpleNamespace

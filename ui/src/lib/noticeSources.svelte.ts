@@ -4,12 +4,14 @@ import { untrack } from 'svelte';
 import { managed } from './managed.svelte';
 import { app } from './app.svelte';
 import { devicesSince, endedSince, ownerNotices, runNotice, type Seen } from './happenings';
+import { modelLink } from './localModels';
 import { bytes, ofBytes } from './noticeModel';
 import { notices } from './notices.svelte';
 import { readJsonPref, writeJsonPref } from './prefs';
 import { projectName } from './projects';
 import type { RunRow } from './runs';
 import { shell } from './shell.svelte';
+import { tools } from './tools.svelte';
 import { BEFORE_AN_EDIT, hush, suggestion, type Hushed, type Suggestion } from './suggest';
 import type { Preparation, Run } from './types';
 import { updates } from './updates.svelte';
@@ -23,6 +25,7 @@ const now = () => Date.now() / 1000;
 let before: Run[] = [];
 function runsChanged(runs: Run[]): void {
   for (const n of endedSince(before, runs)) {
+    if (n.run.catalogue) continue; // an update has no video to watch
     const { take, profile } = n.run;
     const row = shell.takes.find((t) => t.take === take)?.runs.find((r) => r.profile === profile) as RunRow | undefined;
     const here = app.route.take === take && app.route.profile === profile && !document.hidden;
@@ -95,6 +98,7 @@ class Suggestions {
   private show(s: Suggestion, project: string): void {
     notices.post({
       key: 'model', weight: 'card', topic: 'models', patient: true, title: s.title, text: s.text, fix: s.detail,
+      link: app.caps.local_models ? { label: 'Compare local models', href: app.caps.first_setup ? '#/setup/speech/' + encodeURIComponent(s.ids[0]) : modelLink(s.ids[0], app.route.profile) } : undefined,
       main: { label: 'Download', run: () => void this.download(s) },
       later: { label: 'Not now', run: () => writeJsonPref(HUSHED, hush(readJsonPref<Hushed>(HUSHED, {}), s.ids.map(id => tag(project, id)), now())) },
     });
@@ -139,11 +143,14 @@ export const suggestions = new Suggestions();
 export function watchHappenings(): void {
   $effect(() => updates.start());
   $effect(() => updates.tell());
+  $effect(() => {
+    if (tools.revision) untrack(() => void updates.refreshCatalogue());
+  });
   $effect(() => managed.start());
   $effect(() => {
     const parts = managed.parts;
     updates.installingPart = !!parts?.job && ['downloading', 'paused', 'checking'].includes(parts.job.state);
-    const here = app.route.view === 'hardware' || app.route.view === 'setup';
+    const here = app.setupSection !== null || app.route.view === 'hardware' || app.route.view === 'setup';
     untrack(() => managed.tell(parts, here));
   });
   $effect(() => { runsChanged(shell.runs); });

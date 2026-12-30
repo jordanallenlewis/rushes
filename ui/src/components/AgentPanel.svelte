@@ -2,6 +2,7 @@
   // The agent, in one conversation: what it does now, what it decided and why (one short message each, in its own
   // words), what it is not sure about, what it asks, and a box to talk to it. Routine choices fold into one quiet line;
   // a single open question follows the history, beside the answer box.
+  import { msg } from '../lib/locale';
   import { tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { CopilotLevel } from '../lib/types';
@@ -146,12 +147,19 @@
     }),
   ]);
   const filled = $derived(!!a.considering || !!a.resolved.length || !!a.uncertain.length || !!decisions.length || !!s.board?.now);
+  const canSuggest = $derived(!summary.needsYou && !a.considering && !answered);
+  const localExamples = $derived.by(() => {
+    if (!canSuggest) return [];
+    if (s.board) return s.board.now?.parts.some(p => p.n === 2) ? [msg('request.open'), msg('request.omit')] : [];
+    if (a.decisions.some(d => d.stage === 'moves')) return [msg('request.zooms'), msg('request.bigger')];
+    return [r.stages.captions ? msg('request.bigger') : msg('request.captions'), msg('request.music')];
+  });
   const examples = $derived.by(() => {
-    if (summary.needsYou || a.considering || answered) return [];
-    if (s.board) return ['About 2 minutes', 'Open with part 2'];
+    if (!canSuggest) return [];
+    if (s.board) return ['About 2 minutes', msg('request.open')];
     if (lead && /blur|background/i.test(activity(lead.name))) return ['Why blur the background?', 'Use less blur'];
-    if (a.decisions.some(d => d.stage === 'moves')) return ['Why did you zoom in?', 'Fewer zooms'];
-    if (r.stages.captions) return ['How did you place the captions?', 'Bigger captions'];
+    if (a.decisions.some(d => d.stage === 'moves')) return ['Why did you zoom in?', msg('request.zooms')];
+    if (r.stages.captions) return ['How did you place the captions?', msg('request.bigger')];
     if (r.stages.cut) return ['What did you leave out?', 'Make the opening shorter'];
     return [];
   });
@@ -608,7 +616,7 @@
   {/if}
   {#if app.route.view !== 'run'}{@render current()}{/if}
   <ThreadPanel bind:this={thread} {s} {readOnly} take={s.take} profile={s.profile} active={live || !!s.active} onrun={() => s.refresh()}
-    items={rows} join={joinRepeats} item={row} {timed} {tail} {filled} {matchTake} {examples} answering={target} {question} bind:text={s.draft} bind:blocking bind:waiting onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
+    items={rows} join={joinRepeats} item={row} {timed} {tail} {filled} {matchTake} {examples} {localExamples} answering={target} {question} bind:text={s.draft} bind:blocking bind:waiting onsent={id => { closed[id] ??= { time: Date.now() / 1000, line: '' }; }} />
 </aside>
 {#if confirmReject}
   <ConfirmDialog title="Reject {confirmReject.count} {confirmReject.name.toLowerCase()} decisions?" message="This asks the agent to redo all {confirmReject.count} in the next run. You can undo it in Review before saving." confirmLabel="Reject all" cancelLabel="Keep them" destructive onconfirm={() => { const g = confirmReject!; confirmReject = null; rejectGroup(g.id, g.name); }} oncancel={() => (confirmReject = null)} />

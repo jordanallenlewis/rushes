@@ -11,6 +11,8 @@ export default defineConfig({
   build: { outDir: 'dist', assetsInlineLimit: 0, sourcemap: false, target: 'es2022' },
   server: {
     host: '127.0.0.1',
+    // Setup previews use the reviewed example stills and the encoder's own caption fonts.
+    fs: { allow: ['.', '../examples/example-interview', '../docs/assets/thumbs-target', '../src/rushes/data/fonts'] },
     // `npm run dev` talks to the mock (or a real serve) through the dev server, keeping every URL relative.
     proxy: {
       '/api': { target: process.env.RUSHES_API ?? 'http://127.0.0.1:8765', ws: true },

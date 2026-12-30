@@ -263,6 +263,8 @@ def test_studio_stops_without_room(tmp_path, monkeypatch, mode):
     reply = result["reply"]
     assert not sent and not result["next"] and not reply.get("undoable")
     assert "editing skills do not fit" in reply["text"] and reply["status"] == "noted"
+    if mode == "change":
+        assert "you can try" in reply["text"] and reply["text"].count(".") == 1
     assert (ctx.take / "edits.json").read_bytes() == before
     assert conversation.history(ctx.take)["messages"][-1] == reply
     if mode == "ask":
@@ -437,6 +439,8 @@ def test_typed_setting_is_not_proposed_again(ctx):
         ("Add captions.", "captions.mode", "running"),
         ("Please turn on subtitles!", "captions.mode", "running"),
         ("No captions", "captions.mode", "off"),
+        ("Add chapters.", "plan.chapters", True),
+        ("Turn the chapters off.", "plan.chapters", False),
         ("Turn captions off", "captions.mode", "off"),
         ("Turn off the music", "sound.music", "none"),
         ("Turn sound effects off", "sound.sfx", "off"),
@@ -452,12 +456,66 @@ def test_plain_setting_needs_no_model(ctx, monkeypatch, text, key, value):
     assert not feedback.read_doc(ctx.take).get("profile")
 
 
+def test_turning_chapters_off_keeps_the_titles_for_later(ctx):
+    from rushes.stages.plan import plan
+
+    from .test_feedback import _edits
+
+    chapters = [{"id": 0, "title": "Introduction"}, {"id": 1, "title": "The comparison"}]
+    _edits(ctx.take, chapters=chapters)
+    for text, expected in [("Turn chapters off.", []), ("Add chapters.", chapters)]:
+        assert conversation.turn(ctx, "change", text, None, None, None)["next"]
+        plan(Ctx(ctx.take, ctx.outdir, ctx.profile))
+        assert read_artifact(ctx.w("plan.json"), "plan")["chapters"] == expected
+        assert read_artifact(ctx.take / "edits.json", "edits")["chapters"] == chapters
+
+
+@pytest.mark.parametrize("text,key", [("Add captions.", "captions.burn"), ("Turn chapters off.", "plan.chapters")])
+def test_a_locked_setting_explains_what_stopped_the_change(ctx, text, key):
+    from rushes import feedback
+
+    ctx.profile.values["locks"] = [key]
+    got = conversation.turn(ctx, "change", text, None, None, None)
+    assert not got["next"] and got["reply"]["status"] == "unchanged"
+    assert "locked" in got["reply"]["text"] and not feedback.read_doc(ctx.take).get("profile")
+
+
+@pytest.mark.parametrize("source", ["overlay", "profile", "both"])
+def test_a_bad_setting_gets_a_correction_before_it_reaches_feedback(ctx, monkeypatch, source):
+    import json
+
+    from rushes import directions, feedback, llm
+
+    ctx.profile.values.update({"camoverlay.enabled": True, "stages.skip": []})
+    key = read_artifact(ctx.w("draft/review.json"), "review_pack")["overlays"][0]["id"]
+    decision = {"id": key, "action": "change", "params": {"size": "larger"}}
+    sent = []
+
+    def answer(self, system, user, schema):
+        assert key in user
+        sent.append(user)
+        if source == "profile":
+            return json.dumps({"decisions": [], "profile": {"camoverlay.size": "larger"}})
+        profile = {"camoverlay.size": ctx.profile.get("camoverlay.size")} if source == "both" else {}
+        return json.dumps({"decisions": [decision], "profile": profile})
+
+    monkeypatch.setattr(llm.Provider, "enabled", True)
+    monkeypatch.setattr(llm.Provider, "complete", answer)
+    got = conversation.turn(ctx, "change", "Enlarge the camera picture", 0.1, key, None)
+    assert len(sent) == 2 and "setting" in sent[1].removeprefix(sent[0])
+    assert got["reply"]["text"] == directions.TRY_CHANGE and not (ctx.take / "edits.json").exists()
+    assert not feedback.read_doc(ctx.take)["decisions"]
+
+
 @pytest.mark.parametrize(
     ("first", "reason"),
     [
         ('{"decisions":[{"id":"caption:deadbeef","action":"reject"}]}', "listed"),
+        ('{"decisions":[{"id":"caption:dead', "cut off"),
         ("incomplete", "change"),
+        ("repeated", "once"),
         ("length", "long"),
+        ("reasoning", "empty"),
     ],
 )
 def test_local_change_retries_briefly_within_the_loaded_context(ctx, monkeypatch, first, reason):
@@ -489,10 +547,13 @@ def test_local_change_retries_briefly_within_the_loaded_context(ctx, monkeypatch
         if len(sent) == 1:
             if first == "incomplete":
                 answer = json.dumps({"decisions": [{"id": caption, "action": "change"}]})
+            elif first == "repeated":
+                answer = json.dumps({"decisions": [good, {"id": caption, "action": "reject"}]})
             elif first != "length":
                 answer = first
         finish = "length" if first == "length" and len(sent) == 1 else "stop"
-        return BytesIO(json.dumps({"choices": [{"finish_reason": finish, "message": {"content": answer}}]}).encode())
+        message = {"reasoning_content": "unfinished"} if first == "reasoning" and len(sent) == 1 else {"content": answer}
+        return BytesIO(json.dumps({"choices": [{"finish_reason": finish, "message": message}]}).encode())
 
     monkeypatch.setattr(llm._DIRECT, "open", reply)
     got = conversation.turn(ctx, "change", "Give the greeting a warmer tone", 0.5, caption, None)
@@ -503,7 +564,7 @@ def test_local_change_retries_briefly_within_the_loaded_context(ctx, monkeypatch
         used = sum(len(m["content"].encode()) for m in body["messages"]) + len(json.dumps(schema).encode())
         assert 0 < body["max_tokens"] <= size - used - 128
     correction = sent[1]["messages"][1]["content"].removeprefix(sent[0]["messages"][1]["content"]).strip()
-    assert reason in correction and len(correction) < 100 and "deadbeef" not in correction
+    assert reason in correction and len(("\n" + correction).encode()) <= 64 and "deadbeef" not in correction
 
 
 def test_model_setting_is_named_in_words_and_stays_the_models(ctx, monkeypatch):

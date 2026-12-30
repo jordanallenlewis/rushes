@@ -36,7 +36,7 @@ class Made:
 def wanted(doc: dict, part: Sequence[Y.Word], size: tuple[int, int], look: Look) -> list[pictures.Need]:
     """The pictures of the scene; `NoPictures` before any is made when it cannot be played in ``look``."""
     if not look.maps and any(s["do"] == "map" for s in doc["steps"]):
-        raise NoPictures(f'maps are not made in the style "{look.name}" yet')
+        raise NoPictures(f'maps are not made in the taste "{look.name}" yet')
     return pictures.needs(doc, D.resolve(doc, part), part, size)
 
 

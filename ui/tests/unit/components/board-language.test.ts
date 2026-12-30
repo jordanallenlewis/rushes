@@ -33,7 +33,7 @@ it('asks about a doubtful recording first and explains the limit only once', asy
 
 it('never changes a fixed profile, and preserves its region', () => {
   render(BoardLanguage, { fixed: true, langs: { 'sun.mov': { ...es, requested: 'es-MX', confirmed: 'es-MX' } }, onread: vi.fn() });
-  expect(screen.getByText('Mexican Spanish, set by the style')).toBeVisible();
+  expect(screen.getByText('Mexican Spanish, set by the taste')).toBeVisible();
   expect(screen.queryByRole('button')).toBeNull();
 });
 

@@ -27,6 +27,24 @@ its own registry, reserves free space on the model disk and verifies file sizes 
 A running worker job blocks preparation. A download blocks new worker jobs, except while it is paused for disk space. Setup never changes the Python
 environment. Older workers can still answer health checks without supporting preparation.
 
+While the computer checks its hardware, it can already answer a readiness request. The studio shows that
+the available tasks are not known yet and checks again automatically.
+
+In [**Settings → Local models**](models.md#local-models), the studio sends `POST /v1/prepare-models` with only the
+identifiers of missing, reviewed models. The paired computer checks its own list and downloads the files itself.
+Its owner has five minutes to choose **Allow** or **Not now** unless **Paired devices may add missing Rushes parts**
+is on. The owner can still choose **Stop**. After refusal or a stop, the same device must wait ten minutes before
+asking again. Other computers can finish their installations.
+
+`POST /v1/model-test` asks the paired computer to run its own built-in sample offline. The studio uses
+`POST /v1/model-control` to pause, resume or cancel a download. These requests use the paired connection and send no footage,
+download address or account details. An unpaired worker can offer only models already installed there.
+
+For [Hugging Face downloads](models.md#find-more-on-hugging-face), `POST /v1/hub-model` sends the job, model,
+public repository name and pinned revision. The receiving computer looks up the files, checks they fit and
+asks its owner to review the licence and approve this download in **Local models**. Permission to install
+missing Rushes parts never skips this review. Any required Hugging Face sign-in stays on that computer.
+
 ## Set up the worker (GPU machine)
 
 1. Install the **same Rushes version** as the client, plus the GPU runtime. NVIDIA on Windows or Linux:
@@ -69,8 +87,8 @@ environment. Older workers can still answer health checks without supporting pre
    worker without one, since the two cuDNN wheels share a folder. The worker loads these libraries from the NVIDIA
    wheels itself and advertises `asr/faster-whisper` on `cuda` only when they load; otherwise its health lists `cpu`
    only, its log names the missing library, and the client keeps transcription local with `the worker offers
-   asr/faster-whisper on no GPU backend`. Whisper weights are downloaded by the worker on its first transcription
-   (into `RUSHES_MODELS` when set).
+   asr/faster-whisper on no GPU backend`. Install the speech model on the worker before its first transcription.
+   Use **Settings → Local models** on that computer or prepare it from a paired studio.
    While the worker transcribes or mattes, this machine runs the stages that do not need it (audio, captions) at the
    same time (ADR 0020).
    In the desktop app, open Hardware on that computer and choose Add graphics filters
@@ -265,8 +283,9 @@ health requests skip sampling, and live samples never enter the worker health ca
 `remote:<backend>` rows (never a host name or address). It also includes `device_memory_gb`, the total memory of the
 GPU per backend it offers (`null` when unknown), which the client uses to resolve `"auto"` parameters (below).
 
-With `partial=1`, the worker waits up to about half a second for the engines. Its reply lists missing details in
-`checking` (`engines` for capabilities and memory, `devices` for names). Older clients get the usual full reply.
+A paired computer answers with what it knows while it checks its graphics card. Other workers wait up to half
+a second for the engines with `partial=1`. The reply lists missing details in `checking` (`engines` for capabilities
+and memory, `devices` for names, `models` for installed files). Older clients receive the last complete reply when available.
 
 A run asks again while the worker checks its engines, up to the probe timeout. After a wake command it uses
 the remaining wake time instead. If the engines are still unknown, Rushes can use an answer from the same

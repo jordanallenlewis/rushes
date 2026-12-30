@@ -34,7 +34,13 @@ test.afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const file = (key: string, duration: number) => ({ key, kind: 'video', duration, width: 640, height: 360, fps: 30, voice: true, light: [true] });
 
-interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; pages?: Record<string, unknown>; /** The next page: more about it, slow or refused in its light look, no picture taken. */ doc?: Record<string, unknown>; slow?: boolean; noLight?: boolean; noOwn?: boolean; /** The look at the server after a change never comes. */ deaf?: boolean; unclean?: Record<string, object>; fits?: Record<string, unknown>; ways?: Record<string, object>; words?: unknown }
+interface Board { ops: Op[]; posts: number; refuse: string | null; making: Record<string, unknown> | null; board: unknown; newest: string; ready: boolean; approves?: boolean; approved?: { ops: number; by: string } | null; sent?: unknown[]; talk?: boolean; offer?: unknown; offers?: { id: string; set: unknown[]; [k: string]: unknown }[]; more?: Record<string, unknown>; pages?: Record<string, unknown>; /** The next page: more about it, slow or refused in its light look, no picture taken. */ doc?: Record<string, unknown>; slow?: boolean; noLight?: boolean; noOwn?: boolean; /** The look at the server after a change never comes. */ deaf?: boolean; unclean?: Record<string, object>; fits?: Record<string, unknown>; ways?: Record<string, object>; words?: unknown;
+  numbers?: object;
+  plugins?: Record<string, unknown>;
+  pluginResults?: Record<string, unknown>;
+  pluginTaste?: { allow: string[] };
+  owner?: boolean;
+}
 async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Promise<Board> {
   const s: Board = { ops: [], posts: 0, refuse: null, making: null, board: data.board, newest: 'aaaaaaaa', ready: true, ...o };
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ rushes_json: 1, command: 'x', warnings: [], error: null, ok: true, data: null, ...(body as object) }) });
@@ -55,7 +61,12 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
       files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25), ...s.more },
       pictures: ['harbour.mov', 'low-water.mp4', ...Object.keys(s.more ?? {})].map((f) => ({ file: f, kind: f.endsWith('.png') ? 'still' : 'clip', seconds: 25, of: f === 'harbour.mov' ? 'this take' : 'the style', ...(s.fits?.[f] ? { fit: s.fits[f] } : {}), ...s.ways?.[f] })),
       offers: (s.offers ?? []).filter((o) => !s.ops.some((x) => x.set?.some((c) => c.entry === `offers/${o.id}` || (o.set as { entry: string }[]).some((q) => q.entry === c.entry)))), log: { start: {}, operations: s.ops }, ...(s.talk ? { strategy: { ...(weighed(s.ops) as object), offer: s.offer ?? null } } : {}),
+      numbers: s.numbers,
       ...(s.pages && { pages: s.pages }),
+      ...(s.plugins && { plugins: Object.fromEntries(Object.entries(s.plugins).filter(([id]) => {
+        const pick = addUp({}, s.ops as Operation[]).entries[`beats/${id}/plugin`] as { decision: string } | undefined;
+        return !pick || pick.decision === 'use';
+      })), plugin_owner: s.owner, plugin_results: s.pluginResults, plugin_taste: s.pluginTaste }),
       ...(s.approves ? { approval: { state: !s.approved ? 'none' : s.approved.ops === s.ops.length ? 'approved' : 'changed', seen: `0000000${s.ops.length}`, at: null, by: s.approved?.by ?? null, changes: s.approved && s.approved.ops !== s.ops.length ? [{ id: data.board.beats[1].id, n: 2, title: 'Tied to the wall', what: 'removed' }] : [] } } : {}),
     } });
   });
@@ -98,15 +109,33 @@ const TITLES = ['Eleven years under water', 'Tied to the wall', 'The water goes 
 test('says at once when the video cannot start where a part was moved to', async ({ page }) => {
   const [a] = data.board.beats;
   await open(page, { unclean: { [a.id]: { no_start: [[2.4, 'runs_on']] } } });
-  const note = page.getByText('The video cannot start here: there is no pause before the first word.');
+  const note = page.getByText('There is no pause before the first word');
   await part(page, TITLES[0]).click();
   await expect(note).toHaveCount(0);
   await page.locator('.panel-body').hover();
   await page.getByRole('button', { name: 'Start one word later' }).click();
   await expect(note).toBeVisible();
-  await expect(note).toContainText('The nearest line that can: “The boat lay under the harbour …”');
-  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(note).toContainText('Start at “The boat lay under the harbour …”');
+  await note.getByRole('button', { name: /Start at/ }).press('Enter');
   await expect(note).toHaveCount(0);
+  await page.locator('[data-command="board.undo"]').click();
+  await expect(note).toBeVisible();
+  await page.locator('[data-command="board.undo"]').click();
+  await expect(note).toHaveCount(0);
+});
+
+test('repairs an opening with no safe start by moving the nearest clean part in one edit', async ({ page }) => {
+  const first = data.board.beats[0];
+  const out = data.board.left_out[0];
+  await open(page, { unclean: {
+    [first.id]: { no_start: [[first.at.t0, 'runs_on']] },
+    [out.id]: { no_start: [[out.at.t0, 'runs_on']] },
+  } });
+  await page.getByRole('button', { name: /Start at “Nobody knew/ }).click();
+  await expect.poll(() => names(page)).toEqual([TITLES[1], TITLES[0], ...TITLES.slice(2)]);
+  await expect(page.getByText('There is no pause before the first word')).toHaveCount(0);
+  await page.locator('[data-command="board.undo"]').click();
+  await expect.poll(() => names(page)).toEqual(TITLES);
 });
 
 test('shows the video as parts with what is heard, seen and why', async ({ page }) => {
@@ -127,6 +156,29 @@ test('shows the video as parts with what is heard, seen and why', async ({ page 
   // no picture for a thumbnail and no other title are made up
   await expect(page.getByText('Thumbnail idea')).toHaveCount(0);
 });
+
+for (const [w, h] of [[1920, 1080], [1080, 1920], [1080, 1080]]) {
+  test(`the whole ${w} by ${h} chart fits the preview on desktop and phone`, async ({ page }) => {
+    const tables = [{ file: 'tide.csv', rows: 3, columns: [{ name: 'hour', kind: 'number' }, { name: 'metres', kind: 'number' }] }];
+    const row = { scene: { data: { kind: 'bars', file: 'tide.csv', title: 'High water', source: 'Harbour office', y: ['metres'] } } };
+    const camera = { x: [[0, 0]], y: [[0, 0]], z: [[0, 1]] };
+    const score = { w, h, fps: 30, frames: 1, palette: { paper: '#112233' }, camera, shapes: {}, nodes: [] };
+    await page.route('**/storyboard/numbers?**', (r) => r.fulfill({ json: { ok: true, data: { tables, row, scene: { score } } } }));
+    await open(page, { numbers: { tables, parts: {} } });
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      if (width === 390) await page.locator('.line').first().click();
+      await page.getByRole('button', { name: 'Show numbers here' }).click();
+      await page.getByLabel('What should it show?').fill('Water level by hour');
+      await page.getByRole('button', { name: 'Make the picture' }).click();
+      const canvas = page.getByLabel('The picture as it will play');
+      await expect(canvas).toBeInViewport({ ratio: 0.99 });
+      const box = (await canvas.boundingBox())!;
+      expect(box.width / box.height).toBeCloseTo(w / h, 2);
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    }
+  });
+}
 
 test('a dialog over the picture can be clicked', async ({ page }) => {
   await open(page);
@@ -170,6 +222,9 @@ test('remove, bring back, move and shorten with the pointer', async ({ page }) =
   await page.mouse.move(from.x + from.width / 2, from.y + 40);
   await page.mouse.down();
   await page.mouse.move(to.x + 60, to.y + 40, { steps: 6 });
+  const moving = page.locator('.cell.lifted');
+  expect((await moving.locator('.name').boundingBox())!.x).toBeGreaterThanOrEqual(from.x);
+  expect((await moving.locator('.pic').boundingBox())!.x).toBeLessThan(to.x + 80);
   await page.mouse.move(to.x - from.width / 2 - 20, to.y + 40, { steps: 3 });
   await page.mouse.up();
   await expect.poll(() => names(page)).toEqual([TITLES[3], TITLES[0], TITLES[1], TITLES[2]]);
@@ -707,11 +762,11 @@ test('a start the final check would refuse is named, and the clip there still sh
   board.beats[0].seen = { ...over('low-water.mp4', 1, 6), from: 21.72, otherwise: { kind: 'speaker' } };
   const s = await open(page, { board, words, fits: { 'low-water.mp4': { run: [[0, 1880], [1, 2023]] } }, unclean: { [A]: { no_start: [[said[1][1], 'runs_on']] } } });
   await part(page, TITLES[0]).click();
-  const row = page.getByTestId('pictures').locator('.row').first(), note = page.getByText('The video cannot start here');
+  const row = page.getByTestId('pictures').locator('.row').first(), note = page.getByText('There is no pause before the first word');
   await expect(row).toContainText('to 2023');
   await expect(note).toHaveCount(0);
   await page.getByRole('button', { name: 'Start one word later' }).first().click();
-  await expect(note).toContainText('The nearest line that can');
+  await expect(note).toContainText('Start at “');
   await page.getByRole('button', { name: 'End one word earlier' }).first().click();
   await expect(note).toHaveCount(1);
   await expect(row).toContainText('to 2023');
@@ -1054,4 +1109,176 @@ test('a page that was opened again since is not marked on its old line', async (
   })();
   await expect(sheet).toBeVisible();
   await expect(box.getByTestId('page-mark')).toHaveCount(0);
+});
+
+test.describe('plugin choices', () => {
+  const key = data.board.beats[0].id;
+  const entry = 'beats/' + key + '/plugin';
+  const suggestion = {
+    id: 'graphics/cinetic', name: 'Cinetic', ready: true, installable: false, version: '3.0.0', files_sha256: 'aa',
+    reason: 'An opening title tells viewers why this boat matters before the interview begins.',
+    alternative: 'Start with the harbour shot.', params: { title: 'Eleven years under water' },
+  };
+  const choice = (s: Board) => addUp({}, s.ops as Operation[]).entries[entry];
+
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/plugins/samples/cinetic.webp*', r => r.fulfill({
+      path: join(process.cwd(), '../src/rushes/data/plugin-samples/cinetic.webp'), contentType: 'image/webp',
+    }));
+  });
+
+  test('installation does not choose a plugin, and only Use requests a preview', async ({ page }) => {
+    let drawn = 0;
+    await page.route('**/api/takes/sample-take/storyboard/plugin/*', r => {
+      drawn++;
+      expect(new URL(r.request().url()).searchParams.get('profile')).toBe('talking-head');
+      return r.fulfill({ path: join(dir, 'still.jpg'), contentType: 'image/jpeg' });
+    });
+    const plugins = { [key]: { ...suggestion, ready: false, installable: true, download_bytes: 50e6 } };
+    await page.route('**/api/plugins', r => {
+      expect(r.request().postDataJSON()).toEqual({ id: suggestion.id, action: 'install' });
+      Object.assign(plugins[key], { ready: true, installable: false });
+      return r.fulfill({ json: { ok: true, data: { state: 'done', run_id: 'install' } } });
+    });
+    const s = await open(page, { owner: true, plugins, approves: true });
+    const card = page.getByRole('region', { name: 'Cinetic for this part' });
+    await expect(card.locator('img[data-product="graphics/cinetic"]')).toHaveAttribute('alt', '');
+    await expect(card).toContainText(suggestion.reason);
+    await expect(card).toContainText(suggestion.alternative);
+    await expect(card).toContainText('No estimate yet');
+    const use = card.getByRole('button', { name: 'Use Cinetic' });
+    await expect(use).toHaveCount(0);
+    await card.getByRole('button', { name: /Install here.*50 MB/ }).click();
+    await expect(use).toBeEnabled();
+    await expect(card).toContainText('Example');
+    expect(drawn).toBe(0);
+    expect(s.posts).toBe(0);
+    const fallback = card.getByRole('checkbox', { name: /if drawing fails/ });
+    await expect(fallback).not.toBeChecked();
+    await fallback.check();
+    await use.click();
+    await expect(card.getByRole('img', { name: /Cinetic drawing/ })).toBeVisible();
+    await expect.poll(() => drawn).toBe(1);
+    expect(choice(s)).toEqual({ id: suggestion.id, decision: 'use', fallback: 'recording' });
+    await page.locator('[data-command="board.undo"]').click();
+    await expect(use).toBeEnabled();
+    expect(choice(s)).toBeUndefined();
+    await expect(fallback).not.toBeChecked();
+  });
+
+  test('all three ways to decline survive a refresh and can be undone', async ({ page }) => {
+    const s = await open(page, { owner: true, plugins: { [key]: suggestion } });
+    for (const [decision, name] of [['scene', 'Just this scene'], ['video', 'For this video'], ['always', 'Always']]) {
+      await page.getByRole('button', { name: /Don’t suggest Cinetic/ }).click();
+      await page.getByRole('button', { name: new RegExp('^' + name) }).click();
+      const undo = page.getByRole('button', { name: 'Undo this choice' });
+      await expect(undo).toBeEnabled();
+      expect(choice(s)).toEqual({ id: suggestion.id, decision, fallback: 'stop' });
+      await page.reload();
+      await expect(page.getByRole('region', { name: 'Plugin choice' })).toContainText('Keeping the recording');
+      await expect(page.getByRole('button', { name: 'Use Cinetic' })).toHaveCount(0);
+      await undo.click();
+      await expect(page.getByRole('button', { name: 'Use Cinetic' })).toBeEnabled();
+      expect(choice(s)).toBeUndefined();
+    }
+  });
+
+  test('Bloodshot stays optional, previews the layers and names the version that drew them', async ({ page }) => {
+    const scene = {
+      ...suggestion, id: 'graphics/bloodshot', name: 'Bloodshot', licence: 'MIT', version: '0.1.0',
+      reason: 'You asked for 3D, so Bloodshot can show three example layers coming apart.',
+      alternative: 'Keep the recording or add your own picture of the layers.', params: { order: '312', spacing: 0.45 },
+    };
+    const image = join(process.cwd(), '../src/rushes/data/plugin-samples/bloodshot.webp');
+    let draws = 0;
+    await page.route('**/api/plugins/samples/bloodshot.webp*', r => r.fulfill({ path: image, contentType: 'image/webp' }));
+    await page.route('**/api/takes/sample-take/storyboard/plugin/*', r => {
+      draws++;
+      return r.fulfill({ path: image, contentType: 'image/webp' });
+    });
+    const s = await open(page, { owner: true, plugins: { [key]: scene } });
+    const card = page.getByRole('region', { name: 'Bloodshot for this part' });
+    await expect(card.getByRole('img', { name: 'Bloodshot', exact: true })).toHaveCSS('height', '30px');
+    await expect(card.getByText('Bloodshot', { exact: true })).toHaveCount(0);
+    await expect(card).toContainText(scene.reason);
+    await expect(card).toContainText('Front to back · 3, 1, 2');
+    await expect(card).toContainText(scene.alternative);
+    await card.getByRole('button', { name: 'Keep the recording' }).click();
+    await expect(page.getByRole('region', { name: 'Plugin choice' })).toContainText('You hid Bloodshot for this scene.');
+    await page.getByRole('button', { name: 'Undo this choice' }).click();
+    await expect(card.getByText('Example', { exact: true })).toBeVisible();
+    expect(draws).toBe(0);
+    await card.getByRole('button', { name: 'Use Bloodshot' }).click();
+    await expect(card.getByText('Three layers in 3D')).toBeVisible();
+    expect(draws).toBe(1);
+    expect(choice(s)).toEqual({ id: scene.id, decision: 'use', fallback: 'stop' });
+    s.pluginResults = { [key]: { suggested: scene.id, used: scene.id, reason: scene.reason, version: scene.version, licence: scene.licence } };
+    await page.reload();
+    await expect(page.getByRole('region', { name: 'Plugin in the finished video' })).toContainText('Used Bloodshot 0.1.0 · MIT');
+  });
+
+  test('the orbit example plays locally and choosing it draws the project scene', async ({ page }) => {
+    const scene = {
+      ...suggestion, id: 'graphics/bloodshot', name: 'Bloodshot', version: '0.1.0',
+      template: 'orbit/clean', description: 'Add a 3D planet with orbiting rings and satellites.', params: {},
+      reason: 'Bloodshot can show rings and satellites orbiting a planet in 3D.', alternative: 'Keep the recording.',
+    };
+    await page.route('**/api/takes/sample-take/storyboard/plugin/*', r => r.fulfill({ path: join(dir, 'still.jpg'), contentType: 'image/jpeg' }));
+    const s = await open(page, { owner: true, plugins: { [key]: scene } });
+    const card = page.getByRole('region', { name: 'Bloodshot for this part' });
+    await expect(card.locator('video')).toHaveAttribute('poster', /bloodshot\.webp/);
+    await expect(card).toContainText(scene.description);
+    await card.scrollIntoViewIfNeeded();
+    await card.getByRole('button', { name: 'Pause the Bloodshot example' }).click();
+    await expect(card.locator('video')).toHaveJSProperty('paused', true);
+    expect(choice(s)).toBeUndefined();
+    await card.getByRole('button', { name: 'Use Bloodshot' }).click();
+    await expect(card.getByRole('img', { name: 'Bloodshot drawing of 3D orbit' })).toBeVisible();
+    await expect(card.locator('video')).toHaveCount(0);
+  });
+
+  test('a finished edit can explain a fallback without offering an unavailable plugin', async ({ page }) => {
+    const why = 'The plugin could not finish drawing the title.';
+    await open(page, {
+      plugins: { [key]: { ...suggestion, ready: false } },
+      pluginResults: { [key]: { suggested: suggestion.id, used: 'recording', why, reason: suggestion.reason } },
+    });
+    const proof = page.getByRole('region', { name: 'Plugin in the finished video' });
+    await expect(proof).toContainText('Suggested Cinetic');
+    await expect(proof).toContainText('Used recording');
+    await expect(proof).toContainText(why);
+    await expect(page.getByRole('region', { name: 'Cinetic for this part' })).toHaveCount(0);
+  });
+
+  test('a viewer on another computer can read the suggestion without making a choice', async ({ page }) => {
+    await open(page, { owner: false, plugins: { [key]: suggestion } });
+    const card = page.getByRole('region', { name: 'Cinetic for this part' });
+    await expect(card).toContainText(suggestion.alternative);
+    await expect(card).toContainText('on the computer running Rushes');
+    await expect(card.getByRole('button')).toHaveCount(1);
+    await expect(card.getByRole('button', { name: /the Cinetic example/ })).toBeVisible();
+  });
+
+  test('allowing a plugin in an editable taste is a separate choice after Use', async ({ page }) => {
+    const pluginTaste = { allow: [] as string[] };
+    await page.route('**/api/takes/sample-take/storyboard/plugin/*', r => r.fulfill({ path: join(dir, 'still.jpg'), contentType: 'image/jpeg' }));
+    await page.route('**/api/plugins', r => {
+      expect(r.request().postDataJSON()).toEqual({ action: 'allow', id: suggestion.id, profile: 'talking-head' });
+      pluginTaste.allow.push(suggestion.id);
+      return r.fulfill({ json: { ok: true, data: {} } });
+    });
+    const s = await open(page, { owner: true, plugins: { [key]: suggestion }, pluginTaste });
+    const allow = page.getByRole('button', { name: 'Allow in this taste' });
+    const use = page.getByRole('button', { name: 'Use Cinetic' });
+    await expect(use).toBeEnabled();
+    await expect(allow).toHaveCount(0);
+    await use.click();
+    await expect(allow).toBeEnabled();
+    expect(choice(s)).toEqual({ id: suggestion.id, decision: 'use', fallback: 'stop' });
+    expect(pluginTaste.allow).toEqual([]);
+    await allow.click();
+    await expect(allow).toHaveCount(0);
+    expect(pluginTaste.allow).toEqual([suggestion.id]);
+    expect(s.posts).toBe(1);
+  });
 });

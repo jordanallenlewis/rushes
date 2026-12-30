@@ -2,6 +2,7 @@
 import type { Feedback, FeedbackDecision, FeedbackNote, NoteMark, ReviewPack, SignoffGroup } from './types';
 import { DECISION_ID, PROPOSED } from './changes';
 import { overlayName, plainOverlay, plainReasons, plainTrim } from './decisionText';
+import { layerOrder } from './plugins';
 
 export type DecisionKind = 'chapter' | 'cut' | 'removed' | 'trim' | 'graphic' | 'overlay' | 'move' | 'caption' | 'picture' | 'sound';
 
@@ -62,7 +63,12 @@ export function decisions(pack: ReviewPack): Decision[] {
   for (const c of pack.chapters)
     out.push({ id: c.id, rev: c.rev, kind: 'chapter', t0: c.t, t1: c.t, label: 'Chapter', text: c.title, stale: c.stale, votable: true });
   for (const g of pack.graphics) {
-    const p = Object.values(g.params ?? {}).filter((v) => typeof v === 'string').join(' · ');
+    // The phrase card also carries word timings, colours and animation settings.
+    const words = g.kind === 'phrase-card' || g.kind === 'title-card'
+      ? [g.params?.title, g.params?.subtitle] : Object.values(g.params ?? {});
+    const p = g.template === 'orbit/clean' ? '3D orbit'
+      : g.template === 'three-layers/clean' ? layerOrder(g.params?.order)
+      : words.filter((v) => typeof v === 'string' && v.trim()).join(' · ');
     out.push({ id: g.id, rev: g.rev, kind: 'graphic', t0: g.out0, t1: g.out1, label: titleCase(g.kind), text: trim(p || g.template), stale: g.stale, votable: true });
   }
   for (const o of pack.overlays)

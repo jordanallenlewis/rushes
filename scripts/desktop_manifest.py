@@ -7,7 +7,7 @@
 
 `make` wants every file of Linux and Windows, each update with the signature the app checks, made with the key whose public
 half is in desktop/src-tauri/tauri.conf.json: a manifest that would leave some computers with a failing update is not
-written. The Mac app may come later: with none of its files the manifest leaves it out, with only some of them nothing is
+written. For a manual release without Mac the manifest leaves it out. With only some of its files nothing is
 written. OLD is the latest.json on the release: for the same version its share of computers stays, also 0.
 Who takes an update at N percent: desktop/core/src/updates.rs.
 """
@@ -40,7 +40,7 @@ FILES = {
     "macos": [("dmg/*.dmg", ".dmg", False), ("macos/*.app.tar.gz", ".app.tar.gz", True)],
     "windows": [("msi/*.msi", ".msi", True)],
 }
-LATER = {"macos"}  # GitHub often has no Mac free, so a release does not wait for this one
+LATER = {"macos"}  # only when the steward chooses without_mac in desktop-release.yml
 
 
 class Refused(Exception):

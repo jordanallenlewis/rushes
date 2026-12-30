@@ -59,6 +59,10 @@ export interface Capabilities {
   ai_services?: boolean;
   /** The first run and the settings page: /api/setup, /api/hardware and POST /api/ai/choose. */
   setup?: boolean;
+  first_setup?: boolean;
+  /** Presence of local privacy tools, disclosed only on the host. */
+  scan_ocr?: boolean;
+  scan_gitleaks?: boolean;
   /** GET/POST /api/telemetry and GET /api/telemetry/report: the anonymous usage reports. */
   telemetry?: boolean;
   /** Run bodies take `hardware.where.<stage>` in `set`: "Where steps run" picks a device per heavy stage (#93). */
@@ -68,6 +72,7 @@ export interface Capabilities {
   /** GET/POST /api/workers and /api/workers/{id}/test|device|remove: pair with workers by a code, test, switch, remove. */
   workers?: boolean;
   readiness?: boolean;
+  local_models?: boolean;
   /** GET/POST /api/sharing: share this computer on the local network. */
   sharing?: boolean;
   /** POST /api/profile/draft and /save take "set": reviewed profile keys beside the builder's answers. */
@@ -197,7 +202,7 @@ export interface Preparation { state: string; manual?: boolean; current?: string
 export interface Readiness {
   message?: string; can_update?: boolean; step?: string; job?: Preparation; parts?: Part[];
   /** Whether it is ready to help, and with what, in one or two sentences. */
-  summary?: { state: 'ready' | 'partly' | 'not' | 'none'; text: string };
+  summary?: { state: 'ready' | 'partly' | 'not' | 'none' | 'checking'; text: string };
   /** Parts added here that can be taken away again. */
   added?: { id: string; name: string; size: number }[];
   tasks?: { id: string; name: string; state: string; missing: string[] }[];
@@ -358,12 +363,26 @@ export interface Source {
 
 export type RunState = 'running' | 'paused' | 'checking' | 'waiting' | 'done' | 'failed' | 'cancelled';
 
+export interface Plugin {
+  id: string; name: string; description: string; version: string; licence: string; terms: string;
+  state: 'ready' | 'install' | 'update' | 'unavailable' | 'unverified'; reason: string;
+  ready: boolean; installable: boolean; managed: boolean; personal: boolean; kept: boolean; disconnected: boolean;
+  installed_bytes: number; installed_estimate_bytes: number; installed_version: string; download_bytes: number;
+  systems: string[]; backends?: string[]; mem_gb: number; temp_bytes: number; shared: string[]; dependencies: string[];
+  sample: boolean; sample_version?: string; projects: string[]; busy: boolean; hidden: boolean;
+  /** Offered only to the owner of a computer that supports setup recommendations. */
+  setup_eligible?: boolean; setup_suggested?: boolean; setup_reason?: string;
+  setup_disk?: number; setup_available_bytes?: number;
+}
+
 export interface Run {
   run_id: string;
   state: RunState;
   take: string;
   profile: string;
   argv?: string[];
+  plugin?: { id: string; action: 'install' | 'update' };
+  catalogue?: { id: string; action: 'update' | 'undo'; revision: string };
   pid?: number | null;
   started?: number;
   ended?: number | null;

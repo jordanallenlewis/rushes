@@ -86,6 +86,7 @@ def test_language_explanation_once():
     assert languages.describe({"a": guessed, "b": guessed}).startswith("Spanish, heard automatically.")
     uncertain = languages.decision("auto", "es", 0.3)
     line = languages.describe({"a": guessed, "b": uncertain})
+    assert line.count("fillers and repeats") == 1
     assert "unclear" in line and line.count("--set transcribe.language=es") == 1
     assert "English" in line and "keeps all takes" in line
     assert not languages.describe({"a": {"silent": True}})

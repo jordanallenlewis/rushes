@@ -697,7 +697,7 @@ def routes(
         if "seen" not in b:
             return step(plan, {})
         if b.get("confirm") != plan.data["style"]:
-            raise HubError("confirm", "a person publishes, on the studio's own page, by typing the style's name", "", "usage")
+            raise HubError("confirm", "a person publishes, on the studio's own page, by typing the taste's name", "", "usage")
         if b["seen"] != plan.data["seen"]:
             raise HubError("changed", "it is no longer what you were shown", "look at it again", "locked")
         return plan.do()

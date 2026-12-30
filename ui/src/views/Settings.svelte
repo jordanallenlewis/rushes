@@ -1,11 +1,12 @@
 <script lang="ts">
+  import ProductLogo from '../components/ProductLogo.svelte';
   // Settings: the parts in a list on the left and the open part as a form of 44 px rows, at most 640 px wide. Every
   // change applies at once. The devices themselves are on the Hardware screen.
   import { tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { commands } from '../lib/commands.svelte';
   import { serviceGroups } from '../lib/aiServices';
-  import { DOCS_URL } from '../lib/home';
+  import { DOCS_URL, REPO_URL } from '../lib/home';
   import { SETTINGS_SECTIONS, modelsRunOn, sectionOf, sectionShown, type SectionId } from '../lib/settings';
   import { readPref, writePref } from '../lib/prefs';
   import { estimateText } from '../lib/setup';
@@ -17,7 +18,9 @@
   import AiChoice from '../components/AiChoice.svelte';
   import Appearance from '../components/Appearance.svelte';
   import Icon from '../components/Icon.svelte';
+  import LocalModels from '../components/LocalModels.svelte';
   import NoticeSettings from '../components/NoticeSettings.svelte';
+  import PluginSettings from '../components/PluginSettings.svelte';
   import Shortcuts from '../components/Shortcuts.svelte';
   import Toolbar from '../components/Toolbar.svelte';
   import UpdateSettings from '../components/UpdateSettings.svelte';
@@ -114,11 +117,15 @@
             <div class="set-what"><span>Documentation</span><small>Opens in the browser.</small></div>
             <a class="btn" href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the docs<Icon name="external" size={14} /></a>
           </div>
+          <div class="set-row">
+            <div class="set-what"><span>Studio credits</span><small>Interview and images from NASA Goddard Space Flight Center / Scientific Visualization Studio (public domain). NASA does not endorse Rushes.</small></div>
+            <a class="btn" href="{REPO_URL || 'https://github.com/jordanallenlewis/rushes'}/blob/main/docs/how-to/credit-footage.md#studio-credits" target="_blank" rel="noopener noreferrer">View credits<Icon name="external" size={14} /></a>
+          </div>
         </div>
         {#if app.has('telemetry')}
           <section aria-labelledby="st-reports">
             <h3 id="st-reports">Usage reports</h3>
-            <UsageReports />
+            <UsageReports review={!!app.caps.first_setup} />
           </section>
         {/if}
 
@@ -133,6 +140,9 @@
         <AiChoice />
 
       {:else if section === 'models'}
+        {#if app.caps.local_models}
+          {#key app.route.modelJob + '/' + app.route.profile}<LocalModels profile={app.route.profile} highlight={app.route.modelJob} />{/key}
+        {/if}
         <div class="set-rows">
           <div class="set-row">
             <div class="set-what"><span>Models run on</span><small>{hw ? modelsRunOn(hw) : 'Looking at this computer…'}</small></div>
@@ -140,13 +150,17 @@
           </div>
           {#if app.caps.ai_services}
             <div class="set-row">
-              <div class="set-what"><span>Text suggestions come from</span><small>{service ? `${service.name}${service.id !== 'none' ? ` · ${service.detail}` : ''}` : 'Looking at the services…'}</small></div>
+              <div class="set-what"><span>Text suggestions come from</span><small>{#if service}<ProductLogo id={service.product} size={16} inline />{service.name}{service.id !== 'none' ? ` · ${service.detail}` : ''}{:else}Looking at the services…{/if}</small></div>
               <a class="btn" href="#/settings/ai">AI services</a>
             </div>
           {/if}
           <div class="set-row">
             <div class="set-what"><span id="st-test">Test these choices</span><small>A sample edit, a short calculation, a two-second export and one request to the service in use. No footage leaves this computer.</small></div>
             <button class="btn" disabled={testing} aria-describedby="st-test" onclick={runCheck}>{testing ? 'Testing…' : check ? 'Test again' : 'Run the test'}</button>
+          </div>
+          <div class="set-row">
+            <div class="set-what"><span>Plugins</span><small>Try animated titles, words timed to speech and 3D scenes.</small></div>
+            <a class="btn" href="#/settings/plugins">Open Plugins</a>
           </div>
         </div>
         <div role="status" aria-live="polite">
@@ -161,6 +175,9 @@
           {/if}
         </div>
 
+      {:else if section === 'plugins'}
+        <PluginSettings />
+
       {:else if section === 'updates'}
         <UpdateSettings />
 
@@ -174,8 +191,8 @@
         <div class="set-rows">
           {#if app.caps.setup}
             <div class="set-row">
-              <div class="set-what"><span>First-run setup</span><small>The same steps again, from hardware to footage. Nothing is reset.</small></div>
-              <a class="btn" href="#/setup">Run the setup again</a>
+              <div class="set-what"><span>First-run setup</span><small>Keep your choices and try the example again.</small></div>
+              <a class="btn" href="#/setup">Run setup again</a>
             </div>
           {/if}
           <div class="set-row">

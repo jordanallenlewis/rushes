@@ -14,7 +14,7 @@ It does not translate the recording or the Studio controls.
 For Chinese, choose Simplified or Traditional to get the right forms of the letters. This choice does not
 convert the text between scripts. To fix just one caption, [edit it in Review](gui.md#correct-a-caption).
 
-Saved projects keep their language settings. If the language says **set by the style**, change
+Saved projects keep their language settings. If the language says **set by the taste**, change
 `transcribe.language` in the [profile](first-run-profile.md#make-a-profile).
 
 ## What Rushes does with the words

@@ -36,6 +36,11 @@ impl Installs {
     pub fn busy(&self) -> bool {
         lock(&self.parts).busy()
     }
+
+    /// The studio reports its connection on opening and whenever it changes.
+    pub fn allows_background_checks(&self) -> bool {
+        lock(&self.parts).allows_background_checks()
+    }
 }
 
 pub fn download_size(bundle: &Bundle) -> Option<u32> {
@@ -158,6 +163,10 @@ pub fn asked(app: &AppHandle, url: &Url) {
     thread::spawn(move || {
         let shared = app.state::<Shared>();
         let Some(bundle) = current(&shared) else {
+            // Even with an external engine the desktop app checks its own releases.
+            if let Ask::Hello(connection) = ask {
+                lock(&shared.parts.parts).connection = Some(connection);
+            }
             return;
         };
         let mut parts = lock(&shared.parts.parts);

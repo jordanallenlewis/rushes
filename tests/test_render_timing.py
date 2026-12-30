@@ -125,6 +125,11 @@ def _render(
         _bumper(tmp_path / "outro.mp4", 1.0)
         prof.values["render.outro"] = str(tmp_path / "outro.mp4")
     prof.values.update(values or {})
+    # Ctx resolves model choices on a private copy. Enable the routes under test before it takes that copy.
+    if mezz:
+        prof.values["skin.enabled"] = True
+    if windows:
+        prof.values["graphics.enabled"] = True
     ctx = Ctx(take=take, outdir=tmp_path / "run", profile=prof)
     fps = fps_of(video_stream(probe(take / "take.mp4")))
     if sound_s:
@@ -170,7 +175,6 @@ def _render(
         from rushes.media import cfr_filter
         from rushes.timeline import from_dicts
 
-        prof.values["skin.enabled"] = True
         ctx.stage = "skin"
         entries = {}
         for k, p in enumerate(from_dicts(pieces, fps)):
@@ -183,7 +187,6 @@ def _render(
     if windows:  # a small graphic in a corner (away from the bars) takes the window path
         still = tmp_path / "g.png"
         _ff("-f", "lavfi", "-i", "color=c=red:s=16x16", "-frames:v", "1", still)
-        prof.values["graphics.enabled"] = True
         ctx.stage = "graphics"
         overlays.register(ctx, "g", "graphic", *graphic_at, (0.9, 0.05, 0.05, 0.05), still, 0)
     ctx.stage = "render"

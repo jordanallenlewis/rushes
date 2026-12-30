@@ -5,6 +5,7 @@
 <script lang="ts">
   import { fileName, matchLine, type LeftOut, type StoryboardMatch } from '../lib/storyboard';
   import Icon from './Icon.svelte';
+  import PluginResult from './PluginResult.svelte';
 
   interface Props { load: () => Promise<Record<string, unknown>>; run: string; onboard?: () => void }
   let { load, run, onboard }: Props = $props();
@@ -74,6 +75,19 @@
         {@render checked(!!match.unsure?.length)}
       </details>
     {:else}<p>{@render head()}</p>{/if}
+    {#if match.plugins?.length}
+      <details>
+        <summary class="plugin-summary"><span class="mark some"><Icon name="image" size={14} /></span><span class="more">Plugins in the finished video</span></summary>
+        <ul class="plugins">
+          {#each match.plugins as result, i (i)}
+            <li>
+              {#if result.part}<b>Part {result.part}{result.title ? `, “${result.title}”` : ''}</b>{/if}
+              <PluginResult {result} />
+            </li>
+          {/each}
+        </ul>
+      </details>
+    {/if}
     {#if without.length}
       <details data-testid="left-out">
         <summary><span class="mark some"><Icon name="image" size={14} /></span><span class="line">{without.length === 1 ? '1 picture of your taste is not in the storyboard you approved' : `${without.length} pictures of your taste are not in the storyboard you approved`}</span><span class="more">{without.length === 1 ? 'See it' : 'See them'}</span></summary>
@@ -106,5 +120,7 @@
   dd { margin: 0; }
   @media (max-width: 640px) { dl div { grid-template-columns: 1fr; gap: 0; } dl { gap: var(--s-2); } }
   li { display: grid; gap: 2px; }
+  .plugin-summary .more { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .plugins { gap: var(--s-4); max-height: 32dvh; overflow: auto; }
   li b { color: var(--c-text); font-weight: var(--fw-md); }
 </style>

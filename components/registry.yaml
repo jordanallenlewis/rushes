@@ -1237,11 +1237,11 @@ components:
   licence_flags:
   - weights-separate
   licence_fit_for_core: core
-  pinned_version: diffusers 0.43.0 (Flux2KleinPipeline); weights from the model repository's main branch
+  pinned_version: diffusers 0.43.0 (Flux2KleinPipeline); weights e7b7dc27f91deacad38e78976d1f2b499d76a294
   update_source:
     type: hf
     id: black-forest-labs/FLUX.2-klein-4B
-  install: pip install "rushes[generate-local]"; hf download black-forest-labs/FLUX.2-klein-4B (the user runs it; Rushes never downloads the weights)
+  install: rushes tools install best
   used_by:
   - thumbnails
   fallback: the thumbnails stage's frame-and-plate recipe; next local image provider
@@ -1285,6 +1285,23 @@ components:
   notes: 'Only CC0 audio may ship in the public repo. Sonniss GDC (royalty-free, no redistribution, no ML training), Mixkit and ZapSplat: point to, never ship.'
   contract: {none: "not called by Rushes: asset pack only"}
 - id: cinetic
+  studio_plugin:
+    name: Cinetic
+    description: Animate your title between waves of light.
+    jobs: {kinetic-text: title-card/clean, title-waves: title-card/waves}
+    adapter: 1
+    systems: [linux-x64]
+    mem_gb: 0.5
+    download_bytes: 50000000
+    installed_estimate_bytes: 100000000
+    temp_bytes: 250000000
+    dependencies: [Python, NumPy, OpenCV, skia-python, uharfbuzz, FFmpeg]
+    revision: ba59853731b5c1a8053fcdc979120f62921ce040
+    licence_sha256: 4575a543ab88dad12ccea7d97e563d0bce5b448b06072e65d3264497dad326df
+    scripts:
+      kinetic.py: 82bae86657f6a2bd739b2fd62bb28a74ebd18e9372f1310eb6daacda6a46b6e7
+      lettering.py: 3e1f1eba4a9179aea19b1a4dd4d8e5b7324096f44a06525748bc81a07b19d82f
+    terms: Keep the MIT licence with copies of the software.
   stage: motion
   name: Cinetic Studio (optional card renderer, graphics/cinetic)
   repo: https://github.com/Leonxlnx/cinetic
@@ -1301,12 +1318,12 @@ components:
   install: 'user-installed from upstream: npx skills add Leonxlnx/cinetic --skill cinetic-studio (or copy skills/cinetic-studio), then the rushes[cinetic] extra (skia-python, uharfbuzz)'
   used_by:
   - motion
-  fallback: HyperFrames (the built-in renderer)
+  fallback: HyperFrames when available
   format_coverage:
   - all
   hardware_profiles:
   - cpu
-  notes: 'Never vendored: graphics/cinetic imports kinetic.py and lettering.py from the user''s install at run time ($RUSHES_CINETIC_DIR or an agent skills folder). Its Python tools make no network calls; its Remotion kit (not used) fetches sounds and logos only when asked. Credit Cinetic (MIT) when it draws your cards.'
+  notes: 'The plugin process loads kinetic.py and lettering.py from a verified copy or a personal install ($RUSHES_CINETIC_DIR or an agent skills folder). Its Python tools make no network calls; its Remotion kit (not used) fetches sounds and logos only when asked. Credit Cinetic (MIT) when it draws your cards.'
   invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_graphics.py; kinetic.py and its lettering.py
     entry: rushes.engines.graphics_cinetic:render_brief
     checked: "2026-12-22"
@@ -1357,6 +1374,18 @@ components:
     frames_in: {"-f": image2pipe, "-c:v": png, "-framerate": "{fps}"}
     frames_out: {"-frames:v": "{frames}", "-c:v": ffv1, "-pix_fmt": yuv444p, "-f": matroska}
 - id: hyperframes
+  studio_plugin:
+    name: HyperFrames
+    description: Time your words to speech over a moonlit landscape.
+    jobs: {timed-phrase: phrase-card/clean, night-landscape: phrase-card/night}
+    adapter: 1
+    systems: [linux-x64]
+    mem_gb: 1.0
+    download_bytes: 250000000
+    installed_estimate_bytes: 800000000
+    temp_bytes: 600000000
+    dependencies: [Node 22.19+, Chrome Headless Shell, FFmpeg]
+    terms: Keep the Apache licence and notices with copies of the software.
   stage: motion
   name: HyperFrames
   repo: https://github.com/heygen-com/hyperframes
@@ -1402,6 +1431,88 @@ components:
     folders: {HYPERFRAMES_CONFIG_DIR: config, HYPERFRAMES_CACHE_DIR: cache, HYPERFRAMES_HISTORY_ROOT: cache/history}
     # at install: the pinned headless Chrome, through the @puppeteer/browsers that the lock file brings
     browser: {install: "chrome-headless-shell@{chrome}", --path: "{dir}"}
+- id: bloodshot
+  studio_plugin:
+    name: Bloodshot
+    description: Add a 3D planet with orbiting rings and satellites.
+    jobs: {3d-scene: three-layers/clean, 3d-orbit: orbit/clean}
+    adapter: 1
+    mem_gb: 1.0
+    temp_bytes: 250000000
+    dependencies: [Python, NumPy, OpenCV, FFmpeg]
+    revision: c39a3753b79a424d3648876a668f4be4cad7d021
+    licence_sha256: b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021
+    # Only a successful native run can clear a package for publication and download.
+    packages:
+      linux-x64:
+        name: bloodshot-scenes-linux-x64.zip
+        reviewed: true
+        dependencies: [GNU C Library 2.27+]
+        download_bytes: 706661
+        installed_estimate_bytes: 706345
+        archive_sha256: 7e598f09c5f975383aaf2a081d16c14a7e5e55ef4e9dfa91ad630ee06ece40ed
+        program_sha256: 9dac533ed9f83499f853f1a9f7541ccf92da959119e9b6cbbaefa1de37210bc8
+        notices_sha256: d6342fb0f26915dc6c3852b44931fb8f1583f3235ca66305a847d942820a5038
+      win-x64:
+        name: bloodshot-scenes-windows-x64.zip
+        reviewed: true
+        download_bytes: 774498
+        installed_estimate_bytes: 774174
+        archive_sha256: c35a7cbface9c242536a30e076bd013d1ab4a6976a6cb610b4c5f5be31bfae51
+        program_sha256: 43d32e167089654a7b20559170929faf6029b0226b862947d665e998f134e5e8
+        notices_sha256: 614745c03346d738e3157102c2179fd3de8f21300d1e5e9226f8dc32589615b3
+      darwin-arm64:
+        name: bloodshot-scenes-macos-arm64.zip
+        reviewed: false
+        dependencies: [macOS 13+]
+        download_bytes: 602533
+        installed_estimate_bytes: 602217
+        archive_sha256: 57328ade5a251f8505a7a4b0e934147bcb8b66895835b8efeeb0b206bcc58003
+        program_sha256: 022a83a16d941c4a32c3384f0ec51c338359b5a601181dd455f6ac2793670cbb
+        notices_sha256: d6342fb0f26915dc6c3852b44931fb8f1583f3235ca66305a847d942820a5038
+    terms: Keep the MIT licence, copyright and third-party notices with copies of the software.
+  stage: motion
+  name: Bloodshot (optional layers and orbit film, graphics/bloodshot)
+  repo: https://github.com/anomalyco/bloodshot
+  homepage: https://github.com/anomalyco/bloodshot
+  licence: MIT
+  licence_flags: [attribution]
+  licence_fit_for_core: core
+  pinned_version: "0.1.0"
+  auto_bump: false
+  update_source:
+    type: github
+    id: anomalyco/bloodshot
+  install: rushes plugins install graphics/bloodshot --yes
+  used_by: [motion]
+  fallback: Keep the recording if approved, otherwise stop for review.
+  format_coverage: [all]
+  hardware_profiles: [cpu]
+  notes: 'One reviewed film using the native Scene3D tracer in a separate process. No compiler or linked FFmpeg. Include the MIT licence and third-party notices with the film. The upstream WGSL tracer skips the overlay mask.'
+  invocation:
+    entry: rushes.engines.bloodshot:command
+    checked: "2026-12-29"
+    argv: {"--backend": "{backend}", "--params-json": "{params}"}
+- id: wgpu-native
+  stage: motion
+  name: wgpu-native (Bloodshot card test build only)
+  repo: https://github.com/gfx-rs/wgpu-native
+  homepage: https://github.com/gfx-rs/wgpu-native
+  licence: MIT OR Apache-2.0
+  licence_flags: [attribution]
+  licence_fit_for_core: reference
+  pinned_version: v29.0.1.1
+  auto_bump: false
+  update_source:
+    type: manual
+    id: gfx-rs/wgpu-native
+  install: See docs/reference/bloodshot.md for the release machine.
+  used_by: [motion]
+  fallback: The processor film needs no card runtime.
+  format_coverage: [all]
+  hardware_profiles: [gpu]
+  contract: {none: "Linked only in the optional Bloodshot test executable on the release machine."}
+  notes: 'The optional test build selects MIT and keeps that licence alongside the executable. Review the linked dependencies and verify the coverage pass on real hardware before distribution.'
 - id: node
   stage: motion
   name: Node.js (a private runtime for HyperFrames)

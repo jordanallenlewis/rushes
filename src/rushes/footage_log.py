@@ -9,8 +9,10 @@ transcribe stage's recogniser, so the log needs no network. ``<folder>/_rushes/l
 
 Invariants:
 - A clip's entry is reused while its file (size, modification time) and the settings that shape it stay the same. Test: tests/test_footage_log.py::test_a_second_log_reuses_unchanged_clips
+- Reuse recognised words only for the exact recogniser and weights. Test: tests/test_speech_choice.py::test_reuse_checks_the_whole_package
 - Find returns the clip and time range of a spoken phrase, exact words first, then the nearest wording. Test: tests/test_footage_log.py::test_find_returns_the_clip_and_time_of_a_phrase
 - Shot search joins neighbouring frames that match into one range, inside the clip, and returns nothing when no frame matches. Test: tests/test_footage_log.py::test_shot_search_returns_the_range_that_shows_it
+- Shot search checks the complete local checkpoint. Test: tests/test_picture_models.py::test_a_bad_helper_blocks_loading
 - Shake and tilt come from the picture only: frame-to-frame jitter beyond a smooth camera path, and the angle of the dominant straight edges. Test: tests/test_footage_log.py::test_shaky_and_tilted_clips_are_flagged
 """
 
@@ -94,6 +96,7 @@ def transcript(clip: Path, work: Path, prof, has_audio: bool) -> tuple[list[dict
     words = read_artifact(ctx.w("words.json"), "words")
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
     info = {"engine": rec.get("engine"), "unheard": rec.get("unheard") or []}
+    info.update({k: rec[k] for k in ("model", "revision", "digest") if k in rec})
     if rec.get("engine") == "none":
         info["reason"] = f"no speech recogniser is set up (rushes[asr] or whisper.cpp) and no {clip.stem}.srt beside it"
     return words, sents, info
@@ -276,10 +279,17 @@ def picture(clip: Path, pr: dict) -> dict:
 # --- the log ---------------------------------------------------------------------------------------------------------
 
 
-def _settings(prof) -> dict:  # noqa: ANN001
+def _settings(prof, work: Path, side: Path | None) -> dict:  # noqa: ANN001
     """The profile values that shape an entry: a change makes every clip's entry be measured again."""
-    keys = [k for k in prof.values if k.startswith(("transcribe.", "asr.", "retakes.", "lint.proper"))]
-    return {k: prof.values[k] for k in sorted(keys)} | {"schema": SCHEMA}
+    from .pipeline import Ctx  # noqa: PLC0415
+    from .stages import transcribe  # noqa: PLC0415
+
+    settings = prof.subset(["retakes", "lint.proper", "transcribe.sentence_gap", "transcribe.language"])
+    if not side:
+        ctx = Ctx(take=work, outdir=work, profile=prof, stage="transcribe")
+        values = ctx.profile.subset(["transcribe", "asr", *transcribe.TRIM_KEYS, *transcribe.NAME_KEYS])
+        settings.update(transcribe._key_values(ctx, values))
+    return settings | {"schema": SCHEMA}
 
 
 def entry(clip: Path, root: Path, prof) -> dict:  # noqa: ANN001
@@ -292,7 +302,7 @@ def entry(clip: Path, root: Path, prof) -> dict:  # noqa: ANN001
         "size": st.st_size,
         "mtime_ns": st.st_mtime_ns,
         "sidecar": [side.name, side.stat().st_mtime_ns] if side else None,
-        "settings": json.loads(json.dumps(_settings(prof), default=str)),
+        "settings": json.loads(json.dumps(_settings(prof, work, side), default=str)),
     }
     cached = work / "entry.json"
     if cached.is_file():
@@ -324,6 +334,9 @@ def entry(clip: Path, root: Path, prof) -> dict:  # noqa: ANN001
 
 def build(folder: Path, prof) -> dict:  # noqa: ANN001
     """Log every clip of ``folder`` into ``<folder>/_rushes/log/`` (log.md and log.json) and return the document."""
+    from . import model_decision  # noqa: PLC0415
+
+    prof = model_decision.apply(prof, paired=True)
     clips = clips_in(folder)
     root = folder / LOG_DIR
     remove_links_out(root.parent)
@@ -447,19 +460,22 @@ def find(doc: dict, phrase: str, limit: int = 10, min_score: float = 0.6) -> lis
 def _shot_scorer(description: str) -> Callable[[list[np.ndarray]], list[float]]:
     """Scores (0..1) of RGB frames against ``description``, from an installed SigLIP 2 checkpoint only. The model and the
     description's side of it are computed once per search."""
+    from . import picture_models  # noqa: PLC0415
     from .contract import RushesError  # noqa: PLC0415
-    from .models import models_dir  # noqa: PLC0415
 
-    path = models_dir() / "siglip2-base-patch16-224"
-    fix = f"install rushes[generate-local] and place google/siglip2-base-patch16-224 in {path}"
-    if not path.is_dir():
-        raise RushesError("engine_unavailable", "no local SigLIP 2 model", fix=fix)
+    mid = picture_models.SIGLIP
+    pin = picture_models.entry(mid)
+    fix = f"install rushes[generate-local] and run hf download {pin['name']} --revision {pin['pinned_version']}"
     try:
-        import torch  # noqa: PLC0415
-        from transformers import AutoModel, AutoProcessor  # noqa: PLC0415
+        with picture_models.verified(mid) as path:
+            import os
 
-        processor = AutoProcessor.from_pretrained(path, local_files_only=True)
-        model = AutoModel.from_pretrained(path, local_files_only=True, use_safetensors=True).eval()
+            os.environ["USE_HUB_KERNELS"] = "NO"
+            import torch  # noqa: PLC0415
+            from transformers import AutoModel, AutoProcessor  # noqa: PLC0415
+
+            processor = AutoProcessor.from_pretrained(path, local_files_only=True, trust_remote_code=False)
+            model = AutoModel.from_pretrained(path, local_files_only=True, use_safetensors=True, trust_remote_code=False).eval()
     except (ImportError, OSError, ValueError, RuntimeError) as exc:
         raise RushesError("engine_unavailable", f"cannot load SigLIP 2: {exc}", fix=fix) from exc
 

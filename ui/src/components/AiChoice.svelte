@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProductLogo from './ProductLogo.svelte';
   // The AI services as rows, for the first run and the settings page. "No AI" is a row like the others.
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
@@ -107,7 +108,7 @@
   {@const k = dom(r.id)}{@const res = results[r.id]}
   <li class="row" data-service={r.id} data-state={r.tone} aria-labelledby="name-{k}">
     <div class="main">
-      <div class="head"><h3 id="name-{k}" tabindex="-1">{r.name}</h3>{#if r.tone !== 'ready' || r.id.startsWith('agent:')}<span class="badge {r.tone}">{r.state}</span>{/if}</div>
+      <div class="head"><h3 id="name-{k}" tabindex="-1"><ProductLogo id={r.product} />{r.name}</h3>{#if r.tone !== 'ready' || r.id.startsWith('agent:')}<span class="badge {r.tone}">{r.state}</span>{/if}</div>
       <p class="detail">{r.detail}</p>
       <p class="sends"><Icon name="lock" size={12} />{SENDS_TEXT[r.sends]}</p>
     </div>
@@ -182,7 +183,7 @@
         <span id="current-title">In use for {profile ? profileName(profile) : 'all tastes'}</span>
         {#if data.routing?.mode && !data.none.in_use}
           <small class="now">Job choices are active. Choosing a single service below replaces them.</small>
-        {:else}<small class="now"><strong>{groups.current.name}</strong>{#if groups.current.id !== 'none'}{' · '}{groups.current.detail}{/if}{' · '}{SENDS_TEXT[groups.current.sends]}</small>{/if}
+        {:else}<small class="now"><strong><ProductLogo id={groups.current.product} size={16} inline />{groups.current.name}</strong>{#if groups.current.id !== 'none'}{' · '}{groups.current.detail}{/if}{' · '}{SENDS_TEXT[groups.current.sends]}</small>{/if}
       </div>
       {#if !profile}<a class="btn" href="#/profiles" title="A taste can have a choice of its own">Choose for one taste</a>
       {:else if data.here}<button class="btn" disabled={saving} title="Take this taste’s own choice out again" onclick={follow}>Follow the settings</button>{/if}
@@ -226,7 +227,7 @@
   .flat .sends { margin-top: 0; }
   .whose { color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
   .head { display: flex; align-items: center; gap: var(--s-4); flex-wrap: wrap; }
-  .head h3 { font-size: var(--fs-md); }
+  .head h3 { display: flex; align-items: center; gap: var(--s-3); font-size: var(--fs-md); }
   .detail { overflow-wrap: anywhere; }
   .sends { display: inline-flex; align-items: center; gap: var(--s-2); margin-top: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); }
   .act { align-self: center; }

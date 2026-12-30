@@ -45,8 +45,18 @@ Give Rushes an interview, a talk to camera, a screen recording, a vlog or a podc
 of each recording, adds captions, zooms, B-roll, graphics and sound, checks the result, and hands you a finished
 video with Shorts and thumbnails. For English speech it can also cut silences, retakes and filler words.
 
+- **[Set up Rushes](docs/how-to/gui.md#set-up-rushes)** in one press or compare three tastes on the same interview.
+  Play the finished edit offline, then drop in your own recording. You can skip setup and return from Help.
 - **You steer, or it runs by itself.** Every cut has a reason you can read. Change any decision and only what changed is
   made again.
+- **Choose a plugin for a scene.** Setup selects compatible plugins for new projects. [Compare examples](docs/how-to/plugins.md)
+  of Cinetic title waves, HyperFrames words timed to speech over a moonlit landscape and a Bloodshot orbit in 3D.
+  Bloodshot draws the orbit and three layers on the processor. It is ready for Linux x64 and
+  Windows x64. Macs with Apple silicon still need a [test on a hosted Mac](docs/reference/bloodshot.md).
+  You can untick any plugin you don’t want.
+  The storyboard asks before using one on a scene. Built-in tools work offline.
+  Review shows which version drew it. [Settings → Updates](docs/how-to/plugins.md#check-for-updates)
+  keeps approved videos on the versions you chose.
 - **Your footage stays with you.** Rushes works on your own computer, with or without a graphics card. No account, no API
   key.
 - **Checked before it is called done:** sound level, sync, leftover pauses, captions, and passwords or keys that show on
@@ -97,6 +107,7 @@ If Rushes saved you an edit, a star helps others find it.
 | **[Taste Library](docs/profiles.md)** | Choose a taste for talking head, tutorial, vlog, podcast, gameplay and more, or [make your own](docs/how-to/house-style.md). [Sign in](docs/how-to/account.md) to find website saves and published tastes |
 | **Your editor** | Export from the studio or command line to [DaVinci Resolve, Premiere Pro, Final Cut Pro or Kdenlive](docs/how-to/nle-export.md) |
 | **Your devices** | [Pair your computers](docs/how-to/two-computers.md) and they share the heavy work |
+| **Local models** | [Compare suggestions](docs/models.md#local-models) or [search Hugging Face](docs/models.md#find-more-on-hugging-face). Install and test models here or on a paired computer, then choose which ones edit your video. |
 | **Your AI agent** | [Let an agent drive it](docs/agents.md), or connect one [over MCP](docs/how-to/mcp.md) |
 
 Want the details? [How it works](docs/architecture.md) · [every stage and its tools](docs/stages/README.md) ·
@@ -129,7 +140,9 @@ rest of the job: it listens to and looks at the recording itself, shows a storyb
 every cut, lets you undo any one of them without starting again, keeps your taste for the next video, and checks the
 result. A chat can also [drive Rushes](docs/how-to/mcp.md).
 
-**Can I edit by hand afterwards?** Yes, in the studio or in [your own editor](docs/how-to/nle-export.md).
+**Can I edit by hand afterwards?** Yes. In [Review](docs/how-to/gui.md#play-and-change-the-edit-before-it-is-made),
+compare camera and caption looks on your recording. Remove a word to see the new length and listen to the join.
+You can also finish in [your own editor](docs/how-to/nle-export.md).
 
 **How is it different from other editors?** [An honest comparison](docs/explanation/comparison.md).
 

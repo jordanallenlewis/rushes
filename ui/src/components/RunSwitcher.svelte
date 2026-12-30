@@ -55,8 +55,9 @@
 </div>
 
 <style>
-  /* a long project name gives way before the style does */
+  /* a long project name gives way before the taste does */
   .sw { position: relative; flex: none; min-width: 0; max-width: 60%; }
+  @media (min-width: 1100px) { .sw { max-width: 30ch; } }
   .cur { max-width: 100%; }
   .p { overflow: hidden; text-overflow: ellipsis; }
   .n { flex: none; }

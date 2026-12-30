@@ -150,6 +150,18 @@ it('names the folder of an output without the folders of the person around it', 
   expect(folderName(null, 'out/master.mp4')).toBe('out');
 });
 
+it('explains why there is no thumbnail even when the gallery is missing', async () => {
+  try {
+    const files = [RUN[1], f('out/thumbnails.json', 150, 'json')];
+    const summary = 'Rushes made no thumbnail because it could not crop out private text.';
+    vi.spyOn(app.client, 'get').mockResolvedValue({ files, running: false });
+    vi.spyOn(app.client, 'qa').mockResolvedValue({} as never);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ items: [], summary })));
+    render(OutputsView, { s: { take: 'demo', profile: 'talking-head' } as never, runs: { row: () => null } as never });
+    expect(await screen.findByText(summary)).toBeVisible();
+  } finally { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); }
+});
+
 it('shows only the credit text from the current listing, even if an earlier read finishes late', async () => {
   vi.useFakeTimers();
   try {
@@ -242,7 +254,10 @@ it('exports an editable ZIP from the keyboard and keeps the download with its pr
     render(OutputsView, { s: { take: 'demo', profile: 'talking-head' } as never, runs: { row: () => null } as never });
     const button = await screen.findByRole('button', { name: 'Export…' });
     await fireEvent.click(button);
-    expect(screen.getByRole('group', { name: 'Finish in another editor' })).toBeVisible();
+    const editors = screen.getByRole('group', { name: 'Finish in another editor' });
+    expect(editors).toBeVisible();
+    const logos = [...editors.querySelectorAll('img[data-product][alt=""]')];
+    expect(logos.map(img => img.getAttribute('data-product'))).toEqual(['premiere', 'resolve', 'fcp', 'kdenlive']);
     expect(screen.getAllByRole('menuitem').map(b => b.querySelector('.what')?.textContent)).toEqual([
       'YouTube', 'Shorts / vertical', 'Premiere Pro', 'DaVinci Resolve', 'Final Cut Pro', 'Kdenlive',
     ]);
@@ -292,4 +307,23 @@ it('explains an export without a cut and clears the progress notice', async () =
     cleanup();
     vi.restoreAllMocks();
   }
+});
+
+it('ranks only checked passes, including when a stale best flag contradicts individual gates', () => {
+  for (const bad of [{ pass: false }, { pass: true, gates: { skin: false } }, { fails: ['eyes'] }, { pass: true, needs_a_look: true }, {}]) {
+    const checks = { 'out/thumbnail_1.jpg': { ...bad, judged_best: true }, 'out/thumbnail_2.jpg': { pass: true } };
+    const items = outputItems(RUN, false, false, checks);
+    expect(items[0].thumb).toBe('out/thumbnail_2.jpg');
+    expect(items.find(i => i.kind === 'thumbnails')?.files[0].path).toBe('out/thumbnail_2.jpg');
+  }
+  const info = thumbnailInfo(JSON.stringify({ items: [{ pass: true, score: { rank: 2 } }, { pass: true, score: { rank: 1 } }] }));
+  expect(outputItems(RUN, false, false, info)[0].thumb).toBe('out/thumbnail_2.jpg');
+  expect(gateLine({})).toBeNull();
+});
+
+it('keeps rejected pictures out of both sidebar rows even if none passed', () => {
+  const checks = { 'out/thumbnail_1.jpg': { needs_a_look: true }, 'out/thumbnail_2.jpg': { gates: { contrast: false } } };
+  const items = outputItems(RUN, false, false, checks);
+  expect(items[0].thumb).toBeNull();
+  expect(items.find(i => i.kind === 'thumbnails')).toMatchObject({ thumb: null, files: [RUN[3], RUN[4]] });
 });

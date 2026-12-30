@@ -45,9 +45,10 @@ answers in well under a second; run `rushes log <folder>` again after adding cli
 rushes log ./rushes --shot "a red car on a bridge" --limit 5
 ```
 
-Install the optional `rushes[generate-local]` extra and put a local copy of the
-`google/siglip2-base-patch16-224` checkpoint (including its processor, tokenizer and safetensors)
-in `$RUSHES_MODELS/siglip2-base-patch16-224`. Set `RUSHES_MODELS` to the directory holding your models.
+Install the optional `rushes[generate-local]` extra. Download the reviewed SigLIP 2 files once with
+`hf download google/siglip2-base-patch16-224 --revision 75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2`.
+Rushes can read this revision in the Hugging Face cache or in `$RUSHES_MODELS/siglip2-base-patch16-224`.
+It verifies the weights, processor and tokenizer before loading them offline.
 
 Each search looks at one frame every two seconds and joins neighbouring matches into one range, best match first. A shot
 shorter than that can be missed, and a description that nothing matches returns nothing. It reads the videos directly, so it

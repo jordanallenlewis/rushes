@@ -249,6 +249,7 @@ def test_the_asr_engine_unloads_its_whisper_model_after_the_job(tmp_path, monkey
 
     fake = types.ModuleType("faster_whisper")
     fake.WhisperModel = WhisperModel  # type: ignore[attr-defined]
+    monkeypatch.setattr("rushes.speech_model.verified_path", lambda model, **kw: tmp_path)
     monkeypatch.setitem(sys.modules, "faster_whisper", fake)
     wav = tmp_path / "a.wav"
     sf.write(str(wav), np.zeros(1600, np.float32), 16000)

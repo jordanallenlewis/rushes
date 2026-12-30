@@ -5,6 +5,8 @@ Invariants:
 - A scene that breaks a rule raises, with the rule in words. Test: tests/test_scenes_make.py::test_a_rule_that_is_broken_is_named
 - A scene opens and ends on a picture. Test: tests/test_scenes_make.py::test_a_scene_never_opens_or_ends_on_an_empty_stage
 - The storyboard and the render get the same score for the same words. Test: tests/test_scenes_make.py::test_same_words_same_score
+- A table follows the video's colours and type unless its scenes have a look of their own. Test: tests/test_numbers_preview.py::test_numbers_follow_the_video
+- Lit bars fill the space above the captions in the preview and film. Test: tests/test_numbers_preview.py::test_bars_fill_the_available_height
 """
 
 from __future__ import annotations
@@ -40,10 +42,36 @@ class Made:
     text_px: float  # the smallest text, in a 1080 lines high (upright: 1080 wide) frame
 
 
-def style_of(cfg: dict, accent: str = "") -> Style:
+def chart_brand(profile: Any) -> dict | None:
+    """Without a chosen scene material, a table uses the same colours and face as the video's cards and captions.
+    Enabling drawn scenes alone does not select the base profile's paper material for tables."""
+    source = getattr(profile, "source", {})
+    material = profile.get("scenes.style")
+    if material not in (None, "paper"):
+        return None
+    # A standalone profile without inheritance metadata may also supply a material for its active scenes.
+    origin = source.get("scenes.style")
+    if (origin and Path(origin).name != "base.toml") or (not origin and material and profile.get("scenes.enabled")):
+        return None
+    keys = ("text_color", "outline_color", "card_color", "accent_color", "font", "font_dir")
+    brand = {k: profile.get(f"brand_values.{k}") for k in keys}
+    for key, colour in (("scenes.paper", "card_color"), ("scenes.ink", "text_color")):
+        if Path(source.get(key, "base.toml")).name != "base.toml":
+            brand[colour] = profile.get(key)
+    return brand
+
+
+def style_of(cfg: dict, accent: str = "", chart: dict | None = None) -> Style:
     """The look of the profile's ``[scenes]``; the accent is the brand's unless the profile sets its own."""
     small, big = FACES[str(cfg.get("fonts") or "clean")]
     own, made = str(cfg.get("accent") or accent or ""), str(cfg.get("style") or "")
+    if chart is not None:
+        from ..captions_place import font_file  # noqa: PLC0415
+
+        colours = numbers.base.chart_palette(chart, own)
+        family, folder = chart.get("font"), chart.get("font_dir") or ""
+        face = font_file(family, True, folder) if family and cfg.get("fonts") != "poster" else None
+        return Style(colours, str(FONTS / small), str(FONTS / big), display=face or "")
     colours = palette(str(cfg.get("paper") or "#f4efe4"), str(cfg.get("ink") or "#1b1813"), own or ACCENT)
     return Style(colours, str(FONTS / small), str(FONTS / big), made="" if made == "icons" else made, own=own)
 
@@ -137,13 +165,16 @@ def _made(
     return Made(f0, f1, s.doc, score, writer, check.smallest(score))
 
 
-def area_of(size: tuple[int, int], floor: float | None) -> tuple[float, float, float, float]:
+def area_of(size: tuple[int, int], floor: float | None, *, lit_bars: bool = False) -> tuple[float, float, float, float]:
     """Where a scene may write, in its own units: inside the margins and above the captions' strip."""
     tall = size[1] > size[0]
     w = 1080.0 if tall else 1920.0
     h = w * size[1] / size[0]
     mx, my = (0.075 * w, 0.07 * h) if tall else (0.06 * w, 0.08 * h)
-    return mx, my, w - mx, h - my if floor is None else min(h - my, (floor - AIR) * h)
+    # The lit chart has a fixed heading and axis. Give the plot the full height between them,
+    # allowing for the camera's 2.4% zoom and the gap below the axis labels.
+    my, air = (0.05 * h, 0.015) if lit_bars else (my, AIR)
+    return mx, my, w - mx, h - my if floor is None else min(h - my, (floor - air) * h)
 
 
 def _numbers(
@@ -154,7 +185,9 @@ def _numbers(
     if f1 - f0 < fps:
         raise Refused("it is shorter than a second")
     try:
-        score = numbers.build(s, part, f0, f1, fps, style, size, area_of(size, floor), text_px, take)
+        lit_bars = "cap" in style.palette and s.doc["data"].get("kind") == "bars"
+        area = area_of(size, floor, lit_bars=lit_bars)
+        score = numbers.build(s, part, f0, f1, fps, style, size, area, text_px, take)
     except ValueError as e:
         raise Refused(str(e)[:400]) from None
     return Made(f0, f1, {"data": s.doc["data"]}, score, {"by": "hand", "why": s.why}, check.smallest(score))

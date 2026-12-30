@@ -76,7 +76,7 @@ def test_optional_graphics_do_not_block_the_local_processor(desktop, monkeypatch
 def test_ffprobe_is_needed_even_with_a_working_encoder(monkeypatch):
     caps = {"ffmpeg": {"present": True, "working_encoders": {"h264_nvenc": True}}, "tools": {"ffprobe": None}}
     monkeypatch.setattr(worker, "worker_engines", lambda _: {})
-    monkeypatch.setattr(readiness.hardware, "detect", lambda: caps)
+    monkeypatch.setattr(readiness.hardware, "detect", lambda **_: caps)
     assert not readiness._probe.__wrapped__(0)[0]["encode/ffmpeg"]
 
 

@@ -20,6 +20,12 @@ keeps its full tag. A confidence score below 0.8 or a conflicting detection leav
 Only confirmed English gets the voice check, name correction and automatic speech cuts described below.
 See [how to check a language](../how-to/languages.md) for Studio controls and the recordings tried.
 
+The [speech model you choose in Settings](../models.md#which-model-edits-the-video) applies to both detection
+and transcription. A choice of multilingual Small stays multilingual even for English. The `english_only` rule
+below applies when the profile or default chooses the size. Changing the model or its files invalidates a previous
+hearing of the same sound. Check `model`, `revision` and `digest` in `work/transcribe.json` for the faster-whisper
+package that ran.
+
 ## Camera signs
 
 Rushes skips the picture pass unless speech contains repeated candidates and RapidOCR is installed.
@@ -272,6 +278,12 @@ whole gap between the aligned words around it: its letters' spikes are not its s
 Only `cut`'s word-level trims read the gap (to find a removed filler's sound, and to keep a kept filler's gap out of a
 removal next to it); pause tightening, captions and loudness see the letters' times, so a kept filler never hides the
 pause around it. `work/trims.json` `aligned_share` (and the cut log line) says what share of words aligned.
+
+When removing English fillers, Rushes also reads the most likely letters within each mark and up to 100 ms
+on either side, stopping at the neighbouring words. A vowel such as “a” can sound like “uh”. If it runs
+straight into the next word and the model hears no break, Rushes keeps it. When the letters suggest
+a word, the transcript keeps its original text and times and adds `word_under_filler`. This also
+protects the speech when you use the saved transcript for another edit.
 
 `transcribe.verbatim = auto` primes the recogniser only when the words will be aligned: without alignment (no model,
 no onnxruntime, a language without a model) the fillers could never be cut and would only show in the captions.

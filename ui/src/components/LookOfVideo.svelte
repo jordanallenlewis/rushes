@@ -125,7 +125,7 @@
   {:else}
     <div class="body two">
       <div class="shown">
-        <div class="frame" aria-busy={drawing}>{#if picture}<img src={picture} alt="A still with the words as chosen" data-testid="look-picture" />{:else}<div class="skeleton blank"></div>{/if}</div>
+        <div class="frame" aria-busy={drawing}>{#if picture}<img src={picture} alt="A still with the words as chosen" data-testid="look-picture" />{:else if drawing}<p class="note" role="status">Loading the preview…</p>{/if}</div>
         <label class="field">Shown on
           <select class="input" bind:value={on}><option value="">The sample</option>{#each takes as t (t.take)}<option value={t.take}>{t.take}</option>{/each}</select>
         </label>
@@ -179,7 +179,6 @@
   .shown { display: flex; flex-direction: column; gap: var(--s-4); min-height: 0; overflow: auto; }
   .frame { flex: none; display: grid; place-items: center; }
   .frame img { max-width: 100%; max-height: 52dvh; border-radius: var(--r-sm); }
-  .blank { width: 100%; aspect-ratio: 16 / 9; border-radius: var(--r-sm); }
   .found { min-height: 0; overflow: auto; }
   ul { list-style: none; margin: 0; padding: 0; }
   .found > ul:not(.plain) > li { display: flex; align-items: start; gap: var(--s-5); padding: var(--s-4) 0; border-top: 1px solid var(--c-line); }

@@ -17,6 +17,7 @@ user's secrets and without a network (`rushes.closed`); ``GraphicsRes.network`` 
 
 Invariants:
 - Pad a one-frame shortfall with transparency and reject a three-frame shortfall. Test: tests/test_graphics.py::test_conform_pads_short_render_with_transparent_frame_and_fails_beyond
+- Keep managed settings and render history out of the installation. Test: tests/test_plugin_install.py::test_private_browser_runtime
 - Run the installed HyperFrames renderer with telemetry disabled. Test: tests/test_graphics.py::test_hyperframes_env_disables_telemetry
 """
 
@@ -240,8 +241,8 @@ def _hf_probe(backend: str) -> bool:
     return backend == "cpu" and bool(tools.hyperframes_status()["ok"])
 
 
-def _render_hyperframes(req: GraphicsReq, ctx: EngineCtx) -> GraphicsRes:
-    st = tools.hyperframes_status()
+def _render_hyperframes(req: GraphicsReq, ctx: EngineCtx, *, managed_dir: Path | None = None) -> GraphicsRes:
+    st = tools.hyperframes_status(managed_dir, recorded_node=True) if managed_dir else tools.hyperframes_status()
     if not st["ok"]:
         raise EngineError("unavailable", f"HyperFrames: {st['reason']}", fix="rushes tools install hyperframes")
     d = Path(st["dir"])
@@ -252,7 +253,8 @@ def _render_hyperframes(req: GraphicsReq, ctx: EngineCtx) -> GraphicsRes:
     cmd = hyperframes_command(d, str(st["node"]), project, out, req.fps)
     try:
         with closed.closed_proxy() as port, closed.closed_command(cmd) as shut:
-            env = tools.hyperframes_env(d) | closed.node_env(port)
+            runtime = ctx.scratch / "runtime" if managed_dir else None
+            env = tools.hyperframes_env(d, runtime=runtime, node=st["node"]) | closed.node_env(port)
             limit = 120 + 30 * req.duration
             # Node writes UTF-8 whatever the system's code page is
             said = {"capture_output": True, "encoding": "utf-8", "errors": "replace"}

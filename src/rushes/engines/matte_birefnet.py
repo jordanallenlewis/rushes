@@ -26,6 +26,7 @@ Invariants:
 - Automatic model selection uses general-lite on CPU and honours explicit overrides. Test: tests/test_matte.py::test_birefnet_auto_model_follows_backend_and_gpu_memory
 - It takes the best model that fits and is downloaded, and says when a better one would fit. Test: tests/test_matte_auto_model.py::test_a_large_card_takes_the_best_model_that_is_there
 - Enable low-memory session options only on CPU. Test: tests/test_matte.py::test_birefnet_low_memory_session_only_on_cpu
+- A conversion binds the actual source bytes, recipe and output. Test: tests/test_matte_fp16.py::test_only_verified_conversions_belong_to_a_model
 """
 
 from __future__ import annotations
@@ -245,18 +246,63 @@ def _sha256(path: Path) -> str:
 
 
 def _source_sha(path: Path) -> str:
-    """The verified model-fetch stamp when present; otherwise a full hash (used by synthetic tests and user models)."""
-    stamp = path.with_name(path.name + ".sha256")
-    try:
-        value = stamp.read_text(encoding="utf-8").strip().lower()
-    except OSError:
-        value = ""
-    return value if re.fullmatch(r"[0-9a-f]{64}", value) else _sha256(path)
+    """A sidecar cannot vouch for the bytes to be converted, even when the size is unchanged."""
+    from .. import models  # noqa: PLC0415
+
+    mid = path.parent.name
+    if mid in MODELS.values() and path.parent == models.models_dir() / mid:
+        entry = models._entry(mid, None)["files"][0]
+        if path.name != entry["name"] or not models._intact(path, entry, deep=False):
+            raise EngineError("unavailable", "The model has changed. Download it again.", fix=f"rushes models fetch {mid}")
+        return entry["sha256"]
+    return _sha256(path)
 
 
 def _fp16_cache_path(model: Path, source_sha: str, converter_version: str) -> Path:
     version = re.sub(r"[^A-Za-z0-9_.-]+", "-", converter_version).strip("-") or "unknown"
     return model.with_name(f"{model.stem}.rushes-fp16-{source_sha}-occ-{version}-r{FP16_RECIPE}.onnx")
+
+
+def _conversion_stamp(dest: Path) -> Path:
+    return dest.with_name(dest.name + ".sha256")
+
+
+def _receipt(dest: Path) -> Path:
+    return dest.with_name(dest.name + ".rushes")
+
+
+def _conversion_hash(dest: Path) -> str:
+    """The receipt ties the output hash to the exact source, converter and recipe in the file name."""
+    stamp, receipt = _conversion_stamp(dest), _receipt(dest)
+    try:
+        if any(p.is_symlink() or not p.is_file() or p.stat().st_nlink != 1 for p in (dest, stamp, receipt)):
+            return ""
+        if stamp.stat().st_size > 66 or receipt.stat().st_size > 512:
+            return ""
+        digest = stamp.read_text(encoding="utf-8").strip()
+        if not re.fullmatch(r"[0-9a-f]{64}", digest) or receipt.read_text(encoding="utf-8") != f"{digest}  {dest.name}\n":
+            return ""
+        return digest if _sha256(dest) == digest else ""
+    except (OSError, UnicodeError):
+        return ""
+
+
+def managed_conversions(mid: str) -> list[Path]:
+    """Only complete copies Rushes built for this pin. Never follow links or remove a whole directory."""
+    from .. import models  # noqa: PLC0415
+
+    if mid not in MODELS.values():
+        return []
+    entry = models._entry(mid, None)["files"][0]
+    source = models.models_dir() / mid / entry["name"]
+    if not models._safe(source) or not source.parent.is_dir():
+        return []
+    prefix = f"{source.stem}.rushes-fp16-{entry['sha256']}-occ-"
+    files = []
+    for dest in source.parent.iterdir():
+        if re.fullmatch(re.escape(prefix) + r"[A-Za-z0-9_.-]+-r\d+\.onnx", dest.name) and _conversion_hash(dest):
+            files.extend([dest, _conversion_stamp(dest), _receipt(dest)])
+    return files
 
 
 def _float32_outputs(model):  # noqa: ANN001, ANN202 - onnx.ModelProto
@@ -355,6 +401,18 @@ def _build_valid_fp16(model: Path, dest: Path, onnx, float16, native: bool = Fal
 
 def _fp16_model(model: Path) -> tuple[Path, str]:
     """Build or verify the atomic fp16 model cache next to ``model``; return its path and content hash."""
+    from .. import models  # noqa: PLC0415
+
+    mid = model.parent.name
+    if mid in MODELS.values() and model.parent == models.models_dir() / mid:
+        with models._one_at_a_time(mid):  # do not remove or replace the source during conversion
+            return _convert(model)
+    return _convert(model)
+
+
+def _convert(model: Path) -> tuple[Path, str]:
+    from .. import models  # noqa: PLC0415
+
     source_sha, version = _source_sha(model), _fp16_recipe_version()
     if not version:
         raise EngineError(
@@ -363,17 +421,13 @@ def _fp16_model(model: Path) -> tuple[Path, str]:
             fix="install the matte extra (pip install 'rushes[matte]'), or set matte.params.precision = \"fp32\"",
         )
     dest = _fp16_cache_path(model, source_sha, version)
-    stamp = dest.with_name(dest.name + ".sha256")
-
-    def intact() -> str:
-        try:
-            digest = stamp.read_text(encoding="utf-8").strip().lower()
-        except OSError:
-            return ""
-        return digest if dest.is_file() and re.fullmatch(r"[0-9a-f]{64}", digest) and _sha256(dest) == digest else ""
-
+    lock = dest.with_name(dest.name + ".lock")
+    if model.parent.parent == models.models_dir() and any(
+        not models._safe(p) for p in (dest, _conversion_stamp(dest), _receipt(dest), lock)
+    ):
+        raise EngineError("unavailable", "This conversion would replace a shared file.", fix="Check the local model folder.")
     with _FP16_LOCK:
-        if digest := intact():
+        if digest := _conversion_hash(dest):
             return dest, digest
         try:
             import onnx  # noqa: PLC0415 - optional matte dependency
@@ -386,13 +440,17 @@ def _fp16_model(model: Path) -> tuple[Path, str]:
             ) from e
         from ..cache import atomic_write, file_lock  # noqa: PLC0415
 
-        with file_lock(dest.with_name(dest.name + ".lock")):
-            if digest := intact():
+        with file_lock(lock):
+            if digest := _conversion_hash(dest):
                 return dest, digest
             _build_valid_fp16(model, dest, onnx, float16, native=version.endswith("+native"))
+            if _source_sha(model) != source_sha:
+                raise EngineError("unavailable", "The model changed during conversion.", fix="Try again.")
             digest = _sha256(dest)
-            with atomic_write(stamp) as tmp:
+            with atomic_write(_conversion_stamp(dest)) as tmp:
                 tmp.write_text(digest + "\n", encoding="utf-8")
+            with atomic_write(_receipt(dest)) as tmp:
+                tmp.write_text(f"{digest}  {dest.name}\n", encoding="utf-8")
             return dest, digest
 
 
@@ -404,10 +462,10 @@ def prepare_fp16(model: Path) -> Path:
     return _fp16_model(Path(model))[0]
 
 
-def _trt_cache_dir(model: Path, source_sha: str) -> Path:
+def _trt_cache_dir(model: Path, graph_sha: str) -> Path:
     from ..models import models_dir  # noqa: PLC0415
 
-    path = models_dir() / "tensorrt" / f"{model.stem}-{source_sha}"
+    path = models_dir() / "tensorrt" / f"{model.stem}-{graph_sha}"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -433,7 +491,7 @@ def _new_session(model: Path, source: Path, backend: str, threads: int, cuda_alg
         options["TensorrtExecutionProvider"] = {
             "trt_fp16_enable": "1" if model != source else "0",
             "trt_engine_cache_enable": "1",
-            "trt_engine_cache_path": str(_trt_cache_dir(source, _source_sha(source))),
+            "trt_engine_cache_path": str(_trt_cache_dir(source, _sha256(model))),
         }
     return ort_session(
         model,
@@ -700,9 +758,20 @@ def _session(
     if model_backend(backend) != "cuda":
         return primary
     key = (_source_sha(source), ort_device(backend), fp16_sha, bool(trt))
-    reference = functools.partial(_new_session, source, source, "cpu", threads, cuda_algo, False) if guard else None
-    fallback = functools.partial(_new_session, source, source, backend, threads, cuda_algo, False)
-    reload_fp16 = functools.partial(_new_session, fp16, source, backend, threads, cuda_algo, trt)
+
+    def verified_fp32(device: str):  # noqa: ANN202
+        if _source_sha(source) != key[0]:
+            raise EngineError("unavailable", "The model changed.", fix="Try again.")
+        return _new_session(source, source, device, threads, cuda_algo, False)
+
+    reference = functools.partial(verified_fp32, "cpu") if guard else None
+    fallback = functools.partial(verified_fp32, backend)
+
+    def reload_fp16():  # noqa: ANN202
+        if _conversion_hash(fp16) != fp16_sha:
+            raise EngineError("unavailable", "The converted model changed.", fix="Try again.")
+        return _new_session(fp16, source, backend, threads, cuda_algo, trt)
+
     return _GuardedFp16Session(primary, reference, fallback, key if guard else None, str(source), reload_fp16)
 
 

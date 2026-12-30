@@ -56,6 +56,11 @@ if TYPE_CHECKING:
 
 HEARTBEAT_S = float(os.environ.get("RUSHES_HEARTBEAT_S") or "30.0")
 
+# Only the stages that produce and check drawings import this module into their code fingerprints.
+# The runner consults the same checks when it decides whether it can reuse a stage.
+plugin_proof = importlib.import_module(".plugin_proof", __package__)
+
+
 STAGE_NAMES = [
     "ingest",
     "analyze",
@@ -482,6 +487,7 @@ class Ctx:
                 self.profile = with_take_values(self.profile, values, "edits.json")
                 self.own = own_values(self, {"profile": values})
         self.profile = importlib.import_module(".languages", __package__).saved(self.profile, self.take, self.outdir)
+        self.profile = importlib.import_module(".model_decision", __package__).apply(self.profile, paired=True)
         # no upscaling past the source (render.upscale). It only changes profile values, which the stage keys hold
         # already, so its code stays out of every stage's code fingerprint (imported by name, not statement).
         self.profile = importlib.import_module(".canvas", __package__).with_source_cap(self)
@@ -744,6 +750,7 @@ def _standing(
                 and not any(stale_reason(ctx.outdir / o) for o in st.outputs)
                 and all(stands(d) for d in deps.get(n, ()))
                 and (finished_key(ctx, st, rec) or cache_key(ctx, st)) == rec.get("key")
+                and plugin_proof.intact(ctx.outdir, st.name, rec)
             )
         except (OSError, RushesError):  # an input that cannot be read: the stage itself reports it
             return False
@@ -977,12 +984,27 @@ def _planned_worker_busy(ctx: Ctx, st: Stage) -> bool:
     return device is not None and lease.busy(device, owner=run.owner if run else None)
 
 
-def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: str | None = None, asked: bool = False) -> str:
+def cache_key(
+    ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: str | None = None, asked: bool = False, drawn: bool = False
+) -> str:
     """The stage key. Overrides record the engine and direct frame processing device that actually ran. ``asked``: with
     every input as the stage was handed it, also the ones it rewrote since (``rushes.kept`` finds results by it)."""
     values = ctx.profile.subset(st.reads)
     if st.key_values:
         values = st.key_values(ctx, values)
+    jobs = {
+        "analyze": ("face", "landmarks"),
+        "matte": ("matte",),
+        "bokeh": ("depth",),
+        "thumbnails": ("thumbnail", "landmarks", "face"),
+        "skin": ("landmarks",),
+        "qa": ("speech", "face"),
+    }
+    if st.name in jobs and ctx.profile.model_decisions:
+        decision = importlib.import_module(".model_decision", __package__)
+        for job in jobs[st.name]:
+            if identity := decision.material(ctx.profile, job):
+                values[f"weights.{job}"] = identity
     if "llm.provider" in values:
         from .skill_guides import stage_keys  # noqa: PLC0415
 
@@ -995,6 +1017,15 @@ def cache_key(ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: s
         values["llm.job_order"] = recommendations()
     if frames_on is not None:  # direct torch stages can fall back independently of their engine
         values["frames_on"] = frames_on
+    if selected := importlib.import_module(".versions", __package__).for_run(ctx.outdir):
+        if used := {k: v for k, v in selected.items() if v and not k.startswith("graphics/")}:
+            values["installed_versions"] = used
+    if st.name == "graphics" and (recordings := plugin_proof.recordings(ctx.outdir, drawn=drawn)):
+        values["plugin_recordings"] = recordings
+    if st.name == "graphics" and st.name not in (ctx.p("stages.skip") or []):
+        # An explicit scene still draws when this taste disables automatic graphics.
+        if devices := plugin_proof.devices(ctx, drawn=drawn):
+            values["plugin_devices"] = devices
     return stage_key(
         st.name,
         st.version,
@@ -1150,6 +1181,7 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "mesh",
             "before",
             "asked_key",
+            "plugin_proof",
             "without_model",
         ):
             s.pop(attr, None)
@@ -1220,8 +1252,10 @@ def run_stage(ctx: Ctx, st: Stage, force: bool = False, lane: str | None = None)
     prev_running = running_stage()
     _RUNNING.stage = st.name
     try:
-        with importlib.import_module(".reply_cache", __package__).using(
-            ctx._shared.get("reply_cache")
+        versions = importlib.import_module(".versions", __package__)
+        with (
+            versions.using(versions.for_run(ctx.outdir)),
+            importlib.import_module(".reply_cache", __package__).using(ctx._shared.get("reply_cache")),
         ):  # model replies recorded / replayed (rushes run --replay)
             return _run_stage(ctx, st, force, lane)
     finally:
@@ -1278,6 +1312,9 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     have_outputs &= all((ctx.outdir / o).exists() for o in prev.get("made") or [])  # outputs a run chose to write
     if have_outputs and prev.get("status") == "done" and prev.get("key") == key and not force:
         bad = [r for o in st.outputs if (r := stale_reason(ctx.outdir / o))]
+        with as_runner():
+            if not bad and not plugin_proof.intact(ctx.outdir, st.name, prev):
+                bad.append("the plugin evidence or the video changed")
         if bad:  # a corrupt or invalid artifact is a cache miss, not a failure
             have_outputs = False
             add_note(ctx, f"{st.name}: re-running, output unusable ({bad[0]})")
@@ -1370,16 +1407,19 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
     info = {**ctx.state["stages"].get(st.name, {}), **info}  # engine, backend, fallbacks recorded by ctx.engines
     if ok:
         # post-run key: a stage may rewrite an input (scan -> edl)
-        key = cache_key(ctx, st)
+        key = cache_key(ctx, st, drawn=True)
         ran = _ran_engine_fp(ctx, st, info)
         frames_on = info.get("frames_on")
         if ran is not None or frames_on is not None:  # key a fallback by what ran
             info = {**info, "planned_key": key}
-            key = cache_key(ctx, st, ran, frames_on=frames_on)
+            key = cache_key(ctx, st, ran, frames_on=frames_on, drawn=True)
         elif chosen := _engine_choice(ctx, st):  # a fallback has none: it is redone once its device is free
             info = {**info, "chosen": chosen}
-        if asked is not None and asked != key:
+        if asked is not None and asked != key and not (st.name == "graphics" and plugin_proof.recordings(ctx.outdir, drawn=True)):
             info = {**info, "asked_key": asked}
+        with as_runner():
+            if (stamp := plugin_proof.stamp(ctx.outdir, st.name)) is not None:
+                info["plugin_proof"] = stamp
         mark(ctx, st.name, "done", key=key, secs=secs, inputs=_run_inputs(ctx, st), **info)
         workfiles.step_done(ctx.outdir, st.name)
         _record_produced(ctx, st.name, key, before, st)
@@ -1440,7 +1480,7 @@ def _from_store(ctx: Ctx, st: Stage, key: str) -> bool:
 
     before = _snapshot(ctx)
     rec = stage_store.restore(ctx, st.name, key)
-    if rec is None:
+    if rec is None or not plugin_proof.intact(ctx.outdir, st.name, rec):
         return False
     if any(stale_reason(ctx.outdir / o) for o in st.outputs) or not all((ctx.outdir / o).exists() for o in st.outputs):
         return False
@@ -1592,7 +1632,7 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
         raise
     try:
         # the take's edits.json, shared with every profile: no feedback apply rewrites it while this run reads it
-        with _edits_lock(ctx):
+        with importlib.import_module(".versions", __package__).job(), _edits_lock(ctx):
             from .draft_held import promote_held  # noqa: PLC0415 - out/ files a draft held back (v0.3 R1)
 
             restore_replaced(ctx.outdir)
@@ -1709,7 +1749,8 @@ def run_lock(outdir: Path, *ctxs: Ctx) -> Iterator[RunLock]:
             owner = lease.open_run(ctxs[0]).owner
             for ctx in ctxs[1:]:
                 lease.open_run(ctx, owner=owner)
-        yield lock
+        with importlib.import_module(".versions", __package__).job():
+            yield lock
     finally:
         _release_when_done(lock, list(ctxs))
 
@@ -1893,7 +1934,9 @@ def _plan_model(ctx: Ctx, bound: Any, backend: str) -> tuple[str, tuple[str, ...
     if bound.manifest.id == "asr/faster-whisper":
         from .engines.asr_model import profile_model  # noqa: PLC0415
 
-        return profile_model(ctx.p), (), params
+        revisions = importlib.import_module(".speech_files", __package__).MODEL_REVISIONS
+        name = profile_model(ctx.p)
+        return (name, (name,), params) if name in revisions else ("local speech model", (), params)
     return (ids[0] if len(ids) == 1 else ", ".join(ids) if ids else "none"), ids, params
 
 
@@ -1901,12 +1944,21 @@ def _plan_candidate(ctx: Ctx, bound: Any, backend: str) -> tuple[dict, tuple[str
     from .engines.ports import device_label  # noqa: PLC0415
 
     model, ids, params = _plan_model(ctx, bound, backend)
+    decision = next(
+        (
+            d
+            for d in (ctx.profile.model_decisions or {}).values()
+            if d.get("engine") == bound.manifest.id and d.get("model") == model
+        ),
+        {},
+    )
     return (
         {
             "engine": bound.manifest.id,
             "backend": backend,
             "lane": device_label(bound.engine, backend),
             "model": model,
+            **({"revision": decision["revision"]} if decision else {}),
             "params": params,
             "available": True,
         },
@@ -1926,6 +1978,14 @@ def _ensure_preflight_models(ctx: Ctx, stage_name: str, candidates: list[tuple[d
         if candidate["backend"].startswith("remote:"):
             continue
         for model in ids:
+            if candidate["engine"] == "asr/faster-whisper":
+                # A sidecar can still supply all the words. Fetch only at first actual recognition.
+                speech_model = importlib.import_module(".speech_model", __package__)
+                if not speech_model.cached(model) and (
+                    not speech_model.auto_fetch(model) or (ctx.profile.model_decisions or {}).get("speech", {}).get("computer")
+                ):
+                    candidate.update(available=False, reason=f"Speech model {model} is missing.", fix=speech_model.CHOOSE)
+                continue
             if model in checked:
                 continue
             checked.add(model)
@@ -2014,13 +2074,29 @@ def _without_the_model(sctx: Ctx, name: str, family: str, bound: Any) -> tuple[A
                 info = (member.health_or_known().get("engines") or {}).get(bound.manifest.id) or {}
             except RushesError:
                 info = {}
+            choice = next(
+                (
+                    d
+                    for d in (sctx.profile.model_decisions or {}).values()
+                    if d.get("engine") == bound.manifest.id and d.get("model") in ids
+                ),
+                None,
+            )
+            if choice:
+                if not importlib.import_module(".engines.model_pin", __package__).matches(info, choice):
+                    lacking.append((member, [choice["model"]]))
+                continue
+            if bound.manifest.id == "asr/faster-whisper":
+                continue
             advertised = info.get("models")
             if missing := [model for model in ids if isinstance(advertised, list) and model not in advertised]:
                 lacking.append((member, missing))
         for member, missing in lacking:
-            fix = "; ".join(f"rushes models fetch {model}" for model in missing)
+            fix = "run on the worker: " + "; ".join(f"rushes models fetch {model}" for model in missing)
+            if bound.manifest.id == "asr/faster-whisper":
+                fix = remote_api.model_missing(member, missing)["fix"]
             reason = f"remote worker lacks model {', '.join(missing)}"
-            shown = dict(candidate, available=False, reason=reason, fix=f"run on the worker: {fix}")
+            shown = dict(candidate, available=False, reason=reason, fix=fix)
             shown |= {"lane": f"remote:{remote_api.machine_label(member)}", "computer": remote_api.computer_id(member)}
             rejected.append(shown)
             member.blocked_engines[bound.manifest.id] = reason
@@ -2280,7 +2356,7 @@ def _run(
     if "qa" in names and "qa" not in (ctx.p("stages.skip") or []):
         from . import toolreport  # noqa: PLC0415
 
-        ready = toolreport.machine(ctx.p, ctx.profile.section)
+        ready = toolreport.machine(ctx.p, ctx.profile.section, ctx.profile.model_decisions)
         ctx._shared["tool_ready"] = ready
         for message in toolreport.preflight(ctx.p, ready, names):
             log(f"tools: {message}")

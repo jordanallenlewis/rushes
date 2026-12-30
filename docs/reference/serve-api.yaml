@@ -82,7 +82,7 @@ info:
     a private LAN address. Every request carries the session token (Bearer header, `t` query or the `rushes_t_<port>`
     cookie). Host must be the bound address (or localhost on loopback) with the port; a request with an Origin must
     come from that same origin. No CORS. Usage reports are not collected. The internet is
-    used only by requests that say so: signing in to and testing AI services, downloads, /api/updates/check, and /api/hub
+    used only by requests that say so: signing in to and testing AI services, downloads, /api/updates/check, /api/updates/catalogue/check, and /api/hub
     (shared tastes), and by what a run or a question to the agent uses by the profile's choice.
     A refusal of a /api/hub route carries data.code, a word that does not change: off, closed, unreachable, signed_out,
     no_key, no_index, expired, blocked, not_listed, not_found, bad_answer, bad_signature, old_index, agent, confirm,
@@ -124,6 +124,7 @@ paths:
     get:
       tags: [cli]
       summary: rushes contract --json (with data.serve)
+      description: Local requests include scan_ocr and scan_gitleaks capability flags for installed privacy tools. No tool paths are included.
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -147,7 +148,7 @@ paths:
               required: [answers]
               properties:
                 answers: {type: object, additionalProperties: true}
-                set: {type: object, description: "capability profile_keys: reviewed keys (rushes.setkeys) written after the answers, each text, a number or a boolean", additionalProperties: {oneOf: [{type: string}, {type: number}, {type: boolean}]}}
+                set: {type: object, description: "With profile_keys, reviewed keys follow the answers as text, numbers or booleans. The builder also accepts a spoken language, a review level, built-in platform names and tags as comma-separated text, a VMAF notice threshold from 90 to 100, scan.on_hit (fail or cut) and scan.ocr (true with RapidOCR). Custom scan words stay outside the builder.", additionalProperties: {oneOf: [{type: string}, {type: number}, {type: boolean}]}}
       responses:
         "200": {description: "envelope; data has toml and errors", content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}
         "401": {$ref: "#/components/responses/Unauthorized"}
@@ -194,7 +195,7 @@ paths:
   /api/profile/save:
     post:
       tags: [serve]
-      summary: Save a validated draft in the user profiles folder with mode 0644
+      summary: Save a validated draft in the user profiles folder with mode 0600
       requestBody:
         required: true
         content:
@@ -204,7 +205,7 @@ paths:
               required: [answers]
               properties:
                 answers: {type: object, additionalProperties: true}
-                set: {type: object, description: "capability profile_keys: reviewed keys (rushes.setkeys) written after the answers, each text, a number or a boolean", additionalProperties: {oneOf: [{type: string}, {type: number}, {type: boolean}]}}
+                set: {type: object, description: "With profile_keys, reviewed keys follow the answers as text, numbers or booleans. The builder also accepts a spoken language, a review level, built-in platform names and tags as comma-separated text, a VMAF notice threshold from 90 to 100, scan.on_hit (fail or cut) and scan.ocr (true with RapidOCR). Custom scan words stay outside the builder.", additionalProperties: {oneOf: [{type: string}, {type: number}, {type: boolean}]}}
                 overwrite: {type: boolean, default: false, description: "Keep the existing choice unless the source has No AI."}
                 copy_of: {type: string, description: "Source profile. No AI on either side keeps AI off."}
       responses:
@@ -395,13 +396,15 @@ paths:
   /api/setup:
     get:
       tags: [serve]
-      summary: "Whether the first run was finished or skipped on this computer (settings.toml exists): {done, first}. first: it was not, and there is no project yet, so the studio opens the setup by itself"
+      summary: "Return done and first. Version 1 adds owner, revision, choices, defaults, jobs, skipped, features, proof and step for local clients."
+      parameters:
+        - {in: query, name: version, schema: {type: integer, enum: [1]}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [serve]
-      summary: "Finish or skip the first run: {done: true}. Writes no choice"
+      summary: "Save setup answers or dismiss with an empty object for legacy clients"
       requestBody:
         required: true
         content:
@@ -409,11 +412,117 @@ paths:
             schema:
               type: object
               additionalProperties: false
+              properties:
+                step: {enum: [language, computers, projects, taste, speech, extras, privacy, video]}
+                revision: {type: integer}
+                choices: {type: object, additionalProperties: {enum: [saved, declined, deferred]}}
+                jobs:
+                  description: Reviewed references for a saved speech choice. No transfer starts from this list.
+                  type: array
+                  maxItems: 8
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [job, computer, model, revision]
+                    properties:
+                      job: {type: string}
+                      computer: {type: string}
+                      model: {type: string}
+                      revision: {type: string}
+                      picked: {type: boolean}
+                skipped: {type: array, maxItems: 8, items: {type: string}}
+                features:
+                  description: Plugins selected in Extras. New projects may suggest verified choices on the storyboard. Saving starts no download and grants no permission to draw.
+                  type: array
+                  uniqueItems: true
+                  items: {enum: [graphics/cinetic, graphics/hyperframes, graphics/bloodshot]}
+                builtin_writer: {type: boolean, description: "Suggest built-in writing only if no provider is configured."}
+                defaults: {type: object, properties: {profile: {type: string}, language: {type: string}, review: {type: string}, subtitles: {type: string}}}
+                source: {enum: [person, suggestion]}
+                leave: {type: boolean}
+                finish: {type: boolean}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
         "415": {$ref: "#/components/responses/Error"}
+  /api/setup/storage:
+    post:
+      tags: [serve]
+      summary: "Check the installation's own folders and report free space to the local owner"
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "403": {$ref: "#/components/responses/Error"}
+  /api/setup/movie:
+    post:
+      tags: [serve]
+      summary: "Test the bundled sample with profile, language, captions, speech, models and features, or release a movie by key"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+  /api/setup/movie/{key}:
+    get:
+      tags: [serve]
+      summary: "Play a finished setup example on this computer"
+      parameters:
+        - {in: path, name: key, required: true, schema: {type: string}}
+      responses:
+        "200": {description: Video}
+        "206": {description: Video range}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/plugins:
+    get:
+      tags: [serve]
+      summary: "List reviewed plugins, installation options and affected projects on this device"
+      description: |
+        For the local owner, setup_eligible marks individual choices and setup_suggested marks the set that fits together.
+        Each plugin includes setup_reason, setup_disk and setup_available_bytes so Setup can show why a plugin was
+        left out and account for local model downloads on the same disk.
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [serve]
+      summary: "Change one plugin on this computer. Install and update share the Setup run."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [id, action]
+              properties:
+                id: {type: string, enum: [graphics/cinetic, graphics/hyperframes, graphics/bloodshot]}
+                action: {type: string, enum: [install, update, remove, keep, disconnect, reset, allow]}
+                profile: {type: string, description: "Required only for allow. An editable taste in your profile folder."}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "202": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/plugins/samples/{name}:
+    get:
+      tags: [serve]
+      summary: "A verified example or still packaged with Rushes"
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: "WebM or WebP"}
+        "206": {description: "Part of the example"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/setup/tools:
     get:
       tags: [serve]
@@ -424,6 +533,7 @@ paths:
     post:
       tags: [serve]
       summary: "Start tools install best --yes. Poll the returned run id"
+      description: "An empty object requests all optional first-choice tools. Setup can instead request only named local model runtimes."
       requestBody:
         required: true
         content:
@@ -431,6 +541,13 @@ paths:
             schema:
               type: object
               additionalProperties: false
+              properties:
+                runtimes:
+                  type: array
+                  minItems: 1
+                  maxItems: 3
+                  uniqueItems: true
+                  items: {type: string, enum: [faster-whisper, onnxruntime, mediapipe]}
       responses:
         "202": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -471,7 +588,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [serve]
-      summary: "Look for a newer release by itself, once a day while the studio is open (off at first); the answer is GET /api/updates's. Only from the device itself (403)"
+      summary: "Look for a newer release by itself, once a day while the studio is open (on for new installations); the answer is GET /api/updates's. Only from the device itself (403)"
       requestBody:
         required: true
         content:
@@ -501,6 +618,59 @@ paths:
               additionalProperties: false
               properties:
                 auto: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/updates/catalogue:
+    get:
+      tags: [serve]
+      summary: Read the last verified list and compare installed versions on this computer without contacting a publisher
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [serve]
+      summary: Save a local choice or start a supervised update of one item or all eligible items
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, id]
+              properties:
+                action: {type: string, enum: [update, undo, keep, later, resume]}
+                id: {type: string, description: "Installed ID or all for Update all"}
+                revision: {type: string, description: "Required for update and undo. The revision returned with the displayed list."}
+                offline: {type: boolean, description: "For update or undo, use only complete cached downloads."}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "202": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
+  /api/updates/catalogue/check:
+    post:
+      tags: [serve]
+      summary: Check the public signed list without installing anything. Automatic checks wait for idle time and an unmetered connection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                auto: {type: boolean}
+                offline: {type: boolean}
+                metered: {type: boolean}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -637,6 +807,136 @@ paths:
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+  /api/local-models/hub:
+    post:
+      tags: [serve]
+      summary: Search for a compatible Hugging Face export or manage a reviewed download.
+      description: >-
+        Only the local studio accepts this request. Search sends a job, query and optional cursor.
+        Install requires the repo, revision, model, job, computer and approval from the displayed result.
+        Status returns progress and the sign-in methods available for a gated download.
+        Only the downloading computer accepts credentials. Tokens never appear in responses.
+        Allow requires the displayed approval for the incoming request. Controls name the active id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [search, install, status, allow, pause, resume, retry, cancel, token, saved, local, signout, check, browser, device]
+                profile: {type: string}
+                id: {type: string}
+                job: {type: string}
+                query: {type: string}
+                cursor: {type: string}
+                repo: {type: string}
+                model: {type: string}
+                computer: {type: string}
+                revision: {type: string}
+                approval: {type: string}
+                save: {type: boolean}
+                token: {type: string, writeOnly: true, format: password}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+  /api/local-models:
+    get:
+      tags: [serve]
+      summary: Compare local models on this computer and devices it may use.
+      description: >-
+        Available to a person on this computer when capabilities.local_models is true.
+        The response includes languages, devices, tools and one row per job. Each row gives the suggestion,
+        current choice, saved preference, source and eligible alternatives. Sizes are bytes. Speeds are
+        seconds per minute or per task. Missing evidence has no score. The copies list previews safe
+        removal. Work lists each selected job, destination, progress in bytes and sample status.
+        When Python packages are missing, packages lists the affected jobs and a command for the host.
+      parameters:
+        - {$ref: "#/components/parameters/profile"}
+        - name: progress
+          in: query
+          description: >-
+            Set to 1 for active and recent model jobs. Set to setup to include work, preparation,
+            speech and hub transfers without probing hardware again. A shared download counts once.
+          schema: {type: string, enum: ["1", setup]}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+    post:
+      tags: [serve]
+      summary: Choose, install, test or remove reviewed local models.
+      description: >-
+        Send one action. The reply contains the updated suggestions for the requested profile.
+        An empty language list restores the default. An explicit profile setting still wins.
+        Install accepts a list of picks. Use and measure each accept one pick. Use saves a preference
+        only after a successful offline test. Measure requires installed files. A control names an id
+        from work and applies to that computer's download or the individual test.
+        Use speech instead of id to control the matching storyboard download.
+        Preview checks a taste draft without writing it. Setup requires the extra bytes shown for
+        each pick and a use flag for an explicit change. A larger transfer needs a new approval.
+        Removal requires a current preview of the revision and space in bytes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                profile: {type: string, default: talking-head}
+                reset: {enum: [speech, align, face, landmarks, matte, thumbnail, depth, audiotag]}
+                languages: {type: array, items: {type: string, pattern: "^[a-z]{2,3}$"}}
+                remove: {type: string}
+                revision: {type: string}
+                space: {type: integer, minimum: 1}
+                control: {enum: [pause, resume, cancel]}
+                id: {type: string}
+                speech: {type: string}
+                preview:
+                  type: object
+                  required: [answers, set]
+                  additionalProperties: false
+                  properties:
+                    answers: {type: object}
+                    set: {type: object}
+                intent: {enum: [install, use, measure, setup]}
+                picks:
+                  type: array
+                  minItems: 1
+                  maxItems: 8
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [job, computer, model, revision]
+                    properties:
+                      job: {type: string}
+                      computer: {type: string}
+                      model: {type: string}
+                      revision: {type: string}
+                      extra: {type: integer, minimum: 0}
+                      use: {type: boolean}
+              oneOf:
+                - required: [reset]
+                - required: [languages]
+                - required: [remove, revision, space]
+                - required: [control, id]
+                - required: [control, speech]
+                - required: [preview]
+                - required: [intent, picks]
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Error"}
+        "413": {$ref: "#/components/responses/Error"}
+        "415": {$ref: "#/components/responses/Error"}
   /api/workers/{worker}/readiness:
     parameters: [{name: worker, in: path, required: true, schema: {type: string}}]
     get:
@@ -2099,6 +2399,8 @@ paths:
         offers: pictures the storyboard could show and does not (src/rushes/storyboard/offers.py), [{id, of:
         style|folder, file, kind, part, n, word, from, hold, seconds, instead, set}]. set is what taking it sends to
         .../edits, empty where it has no part yet or no time to be seen; offers/<id> {left: true} leaves it out.
+        plugins maps parts to currently eligible offers. Each names a plugin, its reason, alternative and local
+        availability. plugin_owner allows local choices. plugin_taste.allow lists permissions on your editable copy. plugin_results maps finished parts to suggested, used and why.
         board.beats[].seen is what shows now: a clip the words placed starts where it fits them in the part as it is.
         board.beats[].proposed: what was first proposed, where somebody chose pictures or a clip starts elsewhere now.
       parameters:
@@ -2110,6 +2412,22 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/storyboard/plugin/{beat}:
+    get:
+      tags: [serve]
+      summary: Draw a small still of a plugin chosen for a part on this computer
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: beat, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: A preview drawn with the chosen text and colours
+          content:
+            image/png:
+              schema: {type: string, format: binary}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
   /api/takes/{take}/storyboard/edits:
     post:
       tags: [serve]
@@ -2117,6 +2435,7 @@ paths:
       description: |
         In process, also while a run holds the take. Entries: beats/<id>/keep {keep}, beats/<id>/start {t0},
         beats/<id>/end {t1} (inside the part's own times), order/<id> {rank}, title (text, at most 120 characters),
+        beats/<id>/plugin {id, decision: use|scene|video|always, fallback: recording|stop} for a local choice,
         beats/<id>/camera {camera: push-in|still}, beats/<id>/seen {seen: {kind, file, from, hold, start, layout, insert, placed, more: [the
         pictures after it]} or {kind: filmed}}, beats/<id>/fit {fit: {<file>: {seconds, fit, fits?}}, free?} (what decides which part of
         each clip shows, as in pictures; only the server writes it; an empty fit: the taste said something before and does not any more), beats/<id>/type@<ms> {type: a change to the large words}, offers/<id> {left: true},
@@ -2392,6 +2711,23 @@ paths:
               type: object
               required: [private]
               properties: {profile: {type: string}, private: {type: boolean}}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/takes/{take}/look-frame:
+    get:
+      tags: [serve]
+      summary: Compare camera and caption looks on one frame of the edit
+      description: |
+        Returns the source pictures as image data URLs (main and optional cam), the nearest available
+        luminance mask (mask and its role, main or cam), their shared edit time in seconds (at), and
+        camera and caption settings. When there is no mask the pictures follow the requested time.
+        No edit is written and no run starts.
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile"}
+        - {name: at, in: query, schema: {type: number, minimum: 0, default: 0}}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}

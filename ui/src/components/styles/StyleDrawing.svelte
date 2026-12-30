@@ -3,7 +3,8 @@
   // their own letters, size, colour and place, and below it the pieces it cuts the video into.
   import { drawing, HIGH, WIDE } from '../../lib/styleDrawing';
   import type { StyleFacts } from '../../lib/types';
-  let { facts, kind }: { facts: StyleFacts; kind: string } = $props();
+  import type { Snippet } from 'svelte';
+  let { facts, kind, children }: { facts: StyleFacts; kind: string; children?: Snippet } = $props();
   const d = $derived(drawing(facts)); const b = $derived(d.box);
   const tall = $derived(b.h > b.w);
   const uid = $props.id();
@@ -14,7 +15,11 @@
   <linearGradient id="{uid}-l" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color={d.paint.light} /><stop offset="1" stop-color={d.paint.dark} /></linearGradient>
   <g clip-path="url(#{uid}-c)">
     <rect x={b.x} y={b.y} width={b.w} height={b.h} fill="url(#{uid}-l)" />
-    {#if kind === 'screen'}
+    {#if children}
+      <svg x={b.x} y={b.y} width={b.w} height={b.h} viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice">
+        {@render children()}
+      </svg>
+    {:else if kind === 'screen'}
       <rect fill={d.paint.near} x={b.x + b.w * 0.1} y={b.y + b.h * 0.12} width={b.w * 0.8} height={b.h * 0.6} rx="1.5" />
       <rect fill={d.paint.far} x={b.x + b.w * 0.14} y={b.y + b.h * 0.2} width={b.w * 0.18} height={b.h * 0.46} rx="0.8" />
       {#each [0.22, 0.32, 0.42, 0.52] as y, i (y)}<rect fill={d.paint.far} x={b.x + b.w * 0.37} y={b.y + b.h * y} width={b.w * (i % 2 ? 0.3 : 0.46)} height={b.h * 0.045} rx="0.6" />{/each}

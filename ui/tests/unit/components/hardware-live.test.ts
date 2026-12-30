@@ -18,9 +18,11 @@ it('reports missing sensors, clears stale readings and stops sampling on close',
   }).mockRejectedValue(new Error('unavailable'));
   const view = render(Hardware);
   await vi.advanceTimersByTimeAsync(1);
+  expect(screen.getByRole('meter')).toHaveAttribute('aria-valuenow', '0');
+  await fireEvent.click(screen.getByRole('button', { name: /Details for/ }));
   await fireEvent.click(view.container.querySelector('[data-device="cpu"] .pick')!);
   expect(screen.getByText(/Not reported by this device/)).toHaveTextContent('memory use, temperature');
-  expect(screen.getByRole('meter')).toHaveAttribute('aria-valuenow', '0');
+  expect(screen.getByRole('meter', { name: 'Load of Processor' })).toHaveAttribute('aria-valuenow', '0');
   await vi.advanceTimersByTimeAsync(3000);
   expect(screen.queryByRole('meter')).toBeNull();
   expect(screen.getByText('Live readings are unavailable. Retrying…')).toBeVisible();

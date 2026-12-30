@@ -30,6 +30,16 @@ function open(shown: boolean, answer: (body: Record<string, unknown>) => unknown
 }
 
 describe('numbers on a part', () => {
+  it('shows the stated baseline and stops on the last frame when motion is reduced', async () => {
+    const data = { ...doc, note: 'Height above chart datum' };
+    open(true, () => ({ tables: [table], entry: ENTRY, row: { ...row, scene: { data } }, scene: { score } }), '', [table], data);
+    await fireEvent.click(screen.getByText('Change'));
+    const canvas = await screen.findByLabelText('The picture as it will play');
+    expect(canvas).toHaveAccessibleDescription('Height above chart datum · The harbour office');
+    await fireEvent.click(screen.getByText('Replay'));
+    await fireEvent.click(screen.getByText('Show last frame'));
+    expect(screen.getByText('Replay')).toBeVisible();
+  });
   it('asks in words, shows the picture and keeps it as one edit', async () => {
     const { asked, sent } = open(false, () => ({ tables: [table], entry: ENTRY, row, drop: ['scenes/old'], by: 'rules', scene: { score } }));
     await fireEvent.click(screen.getByText('Show numbers here'));

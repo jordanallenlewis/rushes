@@ -272,12 +272,21 @@ jobs:
             /.gitattributes
             /.github/
             /desktop/
+            /docs/assets/thumbs-target/nasa-2-degrees/plate.jpg
+            /docs/assets/thumbs-target/nasa-2-degrees/subject-alpha.png
+            /docs/assets/thumbs-target/nasa-2-degrees/subject.jpg
             /docs/assets/thumbs-target/nasa-ice-age/plate.jpg
             /docs/design/GLOSSARY.md
+            /examples/example-interview/setup.json
+            /examples/example-interview/setup.mp4
             /examples/sample-take/
             /scripts/ci/
             /scripts/licence_check_js.mjs
             /src/rushes/pipeline.py
+            /src/rushes/data/fonts/AbrilFatface-Regular.ttf
+            /src/rushes/data/fonts/Anton-Regular.ttf
+            /src/rushes/data/fonts/instrument-serif/InstrumentSerif-Regular.ttf
+            /src/rushes/data/plugin-samples/
             /src/rushes/data/schema/profile.schema.json
             /src/rushes/data/schema/artifacts/edit_log.json
             /tests/data/

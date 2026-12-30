@@ -29,3 +29,6 @@ ui/mock/.hub-clips/
 
 # the take lock rushes run holds while it writes edits.json
 .edits.lock
+
+# Local studio state captures
+.look/

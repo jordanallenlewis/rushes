@@ -14,7 +14,7 @@
   const keys = $derived(commands.shown('view.sidebar', 'Mod+\\'));
 </script>
 
-<header class="toolbar" {...dragRegion()}>
+<header class="toolbar" class:project={!!tail} {...dragRegion()}>
   <div class="lead">
     <button class="btn icon ghost side-toggle" data-command="view.sidebar" aria-label="{shell.rail ? 'Show' : 'Hide'} the sidebar" aria-expanded={!shell.rail} title="{shell.rail ? 'Show' : 'Hide'} the sidebar ({keys})" onclick={() => shell.toggleSidebar()}><Icon name="sidebar" /></button>
     <button class="btn icon ghost nav-open" aria-label="Open navigation" onclick={() => (shell.navOpen = true)}><Icon name="sidebar" /></button>
@@ -56,21 +56,23 @@
   :global(html[data-captions='page']) .toolbar { padding-right: calc(138px + var(--s-4)); }
   :global(html[data-material='mica']) .toolbar { background: transparent; }
   :global(html[data-inactive]) .c, :global(html[data-inactive]) .c.here { color: var(--c-faint); }
-  /* Review with a question open has one more button: the way back to the projects, also in the sidebar, gives its room */
+  /* Centre the tabs while both sides fit. Reserve the run switcher and a readable slice of the name
+     when measuring the first row. If the actions need more space they get their own row. */
+  @media (min-width: 1100px) {
+    .project { display: flex; flex-wrap: wrap; height: auto; row-gap: 0; }
+    .project .lead, .project .trail { flex: 1 0 0; min-width: min-content; min-height: calc(var(--w-toolbar) - 1px); }
+    .project .centre { flex: none; }
+    .project .crumb { flex: 1; min-width: min-content; }
+    .project .c.here { flex: 1 0 auto; width: 8em; max-width: max-content; }
+  }
+  /* Make room for Review's actions. Projects is also in the sidebar. */
   @media (min-width: 1100px) and (max-width: 1599px) {
-    .toolbar:has(:global([data-command='review.sign'])) a.c, .toolbar:has(:global([data-command='review.sign'])) a.c + :global(svg) { display: none; }
-  }
-  @media (min-width: 1100px) and (max-width: 1399px) {
-    .toolbar:has(:global([data-command='review.sign'])) { column-gap: var(--s-4); }
-    .toolbar:has(:global([data-command='review.sign'])) .trail { gap: var(--s-3); }
-    .toolbar:has(:global([data-command='review.sign'])) :global(.cur .n) { display: none; }
-  }
-  @media (min-width: 1100px) and (max-width: 1279px) {
-    .toolbar:has(:global([data-command='review.sign'])) { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; height: auto; min-height: var(--w-toolbar); }
-    .toolbar:has(:global([data-command='review.sign'])) .centre { grid-row: 2; grid-column: 1 / -1; padding-bottom: var(--s-4); }
-    .toolbar:has(:global([data-command='review.sign'])) .trail { grid-column: 2; grid-row: 1; }
+    .project:has(:global([data-command='review.apply'])) { column-gap: var(--s-4); }
+    .project:has(:global([data-command='review.apply'])) .trail { gap: var(--s-3); }
+    .project:has(:global([data-command='review.apply'])) a.c, .project:has(:global([data-command='review.apply'])) a.c + :global(svg) { display: none; }
   }
   @media (pointer: coarse) { .toolbar { height: auto; min-height: var(--w-toolbar); padding-top: var(--s-2); padding-bottom: var(--s-2); } }
+  @media (pointer: coarse) { .project:has(:global([data-command='review.apply'])) .trail { gap: var(--s-4); } }
   @media (max-width: 1099px) {
     /* no room for one row: where you are keeps a width that can be read, the buttons go under it when they no longer fit
        beside it, and the views have a row of their own */

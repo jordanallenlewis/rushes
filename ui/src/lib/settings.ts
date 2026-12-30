@@ -6,7 +6,8 @@ export const SETTINGS_SECTIONS = [
   { id: 'account', label: 'Account', icon: 'person', aliases: ['sign in', 'sign out', 'log in', 'log out', 'my account', 'handle'] },
   { id: 'appearance', label: 'Appearance', icon: 'contrast', aliases: ['look', 'colours', 'colors'] },
   { id: 'ai', label: 'AI services', icon: 'spark', aliases: ['llm', 'model server', 'provider', 'agent programs', 'privacy'] },
-  { id: 'models', label: 'Models', icon: 'chip', aliases: ['speed', 'check'] },
+  { id: 'models', label: 'Local models', icon: 'chip', aliases: ['speed', 'check'] },
+  { id: 'plugins', label: 'Plugins', icon: 'grid', aliases: ['install', 'Cinetic', 'HyperFrames', 'Bloodshot', '3D', 'motion graphics'] },
   { id: 'updates', label: 'Updates', icon: 'download', aliases: ['version', 'about rushes', 'check for updates', 'new version', 'release notes'] },
   { id: 'notices', label: 'Notices', icon: 'bell', aliases: ['notifications', 'alerts', 'messages'] },
   { id: 'shortcuts', label: 'Shortcuts', icon: 'keyboard', aliases: ['rebind', 'key bindings', 'change a shortcut'] },
@@ -19,7 +20,7 @@ type Caps = Pick<Capabilities, 'ai_services' | 'setup' | 'hub'>;
 export function sectionShown(id: SectionId, caps: Caps, updates = true): boolean {
   if (id === 'ai') return !!caps.ai_services;
   if (id === 'account') return !!caps.hub;
-  if (id === 'models') return !!caps.setup;
+  if (id === 'models' || id === 'plugins') return !!caps.setup;
   if (id === 'updates') return updates;
   return true;
 }

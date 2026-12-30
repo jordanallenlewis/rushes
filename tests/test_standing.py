@@ -126,11 +126,13 @@ def test_every_turn_is_in_the_record_with_its_model_and_skills(tmp_path, monkeyp
         assert [(s["name"], s["form"]) for s in row["skills"]] == [(n, "full") for n in skill_guides.JOBS["notes"]]
 
 
-def test_a_turn_without_room_stops_and_is_kept_as_a_note(tmp_path, monkeypatch):
+def test_a_turn_without_room_stops_and_is_kept_as_a_note(tmp_path, monkeypatch, capsys):
     ctx, base, _, sent = _project(tmp_path, monkeypatch, 4096)
     got = thread.say(ctx, base, _words(1), at=0.5, llm=True)
     assert not sent and got["reply"]["status"] == "noted"
     assert any("editing skills do not fit" in w for w in got["warnings"])
+    assert got["warnings"] == [got["reply"]["text"]]
+    assert "Add captions" in got["reply"]["text"] and "tokens" not in capsys.readouterr().err
 
 
 def test_rules_come_from_the_profile_only(tmp_path, monkeypatch):

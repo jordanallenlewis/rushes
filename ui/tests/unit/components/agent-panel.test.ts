@@ -229,6 +229,44 @@ it('saves a note only when the conversation capability is absent', async () => {
   expect(app.client.say).not.toHaveBeenCalled();
 });
 
+it('offers supported edits instead of questions when no service is available, and waits for Send', async () => {
+  app.caps.ai_services = true;
+  vi.spyOn(app.client, 'aiServices').mockResolvedValue({
+    provider: 'auto', none: { in_use: false }, local: { in_use: false }, routing: { available: [] },
+  } as never);
+  const { s } = open();
+  s.run.stages.captions = { name: 'captions' } as never;
+  const field = await screen.findByPlaceholderText('Request a change');
+  expect(field).toHaveAccessibleDescription('Adjust captions, music and pauses without AI. For questions, choose a service in Settings.');
+  expect(screen.queryByText('How did you place the captions?')).toBeNull();
+  expect(screen.getByRole('button', { name: 'No music' })).toBeVisible();
+  await fireEvent.click(screen.getByRole('button', { name: 'Bigger captions' }));
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue('Bigger captions');
+  expect(app.client.say).not.toHaveBeenCalled();
+  await fireEvent.keyDown(field, { key: 'Enter' });
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ mode: 'change', text: 'Bigger captions' })));
+  expect(field).toHaveAccessibleDescription(/without AI/);
+  expect(screen.queryByRole('button', { name: 'No music' })).toBeNull();
+});
+
+it('shows storyboard commands when the profile has AI off and only suggests parts that exist', async () => {
+  app.caps.ai_services = true;
+  vi.spyOn(app.client, 'aiServices').mockResolvedValue({ own: true, provider: 'none', none: { in_use: true } } as never);
+  const { s } = open();
+  const board = new BoardSession(app.client, s.take, s.profile);
+  board.answer = { ...examples, state: 'ready', rev: 'abc', log: { start: {}, operations: [] } } as unknown as BoardAnswer;
+  s.board = board;
+  const field = await screen.findByPlaceholderText('Request a change');
+  expect(field).toHaveAccessibleDescription('Move or remove parts and change the title without AI. For questions, choose a service in the Taste Library.');
+  expect(screen.getByRole('button', { name: 'Leave out part 2' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Open with part 2' })).toBeVisible();
+  board.answer = { ...board.answer, board: { ...board.answer.board, beats: board.answer.board.beats.slice(0, 1) } };
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Open with part 2' })).toBeNull());
+  expect(screen.queryByRole('button', { name: 'Leave out part 2' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'No music' })).toBeNull();
+});
+
 it('suggestions fill and focus the box, never overwrite a draft or send, and hide for a point and a queued turn', async () => {
   const { s } = open();
   const field = screen.getByLabelText('Message to Rushes');

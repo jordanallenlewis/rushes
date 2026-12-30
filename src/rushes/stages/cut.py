@@ -12,6 +12,7 @@ The words validator requires whole sentences and word boundaries. Other engines 
 so the scan covers every sentence overlapping a final piece.
 
 Invariants:
+- Turning chapters off also hides approved storyboard chapters. Test: tests/test_storyboard_bind.py::test_chapters_are_where_the_storyboard_has_them
 - Without confirmed English keep the whole recording, except for privacy and manual edits. Test: tests/test_keep_speech.py::test_manual_and_private
 - Give a whole opening word room at the recording boundary. Test: tests/test_edges.py::test_recording_head_has_room_for_finished_bus
 - Play chosen scripted takes in script order. Test: tests/test_script_takes.py::test_cut_plays_the_five_chosen_takes_in_script_order
@@ -21,6 +22,10 @@ Invariants:
 - No piece shows a damaged source frame: long damage leaves the edit, a held picture covers the rest. Test: tests/test_damage.py::test_no_damaged_frame_is_on_screen
 - The same holds for the picture of a separate camera file. Test: tests/test_damage.py::test_a_flash_in_a_separate_camera_is_reported
 - Repair tight releases without silently clipping words. Test: tests/test_dialogue_joins.py::test_tight_cuts_keep_whole_words_or_explain_the_repair
+- A filler cut keeps the word that leads into it. Test: tests/test_outdoor_cuts.py::test_so_still_leads_into_we_across_a_removed_filler
+- The letters and sound can rule out a written filler. Test: tests/test_align.py::test_a_forced_um_cannot_overrule_the_letters
+- A sentence made of such words stays. Test: tests/test_outdoor_cuts.py::test_a_word_written_as_a_filler_sentence_stays
+- A quiet gap between words is one pause. Test: tests/test_outdoor_cuts.py::test_a_silent_mark_cannot_hide_a_long_pause
 - List a cut sentence's words that a lead or tail still holds, so no caption writes them. Test: tests/test_tail_fillers.py::test_a_filler_with_no_room_before_it_is_heard_but_not_written
 - A tightened pause keeps no more than its limit, whatever the rolls add up to. Test: tests/test_pause_limit.py::test_no_setting_leaves_a_pause_the_validator_refuses
 - Stretches a person left out or put in change that part of the edit only. Test: tests/test_pieces_without_words.py::test_the_cut_takes_out_and_puts_in_only_what_was_asked
@@ -95,7 +100,7 @@ from ..timeline import (
     words_in_pieces,
 )
 from ..util import jload, jsave, log, mmss, run, stderr_of, which
-from ..voice_activity import Ear, speech_spans, voice_envelope, voiced
+from ..voice_activity import Ear, speech_spans, voiced, without_background
 
 CUT_REPAIR = "Cut repair: "
 WORD_CUT = "word taken out: "
@@ -113,7 +118,10 @@ def build_pieces(words: list[dict], kept_sids: set[int], sents: list[dict], E: d
     for s in sents:
         for i in range(s["w0"], s["w1"] + 1):
             sent_of[i] = s["id"]
+    silent = E.get("silent", ())
     kw = [w for w in words if sent_of.get(w["i"]) in kept_sids]
+    if silent:
+        kw = [w for w in kw if w["i"] not in silent] or kw  # the only sentence kept may itself be silent
     cutw = sorted((w["t0"], w["t1"]) for w in words if sent_of.get(w["i"]) not in kept_sids)
     pre, post, maxp = E["pre_roll"], E["post_roll"], E["max_pause"]
     keys = E.get("key_sids") or set()
@@ -140,7 +148,7 @@ def build_pieces(words: list[dict], kept_sids: set[int], sents: list[dict], E: d
             cur = {"src0": max(0.0, w["t0"] - pre, lo_bound(w["t0"])), "sids": [sid], "last": w}
             continue
         p = cur["last"]
-        contiguous = w["i"] == p["i"] + 1
+        contiguous = all(i in silent for i in range(p["i"] + 1, w["i"]))
         gap = w["t0"] - p["t1"]
         key = sent_of[p["i"]] in keys and sid != sent_of[p["i"]]  # the pause after a key point's last word
         most, tail, lead = key_max if key else maxp, key_post if key else post, pre
@@ -789,6 +797,7 @@ def protect_joins(
     scenes: list[float] | None = None,
     notes: list[dict] | None = None,
     releases: dict[int, float] | None = None,
+    silent: set[int] | frozenset[int] = frozenset(),
 ) -> None:
     """Choose quiet source frames after the release. Never borrow time from discarded speech.
 
@@ -868,7 +877,7 @@ def protect_joins(
         # overshoots the cut, and the piece ends on it so the next shot never shows (#400).
         cut = edgelib.overshoot_cut(scenes or [], last, env, floor)
         end, start = (last["t1"] if cut is None else cut), right["t0"]
-        between = words[last["i"] + 1 : right["i"]]
+        between = [w for w in words[last["i"] + 1 : right["i"]] if w["i"] not in silent]
         breath = gap if sent_of[last["i"]] != sent_of[right["i"]] else 0.0
         if cut is not None:
             p["src1"] = round(cut, 4)
@@ -1166,7 +1175,8 @@ def validate(
     if short:
         rej.append("stutter: a piece shorter than 120 ms")
         details.append(f"A clip at {mmss(short['src0'])} is too short to play smoothly.")
-    for i in sorted(removed - (by_hand or set())):
+    silent = E.get("silent", set())
+    for i in sorted(removed - (by_hand or set()) - silent):
         w = words[i]
         t0, t1 = trimlib.sound_span(w)
         d = t1 - t0
@@ -1209,10 +1219,11 @@ def validate(
         key = sid_of.get(w1["i"]) in keys and sid_of.get(w2["i"]) != sid_of.get(w1["i"])
         return max(E["max_pause"], E.get("key_pause", 0.0)) if key else E["max_pause"]
 
+    said = [w for w in words if w["i"] not in silent] if silent else words
     inside = [
         (w1["t1"], w2["t0"] - w1["t1"], w2["t0"] - w1["t1"] - allowed(w1, w2))
         for p in pieces
-        for w1, w2 in zip(words, words[1:])
+        for w1, w2 in zip(said, said[1:])
         if p.get("sids", True)  # a stretch without words is in the edit for its own reason
         and p["src0"] <= w1["t1"]
         and w2["t0"] <= p["src1"]
@@ -1492,6 +1503,56 @@ def unaligned_notice(ctx: Ctx, tr: dict) -> None:
     ctx.events.notice(level, msg, fix=fix, models=[str(m) for m in missing] or None)
 
 
+def _quiet_gap(words: list[dict], span: dict, env: np.ndarray, floor: float) -> bool:
+    """The vowel may precede its letters. Only a whole quiet gap rules out sound, even with shifted times."""
+    i, j = span["w0"], span["w1"]
+    if "aligned" not in words[i]:
+        return False
+    before = words[i - 1]["t1"] if i else 0.0
+    after = words[j + 1]["t0"] if j + 1 < len(words) else len(env) * edgelib.HOP
+    a, b = math.ceil(before / edgelib.HOP), math.floor(after / edgelib.HOP)
+    quiet = edgelib.local_floor(env, words[i]["t0"], floor) + edgelib.VOICED_DB
+    return 0 <= a < b <= len(env) and not np.any(env[a:b] > quiet)
+
+
+def _check_filler_sentences(words: list[dict], sents: list[dict], voice: tuple[np.ndarray, int], env: np.ndarray) -> set[int]:
+    """Mark speech before choosing sentences. Even a single mistaken "Um." can be a whole sentence."""
+    floor = edgelib.speech_relative_floor(env)
+    for i, w in enumerate(words):
+        if "aligned" not in w or w.get("word_under_filler") or not trimlib.is_filler(w["w"]):
+            continue
+        before = words[i - 1]["t1"] if i else 0.0
+        quiet = edgelib.local_floor(env, w["t0"], floor) + edgelib.VOICED_DB
+        if wordlib.sound_changes_at(*voice, env, quiet, before, w["t0"], w["t1"]):
+            w["word_under_filler"] = True
+    return {
+        s["id"]
+        for s in sents
+        if trimlib.word_under_filler(words, s)
+        or (all(trimlib.is_filler(w["w"]) for w in words[s["w0"] : s["w1"] + 1]) and _quiet_gap(words, s, env, floor))
+    }
+
+
+def _misheard_fillers(found: list[dict], words: list[dict], env: np.ndarray) -> dict[int, str]:
+    """Check each written hesitation, even inside a repeat or a restart. Leave custom words to the profile."""
+    misheard = {}
+    floor = edgelib.speech_relative_floor(env)
+    for t in found:
+        if t["action"] != "cut":
+            continue
+        i, j = t["w0"], t["w1"]
+        sounds = [k for k in range(i, j + 1) if trimlib.is_filler(words[k]["w"])]
+        if not sounds:
+            continue
+        if trimlib.word_under_filler(words, t):
+            misheard.update(dict.fromkeys(sounds, "speech"))
+            if t["reason"] != "filler":  # Keep a record of the repeat or restart the cut refused.
+                t["action"], t["why"] = "keep", "tight"
+        elif t["reason"] == "filler" and _quiet_gap(words, t, env, floor):
+            misheard.update(dict.fromkeys(sounds, "quiet"))
+    return misheard
+
+
 def word_trims(
     ctx: Ctx,
     words: list[dict],
@@ -1501,12 +1562,16 @@ def word_trims(
     E: dict,
     approved: set[int] | None = None,
     back: set[int] | frozenset[int] = frozenset(),
+    *,
+    env: np.ndarray | None,
+    misheard: dict[int, str],
 ) -> tuple[list[dict], set[int], str, list[str]]:
     """Fillers, repeats and false starts inside kept sentences (``rushes.trims``) -> (candidates, indices of the words
     the active ones remove, word timing, edits.json ``keep_trims`` entries that name no trim). Every candidate is listed; only the kinds the profile removes, not vetoed in
     edits.json ``keep_trims``, on aligned (or sidecar) word times, are cut. ``approved``: words the approved storyboard
     plays; none of them is removed, and a broken-off start it does not show goes also when the profile keeps those.
-    ``back``: words of sentences a person brought back, of which the storyboard says nothing."""
+    ``back``: words of sentences a person brought back, of which the storyboard says nothing.
+    ``misheard`` collects filler marks over speech or quiet so neither is captioned as a hesitation."""
     kinds = {k for k, key in TRIM_KEYS if ctx.p(f"cut.{key}", "keep") == "remove"}
     tr = read_artifact(ctx.w("transcribe.json"), "transcribe") if ctx.w("transcribe.json").exists() else {}
     timing = str(tr.get("timing") or ("sidecar" if tr.get("engine") == "sidecar" else "asr"))
@@ -1549,7 +1614,16 @@ def word_trims(
         unaligned_notice(ctx, {**tr, "timing": timing})
     if not any(t["action"] == "cut" for t in found):
         return found, set(), timing, unmatched
-    env = None
+    if timing not in ("aligned", "sidecar"):  # told above
+        for t in found:
+            if t["action"] == "cut":
+                t["action"], t["why"] = "keep", "unaligned"
+        return found, set(), timing, unmatched
+    if env is None:
+        env = trimlib.envelope_file(ctx.w("voice.wav"), edgelib.HOP)
+    if "filler" in kinds:
+        misheard.update(_misheard_fillers(found, words, env))
+        found = [t for t in found if t["reason"] != "filler" or misheard.keys().isdisjoint(range(t["w0"], t["w1"] + 1))]
     if timing == "aligned":  # per word: a trim is cut only when its words and both neighbours aligned
         for t in found:
             near = range(max(0, t["w0"] - 1), min(len(words), t["w1"] + 2))
@@ -1558,23 +1632,16 @@ def word_trims(
                 continue
             # a lone filler between two placed words, standing free in the quiet: its sound says where it is
             if t["reason"] == "filler" and off == [t["w0"]] == [t["w1"]] and 0 < t["w0"] < len(words) - 1:
-                env = trimlib.envelope_file(ctx.w("voice.wav"), 0.01) if env is None else env
                 before, after = trimlib.sound_span(words[t["w0"] - 1])[1], trimlib.sound_span(words[t["w1"] + 1])[0]
-                if (sound := trimlib.filler_island(env, 0.01, before, after)) is not None:
+                if (sound := trimlib.filler_island(env, edgelib.HOP, before, after)) is not None:
                     t["sound"] = sound
                     continue
             t["action"], t["why"] = "keep", "unaligned"
-    if timing not in ("aligned", "sidecar"):  # told above
-        for t in found:
-            if t["action"] == "cut":
-                t["action"], t["why"] = "keep", "unaligned"
-        return found, set(), timing, unmatched
-    env = trimlib.envelope_file(ctx.w("voice.wav"), 0.01) if env is None else env
     trimlib.refine(
         found,
         words,
         env,
-        0.01,
+        edgelib.HOP,
         min_gap=float(ctx.p("cut.min_gap", 0.2)),
         max_pause=E["max_pause"],
         handle=float(ctx.p("audio.crossfade_ms", 10)) / 2000 if ctx.p("audio.joins", "crossfade") == "crossfade" else 0,
@@ -2155,8 +2222,10 @@ def build_edl(
     keep_ids = {int(x) for x in ed.get("keep", [])} - prohibit  # a keep never reaches a prohibited sentence
     choice: HighlightChoice | None = None
     env, floor, frag, key_sids = None, edgelib.FLOOR_MIN, {"start": None, "end": None}, set()
+    raw = None
     if eng == "words" and ctx.w("voice.wav").exists():
-        env = voice_envelope(ctx.w("voice.wav"))
+        raw = trimlib.envelope_file(ctx.w("voice.wav"), edgelib.HOP)
+        env = without_background(raw, speech_spans(ctx.w("voice.wav")))
         floor = edgelib.speech_relative_floor(env)
         frag = edgelib.edge_fragments(words, sents, env, ing["duration"], floor)
         key_sids = edgelib.key_points(plan).key_sentences(sents, words, env, floor)
@@ -2167,13 +2236,19 @@ def build_edl(
     )
     falls = None
     voice = None
-    if eng == "words" and ctx.w("voice.wav").exists():
+    mistaken = set()
+    if raw is not None:
         import soundfile as sf  # noqa: PLC0415
 
         y, rate = sf.read(ctx.w("voice.wav"), dtype="float32", always_2d=False)
         y = y if y.ndim == 1 else y.mean(axis=1)
 
         voice = (y, rate)
+        if ctx.p("cut.fillers") == "remove":
+            mistaken = _check_filler_sentences(words, sents, voice, raw)
+            for sid in mistaken:
+                if "filler" in flags.get(sid, ()):
+                    flags[sid].remove("filler")
 
         def falls(w: dict) -> bool | None:
             return edgelib.pitch_falls(y, rate, w["t0"], w["t1"])
@@ -2253,7 +2328,7 @@ def build_edl(
         if eng == "words" and english:
             for j, s in enumerate(sents):
                 adjacent = sents[max(0, j - 1) : j] + sents[j + 1 : j + 2]
-                if not any(other["id"] in cut for other in adjacent):
+                if s["id"] in mistaken or not any(other["id"] in cut for other in adjacent):
                     continue
                 tokens = {trimlib.norm(w["w"]) for w in words[s["w0"] : s["w1"] + 1]}
                 if tokens and tokens <= {"uh", "um", "er", "and", "so"} and tokens != {"and"}:
@@ -2347,11 +2422,15 @@ def build_edl(
                 warn_edges.append(
                     f"{CUT_REPAIR}limited '{w['w']}' from {w['t1']:.2f}s to the recording end at {ing['duration']:.2f}s"
                 )
+    misheard: dict[int, str] = {}
     found, removed, timing, unmatched = (
-        word_trims(ctx, words, sent_of, kept, ed, E, board and board.sure, board.back if board else set())
+        word_trims(
+            ctx, words, sent_of, kept, ed, E, board and board.sure, board.back if board else set(), env=raw, misheard=misheard
+        )
         if eng == "words"
         else ([], set(), "none", [])
     )
+    silent = E["silent"] = {i for i, why in misheard.items() if why == "quiet"}
     if eng == "words" and removed:
         pieces, removed = trimlib.apply(words, kept, sents, E, found, ing["duration"], unmatched=unmatched, lang=lang)
     elif eng == "words":
@@ -2374,6 +2453,7 @@ def build_edl(
         pieces = auto_editor_pieces(ctx.w("voice.wav"), ctx, E, db)
     else:
         pieces = [{"src0": 0.0, "src1": ing["duration"], "sids": [s["id"] for s in sents]}]
+    removed |= silent  # A silent mark has no word to keep whole when tightening its pause.
     if eng != "words":
         # Union explicit keeps with the engine's selection before subtracting forbidden spans.
         pieces.extend(dict(src0=s["t0"], src1=s["t1"], sids=[s["id"]]) for s in sents if s["id"] in keep_ids)
@@ -2438,10 +2518,14 @@ def build_edl(
     if eng == "words" and env is not None and len(pieces) > 1:
         protected = {i for i, sid in sent_of.items() if not english or sid in keep_ids}
         protected.update(i for t in found if t.get("why") == "veto" for i in range(t["w0"], t["w1"] + 1))
+        protected.update(misheard)
+        protected.update(i - 1 for i in silent if i)
+        # In "so, um, we" the cut joins "so" to "we". It does not leave "so" dangling at a section break.
+        protected.update(t["w0"] - 1 for t in found if t["reason"] == "filler" and t["action"] == "cut" and t["w0"] > 0)
         gap = min(0.15, float(ctx.p("cut.min_gap", 0.2)))
         short_breaths: list[dict] = []
         over = {t["w0"]: t["release"] for t in found if t["action"] == "cut" and "release" in t}
-        protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes, short_breaths, over)
+        protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes, short_breaths, over, silent)
         tighten_joins(pieces, words, kept, sent_of, removed, env, ing["fps"], E)
         playing = {i for i, sid in sent_of.items() if sid in kept and i not in removed}
         single_words.hold_min_piece(pieces, words, playing, env, ing["fps"], E["min_piece"], scenes)
@@ -2735,7 +2819,9 @@ def build_edl(
             confidence=1.0,
         )
     approved = board or whole_board
-    if approved is not None and approved.chapters:
+    if not ctx.p("plan.chapters", True):
+        plan = {**plan, "chapters": []}
+    elif approved is not None and approved.chapters:
         plan = {**plan, "chapters": approved.chapter_rows(words)}
     chs, ch_probs = chapters_out(plan, pieces, every, kept, total, ctx) if plan.get("chapters") else ([], [])
     if ch_probs:
@@ -2869,6 +2955,7 @@ def build_edl(
         edl["cold_open"] = cold
     if scan_dropped := sorted(prohibit & sids):
         edl["scan_dropped"] = scan_dropped  # the scan rebuilds when its drops differ from these
+    removed -= silent - asked_out  # The pause has no word-level cut to report.
     left_out = set(removed)  # word-level trims (work/trims.json) ...
     if edge_info and pieces:
         out = kept if board is None else {r["id"] for r in sents if r["id"] not in (extra_cut or ())}
@@ -2883,7 +2970,7 @@ def build_edl(
     E["lead_in"] = lead_in
     loud = [(p["src0"], p["src1"]) for p in pieces if p.get("loud")]
     plan_rows = pauses.planned(
-        ctx, pieces, words, sents, left_out, E, eng, asked=whole_parts, loud=loud, sting=pauses.sting_span(edl)
+        ctx, pieces, words, sents, left_out | silent, E, eng, asked=whole_parts, loud=loud, sting=pauses.sting_span(edl)
     )
     if plan_rows:
         edl["pauses"] = plan_rows  # what the last check measures the finished video against
@@ -2897,6 +2984,7 @@ def build_edl(
         clean = ctx.p("captions.clean_repeats", False)
         protected = {i for i, sid in sent_of.items() if sid in keep_ids}
         dropped = trimlib.caption_only(found, words, clean_repeats=clean, protected=protected, lang=lang)
+        dropped.update(misheard)
         veto = {k for t in found if t.get("why") == "veto" for k in range(t["w0"], t["w1"] + 1)}  # a person keeps these
         nots = trimlib.lost_negations(words, set(range(len(words))), lang, own)  # a "not-" that is heard is written, ...
         veto |= nots | {k for t in found if t["w1"] in nots for k in range(t["w0"], t["w1"] + 1)}  # ... with what led into it
@@ -3057,6 +3145,7 @@ def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
         "captions.clean_repeats",
         "audio.joins",
         "audio.crossfade_ms",
+        "plan.chapters",
         "plan.chapter_min_gap",
         "plan.min_chapters",
         "intro.place",

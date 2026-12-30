@@ -6,6 +6,7 @@ import contextlib
 import sys
 import types
 from importlib.machinery import ModuleSpec
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -15,8 +16,10 @@ from rushes.generate import scene as scene_module
 from rushes.generate.providers import Capability, Generated, Limits, Provider, ProviderKind, Request
 from rushes.generate.scene import MODEL, SceneProvider
 
+from .picture_weights import checkpoint
 
-def _fake_stack(monkeypatch, *, gpu_gb: float, pipeline: bool = True, cached: bool = True) -> list[dict]:
+
+def _fake_stack(monkeypatch, tmp_path, *, gpu_gb: float, pipeline: bool = True, cached: bool = True) -> list[dict]:
     calls: list[dict] = []
 
     class Pipe:
@@ -28,6 +31,7 @@ def _fake_stack(monkeypatch, *, gpu_gb: float, pipeline: bool = True, cached: bo
 
         @classmethod
         def from_pretrained(cls, model, **kwargs):
+            assert (Path(model) / "model_index.json").samefile(folder / "model_index.json")
             parts = [p for p in ("text_encoder", "tokenizer", "transformer", "vae") if p not in kwargs]
             calls.append({"load": parts, "model": model, **{k: v for k, v in kwargs.items() if v is not None}})
             return cls(parts)
@@ -63,7 +67,13 @@ def _fake_stack(monkeypatch, *, gpu_gb: float, pipeline: bool = True, cached: bo
     )
     torch = types.SimpleNamespace(cuda=cuda, bfloat16="bf16", Generator=Generator, no_grad=contextlib.nullcontext)
     diffusers = types.SimpleNamespace(__version__="0.43", **({"Flux2KleinPipeline": Pipe} if pipeline else {}))
-    hub = types.SimpleNamespace(try_to_load_from_cache=lambda repo, name: "/cache/model_index.json" if cached else None)
+    folder = checkpoint(monkeypatch, tmp_path, "flux2-klein", hub=True)
+
+    def find(repo, name, *, revision):
+        assert repo == MODEL and revision == folder.name
+        return str(folder / name) if cached else None
+
+    hub = types.SimpleNamespace(try_to_load_from_cache=find)
     for name, module in (("torch", torch), ("diffusers", diffusers), ("transformers", types.SimpleNamespace())):
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
@@ -81,27 +91,27 @@ def test_scene_provider_says_what_to_install_when_the_extra_is_missing(monkeypat
     assert "pip install 'rushes[generate-local]'" in provider.unavailable_reason()
 
 
-def test_scene_provider_needs_a_gpu_with_room_for_the_model(monkeypatch):
-    _fake_stack(monkeypatch, gpu_gb=8.0)
+def test_scene_provider_needs_a_gpu_with_room_for_the_model(monkeypatch, tmp_path):
+    _fake_stack(monkeypatch, tmp_path, gpu_gb=8.0)
     reason = SceneProvider().unavailable_reason()
     assert reason is not None and "10 GB" in reason and "found 8.0 GB" in reason
-    _fake_stack(monkeypatch, gpu_gb=0.0)
+    _fake_stack(monkeypatch, tmp_path, gpu_gb=0.0)
     assert "none found" in SceneProvider().unavailable_reason()
 
 
-def test_scene_provider_never_downloads_weights_on_its_own(monkeypatch):
-    _fake_stack(monkeypatch, gpu_gb=16.0, cached=False)
+def test_scene_provider_never_downloads_weights_on_its_own(monkeypatch, tmp_path):
+    _fake_stack(monkeypatch, tmp_path, gpu_gb=16.0, cached=False)
     reason = SceneProvider().unavailable_reason()
-    assert reason == f"the {MODEL} weights are not on this machine; fetch the weights once with: hf download {MODEL}"
+    assert reason == f"the reviewed {MODEL} files are missing or incomplete. Install them with rushes tools install best."
 
 
-def test_scene_provider_names_an_old_diffusers(monkeypatch):
-    _fake_stack(monkeypatch, gpu_gb=16.0, pipeline=False)
+def test_scene_provider_names_an_old_diffusers(monkeypatch, tmp_path):
+    _fake_stack(monkeypatch, tmp_path, gpu_gb=16.0, pipeline=False)
     assert "has no Flux2KleinPipeline" in SceneProvider().unavailable_reason()
 
 
 def test_scene_provider_runs_the_distilled_model_offline(monkeypatch, tmp_path):
-    calls = _fake_stack(monkeypatch, gpu_gb=16.0)
+    calls = _fake_stack(monkeypatch, tmp_path, gpu_gb=16.0)
     provider = SceneProvider()
     assert provider.available() and provider.id == "local:flux2-klein"
     request = Request(Capability.IMAGE, "a bright kitchen", (1280, 720), tmp_path / "scene.png", seed=4)
@@ -109,7 +119,14 @@ def test_scene_provider_runs_the_distilled_model_offline(monkeypatch, tmp_path):
     assert made.path.is_file() and made.model == MODEL
     assert made.version == "0.43"
     loads = [c for c in calls if "load" in c]
-    common = {"model": MODEL, "dtype": "bf16", "device_map": "cuda", "local_files_only": True}
+    common = {
+        "model": loads[0]["model"],
+        "dtype": "bf16",
+        "device_map": "cuda",
+        "local_files_only": True,
+        "use_safetensors": True,
+        "trust_remote_code": False,
+    }
     assert loads == [{"load": ["text_encoder", "tokenizer"], **common}, {"load": ["transformer", "vae"], **common}]
     (run,) = (c for c in calls if "width" in c)
     assert run["prompt_embeds"] == "meaning of a bright kitchen"
@@ -118,7 +135,7 @@ def test_scene_provider_runs_the_distilled_model_offline(monkeypatch, tmp_path):
 
 
 def test_the_halves_of_the_model_are_never_in_memory_together(monkeypatch, tmp_path):
-    calls = _fake_stack(monkeypatch, gpu_gb=16.0)
+    calls = _fake_stack(monkeypatch, tmp_path, gpu_gb=16.0)
     for n in range(2):
         SceneProvider().generate(Request(Capability.IMAGE, "a kitchen", (640, 360), tmp_path / f"{n}.png", seed=n))
     story = []
@@ -137,7 +154,7 @@ def test_the_halves_of_the_model_are_never_in_memory_together(monkeypatch, tmp_p
 
 
 def test_a_failed_picture_is_freed_before_the_next(monkeypatch, tmp_path):
-    calls = _fake_stack(monkeypatch, gpu_gb=16.0)
+    calls = _fake_stack(monkeypatch, tmp_path, gpu_gb=16.0)
     monkeypatch.setattr(scene_module, "STEPS", "four")
     with pytest.raises(TypeError):
         SceneProvider().generate(Request(Capability.IMAGE, "a kitchen", (640, 360), tmp_path / "x.png"))
@@ -148,7 +165,7 @@ def test_a_failed_picture_is_freed_before_the_next(monkeypatch, tmp_path):
 
 
 def test_too_little_system_memory_is_said_before_anything_is_loaded(monkeypatch, tmp_path):
-    calls = _fake_stack(monkeypatch, gpu_gb=16.0)
+    calls = _fake_stack(monkeypatch, tmp_path, gpu_gb=16.0)
     monkeypatch.setattr(scene_module, "mem_headroom_bytes", lambda: 2 * 1024**3)
     provider = SceneProvider()
     assert provider.unavailable_reason() == (
@@ -256,8 +273,8 @@ def test_local_only_skips_remote_wangp(monkeypatch, tmp_path, enabled):
 
 
 @pytest.mark.parametrize("broken_module", ["diffusers", "torch"])
-def test_broken_scene_import_is_unavailable(monkeypatch, broken_module):
-    _fake_stack(monkeypatch, gpu_gb=16)
+def test_broken_scene_import_is_unavailable(monkeypatch, tmp_path, broken_module):
+    _fake_stack(monkeypatch, tmp_path, gpu_gb=16)
 
     original = scene_module.importlib.import_module
 
@@ -271,7 +288,7 @@ def test_broken_scene_import_is_unavailable(monkeypatch, broken_module):
 
 
 def test_scene_cpu_policy_overrides_cached_gpu(monkeypatch, tmp_path):
-    _fake_stack(monkeypatch, gpu_gb=16)
+    _fake_stack(monkeypatch, tmp_path, gpu_gb=16)
     provider = SceneProvider()
     assert provider.available({"accel": "auto"})
     assert not provider.available({"accel": "cpu"})
@@ -279,9 +296,9 @@ def test_scene_cpu_policy_overrides_cached_gpu(monkeypatch, tmp_path):
         provider.generate(Request(Capability.IMAGE, "street", (64, 36), tmp_path / "scene.png", settings={"accel": "cpu"}))
 
 
-def test_scene_availability_tracks_new_weights(monkeypatch):
-    _fake_stack(monkeypatch, gpu_gb=16, cached=False)
+def test_scene_availability_tracks_new_weights(monkeypatch, tmp_path):
+    _fake_stack(monkeypatch, tmp_path, gpu_gb=16, cached=False)
     provider = SceneProvider()
     assert not provider.available()
-    _fake_stack(monkeypatch, gpu_gb=16)
+    _fake_stack(monkeypatch, tmp_path, gpu_gb=16)
     assert provider.available()

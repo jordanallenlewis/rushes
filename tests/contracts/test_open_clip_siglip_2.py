@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -9,7 +10,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from rushes import contracts, footage_log, models
+from rushes import contracts, footage_log, picture_models
 
 CONTRACT = contracts.invocation("open-clip-siglip-2")
 
@@ -25,8 +26,8 @@ def seen(monkeypatch, tmp_path):
     torch = MagicMock()
     monkeypatch.setitem(sys.modules, "torch", torch)
     monkeypatch.setitem(sys.modules, "transformers", transformers)
-    (tmp_path / CONTRACT["folder"]).mkdir()
-    monkeypatch.setattr(models, "models_dir", lambda: tmp_path)
+    # which files may be loaded is tests/test_picture_models.py; here the reviewed ones are there
+    monkeypatch.setattr(picture_models, "verified", lambda mid: contextlib.nullcontext(tmp_path))
     monkeypatch.setattr(footage_log, "clips_in", lambda folder: [tmp_path / "a.mp4"])
     monkeypatch.setattr(footage_log, "probe", lambda clip: {})
     monkeypatch.setattr(footage_log, "format_duration", lambda probed, clip: 4.0)

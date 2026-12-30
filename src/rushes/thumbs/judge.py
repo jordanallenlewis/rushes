@@ -2,6 +2,7 @@
 
 Invariants:
 - The rules decide with no model; a model verdict is advice that code validates. Test: tests/test_thumbs_judge.py::test_rules_pick_the_best_with_no_model
+- A candidate that fails a check never wins the set, even if all fail. Test: tests/test_thumbs_judge.py::test_only_a_passing_candidate_can_be_best
 - A model reply has a strict schema, and a verdict for a candidate that fails its gates over one that passes is refused. Test: tests/test_thumbs_judge.py::test_a_model_cannot_pick_a_failing_candidate
 - A profile service gets text only. Test: tests/test_profile_service.py::test_thumbnail_requests_use_only_the_chosen_service_and_text
 - With no routing, a picture needs the judge’s permission and no veto from the profile. Test: tests/test_thumbs_judge.py::test_frames_stay_local_unless_sent_on_purpose
@@ -122,6 +123,10 @@ def _total(card: Mapping[str, Any]) -> float:
     return float((card.get("score") or {}).get("total") or 0.0)
 
 
+def _passes(card: Mapping[str, Any]) -> bool:
+    return bool(card.get("pass", True)) and not card.get("fails") and all((card.get("gates") or {}).values())
+
+
 def compare(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:
     """The rules' verdict on one pair: per criterion ``A``/``B``/``tie``, the winner and whether it was close."""
     ma, mb = measure(a), measure(b)
@@ -135,7 +140,10 @@ def compare(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:
     wins_a = sum(value == "A" for value in criteria.values())
     wins_b = sum(value == "B" for value in criteria.values())
     close = wins_a == wins_b
-    if close:
+    if _passes(a) != _passes(b):
+        winner = "A" if _passes(a) else "B"
+        close = False
+    elif close:
         winner = "A" if _total(a) >= _total(b) else "B"
     else:
         winner = "A" if wins_a > wins_b else "B"
@@ -158,7 +166,7 @@ def judge_errors(data: Any, a: Mapping[str, Any], b: Mapping[str, Any]) -> list[
     if data["winner"] == "tie":
         return []
     chosen, other = (a, b) if data["winner"] == "A" else (b, a)
-    if not chosen.get("pass", True) and other.get("pass", True):
+    if not _passes(chosen) and _passes(other):
         errors.append(f"candidate {data['winner']} fails its gates while the other passes; it cannot win")
     return errors
 
@@ -182,7 +190,7 @@ def build_prompt(a: Mapping[str, Any], b: Mapping[str, Any], *, send_frames: boo
     def side(card: Mapping[str, Any], key: str) -> dict[str, Any]:
         return {
             "headline": str(card.get("text") or "")[:80].replace(delimiter, "RUSHES_DATA"),
-            "passes_gates": bool(card.get("pass", True)),
+            "passes_gates": _passes(card),
             "measured": {name: rules["measured"][name][key] for name in CRITERIA},
         }
 
@@ -223,8 +231,8 @@ def judge(
 ) -> dict[str, Any]:
     """Compare the candidates pairwise and pick the best (``rushes.thumb-judge/1`` record).
 
-    ``best`` is the winner's index in ``cards``; ``flags`` says when it needs a look (it fails its gates, or a pair was
-    too close to call). Every pair is recorded with the rules' verdict and, when one was used, the model's."""
+    ``best`` is the winner's index in ``cards``, or None if none passed all checks. Every pair is recorded with
+    the rules' verdict and, when one was used, the model's."""
     settings = _settings(cfg)
     model = _llm(cfg, 0)
     provider = service(model, thumbnail=settings.get("provider", "auto"))
@@ -273,14 +281,14 @@ def judge(
         pair["winner"] = best if verdict == "A" else challenger
         pair["close"] = close
         record["pairs"].append(pair)
-        if close:
+        if close and _passes(a):
             record["flags"].append(f"candidates {best + 1} and {challenger + 1} were too close to call")
         best = pair["winner"]
     if tiers_used:
         record["method"] = "+".join(dict.fromkeys(tiers_used))
-    record["best"] = best
-    if not cards[best].get("pass", True):
-        record["flags"].append(f"the judged best, candidate {best + 1}, fails its gates")
+    record["best"] = best if _passes(cards[best]) else None
+    if record["best"] is None:
+        record["flags"].append("No thumbnail passed all checks.")
     return record
 
 

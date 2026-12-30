@@ -50,7 +50,7 @@ pub struct Shared {
     pub home: Option<PathBuf>,
     /// Where projects go until the user picks a folder.
     pub default_root: PathBuf,
-    state_path: PathBuf,
+    pub(crate) state_path: PathBuf,
     pub state: Mutex<State>,
     pub engine: Mutex<Option<Engine>>,
     /// The running engine's version, for the saved state.
@@ -277,6 +277,20 @@ impl Shared {
         if let Some(ready) = self.ready() {
             let _ = self.set_closed(&ready, true);
         }
+    }
+
+    /// Called after a successful idle check. A failed save leaves both the app and its current engine usable.
+    pub fn save_projects_folder(&self, ready: &Ready, root: PathBuf) -> io::Result<()> {
+        let mut state = lock(&self.state);
+        let mut next = state.clone();
+        next.root = Some(root);
+        if let Err(error) = next.save(&self.state_path) {
+            drop(state);
+            let _ = self.set_closed(ready, false);
+            return Err(error);
+        }
+        *state = next;
+        Ok(())
     }
 
     fn set_closed(&self, ready: &Ready, closed: bool) -> io::Result<http::Answer> {

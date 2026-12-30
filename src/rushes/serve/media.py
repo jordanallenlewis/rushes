@@ -4,6 +4,7 @@ Every path comes through ``guard.confine``: the source the EDL names must lie un
 
 from __future__ import annotations
 
+import base64
 import concurrent.futures
 import contextlib
 import hashlib
@@ -16,6 +17,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -26,6 +28,10 @@ from ..media import ON_FILE_CLOCK
 from ..util import jload, which
 from . import guard
 from .guard import Refused, confine
+
+if TYPE_CHECKING:
+    from ..pipeline import Ctx
+    from ..timeline import Piece
 
 PICTURE_STAGES = ("render", "draft", "skin", "bokeh")  # stages with a picture at output time
 
@@ -184,6 +190,112 @@ def before_after(root: Path, run: Path, stage: str, at: float, view: str, height
     buf = io.BytesIO()
     out.save(buf, "PNG")
     return buf.getvalue()
+
+
+LOOK_KEYS = (
+    "camoverlay.enabled", "camoverlay.style", "camoverlay.corner", "camoverlay.size", "camoverlay.margin",
+    "matte.enabled", "bokeh.enabled", "bokeh.strength", "layout.enabled", "picture.layout",
+    "captions.style", "captions.highlight", "captions.box", "captions.position", "captions.size",
+    "captions.case", "captions.bold", "captions.mode", "captions.burn", "brand_values.accent_color", "brand_values.text_color",
+)  # fmt: skip
+
+
+def _look_mask(
+    run: Path, state: dict, ing: dict, role: str, pieces: list[Piece], frame: int, fps: float
+) -> tuple[int, bytes] | None:
+    """A soft mask belongs to one source and a range of frames of this cut. A range may cover only part of a piece."""
+    from ..review_pack import stale_against_edl  # noqa: PLC0415
+
+    path = confine(run, "work/matte.json")
+    if not path.is_file() or stale_against_edl(run, "work/matte.json", state)[0]:
+        return None
+    doc = jload(path)
+    if doc.get("role") != role or doc.get("rush") not in (None, Path(ing[role]).name):
+        return None
+    candidates = []
+    for key, rec in (doc.get("pieces") or {}).items():
+        if rec.get("skipped") or not all(part.isdecimal() for part in key.split("-")):
+            continue
+        k = int(key.split("-", 1)[0])
+        if k >= len(pieces) or rec.get("piece", k) != k:
+            continue
+        piece = pieces[k]
+        a, b = rec.get("out") or (piece.f0, piece.f1)
+        if not piece.f0 <= a < b <= piece.f1 or rec.get("frames") != b - a:
+            continue
+        f = min(max(a, frame), b - 1)
+        candidates.append((abs(frame - f), f, f - a, key))
+    for _, f, offset, key in sorted(candidates):
+        with contextlib.suppress(Refused, RushesError, OSError, subprocess.TimeoutExpired):
+            clip = confine(run, f"work/matte/{key}.mkv")
+            if clip.is_file():
+                # Seek just short of the desired frame to tolerate millisecond timestamp rounding in Matroska.
+                return f, frame_png(clip, max(0, offset - 0.1) / fps, 540)
+    return None
+
+
+def _matching_mask(
+    run: Path, state: dict, ing: dict, role: str, pieces: list[Piece], frame: int, fps: float
+) -> tuple[int, bytes] | None:
+    """A different look may already have isolated this exact recording on this cut."""
+    from ..profiles import name_problem  # noqa: PLC0415
+    from ..timeline import from_dicts, output_fps, video_offset_s  # noqa: PLC0415
+
+    if mask := _look_mask(run, state, ing, role, pieces, frame, fps):
+        return mask
+    for other in sorted(run.parent.iterdir()):
+        if other == run or name_problem(other.name) or other.is_symlink() or not other.is_dir():
+            continue
+        with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+            if not confine(other, "work/matte.json").is_file():
+                continue
+            inputs = jload(confine(other, "work/ingest.json"))
+            if inputs.get(role) != ing[role] or video_offset_s(inputs, role) != video_offset_s(ing, role):
+                continue
+            edit = jload(confine(other, "work/edl.json"))
+            if output_fps(edit, inputs) != fps or from_dicts(edit["pieces"], fps) != pieces:
+                continue
+            saved = confine(other, "state.json")
+            if mask := _look_mask(other, jload(saved) if saved.is_file() else {}, ing, role, pieces, frame, fps):
+                return mask
+    return None
+
+
+def look_frame(root: Path, ctx: Ctx, at: float) -> dict:
+    """One clean frame shared by every look in the drawer. Use the same offsets and held frames as the live player."""
+    from .. import holds  # noqa: PLC0415
+    from ..media import source_frame  # noqa: PLC0415
+    from ..pipeline import load_state  # noqa: PLC0415
+    from ..timeline import from_dicts, output_fps, video_offset_s  # noqa: PLC0415
+
+    run = ctx.outdir
+    edl = jload(_need(run, "work/edl.json", "edit", "wait for the first cut"))
+    ing = jload(_need(run, "work/ingest.json", "recording", "wait for the recording to be read"))
+    fps = output_fps(edl, ing)
+    pieces = from_dicts(edl["pieces"], fps)
+    k, _ = piece_at(edl, at)
+    frame = min(pieces[k].f1 - 1, max(pieces[k].f0, round(at * fps)))
+    state = load_state(ctx)
+    values = ctx.profile.values | (state.get("profile_values") or {}) | ctx.own
+    data: dict = {"settings": {key: values[key] for key in LOOK_KEYS if key in values}}
+    role = "cam" if ing.get("cam") else "main"
+    with contextlib.suppress(Refused, OSError, ValueError):
+        if mask := _matching_mask(run, state, ing, role, pieces, frame, fps):
+            frame, png = mask
+            data.update(mask="data:image/png;base64," + base64.b64encode(png).decode("ascii"), role=role)
+    piece = next(p for p in pieces if p.f0 <= frame < p.f1)
+    data["at"] = frame / fps
+    for name in ["main", "cam"] if role == "cam" else ["main"]:
+        src = _source(root, run, ing[name])
+        start = source_frame(piece.src0, video_offset_s(ing, name), fps)
+        for k0, first, n, held in holds.split(start, piece.frames, piece.held(name)):
+            offset = frame - piece.f0 - k0
+            if 0 <= offset < n:
+                shown = first if held else first + offset
+                jpeg = _poster_frame(src, max(0, shown - 0.1) / fps, sdr.filters(src))
+                data[name] = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
+                break
+    return data
 
 
 # ------------------------------------------------------------------------------------------------ bounded ffmpeg / ffprobe

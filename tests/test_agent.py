@@ -1,6 +1,8 @@
 """The agent port (D1b spike): Rushes tools over MCP, the Claude Code and Codex adapters, the fake adapter, parity,
 credentials."""
 
+import contextlib
+import itertools
 import json
 import os
 import shutil
@@ -1078,6 +1080,18 @@ def test_utilization_parity(tmp_path):
         _normalised_tree(tmp_path, {})
 
 
+def _places(a, b, at=""):
+    """Each place where two JSON documents differ, with both values."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted({*a, *b}, key=str):
+            yield from _places(a.get(k), b.get(k), f"{at}.{k}")
+    elif isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        for i, (x, y) in enumerate(zip(a, b)):
+            yield from _places(x, y, f"{at}[{i}]")
+    elif a != b:
+        yield f"{at}: {str(a)[:160]} != {str(b)[:160]}"
+
+
 @needs_mcp
 @pytest.mark.e2e
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
@@ -1118,7 +1132,9 @@ def test_fake_agent_matches_headless_run(sample_run, tmp_path):
         detail = next(
             (f"{x[:300]!r} != {y[:300]!r}" for x, y in zip(la, lb) if x != y), f"{len(a[first])} vs {len(b[first])} bytes"
         )
-    assert not differ, (differ, first, detail)
+        with contextlib.suppress(ValueError):
+            detail = "; ".join(itertools.islice(_places(json.loads(a[first]), json.loads(b[first])), 12))
+    assert not differ, f"{first}: {detail}\n{differ}"
 
 
 # ------------------------------------------------------------------------------------------------- credentials

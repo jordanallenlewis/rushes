@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { app } from '../../../src/lib/app.svelte';
-import Setup from '../../../src/views/Setup.svelte';
+import Setup from '../../../src/views/LegacySetup.svelte';
 import Takes from '../../../src/views/Takes.svelte';
 
 const never = () => new Promise<never>(() => {});

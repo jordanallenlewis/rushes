@@ -260,6 +260,20 @@ def _bands(y: np.ndarray, rate: int, t0: float, t1: float) -> np.ndarray:
     return got - got.mean(1, keepdims=True)
 
 
+def sound_changes_at(y: np.ndarray, rate: int, env: np.ndarray, quiet: float, before: float, at: float, end: float) -> bool:
+    """Does the lead into a marked vowel sound different from the vowel itself, as the S in "so" does?
+    Compare only sounding frames, at their own level. The vowel can start well before its letters."""
+    a = max(0, math.ceil(max(before, at - SAME_S) / edges.HOP))
+    m = round(at / edges.HOP)
+    b = min(len(env), math.floor(min(end, at + SAME_S) / edges.HOP))
+    if not a < m < b:
+        return False
+    bands = _bands(y, rate, a * edges.HOP, b * edges.HOP)
+    left = bands[: m - a][env[a:m] > quiet]
+    right = bands[m - a :][env[m:b] > quiet]
+    return bool(len(left) and len(right) and np.sqrt(np.mean((left.mean(0) - right.mean(0)) ** 2)) > SAME_DB)
+
+
 def _said_before(y: np.ndarray, rate: int, a: float, b: float, onset: float) -> float | None:
     """Where in ``a``..``b`` the sound that starts at ``onset`` is heard already, or None."""
     want, there = _bands(y, rate, onset, onset + SAME_S), _bands(y, rate, a, b)

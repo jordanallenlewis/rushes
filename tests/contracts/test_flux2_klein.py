@@ -12,6 +12,7 @@ from PIL import Image
 from rushes import contracts
 from rushes.generate import scene
 from rushes.generate.providers import Capability, Request
+from tests.picture_weights import checkpoint
 
 CONTRACT = contracts.invocation("flux2-klein")
 
@@ -20,6 +21,7 @@ CONTRACT = contracts.invocation("flux2-klein")
 def seen(monkeypatch, tmp_path):
     """Generates one 1000x600 image with recorders in place of torch and diffusers."""
     seen: dict = {"loads": []}
+    checkpoint(monkeypatch, tmp_path, "flux2-klein")
 
     class Pipe:
         @classmethod

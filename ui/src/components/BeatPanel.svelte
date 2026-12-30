@@ -1,14 +1,17 @@
 <script lang="ts">
   // One part of the video in words: what is heard, what is seen and why, and everything that can be done with it.
+  import { msg } from '../lib/locale';
   import Icon from './Icon.svelte';
   import BeatPictures from './BeatPictures.svelte';
+  import PluginChoice from './PluginChoice.svelte';
   import LargeWords from './LargeWords.svelte';
   import NumbersPanel from './NumbersPanel.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
-  import { laidOver, nameOf, seconds, seenLines, sourcesOf, step, tokens } from '../lib/storyboard';
+  import { laidOver, nameOf, seconds, seenLines, sourcesOf, step, tokens, whyOf } from '../lib/storyboard';
 
-  let { b, id, head = true, onremove, onback, onmove, onstep, onfootage, onfind }: {
+  let { b, id, head = true, readOnly = false, onundo, onremove, onback, onmove, onstep, onfootage, onfind }: {
     b: BoardSession; id: string;
+    readOnly?: boolean; onundo?: (op: string) => void;
     /** false: the row above says the title already (a phone). */
     head?: boolean;
     onremove: (id: string) => void; onback: (id: string) => void;
@@ -48,6 +51,7 @@
     {:else}
       <div><dt>Heard</dt><dd class="muted">Nobody speaks here</dd></div>
     {/if}
+    <div><dt>{part.keep ? msg('board.why') : msg('board.whyOut')}</dt><dd>{whyOf(b.doc!, beat, part)}</dd></div>
     {#if beat.seen || part.keep}
       <div><dt>Seen</dt>
         <dd>
@@ -55,7 +59,10 @@
             {#if seen.missing && i === 0}<p class="need"><Icon name="flag" size={14} /><span><b>Missing shot.</b> {line}</span></p>
             {:else}<p class:muted={i > 0 || laid > 0}>{line}</p>{/if}
           {/each}
-          {#if part.keep}<BeatPictures {b} {id} />{/if}
+          {#if part.keep}
+            {#key id}<PluginChoice {b} {id} {readOnly} {onundo} />{/key}
+            <BeatPictures {b} {id} />
+          {/if}
           {#each sources as s (s.page)}
             <p class="muted by">By {s.maker}, {#if s.url}<a href={s.url} target="_blank" rel="noopener noreferrer">{s.terms}</a>{:else}{s.terms}{/if}, <a href={s.page} target="_blank" rel="noopener noreferrer">its page</a>{#if s.credit}. The description credits it.{/if}</p>
           {/each}
@@ -69,7 +76,6 @@
         </dd></div>
     {/if}
     {#if part.keep}<LargeWords {b} {id} /><NumbersPanel {b} {id} />{/if}
-    <div><dt>{part.keep || beat.title ? 'Why' : 'Why it is out'}</dt><dd>{beat.why ? beat.why[0].toUpperCase() + beat.why.slice(1) : b.busy ? 'Rushes is still thinking about this one' : 'Picked by simple rules, without a reason'}</dd></div>
   </dl>
 
   {#if part.keep}

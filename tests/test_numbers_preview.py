@@ -86,6 +86,72 @@ def test_the_storyboard_and_the_build_agree(both, name, values):
         )
 
 
+@pytest.mark.parametrize("size", [(1920, 1080), (1080, 1920), (1080, 1080)])
+@pytest.mark.parametrize("burn", [True, False])
+def test_bars_fill_the_available_height(both, size, burn):
+    from rushes.scenes import check, play
+
+    chart = {"title": "Global temperature", "note": "Annual difference from the 1951 to 1980 average", "marks": None}
+    (built, no), (shown, why) = both(size=size, change=chart, **{"captions.burn": burn})
+    assert built and shown and drawn.plain(built) == shown, (no, why)
+    frame = built["frames"] - 1
+    rows = check.boxes(play.ready(built), frame)
+    bars = [box for n, _, box in rows if n.get("fill") == "column"]
+    h = built["h"]
+    low = max(box[3] for box in bars)
+    assert low - min(box[1] for box in bars) > (0.42 if burn else 0.58) * h
+    assert low > (0.71 if burn else 0.88) * h
+    # The names under the bars still clear the caption strip after the camera moves in.
+    zoom = play.camera(built, frame)[2]
+    bottom = max((box[3] - h / 2) * zoom + h / 2 for _, _, box in rows)
+    assert bottom < (0.797 if burn else 0.98) * h
+
+
+def test_numbers_follow_the_video(both):
+    from rushes import profiles
+
+    scenes = profiles.load("talking-head").subset(["scenes"])
+    (built, _), (shown, _) = both(**scenes)
+    p = built["palette"]
+    assert p == shown["palette"] and "look" not in shown
+    assert (p["paper"], p["ink"], p["mark"], p["cap"]) == ("#03070d", "#f4f8ff", "#a3ceff", "#ffffff")
+    brand = {
+        "brand_values.card_color": "#102134dd",
+        "brand_values.text_color": "#fff8e4",
+        "brand_values.accent_color": "#ffb84d",
+    }
+    (plain, _), (before, _) = both(**scenes, **brand)
+    (poster, _), (after, _) = both(**scenes, **brand, **{"brand_values.font": "Anton"})
+    p = after["palette"]
+    assert p == poster["palette"] == plain["palette"] == before["palette"]
+    assert (p["paper"], p["ink"], p["mark"]) == ("#102134", "#fff8e4", "#ffb84d")
+    assert before["shapes"] != after["shapes"] == drawn.plain(poster)["shapes"]
+
+
+def test_light_cards_and_chosen_materials_keep_their_look(both):
+    (built, _), (shown, _) = both(**{"brand_values.card_color": "#fffcf0", "brand_values.text_color": "#163750"})
+    assert built["palette"] == shown["palette"]
+    assert shown["palette"]["paper"] == "#fffcf0" and "cap" not in shown["palette"]
+    (built, _), (shown, _) = both(**{"scenes.enabled": True, "scenes.style": "paper"})
+    assert built["look"] == shown["look"] == "paper" and "cap" not in shown["palette"]
+
+
+def test_choosing_paper_over_the_inherited_setting_changes_the_cache_key(take):  # noqa: F811
+    from rushes import profiles
+
+    ctx = take()
+    ctx.profile = profiles.load("talking-head")
+    enabled = profiles.load("talking-head", overrides=["scenes.enabled=true"])
+    assert M.chart_brand(enabled) == M.chart_brand(ctx.profile) is not None
+    words, data = N.case("bars")
+    (ctx.take / "edits.json").write_text(json.dumps({"scenes": [N.row(words, data)]}))
+    values = ctx.profile.subset(["scenes"])
+    before = stage._key_values(ctx, values)
+    ctx.profile = profiles.load("talking-head", overrides=["scenes.style=paper"])
+    assert values == ctx.profile.subset(["scenes"]) and M.chart_brand(ctx.profile) is None
+    assert before != stage._key_values(ctx, values)
+
+
 def test_an_um_that_stays_changes_nothing(both, monkeypatch):
     from tests.number_scenes import CASES
 

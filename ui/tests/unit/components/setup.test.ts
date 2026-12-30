@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
-import Setup from '../../../src/views/Setup.svelte';
+import Setup from '../../../src/views/LegacySetup.svelte';
 import { app } from '../../../src/lib/app.svelte';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); delete app.caps.workers; });
@@ -46,7 +46,7 @@ it('keeps keyboard focus in setup and announces search and check results', async
   expect(await screen.findByRole('heading', { name: 'Add your footage' })).toHaveFocus();
 });
 
-it('chooses the paired worker in setup only after the code exchange', async () => {
+it('pairs in legacy setup without forcing runs to wait for a helper', async () => {
   app.caps.workers = true;
   const hardware = {
     gpus: [], gpu: { available: false, chosen: false, missing: null }, cpu: { cores: 4, name: 'CPU', does_text: 'Always used' },
@@ -69,5 +69,5 @@ it('chooses the paired worker in setup only after the code exchange', async () =
   await fireEvent.click(screen.getByRole('button', { name: 'Pair' }));
   expect((await screen.findByText(/Paired with/)).closest('[role=status]')).toBeTruthy();
   expect(pair).toHaveBeenCalledWith(address, '123456', false, undefined);
-  expect(save).toHaveBeenCalledWith({ worker: true });
+  expect(save).not.toHaveBeenCalled();
 });

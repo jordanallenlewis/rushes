@@ -58,16 +58,16 @@ def _hue(c: str) -> float:
     return colorsys.rgb_to_hsv(*(int(c[i : i + 2], 16) / 255 for i in (1, 3, 5)))[0]
 
 
-def _told(c: str, paper: str) -> str:
+def _told(c: str, paper: str, minimum: float = MARK_CONTRAST) -> str:
     """The colour, darker (on a dark paper: lighter) until it can be told from the paper."""
     import colorsys  # noqa: PLC0415
 
     end = "#000000" if light(paper) > 0.18 else "#ffffff"
-    if contrast(c, paper) < MARK_CONTRAST and end == "#000000" and 0.085 < _hue(c) < 0.19:
+    if contrast(c, paper) < minimum and end == "#000000" and 0.085 < _hue(c) < 0.19:
         # a yellow that is made darker turns to mud: an amber of the same strength does not
         _, sat, val = colorsys.rgb_to_hsv(*(int(c[i : i + 2], 16) / 255 for i in (1, 3, 5)))
         c = "#" + "".join(f"{round(255 * v):02x}" for v in colorsys.hsv_to_rgb(0.072, min(1.0, 1.25 * sat), val))
-    return next((m for k in range(0, 21) if contrast(m := _mix(c, end, k / 20), paper) >= MARK_CONTRAST), end)
+    return next((m for k in range(0, 21) if contrast(m := _mix(c, end, k / 20), paper) >= minimum), end)
 
 
 def _quiet(ink: str, paper: str, grounds: Sequence[str]) -> str:
@@ -84,6 +84,19 @@ def _look(style: Style) -> Any:
     return LOOKS.get(style.made)
 
 
+def chart_palette(brand: dict, accent: str) -> dict[str, str]:
+    """The video's card colour, or a ground for its caption colour. A chart fills the frame, so ignore transparency."""
+    ink = brand.get("text_color") or "#f4f8ff"
+    paper = (brand.get("card_color") or brand.get("outline_color") or ("#03070d" if light(ink) > 0.18 else "#f4f8ff"))[:7]
+    dark = light(paper) < 0.18
+    if contrast(ink, paper) < TEXT_CONTRAST:
+        ink = "#ffffff" if dark else "#000000"
+    p = palette(paper, ink, accent or brand.get("accent_color") or ("#a3ceff" if dark else "#2365a7"))
+    if dark:
+        p["cap"] = "#ffffff"
+    return p
+
+
 def colours(style: Style) -> dict[str, str]:
     """The profile's paper, ink and accent, and what follows from them: ``mark`` (what is talked about), ``cool`` (below,
     or before), ``rest`` (what steps back), ``quiet`` (small text), ``figure`` (large values), ``hair`` (thin lines), ``land``
@@ -94,7 +107,7 @@ def colours(style: Style) -> dict[str, str]:
     paper, ink = p["paper"], p["ink"]
     cool = "#2f6f9f" if not 0.45 < _hue(p["accent"]) < 0.75 else "#c25b2e"
     p |= {
-        "mark": _told(p["accent"], paper),
+        "mark": _told(p["accent"], paper, TEXT_CONTRAST if "cap" in p else MARK_CONTRAST),
         "cool": _told(cool, paper),
         "hair": _mix(paper, ink, 0.38),
         "rest": _mix(paper, ink, 0.24),
@@ -192,6 +205,7 @@ class Page:
         self.w = 1080.0 if self.tall else 1920.0
         self.h = round(self.w * size[1] / size[0], 3)
         self.area = area
+        self.foot = area[3]  # only a source at the foot of the page needs space below the plot
         self.nodes: list[dict] = []
         self.shapes: dict[str, Any] = {}
         self.palette = colours(style)
@@ -243,7 +257,9 @@ class Page:
         """The faces of small and of large text. A display face of the made scenes that lacks one letter of the page leaves
         all of it to the plain one: two faces in one title look like a mistake."""
         plain = self.style.small, self.style.big
-        if (look := _look(self.style)) is None:
+        look = _look(self.style)
+        face = look.face if look else self.style.display
+        if not face or face == self.style.big:
             return plain
         d, s = self.doc, self.s
         marked = [*d.get("marks", []), *d.get("groups", [])]
@@ -251,7 +267,9 @@ class Page:
         said += [s.table.text(s.rows[m["k"]], d["name"]) for m in s.marks if d.get("name")]
         said += [f[k] for c in s.y for f in (self.format(c),) for k in ("before", "after")]
         letters = "".join(dict.fromkeys("".join(said) + "0123456789.,+" + MINUS))
-        return plain if missing(look.face, letters) else (look.face, look.face)
+        if missing(face, letters):
+            return plain
+        return (face if look else self.style.small), face
 
     def face(self, bold: bool) -> str:
         return self.faces[bold]
@@ -264,7 +282,7 @@ class Page:
     def letters(self, text: str, bold: bool) -> None:
         """A text the face has no letters for would be a row of boxes: it is refused."""
         if odd := missing(self.face(bold), text):
-            raise ValueError(f"the letters of this style have no {odd!r} ({text!r}). Write it in other letters")
+            raise ValueError(f"the letters of this taste have no {odd!r} ({text!r}). Write it in other letters")
 
     def text(
         self, text: str, size: float, x: float, y: float, role: str = "ink", bold: bool = False, f: float = 0.0, align: float = 0.0,
@@ -388,12 +406,8 @@ class Page:
         said = f"Source: {self.doc['source']}"
         small = min(SOURCE, SOURCE * (self.area[2] - x0) / self.wide(said, SOURCE))
         self.source = self.text(said, small, x0, y1 - 0.24 * SOURCE, "quiet")["id"]
+        self.foot = y1 - 2.0 * SOURCE
         return x0, y0, right, y + 0.3 * note
-
-    @property
-    def foot(self) -> float:
-        """The lowest line a picture may reach: above the source."""
-        return self.area[3] - 2.0 * SOURCE
 
     # -- values
     def format(self, column: str = "") -> dict:
@@ -555,4 +569,4 @@ def missing(path: str, text: str) -> str:
 
 
 Builder = Callable[[Page], None]
-__all__ = ["Page", "When", "box", "colours", "column_shape", "contrast", "paced"]
+__all__ = ["Page", "When", "box", "chart_palette", "colours", "column_shape", "contrast", "paced"]

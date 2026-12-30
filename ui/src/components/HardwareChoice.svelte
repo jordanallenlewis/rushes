@@ -8,7 +8,7 @@
 
   // `more`: "More options" starts open (the settings page). `pairs`: the page around it can add a computer by itself, so
   // the way through a setting is not told a second time here.
-  let { hw, choice = $bindable(), onchange = () => {}, more = false, pairs = false }: { hw: Hardware; choice: HardwareChoice; onchange?: () => void; more?: boolean; pairs?: boolean } = $props();
+  let { hw, choice = $bindable(), onchange = () => {}, more = false, pairs = false, setup = false }: { hw: Hardware; choice: HardwareChoice; onchange?: () => void; more?: boolean; pairs?: boolean; setup?: boolean } = $props();
   const uid = $props.id();
   const used = $derived(hw.gpus.find((g) => g.usable));
   const others = $derived(hw.gpus.filter((g) => !g.usable));
@@ -49,9 +49,11 @@
       </p>
     </li>
   {/if}
+  {#if !setup}
   <li class="device" data-device="cpu">
     <div class="row"><span class="name">{hw.cpu.name || 'CPU'}</span><span class="dim num">{hw.cpu.cores} cores</span><span class="live">{hw.cpu.does_text}</span><span class="noswitch"></span></div>
   </li>
+  {/if}
   {#each others as g (g.id)}
     <li class="device" data-device={g.id}>
       <div class="row"><span class="name">{g.name}</span>{#if g.builtin && g.name !== g.kind}<span class="dim">{g.kind}</span>{/if}{#if g.memory_gb}<span class="dim num">{g.memory_gb} GB</span>{/if}<span class="live">{g.does_text}</span><span class="noswitch"></span></div>

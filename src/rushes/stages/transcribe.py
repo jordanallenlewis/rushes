@@ -1,7 +1,11 @@
 """transcribe: word-timed transcript (whisper.cpp, faster-whisper, or a sidecar file) -> words.json + sentences.json.
 
 Invariants:
-- Explain unavailable automatic alignment once per run. Test: tests/test_filler_alignment.py::test_other_language_is_one_info_notice_and_no_key_change
+- The selected revision runs for detection and transcription. Test: tests/test_speech_choice.py::test_saved_choice_reaches_the_recogniser
+- A different revision or helper invalidates the storyboard and stage caches. Test: tests/test_speech_choice.py::test_reuse_checks_the_whole_package
+- Exact word times bypass a stale word timing choice. Test: tests/test_speech_choice.py::test_changed_aligner_needs_a_new_choice_only_when_used
+- A saved transcript keeps the evidence of speech under a filler. Test: tests/test_align.py::test_a_sidecar_keeps_the_word_the_aligner_heard
+- Explain unavailable automatic alignment once per run. Test: tests/test_filler_alignment.py::test_other_language_is_explained_once_without_a_key_change
 - Repair reversed word times before grouping sentences. Test: tests/test_asr_context.py::test_repair_word_ends_before_grouping
 - Spell sign names before grouping recognised words, never on a sidecar. Test: tests/test_signs.py::test_transcript
 - Master QA skips an unavailable selected engine. Test: tests/test_master_speech.py::test_selected_but_missing_engine_skips
@@ -139,13 +143,17 @@ def sidecar_timing(path: Path) -> str:
     return "sidecar" if path.suffix.lower() == ".json" else "asr"
 
 
+def _choice(ctx: Ctx, job: str) -> dict:
+    return (getattr(ctx.profile, "model_decisions", None) or {}).get(job, {})
+
+
 def align_mode(ctx: Ctx, engine: str, exact: bool = False) -> tuple[str, str]:
     """(``ctc`` | ``none``, why). auto aligns recogniser output (and cue-spread .srt/.vtt sidecar words) when word-level
     trims are on and alignment can run; ``exact``: the words already have exact times (a JSON sidecar).
 
     When trims are wanted but alignment cannot run, it is never a silent skip: a missing aligner model goes through
     `models.degraded` (fetched now with ``models.auto_fetch_core``, else one WARNING and a ``notice`` event with the
-    fix), no onnxruntime warns the same way, a language without an aligner is one info notice (`_unaligned_notice`).
+    fix), no onnxruntime warns the same way, and the speech language summary explains unavailable cuts.
     ``ctc`` fails the stage instead. What it found is noted for the post-run key (`_key_values`)."""
     from .. import align  # noqa: PLC0415
     from ..models import degraded  # noqa: PLC0415
@@ -169,8 +177,15 @@ def align_mode(ctx: Ctx, engine: str, exact: bool = False) -> tuple[str, str]:
                 "or give exact word times in a transcript.json sidecar",
                 detail="Word timing is unavailable. Choose automatic timing.",
             )
-        _unaligned_notice(ctx, "notice", f"{what} ({note[0]})", note[1], None)
+        # The speech-language summary explains unavailable cuts once, even for several recordings.
         return "none", note[0]
+    choice = _choice(ctx, "align")
+    if choice.get("reason") or (choice.get("computer") and align.model_missing()):
+        raise StageFailed(
+            choice.get("reason") or "The chosen word timing model is missing.",
+            kind="missing_tool",
+            fix="Choose a word timing model in Settings → Local models.",
+        )
     auto_fetch = bool(ctx.p("models.auto_fetch_core", False))
     if auto_fetch and align.model_missing():  # checked on its own: onnxruntime missing too must not stop the fetch
         if not degraded(ctx, [align.MODEL_ID], what):
@@ -255,11 +270,17 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     A language without an aligner, no trims, or an aligned install: the profile values as before."""
     from .. import align  # noqa: PLC0415
 
-    if asr_engine(ctx) == "whisper.cpp":
-        model = _whisper_cpp_model(ctx)
-        values = {**values, "whisper_cpp": (model, dtw_preset(model))}
-
     values = names_key(ctx, values)
+    values.pop("transcribe.whisper_cpp_model", None)
+    engine = asr_engine(ctx)
+    choice = _choice(ctx, "speech")
+    if (engine in ("none", "faster-whisper") and choice.get("reason")) or (engine == "none" and choice.get("computer")):
+        values["transcribe.choice_blocked"] = True
+        values.pop("transcribe.model", None)
+    elif engine == "whisper.cpp" or (engine == "faster-whisper" and "transcribe.model" in values):
+        values["transcribe.model"] = speech_material(ctx, engine)
+    else:
+        values.pop("transcribe.model", None)
     if version := _sign_version(ctx):
         values["rapidocr"] = version
     if ALIGN_RAN_BLOCKED in ctx.model_notices:
@@ -268,8 +289,16 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
         blocked = False
     else:
         blocked = align.readiness() is not None
-    engine = asr_engine(ctx)
-    if engine in ("whisper.cpp", "faster-whisper") and (said := _storyboard_said(ctx, engine, blocked)):
+    if ctx.p("transcribe.align", "auto") != "none" and _lang(ctx) in ("auto", "en"):
+        if _choice(ctx, "align").get("reason"):
+            values["transcribe.align_revision"] = "unavailable"
+        elif "transcribe.model" in values or engine == "sidecar":
+            values["transcribe.align_revision"] = _align_revision()
+    if (
+        "transcribe.choice_blocked" not in values
+        and engine in ("whisper.cpp", "faster-whisper")
+        and (said := _storyboard_said(ctx, engine, blocked))
+    ):
         values = {**values, "storyboard.said": said}
     if (
         str(ctx.p("transcribe.align", "auto")) != "auto"
@@ -483,7 +512,7 @@ def read_sidecar(p: Path, *, cue_times: bool = False) -> list[dict]:
     if p.suffix == ".json":
         d = jload(p)
         ws = d.get("words", d) if isinstance(d, dict) else d
-        fields = ("sep", "cue", "aligned", "placed", "asr_t0", "asr_t1", "gap_t0", "gap_t1")
+        fields = ("sep", "cue", "aligned", "placed", "asr_t0", "asr_t1", "gap_t0", "gap_t1", "word_under_filler")
         words = []
         for w in ws:
             if not str(w["w"]).strip():
@@ -712,6 +741,13 @@ def faster_whisper_model(ctx: Ctx) -> str:
     return profile_model(ctx.p)
 
 
+def _check_choice(ctx: Ctx) -> None:
+    from ..speech_model import CHOOSE, NoSpeechModel  # noqa: PLC0415
+
+    if reason := _choice(ctx, "speech").get("reason"):
+        raise NoSpeechModel(reason, CHOOSE)
+
+
 def faster_whisper_here() -> bool:
     """Whether faster-whisper is installed on this computer."""
     import importlib.util  # noqa: PLC0415
@@ -736,6 +772,7 @@ def faster_whisper(
     from ..engines.ports import EngineError  # noqa: PLC0415
     from ..speech_model import REASON, NoSpeechModel  # noqa: PLC0415
 
+    _check_choice(ctx)
     if not faster_whisper_here() and not _a_worker():
         raise StageFailed(
             'faster-whisper is not installed: pip install "rushes[asr]"',
@@ -752,10 +789,13 @@ def faster_whisper(
         str(ctx.p("transcribe.batched", "auto")),
         all_threads=local,
         detect_only=detect_only,
+        installed_only=bool(_choice(ctx, "speech").get("computer")),
     )
     try:
         bound = ctx.engines.select("asr", remote="off") if local else ctx.engines.select("asr")
-    except RushesError as e:  # e.g. hardware.accel = cuda with no local CUDA and no worker offering it
+    except EngineError as e:  # e.g. hardware.accel = cuda with no local CUDA and no worker offering it
+        if not e.fallback or e.kind != "unavailable":
+            raise StageFailed(e.message, kind=e.envelope_kind, fix=e.fix, detail=e.message) from e
         log(f"transcribe: no asr backend for hardware.accel = {ctx.p('hardware.accel', 'auto')} ({e.message}); using the CPU")
         from ..engines.asr import ASR  # noqa: PLC0415
         from ..engines.ports import BoundEngine  # noqa: PLC0415
@@ -841,7 +881,8 @@ def align_ctc(ctx: Ctx, wav16: Path, words: list[dict], letters: Callable | None
     x, rate = sf.read(str(wav16), dtype="float32")
     if x.ndim > 1:
         x = x.mean(axis=1)
-    out, n = align.align_words(x, words, letters or align.onnx_emitter(model_path(align.MODEL_ID)), rate)
+    emit = letters or align.onnx_emitter(model_path(align.MODEL_ID))
+    out, n = align.align_words(x, words, emit, rate, check_fillers=ctx.p("cut.fillers") == "remove")
     q = align.quality(out)
     log(
         f"transcribe: aligned {n} of {len(words)} words ({align.MODEL_ID}); {q['unaligned_s']:.1f} s on recogniser "
@@ -931,15 +972,50 @@ def _check_transcript(
 HEAR = 5  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
 
 
+def speech_material(ctx: Ctx, engine: str) -> dict:
+    """The same weights, helpers and recogniser must have heard a reusable transcript."""
+    from importlib.metadata import PackageNotFoundError, version  # noqa: PLC0415
+
+    from .. import models, speech_model  # noqa: PLC0415
+    from ..engines import asr  # noqa: PLC0415
+
+    if engine == "whisper.cpp":
+        path = Path(_whisper_cpp_model(ctx)).expanduser()
+        binary = which(os.environ.get("RUSHES_WHISPER_BIN") or "whisper-cli")
+        return {
+            "dtw": dtw_preset(path),
+            "digest": models.digest(path) if path.is_file() else "missing",
+            "version": models.digest(Path(binary)) if binary and Path(binary).is_file() else "missing",
+        }
+    data = speech_model.identity(faster_whisper_model(ctx))
+    data["version"] = asr.faster_whisper.manifest.version
+    for package in ("faster-whisper", "ctranslate2"):
+        with contextlib.suppress(PackageNotFoundError):
+            data[package] = version(package)
+    return data
+
+
+def _align_revision() -> str:
+    from .. import align, model_choices, models  # noqa: PLC0415
+
+    return next((model_choices.revision(m) for m in models.load() if m["id"] == align.MODEL_ID), "missing")
+
+
 def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
     """What decides the words ``hear`` finds in one sound: the recogniser, its model, what it is told and the checks."""
-    model = Path(_whisper_cpp_model(ctx)).name if engine == "whisper.cpp" else faster_whisper_model(ctx)
+    if engine == "faster-whisper":
+        _check_choice(ctx)
+    model = speech_material(ctx, engine)
     context = asr_context(verbatim_prompt(ctx, amode) or style_prompt(ctx), asr_vocabulary(ctx)[0])
     asked = [str(ctx.p("transcribe.language", "en")), str(ctx.p("transcribe.batched", "auto"))]
     if _lang(ctx) == "auto":
         from .. import align
 
         asked.extend([ctx.p("transcribe.align"), ctx.p("transcribe.verbatim"), trims_wanted(ctx), align.readiness() is None])
+    if amode == "ctc" or (_lang(ctx) == "auto" and ctx.p("transcribe.align", "auto") != "none"):
+        asked.append(_align_revision())
+        if ctx.p("cut.fillers") == "remove":
+            asked.append("check_fillers:2")
     return vhash([HEAR, engine, model, amode, context, *asked])[:12]
 
 
@@ -1151,7 +1227,6 @@ def asr_engine(ctx: Ctx, sidecar: bool = True) -> str:
     if sidecar and eng != "auto":
         return str(eng)
     wm = _whisper_cpp_model(ctx)
-    import importlib.util  # noqa: PLC0415
 
     if sidecar and _sidecar(ctx.take):
         return "sidecar"
@@ -1162,7 +1237,7 @@ def asr_engine(ctx: Ctx, sidecar: bool = True) -> str:
             return "whisper.cpp"
         if not sidecar and which(binary or "whisper-cli") and Path(wm).expanduser().is_file():
             return "whisper.cpp"
-    if (auto or eng == "faster-whisper") and (importlib.util.find_spec("faster_whisper") or _a_worker()):
+    if (auto or eng == "faster-whisper") and (faster_whisper_here() or _a_worker()):
         return "faster-whisper"  # a worker may run it although this machine has no faster-whisper
     return "none"
 
@@ -1195,6 +1270,8 @@ def _a_worker() -> bool:
 )
 def transcribe(ctx: Ctx) -> None:
     """Word-timed transcript in master-audio time: whisper.cpp, faster-whisper, or a sidecar transcript from the take folder."""
+    from .. import speech_model  # noqa: PLC0415
+
     sources = hearing.sources(ctx)
     requested = str(ctx.p("transcribe.language", "en"))
     name = sources[0][0].name if sources else ""
@@ -1220,6 +1297,10 @@ def transcribe(ctx: Ctx) -> None:
     wav16 = ctx.w("voice16.wav")
     # A recogniser given silence makes words up ("you", "[BLANK_AUDIO]"), and the cut then keeps only those.
     nothing = eng in ("whisper.cpp", "faster-whisper") and holds_nothing(ctx.w("voice.wav"))
+    if not nothing and eng in ("none", "faster-whisper"):
+        _check_choice(ctx)
+        if eng == "none" and _choice(ctx, "speech").get("computer"):
+            raise speech_model.NoSpeechModel("The chosen speech tool is unavailable.", speech_model.CHOOSE)
     if eng in ("whisper.cpp", "faster-whisper") and not nothing:
         run(["ffmpeg", "-v", "error", "-y", "-i", ctx.w("voice.wav"), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav16])
     exact = eng == "sidecar" and side is not None and sidecar_timing(side) == "sidecar"
@@ -1374,7 +1455,7 @@ def transcribe(ctx: Ctx) -> None:
             "verbatim": bool(prompt),
             "vocabulary": vocabulary if eng in ("whisper.cpp", "faster-whisper") else [],
             **({"decode": language_record["decode"]} if language_record.get("decode") else {}),
-            **({"model": faster_whisper_model(ctx)} if eng == "faster-whisper" else {}),
+            **(speech_model.identity(faster_whisper_model(ctx)) if eng == "faster-whisper" else {}),
             **({"dtw": dtw_preset(_whisper_cpp_model(ctx))} if eng == "whisper.cpp" and amode != "ctc" else {}),
             "unheard": unheard,
             **({"voice_checked": True} if eng in ("whisper.cpp", "faster-whisper") and voice_activity.has_detector() else {}),

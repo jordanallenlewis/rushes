@@ -1,8 +1,10 @@
 <script lang="ts">
+  import ProductLogo from '../components/ProductLogo.svelte';
   // Everything the run made, in one place (#29). A list on the left (the videos, what goes with the upload, every
   // other file); the selected row is shown beside it: a video in the same transport as Review, the thumbnails as a
   // grid with Peek, the words as text you can copy. "Export…" saves; the row can be dragged out of the window.
   // A run still going shows what exists so far and keeps looking.
+  import { msg } from '../lib/locale';
   import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { notices } from '../lib/notices.svelte';
@@ -36,17 +38,17 @@
   const TEXT_LIMIT = 256 * 1024; // a text file up to this size is shown; a larger one is named
   const wanted = (f: OutputFile) => /(description\.txt|meta\.json|thumbnails\.json|captions\.srt|short_\d+\.txt)$/.test(f.path);
   let listing = 0;
-  async function read(f: OutputFile, turn = listing) {
-    if (f.path in texts || !out?.text) return;
+  async function read(f: OutputFile, turn = listing, listingData = out, target = texts) {
+    if (f.path in target || !listingData?.text) return;
     if (/short_\d+\.txt$/.test(f.path)) {
-      const video = out.files.find((v) => v.kind === 'video' && shortText(v.path) === f.path);
+      const video = listingData.files.find((v) => v.kind === 'video' && shortText(v.path) === f.path);
       if (!video || (f.mtime != null && video.mtime != null && f.mtime < video.mtime)) return;
     }
     try {
       const r = await fetch(fileUrl(app.client, take, profile, f.path, false), { cache: 'no-store' });
       if (!r.ok) return;
       const text = await r.text();
-      if (turn === listing) texts[f.path] = text;
+      if (turn === listing) target[f.path] = text;
     } catch {
       /* shown as a plain file */
     }
@@ -56,7 +58,12 @@
     try {
       const latest = await loadOutputs(app.client, take, profile);
       if (turn !== listing) return;
-      texts = {};
+      // Know the ranking before resolving a file selection or a link into this gallery.
+      const scores = latest.text && latest.files.find(f => f.path === 'out/thumbnails.json');
+      const initial: Record<string, string> = {};
+      if (scores) await read(scores, turn, latest, initial);
+      if (turn !== listing) return;
+      texts = initial;
       out = latest;
       failed = false;
     } catch (e) {
@@ -68,7 +75,7 @@
     }
     for (const f of out.files) {
       if (turn !== listing) return;
-      if (wanted(f)) await read(f, turn);
+      if (wanted(f) && f.path !== 'out/thumbnails.json') await read(f, turn);
     }
     try {
       // out/qa.json (rushes.qa): gates {name: true | false}, pass, failed [names], warned [names].
@@ -82,7 +89,8 @@
 
   // ---- the list and what is selected in it
   const draftOk = $derived(!!runs.row(profile)?.draft && app.caps.draft);
-  const items = $derived(outputItems(out?.files ?? [], draftOk, app.caps.shorts));
+  const thumbInfo = $derived(thumbnailInfo(texts['out/thumbnails.json']));
+  const items = $derived(outputItems(out?.files ?? [], draftOk, app.caps.shorts, thumbInfo));
   const GROUPS: ItemGroup[] = ['Video', 'Package', 'Files'];
   let pick = $state<string | null>(null);
   let sub = $state(0); // which file of a row with several: the thumbnail, the caption format, the words file
@@ -158,7 +166,6 @@
   /** A Short that shows pictures of others has a text of its own, with their credit: title, empty line, description. */
   const shortBody = $derived(current?.kind === 'video' ? (texts[shortText(current.id)] ?? '').split('\n').slice(2).join('\n').trim() : '');
   const generated = $derived(generatedNote(texts['out/meta.json']));
-  const thumbInfo = $derived(thumbnailInfo(texts['out/thumbnails.json']));
   const fewer = $derived(thumbnailSummary(texts['out/thumbnails.json']));
   const cues = $derived(srtCues(texts['out/captions.srt'] ?? ''));
 
@@ -189,10 +196,10 @@
     }
     await copy(shortBody, 'the description');
   }
-  async function reveal() {
-    if (nativeShell?.reveal && file) return nativeShell.reveal(pathOf(file));
+  async function reveal(project = take, style = profile, selected = file, folder = outdir) {
     try {
-      const r = await app.client.openFolder(take, profile, 'out');
+      if (nativeShell?.reveal && selected && folder) return await nativeShell.reveal(diskPath(folder, selected.path));
+      const r = await app.client.openFolder(project, style, 'out');
       app.toast('ok', `Opened the folder “${fileName(r.path.replaceAll('\\', '/').replace(/\/+$/, ''))}”`);
     } catch (e) {
       app.error(e, 'Could not open the output folder');
@@ -234,7 +241,19 @@
     closeExport();
     // one saved file per click of a link the page makes: several are spaced so the browser takes each
     c.files.forEach((f, i) => setTimeout(download, i * 400, take, profile, f.path));
-    app.toast('ok', c.files.length === 1 ? `Saving ${fileName(c.files[0].path)}` : `Saving ${c.files.length} files`);
+    // The listing confirms the file in the project. A browser controls the separate download.
+    const [saved] = c.files;
+    if (c.files.length === 1 && saved.path === 'out/master.mp4') {
+      const project = take, style = profile, folder = outdir;
+      const canShow = app.caps.open_folder || (nativeShell?.reveal && folder);
+      notices.post({
+        key: `master:${project}/${style}`, weight: 'card', tone: 'ok', title: msg('export.saved'),
+        text: msg('export.location', { project }),
+        main: canShow ? { label: msg('export.reveal'), run: () => void reveal(project, style, saved, folder) } : undefined,
+      });
+    } else {
+      app.toast('ok', c.files.length === 1 ? msg('export.file', { file: fileName(saved.path) }) : msg('export.files', { count: c.files.length }));
+    }
   }
   const canFinish = $derived(app.caps.nle_export && !readOnly && (current?.id === 'out/master.mp4' || !out?.files.some(f => f.path === 'out/master.mp4')));
   const packing = $derived(notices.list.some(n => n.key?.startsWith('timeline:') && n.weight === 'progress'));
@@ -254,7 +273,7 @@
       notices.post({
         key, weight: 'card', tone: 'ok', title: `${label} timeline ready`,
         text: `${project} · ${fileName(path)}` + (missing ? `. Relink ${missing} missing media file${missing === 1 ? '' : 's'} in the editor.` : ''),
-        main: reveal && folder ? { label: 'Show in folder', run: () => reveal(diskPath(folder, path)) }
+        main: reveal && folder ? { label: msg('export.reveal'), run: () => reveal(diskPath(folder, path)) }
           : { label: 'Download ZIP', run: () => download(project, style, path) },
       });
       if (project === take && style === profile) void load();
@@ -270,13 +289,38 @@
   }
 
   // ---- Peek: the selected thumbnail (or picture) at full size
+  let making = $state(false);
+  async function makeAnother() {
+    if (making || live || readOnly) return;
+    making = true;
+    try {
+      await app.client.rerun(take, profile, 'thumbnails');
+      app.toast('ok', msg('thumb.making'));
+      await s.refreshRun();
+      await load();
+    } catch (error) {
+      app.error(error, msg('thumb.retryError'));
+    } finally {
+      making = false;
+    }
+  }
   let peek = $state(false);
   const pictures = $derived(current?.kind === 'thumbnails' || current?.kind === 'image' ? current.files : []);
+  const canPeek = $derived(!!pictures[sub] && !gateLine(thumbInfo[pictures[sub].path])?.bad);
   function peekKey(e: KeyboardEvent) {
     if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); peek = false; }
-    else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); sub = (sub + (e.key === 'ArrowRight' ? 1 : -1) + pictures.length) % pictures.length; }
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      // Browsing the good pictures must not reveal a rejected one along the way.
+      for (let i = 1; i < pictures.length; i++) {
+        const next = (sub + (e.key === 'ArrowRight' ? i : -i) + pictures.length) % pictures.length;
+        if (!gateLine(thumbInfo[pictures[next].path])?.bad) { sub = next; break; }
+      }
+    }
   }
   function stepThumb(e: KeyboardEvent) {
+    // Leave Space on the retry and view buttons to the button itself.
+    if (e.key === ' ' && (e.target as HTMLElement).closest('.rejected, .view')) e.stopPropagation();
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     e.preventDefault();
     sub = (sub + (e.key === 'ArrowRight' ? 1 : -1) + pictures.length) % pictures.length;
@@ -296,7 +340,7 @@
       { id: 'outputs.copy-path', title: 'Copy the path of the selected output', group: 'Outputs', keys: 'Mod+Shift+C', icon: 'copy', when: () => !!file, run: () => void copyPath() },
       { id: 'outputs.copy-link', title: 'Copy a link to the selected output', group: 'Outputs', icon: 'link', when: () => !!file && canServe(file), run: () => void copyLink() },
       { id: 'outputs.play', title: 'Play or pause', group: 'Outputs', keys: 'Space / K', icon: 'play', hint: 'Play', when: () => current?.kind === 'video' && !exporting, run: () => toggle() },
-      { id: 'outputs.peek', title: 'Peek: the selected picture at full size', group: 'Outputs', keys: 'Space', icon: 'eye', hint: 'Peek', when: () => pictures.length > 0 && !peek && !exporting, run: () => (peek = true) },
+      { id: 'outputs.peek', title: 'Peek: the selected picture at full size', group: 'Outputs', keys: 'Space', icon: 'eye', hint: 'Peek', when: () => canPeek && !peek && !exporting, run: () => (peek = true) },
     ]);
     return () => { clearInterval(timer); off(); shell.slots = {}; };
   });
@@ -371,12 +415,15 @@
             </ul>
           {/if}
         {/each}
+        {#if fewer && !items.some((i) => i.kind === 'thumbnails')}
+          <p class="dim pad" data-testid="thumbnail-summary">{fewer}</p>
+        {/if}
         {#if !items.length && live}<p class="dim pad">The master appears here when the render writes it.</p>{/if}
         {#if missingText.length}
           <section class="older" aria-label="Files in the output folder">
             <p class="dim">This version of <span class="mono">rushes serve</span> sends images and videos only. A finished run also writes these; open the folder to get them.</p>
             <ul class="names">{#each missingText as p (p)}<li class="mono">{fileName(p)}</li>{/each}</ul>
-            <button class="btn sm" onclick={reveal}><Icon name="folder" size={14} />Open the output folder</button>
+            <button class="btn sm" onclick={() => reveal()}><Icon name="folder" size={14} />Open the output folder</button>
           </section>
         {/if}
       </div>
@@ -417,7 +464,7 @@
                     <p class="editors">Finish in another editor</p>
                     {#each EDITORS as editor (editor.format)}
                       <button role="menuitem" aria-disabled={live || packing ? 'true' : undefined} onclick={() => finish(editor)}>
-                        <span class="what">{editor.label}</span><span class="detail">{live ? 'Wait for the edit' : packing ? 'Export in progress' : 'ZIP'}</span>
+                        <span class="what"><ProductLogo id={editor.format} />{editor.label}</span><span class="detail">{live ? 'Wait for the edit' : packing ? 'Export in progress' : 'ZIP'}</span>
                       </button>
                     {/each}
                   </div>
@@ -455,19 +502,31 @@
           <ol class="grid3" onkeydown={stepThumb}>
             {#each current.files as f, i (f.path)}
               {@const line = gateLine(thumbInfo[f.path])}
-              {@const look = thumbInfo[f.path]?.needs_a_look}
+              {@const best = i === 0 && line?.bad === false}
+              {@const number = f.path.match(/thumbnail_(\d+)/)?.[1] ?? i + 1}
               <li>
-                <button class="th" aria-pressed={sub === i} aria-label="Thumbnail {i + 1}{i === 0 ? ', the best one' : ''}{look ? ', needs a look' : ''}" tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
-                  <img src={thumbOf(f.path)} alt="" loading="lazy" onload={(e) => sized(e, f.path)} />
-                  {#if i === 0}<span class="chip best">Best</span>{/if}
-                  {#if look}<span class="chip look"><Icon name="warn" size={12} />Needs a look</span>{/if}
-                </button>
-                <p class="cap"><span>Thumbnail {i + 1}</span>{#if line && !look}<span class="gate" class:bad={line.bad}>{line.text}</span>{/if}</p>
+                {#if line?.bad}
+                  <div class="th rejected" class:selected={sub === i}>
+                    <span class="gate bad">{line.text}</span>
+                    {#if !readOnly}
+                      <button class="btn sm" disabled={making || live} title={msg('thumb.retry')} onclick={makeAnother}><Icon name="rerun" size={12} />{msg('thumb.again')}</button>
+                    {/if}
+                  </div>
+                  <div class="cap">
+                    <span>{msg('thumb.number', { number })}</span>
+                    <button class="view" aria-label={msg('thumb.viewLabel', { number, reason: line.text })} aria-pressed={sub === i} onclick={() => { sub = i; peek = true; }}>{msg('thumb.view')}</button>
+                  </div>
+                {:else}
+                  <button class="th" aria-pressed={sub === i} aria-label={msg(best ? 'thumb.top' : 'thumb.number', { number })} tabindex={sub === i ? 0 : -1} onclick={() => (sub = i)} ondblclick={() => { sub = i; peek = true; }}>
+                    <img src={thumbOf(f.path)} alt="" loading="lazy" onload={(e) => sized(e, f.path)} />
+                  </button>
+                  <p class="cap"><span>{msg('thumb.number', { number })}</span>{#if best}<strong class="best"><Icon name="check" size={12} />{msg('thumb.best')}</strong>{:else if line}<span class="gate">{line.text}</span>{/if}</p>
+                {/if}
               </li>
             {/each}
           </ol>
           {#if fewer}<p class="hint" data-testid="thumbnail-summary">{fewer}</p>{/if}
-          <p class="hint dim"><span class="kbd">Space</span> shows the selected picture at full size</p>
+          {#if canPeek}<p class="hint dim"><span class="kbd">Space</span> shows the selected picture at full size</p>{/if}
         </div>
       {:else if current.kind === 'image' && file}
         <div class="stage"><button class="single" aria-label="Peek: {current.label} at full size" onclick={() => (peek = true)}><img src={thumbOf(file.path)} alt={current.label === 'Contact sheet' ? 'Contact sheet: a frame every few seconds of the master' : current.label} onload={(e) => sized(e, file.path)} /></button></div>
@@ -574,7 +633,7 @@
   .editors { border-top: 1px solid var(--c-line); margin: var(--s-2) 0 0; padding: var(--s-3) var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); }
   .emenu [aria-disabled='true'] { color: var(--c-faint); cursor: default; }
   .emenu [aria-disabled='true']:hover { background: transparent; }
-  .what { flex: none; }
+  .what { display: flex; align-items: center; gap: var(--s-3); flex: none; white-space: nowrap; }
   .detail { flex: 1; min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-align: right; text-overflow: ellipsis; white-space: nowrap; }
   .emenu [aria-disabled='true'] .detail { color: var(--c-faint); }
   .stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; background: var(--c-bg); }
@@ -588,11 +647,14 @@
   .unmade:not(:empty) { padding: 0 var(--s-5) var(--s-4) var(--s-6); }
   .grid3 { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-6); }
   .th { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: var(--r-md); overflow: hidden; background: var(--c-raised); outline: 2px solid transparent; outline-offset: 2px; }
-  .th[aria-pressed='true'] { outline-color: var(--c-text); }
+  .th[aria-pressed='true'], .th.selected { outline-color: var(--c-text); }
   .th img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
-  .best { position: absolute; top: var(--s-4); left: var(--s-4); background: var(--c-media-scrim); color: var(--c-on-media); }
+  .best { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--c-success); }
   .cap { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); margin-top: var(--s-4); font-size: var(--fs-sm); }
-  .look { position: absolute; bottom: var(--s-4); left: var(--s-4); background: var(--c-media-scrim); color: var(--c-warning); }
+  .rejected { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-3); aspect-ratio: 16 / 9; min-height: min-content; padding: var(--s-3); text-align: center; overflow-wrap: anywhere; }
+  .rejected .gate.bad { color: var(--c-muted); }
+  .rejected .btn { max-width: 100%; white-space: normal; height: auto; min-height: var(--h-sm); }
+  .view { padding: 0; border: none; background: transparent; color: var(--c-muted); font: inherit; text-decoration: underline; cursor: pointer; }
   .gate { color: var(--c-muted); font-size: var(--fs-sm); }
   .gate.bad { color: var(--c-danger); }
   .hint { margin-top: var(--s-8); font-size: var(--fs-sm); }
@@ -632,6 +694,7 @@
   .peekbar { position: absolute; left: 50%; bottom: var(--s-7); translate: -50% 0; display: flex; align-items: center; gap: var(--s-6); padding: var(--s-2) var(--s-5); border-radius: var(--r-sm); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
 
   @media (pointer: coarse) {
+    .view, .rejected .btn { min-height: var(--h-touch); }
     .copy { opacity: 1; }
     .orow { margin-bottom: var(--s-4); }
     .checks summary { min-height: var(--h-touch); }
@@ -656,6 +719,7 @@
   }
   @media (max-width: 600px) {
     .grid3 { grid-template-columns: 1fr; }
+    .rejected { aspect-ratio: auto; flex-direction: row; justify-content: space-between; }
     .fname, .head .dim { display: none; }
     .emenu { width: min(320px, calc(100vw - 2 * var(--s-6))); }
     .peek { padding: var(--s-6) var(--s-4) var(--s-10); }

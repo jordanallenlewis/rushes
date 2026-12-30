@@ -1,0 +1,1 @@
+New users can set up Rushes in one click or take eight steps at their own pace. Compare moving previews, install missing tools and watch a short edit of the example interview. Reopen setup from Settings or Help.

@@ -161,6 +161,7 @@ pub fn build(app: &AppHandle, auto_update: bool) -> tauri::Result<Menu<Wry>> {
         "Help",
         true,
         &[
+            &item("setup", "Run setup again", None)?,
             &item("docs", "Documentation", None)?,
             &item("logs", "Show the Logs", None)?,
         ],
@@ -220,6 +221,7 @@ pub fn chosen(app: &AppHandle, id: &str) {
     match id {
         "new" => window::go(app, "/new"),
         "projects" => window::go(app, "/"),
+        "setup" => window::go(app, "/setup"),
         "settings" => window::go(app, "/settings"),
         "open" => window::choose_folder(app),
         "folder" => {

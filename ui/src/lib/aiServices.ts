@@ -1,5 +1,6 @@
 // The AI services screen as rows: every service (No AI, the local model server, each API provider, each agent program)
 // becomes the same shape, with what it would be sent and exactly one next step. Pure, so each state is unit tested.
+import { products, type ProductId } from './logos';
 import type { AiAgent, AiProvider, AiSends, AiServices } from './types';
 
 export type StepKind = 'choose' | 'model' | 'use' | 'test' | 'signin' | 'install' | 'key' | 'none';
@@ -20,6 +21,7 @@ export interface ServiceRow {
   /** "none", "local", "provider:<id>" or "agent:<id>". */
   id: string;
   name: string;
+  product?: ProductId;
   state: string;
   tone: 'on' | 'ready' | 'off' | 'warn';
   detail: string;
@@ -31,8 +33,15 @@ export interface ServiceRow {
 
 const NAMES: Record<string, string> = {
   local: 'This computer', 'openai-compatible': 'Your model server', openai: 'OpenAI API', anthropic: 'Anthropic API',
-  'cli:claude-code': 'Claude (Claude Code)', 'cli:codex': 'ChatGPT (Codex)',
+  'cli:claude-code': `${products.claude.name} (Claude Code)`, 'cli:codex': `${products.chatgpt.name} (Codex)`,
+  'cli:ollama': products.ollama.name,
 };
+export function serviceProduct(id: string): ProductId | undefined {
+  if (id === 'cli:claude-code') return 'claude';
+  if (id === 'cli:codex') return 'chatgpt';
+  if (id === 'cli:ollama' || id === 'ollama') return 'ollama';
+}
+
 /** A newer server can offer a program this page does not know yet. */
 export const serviceName = (id: string) => NAMES[id] ?? id.replace(/^cli:/, '').replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
 
@@ -66,7 +75,12 @@ function noneRow(d: AiServices, programInUse: boolean): ServiceRow {
 
 function localRow(d: AiServices): ServiceRow {
   const l = d.local;
-  const base = { id: 'local', name: 'Local model server', sends: l.sends };
+  // Discovery reports an OpenAI-compatible URL, not the identity of the program listening there.
+  const ollama = !!l.url && URL.canParse(l.url) && new URL(l.url).port === '11434';
+  const base = {
+    id: 'local', name: ollama ? `Local model server (${products.ollama.name} port)` : 'Local model server',
+    product: ollama ? 'ollama' as const : undefined, sends: l.sends,
+  };
   if (!l.url) {
     return {
       ...base, tone: 'off', state: 'Not found', detail: l.why,
@@ -82,7 +96,7 @@ function localRow(d: AiServices): ServiceRow {
 }
 
 function providerRow(d: AiServices, p: AiProvider): ServiceRow {
-  const base = { id: `provider:${p.id}`, name: p.label, sends: p.sends, test: p.id };
+  const base = { id: `provider:${p.id}`, name: p.label, product: serviceProduct(p.id), sends: p.sends, test: p.id };
   const keyNote = `Key in ${p.key_env}${p.key_set ? ' (set)' : ' (not set)'}`;
   if (!p.installed) {
     return { ...base, test: undefined, tone: 'off', state: 'Not installed', detail: 'Its client library is missing.', step: { kind: 'install', label: 'Install', text: 'Install its client library, then restart Rushes.', copy: p.install ?? undefined } };
@@ -109,7 +123,7 @@ const installers = new Map([
 ]);
 
 function agentRow(d: AiServices, a: AiAgent): ServiceRow {
-  const base = { id: `agent:${a.id}`, name: NAMES[`cli:${a.id}`] ?? a.id, sends: a.sends };
+  const base = { id: `agent:${a.id}`, name: NAMES[`cli:${a.id}`] ?? a.id, product: serviceProduct(`cli:${a.id}`), sends: a.sends };
   const named = a.version ? `Version ${a.version}` : 'Found on this computer';
   if (!a.installed) {
     return { ...base, tone: 'off', state: 'Not installed', detail: `No ${a.command} on PATH`, step: { kind: 'install', label: 'Install', installer: installers.get(a.id), text: `Install ${a.command} from its maker, then check again.` } };

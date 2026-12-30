@@ -47,6 +47,19 @@ def test_text_size_of_a_graphics_card_falls_back_to_its_template():
     assert overlay_text_gate([card], 1080, 30.0, {"gfx-001-stat-card": "source-card/clean"})[0] == {"overlay_text_size": False}
 
 
+@pytest.mark.parametrize("template", ["three-layers/clean", "orbit/clean"])
+def test_scenes_have_no_text(template):
+    from rushes.stages.qa import overlay_text_gate
+
+    scene = _ov("layers", 1.0, 4.0)
+    templates = {"layers": template}
+    assert overlay_text_gate([scene], 1080, templates=templates) == ({}, {})
+    card = _ov("title", 5.0, 7.0)
+    gates, info = overlay_text_gate([scene, card], 1080, templates=templates)
+    assert not gates["overlay_text_size"] and info["overlay_text"]["unmeasured"] == ["title"]
+    assert not overlay_text_gate([scene | {"text_px": 5}], 1080, templates=templates)[0]["overlay_text_size"]
+
+
 # ------------------------------------------------------------------------------------------------- B-roll fades
 def _broll(fin: float = 1.0, fout: float = 1.0, ease: str = "smooth") -> dict:
     return _ov("broll-0000", 6.0, 23.6, kind="broll", owner="broll", box=FULL, layer="base",

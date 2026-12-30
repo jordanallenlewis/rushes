@@ -18,9 +18,12 @@ Engines (``asr.engine``, default ``auto``):
 whisper.cpp and sidecar transcripts are not engines: they stay local programs of the transcribe stage.
 
 Invariants:
+- Only a reviewed default can fetch on first use, and never on a worker. Test: tests/test_speech_model.py::test_first_use_only_fetches_the_reviewed_default
 - Feed faster-whisper a one-dimensional float32 waveform. Test: tests/test_transcribe_audio.py::test_faster_whisper_is_given_float32_mono_samples
 - Weights that cannot be fetched are named in plain words, and no other device is tried. Test: tests/test_speech_model.py::test_the_recogniser_names_the_missing_model
 - Skip alignment for a one-frame remainder without losing earlier words. Test: tests/test_transcribe_audio.py::test_a_last_window_too_short_to_align_gets_no_words_instead_of_failing
+- Report the exact model used for the words, including its helpers. Test: tests/test_speech_choice.py::test_saved_choice_reaches_the_recogniser
+- A removed manual copy stays missing even if its name is the default. Test: tests/test_speech_choice.py::test_removed_small_stays_missing
 """
 
 from __future__ import annotations
@@ -38,7 +41,9 @@ from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
+from ..speech_files import MODEL_REVISIONS
 from .asr_model import ENGLISH_ONLY, model_for, profile_model  # noqa: F401 - re-exported (public names of this engine)
 from .ports import EngineCtx, EngineError, Port
 
@@ -57,6 +62,8 @@ class AsrReq:
     # on every thread of the caller's share: the storyboard, which somebody waits for. It never changes what is heard.
     detect_only: bool = field(default=False, metadata={"wire_optional": True})
     all_threads: bool = field(default=False, metadata={"wire_optional": True})
+    # A previously selected copy may have been removed. Workers always stay offline, regardless of this hint.
+    installed_only: bool = field(default=False, metadata={"wire_optional": True})
 
 
 # Windows of silence longer than this (s) are checked for hallucinated words and skipped (faster-whisper; it needs
@@ -99,24 +106,6 @@ def speech_clips(audio, sample_rate: int = 16000) -> list[dict]:
 
 
 ASR: Port[AsrReq, AsrRes] = Port("asr", result=AsrRes)
-
-# Hugging Face commits of the faster-whisper model names Rushes uses, so a run downloads (or finds in the cache) the
-# weights it was tested with, not whatever the repository's main branch holds that day. faster-whisper 1.2.1 maps the
-# name to its repo (utils._MODELS; large-v3-turbo now redirects to dropbox-dash/faster-whisper-large-v3-turbo). Checked
-# 2026-12-18 against the Hub API; a name not listed (a distil-* model, a repo id or a local folder) is not pinned.
-MODEL_REVISIONS = {
-    "tiny": "d90ca5fe260221311c53c58e660288d3deb8d356",
-    "tiny.en": "0d3d19a32d3338f10357c0889762bd8d64bbdeba",
-    "base": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
-    "base.en": "3d3d5dee26484f91867d81cb899cfcf72b96be6c",
-    "small": "536b0662742c02347bc0e980a01041f333bce120",
-    "small.en": "d1d751a5f8271d482d14ca55d9e2deeebbae577f",
-    "medium": "08e178d48790749d25932bbc082711ddcfdfbc4f",
-    "medium.en": "a29b04bd15381511a9af671baec01072039215e3",
-    "large-v3": "edaa852ec7e145841d8ffdb056a99866b5f0a478",
-    "large-v3-turbo": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
-    "turbo": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
-}
 
 
 def cuda_devices() -> int:
@@ -231,11 +220,14 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
         from faster_whisper import WhisperModel  # noqa: PLC0415
     except ImportError as e:
         raise EngineError("unavailable", 'faster-whisper is not installed: pip install "rushes[asr]"') from e
-    import soundfile as sf  # noqa: PLC0415
 
     device, ctype = ("cuda", "float16") if ctx.backend == "cuda" else ("cpu", "int8")
-    pin = MODEL_REVISIONS.get(req.model)
-    ctx.log(f"faster-whisper {req.model}{f'@{pin[:8]}' if pin else ' (unpinned)'} on {device}/{ctype}")
+    from ..versions import speech  # noqa: PLC0415
+
+    updated = speech(req.model)
+    pin = updated[1]["version"] if updated else MODEL_REVISIONS.get(req.model)
+    label = f"{req.model}@{pin[:8]}" if pin else "configured local folder"
+    ctx.log(f"faster-whisper {label} on {device}/{ctype}")
     from ..stages.transcribe import _quiet_hub  # noqa: PLC0415  (no HF_TOKEN nag while the model loads)
 
     # Seed before CT2 creates its worker threads. Keep Whisper's temperature fallback for difficult windows.
@@ -245,90 +237,102 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
         set_random_seed(42)
     threads = {"cpu_threads": ctx.threads} if req.all_threads and device == "cpu" else {}
     loaded = _KEPT.get() if device == "cpu" else None
-    which = (req.model, *threads.values())
+    which = (req.model, pin, *threads.values())
     model = loaded.get(which) if loaded is not None else None
     if model is None:
+        from .. import speech_model  # noqa: PLC0415
+
         try:
             with _quiet_hub():
+                folder = speech_model.verified_path(
+                    req.model, fetch=not req.installed_only and speech_model.auto_fetch(req.model)
+                )
                 model = _aligned_model_class(WhisperModel)(
-                    req.model,
+                    str(folder),
                     device=device,
                     compute_type=ctype,
-                    download_root=os.environ.get("RUSHES_MODELS"),
-                    revision=MODEL_REVISIONS.get(req.model),
+                    local_files_only=True,
+                    revision=None if updated else pin,
                     **threads,
                 )
         except Exception as e:
-            from ..speech_model import unavailable  # noqa: PLC0415
-
-            if (failed := unavailable(e, req.model)) is None:
+            if (failed := speech_model.unavailable(e, req.model)) is None:
                 raise
             raise failed from e
     if loaded is not None:
         loaded[which] = model
     try:
-        # Decode here and hand over samples: given a path, faster-whisper decodes through PyAV, whose keyword API
-        # changed under it (av 19 dropped metadata_errors) and broke clean installs.
-        audio, _sr = sf.read(str(req.audio), dtype="float32", always_2d=True)
-        # With condition_on_previous_text off, faster-whisper 1.2.1 moves prompt_reset_since past every window, so
-        # initial_prompt reaches only the first 30 s; hotwords go into every window's prompt (WhisperModel.get_prompt).
-        # vad_filter stays off: VAD drops the short sounds (uh, um) the trims need.
-        samples = audio.mean(axis=1)
-        if req.language != "en" and getattr(getattr(model, "model", None), "is_multilingual", True) is False:
-            raise EngineError("unavailable", "Choose a multilingual speech model for this recording.")
-        if req.detect_only and hasattr(model, "detect_language"):
-            language, probability, _ = model.detect_language(audio=samples)
-            return AsrRes([], language, confidence=float(probability))
-        opts = {  # the invocation contract (components/registry.yaml, tests/contracts/test_faster_whisper.py)
-            "language": None if req.language == "auto" else req.language,
-            "word_timestamps": True,
-            "vad_filter": False,
-            "condition_on_previous_text": False,
-            "initial_prompt": None if req.hotwords else req.prompt,  # with hotwords the primer is already in them
-            "hotwords": req.hotwords,
-        }
-        batched = req.batched == "on" or (req.batched == "auto" and device == "cuda")
-        clips = speech_clips(samples) if batched else []
-        if not clips:  # the batched pipeline has no hallucination_silence_threshold (upstream sets it to None)
-            opts["hallucination_silence_threshold"] = HALLUCINATION_SILENCE_S
-        if ctx.diagnostics is not None:  # what ran: never the prompt's or the hotwords' text
-            flags = {k: v for k, v in opts.items() if k not in ("initial_prompt", "hotwords")} | {
-                "initial_prompt": bool(opts["initial_prompt"]),
-                "hotwords": bool(opts["hotwords"]),
-            }
-            ctx.diagnostics({"ran": {"component": "faster-whisper", "model": req.model, "device": device,
-                                     "compute_type": ctype, "flags": flags}})  # fmt: skip
-        if clips:
-            from faster_whisper import BatchedInferencePipeline  # noqa: PLC0415
-
-            decode = f"batched: {len(clips)} clips"
-            ctx.log(f"faster-whisper {decode} of at most {CLIP_MAX_S:g} s, batch {BATCH_SIZE}")
-            segs, info = BatchedInferencePipeline(model).transcribe(samples, clip_timestamps=clips, batch_size=BATCH_SIZE, **opts)
-        else:
-            decode = "sequential"
-            segs, info = model.transcribe(samples, **opts)
-        words = []
-        for s in segs:
-            segment = [w for w in s.words or [] if w.word.strip()]
-            marked = any(w.word[0].isspace() for w in segment)
-            for i, w in enumerate(segment):
-                word = {"w": w.word.strip(), "t0": round(float(w.start), 3), "t1": round(float(w.end), 3)}
-                if getattr(w, "probability", None) is not None:
-                    word["_probability"] = float(w.probability)
-                # Carry the tokenizer's boundary through the worker. A new segment starts afresh.
-                if req.language not in ("en", "auto") and words:
-                    prefix = w.word[: len(w.word) - len(w.word.lstrip())]
-                    if prefix or marked and i:
-                        word["sep"] = prefix
-                elif marked and words:
-                    word["_space"] = i == 0 or w.word[0].isspace()
-                words.append(word)
-        language = str(getattr(info, "language", "") or "").split("-")[0].lower()
-        version = getattr(sys.modules["faster_whisper"], "__version__", "")
-        return AsrRes(words, language, decode, version=version, confidence=getattr(info, "language_probability", None))
+        return decode(model, req, ctx, device, ctype)
     finally:
         if loaded is None:
             release_model(model)
+
+
+def decode(model: Any, req: AsrReq, ctx: EngineCtx, device: str, ctype: str) -> AsrRes:
+    """Decode once with a loaded recogniser, also used for repeated passes over the bundled sample."""
+    import soundfile as sf  # noqa: PLC0415
+
+    # Decode here and hand over samples: given a path, faster-whisper decodes through PyAV, whose keyword API
+    # changed under it (av 19 dropped metadata_errors) and broke clean installs.
+    audio, _sr = sf.read(str(req.audio), dtype="float32", always_2d=True)
+    # With condition_on_previous_text off, faster-whisper 1.2.1 moves prompt_reset_since past every window, so
+    # initial_prompt reaches only the first 30 s; hotwords go into every window's prompt (WhisperModel.get_prompt).
+    # vad_filter stays off: VAD drops the short sounds (uh, um) the trims need.
+    samples = audio.mean(axis=1)
+    if req.language != "en" and getattr(getattr(model, "model", None), "is_multilingual", True) is False:
+        raise EngineError("unavailable", "Choose a multilingual speech model for this recording.")
+    if req.detect_only and hasattr(model, "detect_language"):
+        language, probability, _ = model.detect_language(audio=samples)
+        return AsrRes([], language, confidence=float(probability))
+    opts = {  # the invocation contract (components/registry.yaml, tests/contracts/test_faster_whisper.py)
+        "language": None if req.language == "auto" else req.language,
+        "word_timestamps": True,
+        "vad_filter": False,
+        "condition_on_previous_text": False,
+        "initial_prompt": None if req.hotwords else req.prompt,  # with hotwords the primer is already in them
+        "hotwords": req.hotwords,
+    }
+    batched = req.batched == "on" or (req.batched == "auto" and device == "cuda")
+    clips = speech_clips(samples) if batched else []
+    if not clips:  # the batched pipeline has no hallucination_silence_threshold (upstream sets it to None)
+        opts["hallucination_silence_threshold"] = HALLUCINATION_SILENCE_S
+    if ctx.diagnostics is not None:  # what ran: never the prompt's or the hotwords' text
+        from ..speech_model import identity  # noqa: PLC0415
+
+        flags = {k: v for k, v in opts.items() if k not in ("initial_prompt", "hotwords")} | {
+            "initial_prompt": bool(opts["initial_prompt"]),
+            "hotwords": bool(opts["hotwords"]),
+        }
+        ctx.diagnostics({"ran": {"component": "faster-whisper", **identity(req.model), "device": device,
+                                 "compute_type": ctype, "flags": flags}})  # fmt: skip
+    if clips:
+        from faster_whisper import BatchedInferencePipeline  # noqa: PLC0415
+
+        decode = f"batched: {len(clips)} clips"
+        ctx.log(f"faster-whisper {decode} of at most {CLIP_MAX_S:g} s, batch {BATCH_SIZE}")
+        segs, info = BatchedInferencePipeline(model).transcribe(samples, clip_timestamps=clips, batch_size=BATCH_SIZE, **opts)
+    else:
+        decode = "sequential"
+        segs, info = model.transcribe(samples, **opts)
+    words = []
+    for s in segs:
+        segment = [w for w in s.words or [] if w.word.strip()]
+        marked = any(w.word[0].isspace() for w in segment)
+        for i, w in enumerate(segment):
+            word = {"w": w.word.strip(), "t0": round(float(w.start), 3), "t1": round(float(w.end), 3)}
+            if getattr(w, "probability", None) is not None:
+                word["_probability"] = float(w.probability)
+            # Carry the tokenizer's boundary through the worker. A new segment starts afresh.
+            if req.language not in ("en", "auto") and words:
+                prefix = w.word[: len(w.word) - len(w.word.lstrip())]
+                if prefix or marked and i:
+                    word["sep"] = prefix
+            elif marked and words:
+                word["_space"] = i == 0 or w.word[0].isspace()
+            words.append(word)
+    language = str(getattr(info, "language", "") or "").split("-")[0].lower()
+    version = getattr(sys.modules["faster_whisper"], "__version__", "")
+    return AsrRes(words, language, decode, version=version, confidence=getattr(info, "language_probability", None))
 
 
 def release_model(model: object) -> None:

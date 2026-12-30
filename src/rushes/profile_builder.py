@@ -3,6 +3,8 @@
 The builder has no network or model path.  Answers are checked against a closed
 question set, translated to existing profile keys, compared with the selected
 base, and validated with the normal profile validator before TOML is returned.
+New taste files keep their private permissions when published. Test:
+tests/test_serve_api.py::test_profile_builder_endpoints_preview_save_and_confine
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from typing import Any
 from . import profiles
 from .cache import read_text_shared, rename_shared, replace_shared
 from .profile_edit import toml_value
+from .serve.spec import screen_reader_installed
 
 
 class ProfileBuilderError(profiles.ProfileError):
@@ -211,6 +214,13 @@ def _normalise(given: dict[str, Any]) -> dict[str, Any]:
     font_file = answer["brand_font_file"]
     if font_file and Path(font_file).suffix.lower() not in (".ttf", ".otf", ".ttc"):
         raise ProfileBuilderError("Brand font file must be a .ttf, .otf or .ttc file")
+    if not font_file and answer["brand_font_family"]:
+        from . import fonts  # noqa: PLC0415
+
+        family = answer["brand_font_family"].casefold()
+        bundled = fonts.REGULAR if family == "inter" else fonts.BUNDLED.get(family)
+        if bundled is not None and not bundled.is_file():
+            raise ProfileBuilderError(f"The {answer['brand_font_family']} font is missing. Choose another font.")
     return answer
 
 
@@ -251,7 +261,7 @@ def _overrides(answer: dict[str, Any]) -> dict[str, Any]:
 def _toml_value(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, str):
+    if isinstance(value, str) or (isinstance(value, list) and all(isinstance(item, str) for item in value)):
         return json.dumps(value, ensure_ascii=False)
     if isinstance(value, int):
         return str(value)
@@ -269,11 +279,13 @@ def _shown(value: Any) -> str:
 
 
 def _reviewed(keys: object) -> dict[str, Any]:
-    """Keys set beside the answers (serve's ``set``, the studio's profile editor): only the reviewed keys of
-    ``rushes.setkeys`` and what style notes can write into a profile (``rushes.style_notes``: without them, saving a
-    profile again from the studio would quietly undo approved notes), each a plain value. The profile validator then
-    checks each against the schema. ``review.level`` is the person's own, as in ``style_notes.approved``: the studio may
-    keep it in their profile, an agent session may not, and a shared style never holds it (``rushes.share``)."""
+    """Serve's ``set`` values for the taste editor. Keep reviewed keys and approved notes on re-save.
+    The builder also accepts a spoken language code and a person's own delivery targets, VMAF notice threshold
+    and review level. Only platform names and tags become lists. Every result is checked against the schema.
+    Private copies may stop or cut, and opt into reading the screen. Private words are never builder keys.
+    Shared tastes never hold scan settings or a person's review level (``rushes.share``).
+    """
+    from .languages import NAMES  # noqa: PLC0415
     from .profile_proposal import not_an_agent  # noqa: PLC0415
     from .setkeys import is_safe_set_key  # noqa: PLC0415
     from .style_notes import proposable  # noqa: PLC0415
@@ -282,14 +294,43 @@ def _reviewed(keys: object) -> dict[str, Any]:
         return {}
     if not isinstance(keys, dict):
         raise ProfileBuilderError("set must be an object of profile keys")
+    reviewed = dict(keys)
     for key, value in keys.items():
         if key == "review.level":
             not_an_agent()
+        elif key == "scan.on_hit":
+            not_an_agent()
+            if value not in ("fail", "cut"):
+                raise ProfileBuilderError("Stop the edit or cut the whole sentence.")
+        elif key == "scan.ocr":
+            not_an_agent()
+            if value is not True or not screen_reader_installed():
+                raise ProfileBuilderError("Screen reading needs RapidOCR on this computer.")
+        elif key == "platforms":
+            not_an_agent()
+            allowed = {"youtube", "shorts", "tiktok", "reels", "vimeo", "linkedin"}
+            targets = value.split(",") if isinstance(value, str) else []
+            if not targets or len(targets) > len(allowed) or set(targets) - allowed:
+                raise ProfileBuilderError("Choose a listed platform.")
+            reviewed[key] = list(dict.fromkeys(targets))
+        elif key == "package.tags":
+            if not isinstance(value, str) or len(value) > 500 or not all(c.isprintable() for c in value):
+                raise ProfileBuilderError("Keep tags on one line of up to 500 characters.")
+            reviewed[key] = list(dict.fromkeys(t.strip() for t in value.split(",") if t.strip()))
+        elif key == "qa.min_vmaf":
+            # This is an informational picture-quality notice. It cannot turn a QA gate off.
+            not_an_agent()
+            if type(value) not in (int, float) or not 90 <= value <= 100:
+                raise ProfileBuilderError("Choose a picture quality score from 90 to 100.")
+        elif key == "transcribe.language":
+            # A closed set for the taste builder. This does not extend the per-run or agent allowlist.
+            if not isinstance(value, str) or (value not in {"auto", "zh-Hans", "zh-Hant"} and value not in NAMES):
+                raise ProfileBuilderError("Choose a supported spoken language.")
         elif not isinstance(key, str) or not (is_safe_set_key(key) or key in proposable() or key == "style.notes"):
             raise ProfileBuilderError(f"'{key}' is not a key the studio may set")
         if not isinstance(value, (str, int, float)):  # bool is an int
             raise ProfileBuilderError(f"{key} must be text, a number, or true or false")
-    return dict(keys)
+    return reviewed
 
 
 def draft_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> tuple[profiles.Profile, dict, dict]:
@@ -297,13 +338,17 @@ def draft_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> 
     extra = _reviewed(keys)
     answer = _normalise(given)
     try:
-        base = profiles.load(
-            str(profiles.BUILTIN / f"{answer['base_profile']}.toml"),
-            extra=[str(profiles.BUILTIN)],
-        )
+        path = str(profiles.BUILTIN / f"{answer['base_profile']}.toml")
+        base = profiles.load(path, extra=[str(profiles.BUILTIN)])
+        # Resolve platform-dependent loudness exactly as a future edit of the saved taste will.
+        change_targets = "platforms" in extra and extra["platforms"] != base.get("platforms")
+        if change_targets:
+            base = profiles.load(path, extra=[str(profiles.BUILTIN)], overrides=[f"platforms={_toml_value(extra['platforms'])}"])
     except profiles.ProfileError as e:
         raise ProfileBuilderError(f"Base taste: {e}") from e
     changed = {key: value for key, value in {**_overrides(answer), **extra}.items() if base.values.get(key) != value}
+    if change_targets:
+        changed["platforms"] = extra["platforms"]
     description = answer["description"] or f"Taste for {answer['name']}"
     flat = {**base.values, **changed, "name": answer["name"], "description": description}
     source = {
@@ -312,7 +357,9 @@ def draft_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> 
         "name": "profile builder",
         "description": "profile builder",
     }
-    candidate = profiles.Profile(answer["name"], Path(f"{profile_slug(answer['name'])}.toml"), flat, source)
+    candidate = profiles.Profile(
+        answer["name"], Path(f"{profile_slug(answer['name'])}.toml"), flat, source, platforms=base.platforms
+    )
     errors = profiles.validate(candidate)
     if errors:
         raise ProfileBuilderError("The answers do not make a valid taste: " + "; ".join(errors))
@@ -334,7 +381,9 @@ def build_profile(given: dict[str, Any], keys: dict[str, Any] | None = None) -> 
         f"description = {_toml_value(description)}",
         f"extends = {_toml_value(builtin_base)}",
     ]
-    others = sorted({key.split(".", 1)[0] for key in changed} - set(_SECTIONS))
+    if "platforms" in changed:
+        lines.append(f"platforms = {_toml_value(changed['platforms'])}")
+    others = sorted({key.split(".", 1)[0] for key in changed if "." in key} - set(_SECTIONS))
     for section in (*_SECTIONS, *others):
         values = [(key.split(".", 1)[1], value) for key, value in changed.items() if key.startswith(section + ".")]
         if not values:
@@ -384,8 +433,6 @@ def _write_profile_file(path: Path, text: str) -> None:
         opened = os.fstat(fd)
         if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
             raise ProfileBuilderError("Could not create a private regular temporary profile")
-        if hasattr(os, "fchmod"):
-            os.fchmod(fd, 0o644)
         with os.fdopen(fd, "w", encoding="utf-8") as file:
             fd = -1
             file.write(text)
@@ -527,7 +574,7 @@ def save_profile(
     search: list[str] | None = None,
     copy_of: str | None = None,
 ) -> Path:
-    """Atomically publish a validated draft (``build_profile``) with mode 0644 in the profiles directory. An agent session,
+    """Atomically publish a validated draft (``build_profile``) with mode 0600 in the profiles directory. An agent session,
     and a studio started in one, changes nothing the person is asked (``search``: more folders with profiles).
 
     The questions do not ask about the AI service, so saving keeps what the replaced file says about it. Saved under another
@@ -608,8 +655,6 @@ def publish_text(
         opened = os.fstat(fd)
         if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
             raise ProfileBuilderError("Could not create a private regular temporary profile")
-        if hasattr(os, "fchmod"):
-            os.fchmod(fd, 0o644)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             fd = -1
             f.write(text)

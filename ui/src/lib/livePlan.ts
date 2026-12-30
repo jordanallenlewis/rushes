@@ -145,7 +145,7 @@ export function settledEdges(pack: ReviewPack, c: CutEntry, edges: { src0?: numb
 }
 
 /** The pieces a planned one becomes when words go out of it or come back: what stays keeps its frames. */
-function reworded(p: LivePiece, c: CutEntry, asked: NonNullable<Change['fb']>['words'], fps: number): LivePiece[] {
+export function reworded(p: LivePiece, c: CutEntry, asked: NonNullable<Change['fb']>['words'], fps: number): LivePiece[] {
   const { out, back } = stretches(c, asked ?? {});
   let kept: [number, number][] = [[p.src0, p.src1]];
   for (const [a, b] of out) kept = kept.flatMap(([x, y]): [number, number][] => (b <= x || y <= a ? [[x, y]] : [[x, Math.max(x, a)], [Math.min(y, b), y]]));
@@ -297,10 +297,11 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
       return q ? t + (q.at - (q.off ?? 0) - plan.pieces[p].at) / fps : t;
     };
     const line = changes.find((c) => c.profile && 'captions.position' in c.profile)?.profile?.['captions.position'] as number | undefined;
+    const wordEdits = changes.some(c => c.fb?.words?.out?.length);
     for (const c of pack.captions) {
       const [t0, t1] = [shift(c.t0), shift(c.t1)];
       if (gone(c.id)) events = events.filter((e) => (e.t0 + e.t1) / 2 < t0 || (e.t0 + e.t1) / 2 >= t1);
-      const text = of(c.id)?.text ?? captionWithout(pack, c, changes) ?? undefined;
+      const text = of(c.id)?.text ?? (wordEdits ? captionWithout(pack, c, changes) : null) ?? undefined;
       if (text === '') events = events.filter((e) => (e.t0 + e.t1) / 2 < t0 || (e.t0 + e.t1) / 2 >= t1);
       else if (text !== undefined) events = retext(events, t0, t1, text);
     }
@@ -345,22 +346,36 @@ export function notShown(pack: ReviewPack | null, plan: LivePlan | null, changes
 
 /** Seconds of the plan (which the timeline shows) to seconds of the changed edit (which plays), and back. What a change
  * took out is at the cut that closed over it; what it brought in is at the cut that opened. */
-export function clock(plan: LivePlan, now: LivePlan): { toPlay(t: number): number; toPlan(t: number): number } {
+export function clock(plan: Pick<LivePlan, 'fps' | 'pieces' | 'frames'>, now: Lay): { toPlay(t: number): number; toPlan(t: number): number } {
   if (now.pieces === plan.pieces) return { toPlay: (t) => t, toPlan: (t) => t };
   const fps = rate(plan);
+  // A projected waveform can ask for thousands of positions on the same cut.
+  const parts = plan.pieces.map((): LivePiece[] => []);
+  for (const p of now.pieces) if (p.was != null) parts[p.was]?.push(p);
+  for (const group of parts) group.reverse();
+  function indexAt(pieces: LivePiece[], f: number): number {
+    let lo = 0, hi = pieces.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (f < pieces[mid].at + pieces[mid].frames - 1e-6) hi = mid;
+      else lo = mid + 1;
+    }
+    return lo;
+  }
   return {
     toPlay(t) {
       const f = t * fps;
-      const k = Math.max(0, plan.pieces.findIndex((p) => f < p.at + p.frames - 1e-6));
-      const p = partAt(now.pieces, k, f - plan.pieces[k].at);
+      const k = indexAt(plan.pieces, f);
+      if (k === plan.pieces.length) return now.frames / fps;
+      const p = parts[k].find((q) => (q.off ?? 0) <= f - plan.pieces[k].at) ?? parts[k].at(-1);
       if (p) return (p.at + Math.min(p.frames, Math.max(0, f - plan.pieces[k].at - (p.off ?? 0)))) / fps;
       return (now.pieces.find((x) => (x.was ?? -1) > k)?.at ?? now.frames) / fps;
     },
     toPlan(t) {
       const f = t * fps;
-      const i = now.pieces.findIndex((p) => f < p.at + p.frames - 1e-6);
-      const p = now.pieces[i < 0 ? now.pieces.length - 1 : i];
-      if (!p) return 0;
+      const i = indexAt(now.pieces, f);
+      const p = now.pieces[i];
+      if (!p) return plan.frames / fps;
       if (p.was == null) {
         const next = now.pieces.slice(i).find((x) => x.was != null);
         return (next ? plan.pieces[next.was!].at : plan.frames) / fps;

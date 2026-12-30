@@ -217,6 +217,11 @@ pub struct Parts {
 }
 
 impl Parts {
+    /// Wait for the studio to report a usable connection before any automatic lookup.
+    pub fn allows_background_checks(&self) -> bool {
+        self.connection == Some(Connection::Online)
+    }
+
     /// The studio's greeting and post-draw discovery can arrive in either order.
     /// A job stays here even after failure or cancellation. Only a button retries it.
     pub fn auto_ffmpeg(&mut self, without_ffmpeg: bool) -> bool {
@@ -386,6 +391,18 @@ mod tests {
         assert!(reopened.begin(Part::Ffmpeg));
         assert!(reopened.job.as_mut().unwrap().publish());
         assert_eq!(reopened.control(Ask::Cancel), None);
+    }
+
+    #[test]
+    fn wait_for_an_unmetered_connection_before_checking_for_updates() {
+        let mut parts = Parts::default();
+        assert!(!parts.allows_background_checks());
+        for connection in [Connection::Offline, Connection::Metered] {
+            parts.control(Ask::Hello(connection));
+            assert!(!parts.allows_background_checks());
+            parts.control(Ask::Hello(Connection::Online));
+            assert!(parts.allows_background_checks());
+        }
     }
 
     #[test]

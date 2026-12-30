@@ -89,6 +89,7 @@ def _capture(monkeypatch, tmp_path):
             seen.update(kw)
             return iter([]), types.SimpleNamespace(language="en")
 
+    monkeypatch.setattr("rushes.speech_model.verified_path", lambda model, **kw: tmp_path)
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=WhisperModel, __version__="1.2"))
     run = ASR.engines()["asr/faster-whisper"].fn
     return wav, seen, lambda req: run(req, EngineCtx("cpu", tmp_path, {}, lambda m: None))

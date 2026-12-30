@@ -1,6 +1,7 @@
 <script lang="ts">
   // The project list. A display row filters and sorts it and switches between a grid of cards and 56 px rows; a
   // project's picture skims through its frames under the pointer. Footage dropped anywhere here starts a project.
+  import { msg } from '../lib/locale';
   import { ApiError } from '../lib/api';
   import { onMount } from 'svelte';
   import { app } from '../lib/app.svelte';
@@ -12,7 +13,7 @@
   import { DOCS_URL, FIRST_VIDEO_URL, HOME_FILTERS, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, type HomeFilter, type HomeLayout, type ProjectState } from '../lib/home';
   import { expiresText, projectName, tabTitle, visibleTakes, type ProjectName } from '../lib/projects';
   import { deleteProjects, hideTake, restoreProjects, type DeleteItem, type DeleteTarget } from '../lib/projectActions';
-  import { projectFromFiles } from '../lib/dropped';
+  import { dragLabel, leftZone, projectFromFiles } from '../lib/dropped';
   import { fmtTime } from '../lib/runModel';
   import { takeSources } from '../lib/sources';
   import { shell } from '../lib/shell.svelte';
@@ -44,8 +45,7 @@
   const recall = readPref;
   const keep = writePref;
 
-  // Nothing comes before the first video (#1149): Rushes picks the hardware and the AI by itself, and the settings have
-  // both. The set-up sheet opens only when somebody asks for it.
+  // A reports-only upgrade must never interrupt the first setup.
   let known = $state(false); // whether the first run is done is known
   onMount(() => { app.client.setup().then(() => { known = true; }).catch(() => undefined); }); // an older serve has none
   onMount(() => { void load(); void loadTrash(); return whileVisible(() => void load(), 4000); });
@@ -54,7 +54,7 @@
   let notice = $state(false);
   $effect(() => { if (app.caps.telemetry && !behind) app.client.telemetry().then((s) => (notice = s.notice_due)).catch(() => undefined); });
   $effect(() => {
-    if (behind || !known || !notice || !takes || !takes.length || recall('rushes.reports')) return;
+    if (behind || app.setupSection !== null || !known || !notice || !takes || !takes.length || recall('rushes.reports')) return;
     keep('rushes.reports', 'shown');
     app.go({ view: 'setup', take: null, section: 'reports' });
   });
@@ -162,7 +162,7 @@
   const listMenu = $derived([
     ...(canSelect ? [{ label: selecting ? 'Stop selecting' : 'Select', icon: 'check', run: () => (selecting ? stopSelecting() : (selecting = true)) }] : []),
     ...(app.caps.example && !hasSample && !trying ? [{ label: 'Try the example', icon: 'film', run: tryExample }] : []),
-    ...(app.caps.setup ? [{ label: 'Set up Rushes', icon: 'rerun', run: () => app.go({ view: 'setup', take: null }) }] : []),
+    ...(app.caps.setup ? [{ label: app.setupPending ? 'Finish setup' : 'Run setup again', icon: 'rerun', run: () => app.go({ view: 'setup', take: null }) }] : []),
   ]);
   onMount(() => commands.register([
     { id: 'projects.select-all', title: 'Select every project', group: 'Projects', keys: 'Mod+A', icon: 'check', aliases: ['multi-select', 'delete several'], when: () => !behind && canSelect, run: () => selectAll() },
@@ -170,13 +170,12 @@
   ]));
 
   // Footage dropped on the list starts a project with it.
-  let over = $state(false);
+  let over = $state('');
   const canDrop = $derived(!behind && !!app.caps.new_take && !!app.caps.upload);
-  const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
-  function dragOver(e: DragEvent) { if (!canDrop || !hasFiles(e)) return; e.preventDefault(); over = true; }
+  function dragOver(e: DragEvent) { if (canDrop) over = dragLabel(e); }
   function drop(e: DragEvent) {
-    if (!canDrop || !hasFiles(e)) return;
-    e.preventDefault(); over = false;
+    if (!canDrop || !e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault(); over = '';
     void projectFromFiles([...(e.dataTransfer?.files ?? [])]);
   }
   const newKeys = $derived(commands.shown('project.new', 'Mod+N'));
@@ -229,7 +228,7 @@
     </div>
   </div>
 {/if}
-<main class="home" class:over ondragover={dragOver} ondragleave={() => (over = false)} ondrop={drop}>
+<main class="home" class:over ondragover={dragOver} ondragleave={(e) => { if (leftZone(e)) over = ''; }} ondrop={drop}>
   {#if takes === null && !failed}
     <div class="grid" aria-busy="true">{#each [0, 1, 2] as n (n)}<div class="card"><div class="ph skeleton"></div><div class="line skeleton"></div></div>{/each}</div>
   {:else if failed && takes === null}
@@ -237,7 +236,7 @@
   {:else if takes?.length === 0 && behind}
     <!-- the first-run sheet lies over an empty shell -->
   {:else if takes?.length === 0 && app.caps.new_take && app.caps.upload}
-    <div class="start"><DropZone>{#snippet more()}{#if app.caps.example}<button class="btn ghost" disabled={trying} onclick={tryExample}>Open the example</button>{/if}{/snippet}</DropZone></div>
+    <div class="start"><DropZone>{#snippet more()}{#if app.setupPending}<a class="btn ghost" href="#/setup">Finish setup</a>{/if}{#if app.caps.example}<button class="btn ghost" disabled={trying} onclick={tryExample}>Open the example</button>{/if}{/snippet}</DropZone></div>
   {:else if takes?.length === 0}
     <section class="first enter" aria-labelledby="first-title">
       {#if app.caps.new_take}
@@ -296,7 +295,7 @@
       </details>
     {/if}
   {/if}
-  {#if over}<div class="dropping" aria-hidden="true"><p><Icon name="upload" size={20} />Drop to start a project with this footage</p></div>{/if}
+  {#if over}<div class="dropping" role="status"><p><Icon name="upload" size={20} />{msg('drop.project', { files: over })}</p></div>{/if}
 </main>
 {#if selecting}
   {@const picked = (takes ?? []).filter((t) => selected.includes(t.take))}

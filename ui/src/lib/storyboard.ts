@@ -1,6 +1,7 @@
 // The storyboard in the page: proposal + edits, added up here so that an edit shows at once. The same sum as
 // src/rushes/storyboard/edits.py; tests/data/storyboard-edits.json holds the examples both must agree on.
 // Nothing here fetches or stores anything.
+import { msg } from './locale';
 import type { PlacedBlock, TypeBlock, TypeStyle } from './boardType';
 import type { Card, Join, PlayBoard, Shot, Source } from './boardPlayer';
 import type { Colour } from './livePlan';
@@ -8,6 +9,7 @@ import type { NumbersAnswer } from './numbers';
 import type { Score } from './scenePlayer';
 import { fit, fitOf, heard as named, insertSaid, yearAt, type ClipFit, type InsertFit, type Layout, type Mark, type Run } from './clipTime';
 import { undoes, type Change, type Entries, type Operation } from './editLog';
+import { pluginNames } from './plugins';
 import type { SpeechModel } from './types';
 
 export interface At { file: string; t0: number; t1: number; words?: string[]; end?: string[] }
@@ -64,10 +66,30 @@ export interface Making {
   /** What it waits for before it can begin, and how far that is; `needs`: what it ended without. */
   waits?: SpeechModel; needs?: 'speech-model' | '';
 }
+export interface PluginOffer {
+  id: string; name: string; description?: string; reason: string; alternative: string;
+  ready: boolean; installable: boolean; download_bytes: number; accepted?: boolean;
+  version: string; files_sha256: string; template: string; template_sha256: string;
+  params: { title?: string; order?: string; spacing?: number }; duration: number; computer: 'local'; references: string[];
+  licence: string;
+}
+export interface PluginChoice {
+  id: string; decision: 'use' | 'scene' | 'video' | 'always'; fallback: 'recording' | 'stop';
+  offer_sha256?: string;
+}
+export interface PluginResult {
+  suggested: string; used: string; why: string; reason: string; licence?: string; version?: string;
+  part?: number; title?: string; comparison?: 'Visible' | 'Recording' | 'Different' | 'Could not tell'; similarity?: number | null;
+}
+export const pluginName = (id: string) => pluginNames.get(id) ?? id;
 export interface BoardAnswer {
   /** The style chooses one language for all recordings. */
   language_fixed?: boolean;
   caption_fonts?: Record<string, CaptionFont>;
+  plugins?: Record<string, PluginOffer>;
+  plugin_owner?: boolean;
+  plugin_taste?: { allow: string[] };
+  plugin_results?: Record<string, PluginResult>;
   /** The shape the video gets, where it is not simply that of its recording. */
   frame?: { width: number; height: number };
   /** `none`: what the person said the video should be; later it is in the log. */
@@ -166,6 +188,7 @@ export interface Approval {
 }
 /** The finished video against the approved storyboard (qa.json `info.storyboard_match`). */
 export interface StoryboardMatch {
+  plugins?: PluginResult[];
   parts: number; as_approved: number; faults: number;
   differences: { part: number | null; id: string; title: string; what: string; state: 'adjusted' | 'not_possible' | 'fault'; why: string }[];
   /** Parts the finished video does not show clearly enough to tell. Never a reason to stop. */
@@ -338,9 +361,13 @@ export function edgeText(note: EdgeNote, words: Words): string {
     : 'The end will sound cut off: there is no pause after the last word.';
   const { near } = note;
   if (!near) return said;
+  return `${said} The nearest line ${start ? 'that can' : 'with a clean end'}: “${nearestLine(near, words, start)}”`;
+}
+
+export function nearestLine(near: NonNullable<EdgeNote['near']>, words: Words, start = true): string {
   let line = words[near.id].words.filter(([, a, c]) => (start ? a >= near.t - EPS : c <= near.t + EPS)).map(([w]) => w);
   if (line.length > NEAR_WORDS) line = start ? [...line.slice(0, NEAR_WORDS), '…'] : ['…', ...line.slice(-NEAR_WORDS)];
-  return `${said} The nearest line ${start ? 'that can' : 'with a clean end'}: “${line.join(' ')}”`;
+  return line.join(' ');
 }
 
 function spansOf(said: Said | undefined, t0: number, t1: number, trims: [number, number][]): [number, number][] {
@@ -436,6 +463,45 @@ export const seconds = (s: number) => `${s < 10 ? s.toFixed(1) : Math.round(s)} 
 export function nameOf(b: Beat): string {
   return b.title || (b.heard.text ? clip(b.heard.text, 34) : `${fileName(b.at.file)} at ${clock(b.at.t0)}`);
 }
+
+/** Rules keep usable speech in recording order. Describe the proposal's actual boundaries and cuts, including on
+ * saved boards with no written reason. The explanation belongs to the proposal, even after a part moves. */
+export function whyOf(doc: BoardDoc, b: Beat, part: Part): string {
+  if (b.keep !== part.keep) return part.keep ? msg('board.back') : msg('board.removed');
+  const why = b.why?.trim();
+  if (why) return why[0].toUpperCase() + why.slice(1) + (SENTENCE.test(why) ? '' : '.');
+  if (!part.keep) return msg('board.leftOut');
+  const { text, trims } = b.heard;
+  if (!text) {
+    const length = seconds(b.at.t1 - b.at.t0);
+    if ((b.proposed ?? b.seen)?.kind === 'still') return msg('board.still', { length });
+    return msg('board.shot', { length });
+  }
+  const i = doc.beats.findIndex((beat) => beat.id === b.id);
+  const next = doc.beats[i + 1];
+  const end = clip(text.split(/\s+/).slice(-3).join(' ').replace(/[.,;:?!…]+$/, ''), 36);
+  if (trims.length) {
+    const skipped = trims.reduce((s, [a, z]) => s + z - a, 0);
+    return msg('board.skip', { duration: seconds(skipped) });
+  }
+  if (b.next?.hide && next?.at.file === b.at.file && next.at.t0 > b.at.t1) {
+    return msg('board.gap', { end, duration: seconds(next.at.t0 - b.at.t1) });
+  }
+  if (i === 0 && text.endsWith('?')) return msg('board.question', { end });
+  if (SENTENCE.test(text)) {
+    if (b.next?.join === 'end') return msg('board.finish', { end });
+    return msg('board.split', { end });
+  }
+  if (b.next?.join === 'none' || b.next?.why === 'the voice runs on') {
+    if (/[,;:—–]["')\]]*$/.test(b.at.end?.at(-1) ?? '')) return msg('board.clause', { end });
+    if (next?.heard.text) {
+      const start = clip(next.heard.text.split(/\s+/).slice(0, 3).join(' '), 36);
+      return msg('board.short', { start });
+    }
+  }
+  if (b.next?.why === 'another view') return msg('board.view', { end });
+  return msg('board.order', { time: clock(b.at.t0), end });
+}
 /** A file the way a person would say it: "low-water_02.mp4" is "low water 02". */
 export const fileName = (file: string) => file.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ');
 const lower = (text: string) => (/^[A-Z][a-z]/.test(text) || /^A /.test(text) ? text[0].toLowerCase() + text.slice(1) : text);
@@ -443,7 +509,7 @@ const lower = (text: string) => (/^[A-Z][a-z]/.test(text) || /^A /.test(text) ? 
 function view(s: Seen): string {
   const shows = s.shows?.replace(/\.$/, '');
   if (s.kind === 'speaker') return 'The speaker, on camera';
-  if (s.kind === 'scene') return shows ?? 'What the camera is pointed at';
+  if (s.kind === 'scene') return shows && shows !== 'The picture has not been checked' ? shows : msg('board.original');
   if (s.kind === 'sound') return 'No picture: this is a sound recording';
   if (s.kind === 'missing') return s.say?.replace(/\.$/, '') ?? 'A shot that is not filmed yet';
   return (shows ?? `Your clip “${fileName(s.file ?? '')}”`) + (s.runs_on ? ' runs on' : '');
@@ -525,6 +591,9 @@ const PICTURE_MIN_S = 0.5;
 /** The storyboard with the pictures of the edits, so that a change shows before the server answers (`pictured` in edits.py). */
 export function pictured(doc: BoardDoc, entries: Entries): BoardDoc {
   const part = (b: Beat): Beat => {
+    // As in approve.py, either decision replaces the original title card. The plugin has its own still.
+    const choice = entries[`beats/${b.id}/plugin`] as PluginChoice | undefined;
+    if (choice?.id === 'graphics/cinetic' && b.cards) b = { ...b, cards: b.cards.filter(c => c.kind !== 'title-card') };
     const seen = (entries[`beats/${b.id}/seen`] as { seen?: Seen | { kind: 'filmed' } } | undefined)?.seen;
     const { proposed, ...rest } = b, first = 'proposed' in b ? proposed : b.seen;
     if (!seen) return 'proposed' in b ? { ...rest, seen: first } : b;
@@ -987,7 +1056,7 @@ export function partOf(row: Operation): string | null {
   return null;
 }
 /** An edit made here: not the note of which version the first edit was made on, and nothing another part of Rushes wrote. */
-export const listed = (row: Operation): boolean => 'set' in row && !!row.say && row.set.some((c) => c.entry === 'title' || /^storyboard\/|^order\/|^beats\/[^/]+\/(keep|start|end|camera|seen|type@\d+)$|^offers\/|^strategy\//.test(c.entry));
+export const listed = (row: Operation): boolean => 'set' in row && !!row.say && row.set.some((c) => c.entry === 'title' || /^storyboard\/|^order\/|^beats\/[^/]+\/(keep|start|end|camera|seen|plugin|type@\d+)$|^offers\/|^strategy\//.test(c.entry));
 
 /** What the next Undo takes back and the next Redo brings back, as operation ids to undo. */
 export function nextSteps(rows: Operation[], undone: string[]): { undo: string | null; redo: string | null } {

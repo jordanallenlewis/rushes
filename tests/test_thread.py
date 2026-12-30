@@ -55,6 +55,8 @@ def test_what_nothing_reads_stays_a_note_and_says_it_was_not_applied(tmp_path, c
     assert read_artifact(take / "feedback.json", "feedback")["notes"] == [
         {"t": 0.5, "text": "make it feel warmer", "scope": "video"}
     ]
+    _, env = _cli(capsys, "thread", "say", str(take), "--out", str(run), "--text", "warmer please", "--propose")
+    assert env["data"]["reply"]["text"].endswith("“Add captions”.")
 
 
 def test_a_phrasebook_note_is_applied_too(tmp_path, capsys):
@@ -64,6 +66,89 @@ def test_a_phrasebook_note_is_applied_too(tmp_path, capsys):
     assert rc == 0 and d["reply"]["status"] == "applied", d["reply"]
     assert read_artifact(take / "edits.json", "edits")["profile"]["sound.music"] == "none"
     assert d["rerun_from"] == "audio"
+
+
+def test_a_plain_setting_precedes_the_model_in_the_thread(tmp_path, capsys, monkeypatch):
+    from rushes import llm
+
+    take, run, _ = _synthetic_run(tmp_path)
+    monkeypatch.setattr(llm, "Provider", lambda cfg: pytest.fail("asked a model"))
+    _, env = _cli(capsys, "thread", "say", str(take), "--out", str(run), "--text", "Bigger captions.", "--propose")
+    assert env["data"]["reply"]["status"] == "applied"
+    assert read_artifact(take / "edits.json", "edits")["profile"] == {"captions.size": 0.0897}
+
+
+def test_a_cut_with_no_edges_gets_a_short_correction_before_any_edit(tmp_path, monkeypatch):
+    from rushes import llm, profiles
+    from rushes.artifacts import write_artifact
+    from rushes.pipeline import Ctx
+
+    take, run, pack = _synthetic_run(tmp_path)
+    first, last = pack["cuts"]
+    path = run / "work/sentences.json"
+    sentences = read_artifact(path, "sentences")
+    sentences[last["sids"][0]]["text"] = "The ice age comparison."
+    write_artifact(path, "sentences", sentences)
+    sent = []
+
+    def answer(self, system, user, schema):
+        sent.append(user)
+        assert "The ice age comparison." in user and not (take / "edits.json").exists()
+        action = "change" if len(sent) == 1 else "reject"
+        return json.dumps({"decisions": [{"id": first["id"], "action": action}]})
+
+    monkeypatch.setattr(llm.Provider, "enabled", True)
+    monkeypatch.setattr(llm.Provider, "complete", answer)
+    profile = profiles.load("talking-head")
+    got = thread.say(Ctx(take, run, profile), profile, "Keep only the ice age comparison.", llm=True)
+    assert got["reply"]["status"] == "applied" and len(sent) == 2
+    hint = sent[1].removeprefix(sent[0])
+    assert "edges" in hint and "reject" in hint and len(hint.encode()) <= 64
+    assert read_artifact(take / "edits.json", "edits")["cut"] == first["sids"]
+
+
+def test_a_stale_selection_cannot_apply_other_feedback(tmp_path, capsys):
+    take, run, pack = _synthetic_run(tmp_path)
+    pending = {"id": pack["graphics"][0]["id"], "action": "reject"}
+    (take / "feedback.json").write_text(json.dumps({"schema": "rushes.feedback/1", "decisions": [pending]}))
+    _, env = _cli(
+        capsys, "thread", "say", str(take), "--out", str(run), "--text", "Remove zoom", "--id", "move:deadbeef", "--propose"
+    )
+    assert not (take / "edits.json").exists()
+    assert env["data"]["reply"]["status"] == "unchanged"
+    assert "no longer available" in env["data"]["reply"]["text"]
+    assert read_artifact(take / "feedback.json", "feedback")["decisions"] == [pending]
+
+
+@pytest.mark.parametrize("route", ["direct", "local", "offline", "loading"])
+def test_failed_direction_has_one_plain_reply_and_does_not_repeat_model_output(tmp_path, monkeypatch, capsys, route):
+    from rushes import llm, profiles
+    from rushes.pipeline import Ctx
+
+    take, run, pack = _synthetic_run(tmp_path)
+    pending = {"id": pack["graphics"][0]["id"], "action": "reject"}
+    (take / "feedback.json").write_text(json.dumps({"schema": "rushes.feedback/1", "decisions": [pending]}))
+    profile = profiles.load("talking-head")
+    if route != "direct":
+        profile.values.update(
+            {"llm.provider": "openai-compatible", "llm.base_url": llm.DEFAULT_LOCAL_URLS[0], "llm.routing": "local"}
+        )
+        monkeypatch.setattr(llm, "probe", lambda *a, **kw: (route != "offline", "demo"))
+
+        def wait(*a, **kw):
+            if route == "loading":
+                raise llm.ModelLoading("Still loading")
+
+        monkeypatch.setattr(llm, "_wait_awake", wait)
+    replies = iter(['{"decisions":[{"id":"cut:deadbeef","action":"reject"}]}', '{"decisions":[{"id":"cut:dead'])
+    monkeypatch.setattr(llm.Provider, "enabled", True)
+    monkeypatch.setattr(llm.Provider, "complete", lambda *args: next(replies))
+    monkeypatch.setattr(llm, "log", print)
+    got = thread.say(Ctx(take, run, profile), profile, "Keep only the ice age comparison.", llm=True)
+    assert got["reply"]["status"] == "noted" and not (take / "edits.json").exists()
+    assert got["reply"]["text"] == directions.TRY_CHANGE
+    assert read_artifact(take / "feedback.json", "feedback")["decisions"] == [pending]
+    assert not got["warnings"] and not capsys.readouterr().out
 
 
 @pytest.mark.parametrize("text", ["remove the pauses", "Remove filler words, please."])

@@ -234,7 +234,7 @@ def _needed(ctx: Ctx, stages: dict) -> set[str]:
 def _stands(ctx: Ctx) -> bool:
     """Whether a run would leave the video as it is: the runner goes by the steps, and sees no file that was put back."""
     if "tool_ready" not in ctx._shared:  # a run looks at the tools first, and the sound effects are keyed by them
-        ctx._shared["tool_ready"] = toolreport.machine(ctx.p, ctx.profile.section)
+        ctx._shared["tool_ready"] = toolreport.machine(ctx.p, ctx.profile.section, ctx.profile.model_decisions)
     stages = pipeline.load_stages()
     return all(kept.finished(ctx, stages[n]) for n in _needed(ctx, stages))
 

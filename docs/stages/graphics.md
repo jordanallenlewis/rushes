@@ -1,6 +1,6 @@
 # graphics
 
-**Layer:** picture (after skin, before captions). Off by default (`[graphics] enabled = false`) in every taste. Chapters appear in the description. The last shot remains on screen while the audio resolves.
+**Layer:** picture (after skin, before captions). Automatic cards are off by default (`[graphics] enabled = false`). [Setup](../how-to/gui.md#set-up-rushes) selects compatible plugins for storyboard suggestions on new projects. Each use needs approval. Chapters appear in the description. The last shot remains on screen while the audio resolves.
 
 ## What it does
 
@@ -8,6 +8,17 @@ Designed cards over the picture: a lower third at the first sentence, a link car
 a chapter card at each chapter, an optional silent subscribe-and-bell click and an end card over the last seconds, plus any card the edits file asks for
 (`overlays`: `{sid, kind, params}`). Each card is rendered once as an alpha clip and composited by the render; the
 browser never touches camera or screen footage (ADR 0008).
+
+An [approved plugin choice](../how-to/plugins.md#choose-what-helps-on-one-part) applies to a single cue.
+The stage reads the request from `work/pins/graphics.json`, locates its words in the cut and checks the approved
+version, file hashes and template again. The permission lasts for that selection. A timed phrase chosen or
+declined on the storyboard takes precedence over automatic phrases. Older storyboards keep their previous rules.
+An unavailable plugin can leave the recording in place only with prior agreement. A required drawing that fails
+stops the run. The reason goes in `work/followed/graphics.json`.
+
+The receipt in `work/graphics.json` identifies both the returned file and the clip after any blank frames are
+trimmed. The compositor records what it read, and `storyboard_match` compares that drawing to the finished master.
+Changes to the evidence or the saved clip prevent reuse.
 
 1. **Cues** in output time, snapped to the output frame grid. A card lasts `graphics.hold` seconds, clamped to its
    template's hold window and to the end of the video. Link cards appear at most once per link and at least

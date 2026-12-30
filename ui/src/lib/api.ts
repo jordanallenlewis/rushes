@@ -2,9 +2,11 @@
 // Every URL is relative to the page, so the UI works on 127.0.0.1, on a LAN address and behind a path prefix.
 // The session token comes from the page URL (`?t=`); it is sent as a Bearer header on API calls and as `t=` on
 // media and WebSocket URLs (serve sets a per-port session cookie and redirects the first load to drop ?t=, which covers those as well).
+import type { FirstSetup, SetupPatch, SetupStorage, MovieRequest, SetupMovie } from './firstSetup';
+import type { Advice, HubAction, HubPage, HubStatus, ModelAction, ModelWork } from './localModels';
 import type { NewTable, NumbersTry } from './numbers';
 import type { LiveAnswer, LiveUrls } from './livePlan';
-import type { Going, VersionState } from './updateModel';
+import type { Catalogue, Going, UpdatePreference, VersionState } from './updateModel';
 import type {
   Capabilities,
   Readiness,
@@ -18,6 +20,7 @@ import type {
   Peaks,
   ReviewPack,
   Run,
+  Plugin,
   RunRequest,
   SignoffGroupName,
   SignoffStatus,
@@ -175,6 +178,7 @@ export class Client {
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
         credentials: 'same-origin',
+        ...(path === 'api/local-models/hub' ? { redirect: 'error' } : {}),
         ...(signal ? { signal } : {}),
       });
     } catch {
@@ -188,6 +192,10 @@ export class Client {
     }
     if (!res.ok || !env || !env.ok) throw new ApiError(res.status, env as Envelope | null);
     return env.data;
+  }
+
+  lookFrame(take: string, profile: string, at: number, signal: AbortSignal) {
+    return this.request<import('./lookFrame').LookFrame>('GET', `api/takes/${enc(take)}/look-frame`, { profile, at }, undefined, signal);
   }
 
   get<T>(path: string, query: Record<string, string | number | undefined> = {}): Promise<T> {
@@ -227,11 +235,15 @@ export class Client {
       copilot: caps.copilot === true,
       ai_services: caps.ai_services === true,
       setup: caps.setup === true,
+      first_setup: caps.first_setup === true,
+      ...(caps.scan_ocr === true ? { scan_ocr: true } : {}),
+      ...(caps.scan_gitleaks === true ? { scan_gitleaks: true } : {}),
       telemetry: caps.telemetry === true,
       stage_devices: caps.stage_devices === true,
       hardware_live: caps.hardware_live === true,
       workers: caps.workers === true,
       readiness: caps.readiness === true,
+      local_models: caps.local_models === true,
       sharing: caps.sharing === true,
       profile_keys: caps.profile_keys === true,
       profile_preview: caps.profile_preview === true,
@@ -263,6 +275,16 @@ export class Client {
   /** Ask GitHub now; `auto`: only when that is switched on and a day has passed. */
   checkUpdates(auto = false): Promise<VersionState> { return this.post<VersionState>('api/updates/check', auto ? { auto } : {}); }
   autoUpdates(auto: boolean): Promise<VersionState> { return this.post<VersionState>('api/updates', { auto }); }
+  catalogue(): Promise<Catalogue> { return this.get('api/updates/catalogue'); }
+  checkCatalogue(auto: boolean, network: { offline: boolean; metered: boolean }): Promise<Catalogue> {
+    return this.post('api/updates/catalogue/check', { auto, ...network });
+  }
+  updatePreference(id: string, action: UpdatePreference): Promise<Catalogue> {
+    return this.post('api/updates/catalogue', { id, action });
+  }
+  applyUpdate(choice: NonNullable<Run['catalogue']>, offline: boolean): Promise<Run> {
+    return this.post('api/updates/catalogue', offline ? { ...choice, offline } : choice);
+  }
   /** The space left where a project is kept. */
   room(take: string): Promise<{ free: number; low: boolean }> { return this.get(`api/takes/${enc(take)}/room`); }
   runs(): Promise<Run[]> {
@@ -439,6 +461,18 @@ export class Client {
   removeWorker(id: string): Promise<{ workers: PairedWorker[] }> {
     return this.post(`api/workers/${encodeURIComponent(id)}/remove`, {});
   }
+  modelProgress(): Promise<ModelWork[]> {
+    return this.get<ModelWork[]>('api/local-models', { progress: '1' });
+  }
+  localModels(profile: string, action?: ModelAction): Promise<Advice> {
+    return action ? this.post<Advice>('api/local-models', { profile, ...action }) : this.get<Advice>('api/local-models', { profile });
+  }
+  searchModels(profile: string, job: string, query: string, cursor?: string): Promise<HubPage> {
+    return this.post('api/local-models/hub', { profile, action: 'search', job, query, cursor });
+  }
+  hubModel(profile: string, action: HubAction): Promise<HubStatus> {
+    return this.post('api/local-models/hub', { profile, ...action });
+  }
   readiness(id: string, ids?: string[]): Promise<Readiness> {
     const url = `api/workers/${encodeURIComponent(id)}/readiness`;
     return ids ? this.post<Readiness>(url, { ids }) : this.get<Readiness>(url);
@@ -473,14 +507,47 @@ export class Client {
   releaseHardware(): Promise<{ released: string[]; kept: string[] }> {
     return this.post('api/hardware/release');
   }
-  setup(): Promise<{ done: boolean; first?: boolean }> {
-    return this.get('api/setup');
+  setup(): Promise<FirstSetup> {
+    return this.get('api/setup', { version: 1 });
+  }
+  saveSetup(patch: SetupPatch): Promise<FirstSetup> {
+    return this.post('api/setup', patch);
+  }
+  setupStorage(): Promise<SetupStorage> {
+    return this.post('api/setup/storage');
+  }
+  setupMovie(request: MovieRequest): Promise<SetupMovie> {
+    return this.post('api/setup/movie', request);
+  }
+  setupVideo(key: string): string {
+    return this.url(`api/setup/movie/${enc(key)}`, {}, true);
+  }
+  releaseMovie(key: string): Promise<void> {
+    return this.post('api/setup/movie', { release: key });
   }
   setupTools(): Promise<{ items: { id: string; name: string; size: string; licence: string }[]; guides: string[] }> {
     return this.get('api/setup/tools');
   }
-  installBest(): Promise<Run> {
-    return this.post<Run>('api/setup/tools');
+  installBest(runtimes?: string[]): Promise<Run> {
+    return this.post<Run>('api/setup/tools', runtimes ? { runtimes } : {});
+  }
+  plugins(): Promise<{ plugins: Plugin[]; owner: boolean }> {
+    return this.get('api/plugins');
+  }
+  pluginSample(id: string, format: 'webm' | 'webp'): string {
+    return this.url(`api/plugins/samples/${enc(id.replace(/^graphics\//, ''))}.${format}`, {}, true);
+  }
+  installPlugin(id: string, action: 'install' | 'update'): Promise<Run> {
+    return this.post('api/plugins', { id, action });
+  }
+  changePlugin(id: string, action: 'remove' | 'keep' | 'disconnect' | 'reset'): Promise<void> {
+    return this.post('api/plugins', { id, action });
+  }
+  allowPlugin(id: string, profile: string): Promise<void> {
+    return this.post('api/plugins', { id, action: 'allow', profile });
+  }
+  pluginPreview(take: string, profile: string, beat: string, version: string): string {
+    return this.url(`api/takes/${enc(take)}/storyboard/plugin/${enc(beat)}`, { profile, v: version }, true);
   }
   setupDone(): Promise<{ done: boolean }> {
     return this.post('api/setup');
@@ -578,8 +645,8 @@ export class Client {
   /** The styles with what their cards are drawn from. */
   stylesDrawn(): Promise<ProfileRow[]> { return this.get<ProfileRow[]>('api/profiles', { facts: '1' }); }
   /** The first request waits for the interview or the built-in example. */
-  example(signal: AbortSignal): Promise<(NewTake & { fallback?: boolean }) | { cancelled: true }> {
-    return this.request('POST', 'api/takes/example', {}, { interview: 'start' }, signal);
+  example(signal: AbortSignal, bundled = false): Promise<(NewTake & { fallback?: boolean }) | { cancelled: true }> {
+    return this.request('POST', 'api/takes/example', {}, bundled ? {} : { interview: 'start' }, signal);
   }
   exampleProgress(): Promise<{ done: number; total: number }> { return this.post('api/takes/example', { interview: 'progress' }); }
   cancelExample(): Promise<{ cancelled: true }> { return this.post('api/takes/example', { interview: 'cancel' }); }

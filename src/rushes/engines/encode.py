@@ -86,12 +86,12 @@ def _version() -> str:
 
 def encoder_choice(backend: str, codec: str, quality: int) -> EncoderChoice | None:
     """The delivery encoder of ``backend`` for ``codec`` on this machine, or None when it has none that works."""
-    from ..hardware import ENCODERS, EncoderChoice, detect  # noqa: PLC0415
+    from ..hardware import ENCODERS, EncoderChoice, working_encoders  # noqa: PLC0415
 
     enc = ENCODERS.get(backend, {}).get(codec)
     if not enc:
         return None
-    if backend != "cpu" and not (detect().get("ffmpeg", {}).get("working_encoders", {}) or {}).get(enc):
+    if backend != "cpu" and not working_encoders().get(enc):
         return None
     return EncoderChoice.delivery(backend, enc, quality)
 
@@ -149,9 +149,9 @@ def delivery(req: EncodeReq, ctx: EngineCtx) -> EncodeRes:
 def _probe(backend: str) -> bool:
     if backend == "cpu":
         return True
-    from ..hardware import ENCODERS, detect  # noqa: PLC0415
+    from ..hardware import ENCODERS, working_encoders  # noqa: PLC0415
 
-    working = detect().get("ffmpeg", {}).get("working_encoders", {}) or {}
+    working = working_encoders()
     return any(working.get(e) for e in ENCODERS.get(backend, {}).values())
 
 

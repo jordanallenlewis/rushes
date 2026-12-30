@@ -11,8 +11,11 @@
   import { uploads } from '../lib/uploads.svelte';
   import UploadRow from './start/UploadRow.svelte';
   import Icon from './Icon.svelte';
+  import Downloads from './setup/Downloads.svelte';
+  import { downloads } from '../lib/setupDownloads.svelte';
 
-  const rows = $derived(taskRows(shell.runs, shell.takes, tasks.views, tasks.secs, tasks.now));
+  const projects = $derived(shell.runs.filter(r => !(r.take === 'setup' && r.profile === 'tools')));
+  const rows = $derived(taskRows(projects, shell.takes, tasks.views, tasks.secs, tasks.now));
   let root = $state<HTMLElement>();
   let confirming = $state<string | null>(null);
   let busy = $state<string | null>(null);
@@ -63,6 +66,7 @@
 <svelte:window onpointerdown={outside} onkeydowncapture={key} />
 
 <div class="tasks-pop popover" role="dialog" aria-label="Background tasks" tabindex="-1" bind:this={root} in:popIn out:popOut>
+  <Downloads tasks />
   {#if uploads.active.length}
     <h2 class="label">On the way</h2>
     <div class="ups" data-testid="tasks-uploads">{#each uploads.active as u (u.id)}<UploadRow {u} />{/each}</div>
@@ -104,7 +108,7 @@
       {/each}
     </ul>
   {/if}
-  {#if !rows.active.length && !rows.finished.length}
+  {#if !rows.active.length && !rows.finished.length && !downloads.active}
     <h2 class="label">Tasks</h2>
     <p class="none">Nothing is running. A run you start keeps going here while you work on something else.</p>
   {/if}

@@ -529,6 +529,10 @@ class Profile:
     entries: dict[str, dict[str, str]] = field(default_factory=dict)  # MERGED_KEYS: key -> entry -> file it came from
     made: dict[str, str] = field(default_factory=dict)  # flat key -> the shared style whose lock says it (still inherited)
 
+    # Run-only model decisions never become profile keys or travel with a style.
+    model_decisions: dict[str, dict] | None = field(default=None, repr=False, compare=False)
+    matte_defaults: dict = field(default_factory=dict, repr=False, compare=False)
+
     def get(self, key: str, default: Any = None) -> Any:
         return self.values.get(key, default)
 

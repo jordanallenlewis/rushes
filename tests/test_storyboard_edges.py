@@ -35,6 +35,7 @@ END = 11.0
 def tones_are_a_voice(monkeypatch):
     """The voice is made of tones, which a speech detector takes for noise: the level alone decides."""
     monkeypatch.setattr("rushes.voice_activity.speech_spans", lambda path: None)
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda path: None)
 
 
 def _take(tmp_path):

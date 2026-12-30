@@ -159,7 +159,7 @@ class Hub {
       if (previous !== this.connection || n !== this.changing) return;
       this.about = about;
       await this.load();
-      if (!approved && this.webSaves) void this.readLibrary('saved');
+      if (!approved && this.webSaves && app.setupSection == null) void this.readLibrary('saved');
     } catch (e) {
       if (previous !== this.connection || n !== this.changing) return;
       if (codeOf(e) !== 'signed_out') { this.about = 'offline'; return; }
@@ -312,7 +312,7 @@ class Hub {
     this.signing = false;
     if (this.signedIn && s?.state === 'done') {
       this.about = null; comeForward(); notices.post({ key: 'account-signin', tone: 'ok', text: `Signed in as ${this.label}` });
-      if (this.webSaves) void this.readLibrary('saved');
+      if (this.webSaves && app.setupSection == null) void this.readLibrary('saved');
       void goOn(box);
       return;
     }

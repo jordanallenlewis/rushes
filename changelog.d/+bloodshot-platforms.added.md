@@ -1,0 +1,1 @@
+Bloodshot draws its 3D scenes on Windows x64 too, on the processor. The version for Macs with Apple silicon follows after its test. Settings explains when a package is awaiting release or unavailable for your computer.

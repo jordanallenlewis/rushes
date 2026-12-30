@@ -1,7 +1,9 @@
 """Hashed model downloads (`rushes models list|fetch|path`): network only in `fetch`, verified, atomic."""
 
+import errno
 import hashlib
 import http.server
+import io
 import json
 import socket
 import threading
@@ -12,7 +14,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from rushes import models, util
+from rushes import copies, models, readiness, util
 from rushes.cli import main
 from rushes.contract import EXIT, RushesError
 from rushes.engines.ports import is_permissive
@@ -99,6 +101,254 @@ def test_fetch_tries_again_after_a_passing_error(server, waits):
     fails.extend([504, 429])
     assert models.fetch("toy", registry=_reg(server)).read_bytes() == BLOB
     assert waits == [2.0, 8.0]
+
+
+def _saved(reg, data):
+    m = reg[0]
+    path = models._files(m)[0]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_suffix(".bin.part")
+    part.write_bytes(data)
+    models._identity(part).write_text(models._pin(m, m["files"][0]))
+    return part
+
+
+def _reply(body, status=200, **headers):
+    reply = io.BytesIO(body)
+    reply.status, reply.headers = status, headers
+    return reply
+
+
+@pytest.mark.parametrize("end", [100, 8000])
+def test_a_restart_keeps_the_longest_part(monkeypatch, end):
+    reg = _reg("https://example.com")
+    part = _saved(reg, BLOB[:5000])
+    opener = Mock()
+    opener.open.side_effect = [_reply(BLOB[:end]), _reply(BLOB)]
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: opener)
+    with pytest.raises(RushesError):
+        models.fetch("toy", registry=reg, retry=lambda run, _: run())
+    assert part.read_bytes() == BLOB[: max(end, 5000)]
+    monkeypatch.setattr(copies, "disk_room", lambda _: (len(BLOB) - max(end, 5000), 10**9))
+    assert models.fetch("toy", registry=reg).read_bytes() == BLOB
+    assert [call.args[0].get_header("Range") for call in opener.open.call_args_list] == [
+        "bytes=5000-",
+        f"bytes={max(end, 5000)}-",
+    ]
+
+
+def test_a_damaged_beginning_restarts_only_that_file(monkeypatch):
+    reg = _reg("https://example.com")
+    _saved(reg, b"wrong")
+    files = reg[0]["files"]
+    files.insert(0, {**files[0], "name": "helper"})
+    opener = Mock()
+    opener.open.side_effect = [_reply(BLOB), _reply(BLOB[5:], 206), _reply(BLOB)]
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: opener)
+    completed = []
+
+    def progress(mid, name, done, total):
+        if done == total:
+            completed.append(name)
+
+    folder = models.fetch("toy", registry=reg, progress=progress)
+    assert completed == ["helper", "w.bin"]
+    assert (folder / "helper").read_bytes() == (folder / "w.bin").read_bytes() == BLOB
+    assert [call.args[0].get_header("Range") for call in opener.open.call_args_list] == [None, "bytes=5-", None]
+
+
+@pytest.mark.parametrize("end", [8000, len(BLOB)])
+def test_a_failed_move_keeps_the_longer_repair(monkeypatch, end):
+    reg = _reg("https://example.com")
+    part = _saved(reg, b"wrong")
+    opener = Mock()
+    opener.open.side_effect = [_reply(BLOB[:end]), _reply(BLOB[end:], 206)]
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: opener)
+    replace = models.os.replace
+
+    def full(src, dst):
+        if dst == part:
+            raise OSError(errno.ENOSPC, "full")
+        replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(models.os, "replace", full)
+        with pytest.raises(RushesError):
+            models.fetch("toy", registry=reg, retry=lambda run, _: run())
+    assert models.remaining("toy", registry=reg) == len(BLOB) - end
+    monkeypatch.setattr(copies, "disk_room", lambda _: (len(BLOB) - end, 0))
+    assert models.fetch("toy", registry=reg).read_bytes() == BLOB
+    if end == len(BLOB):
+        assert opener.open.call_count == 1
+    else:
+        assert opener.open.call_args.args[0].get_header("Range") == f"bytes={end}-"
+
+
+def test_an_unrelated_file_cannot_displace_a_finished_download(monkeypatch):
+    reg = _reg("https://example.com")
+    part = _saved(reg, BLOB)
+    other = models._restart(part)
+    other.write_bytes(BLOB + b"more")
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: pytest.fail("already complete"))
+    assert models.fetch("toy", registry=reg).read_bytes() == BLOB
+    models.drop_partial("toy", registry=reg)
+    assert other.read_bytes() == BLOB + b"more"
+
+
+def test_repeated_repairs_preserve_earlier_copies(server):
+    reg = _reg(server)
+    path = models.fetch("toy", registry=reg)
+    for damage in (b"first", b"second"):
+        path.write_bytes(damage)
+        assert models.fetch("toy", registry=reg).read_bytes() == BLOB
+    assert path.with_name(path.name + ".damaged").read_bytes() == b"first"
+
+
+def test_a_bad_reply_cannot_destroy_the_saved_beginning(monkeypatch):
+    reg = _reg("https://example.com")
+    part = _saved(reg, BLOB[:5000])
+    opener = Mock()
+    opener.open.side_effect = [_reply(b"x" * (len(BLOB) - 5000), 206), ConnectionRefusedError()]
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: opener)
+    with pytest.raises(RushesError):
+        models.fetch("toy", registry=reg)
+    assert part.read_bytes() == BLOB[:5000]
+
+
+@pytest.mark.parametrize("length,kind", [(5000, ""), (len(BLOB), ""), (8000, "text/html")])
+def test_a_conflicting_response_never_replaces_a_good_beginning(monkeypatch, length, kind):
+    reg = _reg("https://example.com")
+    part = _saved(reg, BLOB[:5000])
+    opener = Mock()
+    opener.open.return_value = _reply(b"x" * length, **{"content-type": kind})
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: opener)
+    with pytest.raises(RushesError):
+        models.fetch("toy", registry=reg, retry=lambda run, _: run())
+    assert part.read_bytes() == BLOB[:5000]
+
+
+def test_both_names_for_one_model_can_finish_the_same_download(monkeypatch):
+    reg = _reg("https://example.com", core_set=True, id="face-landmarker")
+    _saved(reg, BLOB[:5000])
+    reg.insert(0, {**reg[0], "id": "mediapipe-face-landmarker"})
+    opener = Mock()
+    opener.open.return_value = _reply(BLOB[5000:], 206)
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: opener)
+    assert models.remaining(reg[0]["id"], registry=reg) == len(BLOB) - 5000
+    models.fetch_core(registry=reg)
+    assert opener.open.call_count == 1 and opener.open.call_args.args[0].get_header("Range") == "bytes=5000-"
+
+
+def test_a_server_refusing_ranges_can_repair_a_bad_beginning(monkeypatch):
+    reg = _reg("https://example.com")
+    _saved(reg, b"wrong")
+    opener = Mock()
+    opener.open.side_effect = [urllib.error.HTTPError("", 416, "", None, None), _reply(BLOB)]
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: opener)
+    assert models.fetch("toy", registry=reg).read_bytes() == BLOB
+    assert [call.args[0].get_header("Range") for call in opener.open.call_args_list] == ["bytes=5-", None]
+
+
+def test_a_failed_update_leaves_the_previous_model_usable(server):
+    reg = _reg(server)
+    path = models.fetch("toy", registry=reg)
+    update = _reg(server, sha="0" * 64)
+    with pytest.raises(RushesError, match="sha256"):
+        models.fetch("toy", registry=update)
+    assert models.model_path("toy", registry=reg) == path
+
+
+def test_a_blocked_destination_keeps_both_verified_versions(server, monkeypatch):
+    reg = _reg(server)
+    dest = models.fetch("toy", registry=reg)
+    updated = BLOB[::-1]
+    update = _reg(server, sha=hashlib.sha256(updated).hexdigest())
+    part = _saved(update, updated)
+    replace = models.os.replace
+
+    def full(src, dst):
+        if dst == dest:
+            raise OSError(errno.ENOSPC, "full")
+        replace(src, dst)
+
+    monkeypatch.setattr(models.os, "replace", full)
+    with pytest.raises(RushesError, match="disk is full"):
+        models.fetch("toy", registry=update)
+    assert part.read_bytes() == updated
+    assert models.model_path("toy", registry=reg).read_bytes() == BLOB
+
+
+def test_an_incorrect_range_is_not_appended(monkeypatch):
+    reg = _reg("https://example.com")
+    part = _saved(reg, BLOB[:5])
+    opener = Mock()
+    opener.open.side_effect = [_reply(BLOB[7:10], 206, **{"content-range": f"bytes 7-9/{len(BLOB)}"}), ConnectionRefusedError()]
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: opener)
+    with pytest.raises(RushesError):
+        models.fetch("toy", registry=reg, retry=lambda run, _: run())
+    assert part.read_bytes() == BLOB[:5]
+
+
+@pytest.mark.parametrize("failure", ["rename", "stamp"])
+def test_verified_bytes_survive_a_full_disk(monkeypatch, server, store, failure):
+    reg = _reg(server)
+    dest = store / "toy" / "w.bin"
+    replace = models.os.replace
+
+    def full(src, dst):
+        if dst == (dest if failure == "rename" else models._stamp(dest)):
+            raise OSError(errno.ENOSPC, "full", str(dst))
+        replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(models.os, "replace", full)
+        with pytest.raises(RushesError) as err:
+            models.fetch("toy", registry=reg)
+        assert readiness.disk_full(err.value) and str(store) not in str(err.value)
+    assert models.remaining("toy", registry=reg) == 0
+    monkeypatch.setattr(copies, "disk_room", lambda _: (0, 0))
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: pytest.fail("already downloaded"))
+    assert models.fetch("toy", registry=reg).read_bytes() == BLOB
+
+
+def test_a_pause_after_the_last_byte_keeps_the_file(server):
+    reg = _reg(server)
+
+    def pause(mid, name, done, total):
+        if done == total:
+            raise RushesError("locked", "Paused.")
+
+    with pytest.raises(RushesError, match="Paused"):
+        models.fetch("toy", registry=reg, progress=pause)
+    assert models.remaining("toy", registry=reg) == 0
+
+
+def test_progress_counts_only_bytes_already_saved(monkeypatch):
+    reg = _reg("https://example.com")
+    monkeypatch.setattr(models, "CHUNK", 500)
+    opener = Mock()
+    opener.open.return_value = _reply(BLOB)
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: opener)
+
+    def progress(mid, name, done, total):
+        assert models.remaining(mid, registry=reg) == total - done
+
+    models.fetch("toy", registry=reg, progress=progress)
+
+
+def test_download_messages_keep_private_details_out(monkeypatch, store, waits, capsys):
+    monkeypatch.setattr(util, "QUIET", False)
+    opener = Mock()
+    opener.open.side_effect = urllib.error.URLError(TimeoutError("private-proxy"))
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: opener)
+    with pytest.raises(RushesError) as err:
+        models.fetch("toy", registry=_reg("https://example.com"))
+    log = capsys.readouterr().err
+    assert "try" in log and "private-proxy" not in json.dumps(err.value.as_dict()) + log
+    opener.open.side_effect = OSError(errno.EACCES, "no", str(store))
+    with pytest.raises(RushesError) as err:
+        models.fetch("toy", registry=_reg("https://example.com"))
+    assert str(store) not in str(err.value)
 
 
 @pytest.mark.parametrize(("codes", "waited"), [([503] * 9, 3), ([403], 0), ([404], 0)])
@@ -328,6 +578,35 @@ def test_cli_fetch_core_verifies_checksums(server, store, monkeypatch, capsys):
     assert main(["models", "fetch", "--core", "--json"]) == EXIT["stage_failed"]
     assert "sha256" in json.loads(capsys.readouterr().out)["error"]["message"]
     assert not [p for p in store.rglob("*") if p.is_file()]
+
+
+@pytest.mark.parametrize("target", ["toy", "--core"])
+def test_explicit_fetch_checks_bytes_even_with_a_cached_hash(server, monkeypatch, target):
+    reg = _core_reg(server)
+    monkeypatch.setattr(models, "load", lambda: reg)
+    p = models.fetch("toy")
+    monkeypatch.setattr(models, "digest", lambda _: reg[0]["files"][0]["sha256"])
+    p.write_bytes(b"x" * len(BLOB))
+    assert main(["models", "fetch", target]) == 0
+    assert p.read_bytes() == BLOB
+
+
+def test_the_whole_set_must_fit_before_the_first_file(server, monkeypatch):
+    reg = _reg(server, core_set=True) + [{**_reg(server, core_set=True)[0], "id": "two"}]
+    monkeypatch.setattr(copies, "disk_room", lambda _: (len(BLOB), 0))
+    monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: pytest.fail("no room"))
+    with pytest.raises(RushesError, match="40.*kB") as err:
+        models.fetch_core(registry=reg)
+    assert "20" in str(err.value) and readiness.disk_full(err.value)
+
+
+def test_freeing_the_requested_space_is_enough_even_below_the_reserve(monkeypatch):
+    monkeypatch.setattr(copies, "disk_room", lambda _: (80_000_000, 100_000_000))
+    with pytest.raises(RushesError, match="30.0 MB"):
+        models._room(10_000_000)
+    models._room(20_000)
+    monkeypatch.setattr(copies, "disk_room", lambda _: (110_000_000, 100_000_000))
+    models._room(10_000_000)
 
 
 def _bad_core(url):

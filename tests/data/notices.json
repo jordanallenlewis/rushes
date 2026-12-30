@@ -171,6 +171,12 @@
     "say": "Pictures from Studio PC would look a little different, so this step runs without it."
    }
   ],
+  "engines/remote.py::not_confirmed": [
+   {
+    "message": "Studio PC could not confirm the selected model files. This step runs without it.",
+    "say": "Studio PC couldn’t check its model files, so this step runs without it."
+   }
+  ],
   "engines/remote.py::RemoteEngine._lose": [
    {
     "message": "Studio PC stopped answering (connection reset); its pieces go to the other devices",
@@ -633,7 +639,7 @@
     "say": "I left out a source card, because two files are chosen for it. Choose one."
    }
   ],
-  "stages/graphics.py::_extra_for": [
+  "templates/lint.py::brand_colors": [
    {
     "message": "graphics: card-1: brand card colour #ffee00 leaves the text of lower-third/clean too faint; template surface kept",
     "say": "I didn’t use your brand colour on a card, because its text would be hard to read."
@@ -813,6 +819,20 @@
    {
     "message": "thumbnails: 2 of 3 made: the other picture was too weak",
     "say": "I made 2 of 3 thumbnails. The other pictures were too weak."
+   },
+   {
+    "message": "Rushes made fewer thumbnails because it could not crop out private text.",
+    "say": "I made fewer thumbnails because I could not crop out private text."
+   },
+   {
+    "message": "Rushes made no thumbnail because it could not crop out private text.",
+    "say": "I made no thumbnail because I could not crop out private text."
+   }
+  ],
+  "stages/thumbnails.py::thumbnails": [
+   {
+    "message": "Skipped the chosen thumbnail because the recording is damaged at 12.40 s.",
+    "say": "I made another thumbnail, because the recording is damaged at 0:12, where you chose the picture."
    }
   ],
   "stages/transcribe.py::_check_transcript": [
@@ -996,7 +1016,7 @@
    "stages/cards.py::cards"
   ],
   "stages/graphics.py::_cards.warn": [
-   "stages/graphics.py::_extra_for"
+   "templates/lint.py::brand_colors"
   ],
   "stages/qa.py::features_family": [
    "features.py::message"

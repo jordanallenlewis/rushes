@@ -5,6 +5,33 @@ that animate cleanly, never cover your face, the camera overlay or the captions,
 
 ## 1. Install the renderer once
 
+Studio setup selects Cinetic for animated titles, HyperFrames for phrases timed to speech and Bloodshot for
+3D scenes when they fit this computer. You can untick each one in **Extras** or install it later in
+[Settings → Plugins](gui.md#choose-plugins). All three can use the processor. Rushes can install Cinetic and
+HyperFrames on Linux x64. On other systems you can use the personal installs below.
+[Bloodshot](plugins.md#what-was-tested) has reviewed packages for Linux x64
+and Windows x64. The package for Apple silicon still needs a test on a hosted Mac.
+The command line shows the same catalogue and explains any missing options.
+
+```bash
+rushes plugins list --json
+rushes plugins install graphics/cinetic --yes
+rushes plugins install graphics/hyperframes --yes
+```
+
+Use `update` or `remove` in place of `install` to change a managed copy. The checks use the pins shipped with
+Rushes and make no update request. An installation test never grants a project permission to run a plugin.
+For a profile that uses both managed plugins, allow their exact IDs. Cinetic handles supported titles and
+HyperFrames handles timed phrases. Existing personal installations and their profile choices still work.
+See [the measured example and release checks](plugins.md).
+
+```toml
+[plugins]
+allow = ["graphics/cinetic", "graphics/hyperframes"]
+```
+
+### Personal HyperFrames installation
+
 Cards are HTML templates rendered frame by frame by HyperFrames in headless Chrome, as clips with an alpha channel.
 It needs Node 22.19 or newer.
 
@@ -171,7 +198,7 @@ Studio's type tools shape a line with HarfBuzz, centre it optically and bring ea
 frames apart with a short focus shift, and the card leaves in 0.3 s. End cards bring both lines in together without
 a stroke and hold to the last frame. Stat cards show a large bold number above a smaller label in a panel sized to the text.
 
-Rushes does not include or copy any Cinetic code. Install it from its upstream, then the extra Rushes needs to call it:
+For a personal installation, get Cinetic from its upstream and install the Python extra. Rushes imports the two lettering scripts only in the plugin process.
 
 ```bash
 npx skills add Leonxlnx/cinetic --skill cinetic-studio   # or copy skills/cinetic-studio from the Cinetic repository

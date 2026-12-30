@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { msg } from '../lib/locale';
   import type { CaptionFont, LanguageChoice, SpeechLanguage } from '../lib/storyboard';
   import { suggestions } from '../lib/noticeSources.svelte';
   import { captionPacks } from '../lib/suggest';
@@ -17,7 +18,7 @@
   }
   function label(row: SpeechLanguage) {
     if (!row.confirmed) return row.detected ? `Possibly ${name(row.detected)}. Please confirm.` : 'Language unclear. Please choose one.';
-    const source = row.requested !== 'auto' ? fixed ? 'set by the style' : row.requested === saved ? 'saved with this project' : 'your choice' : row.detected ? 'heard automatically' : 'from the transcript';
+    const source = row.requested !== 'auto' ? fixed ? msg('taste.fixedLanguage') : row.requested === saved ? 'saved with this project' : 'your choice' : row.detected ? 'heard automatically' : 'from the transcript';
     return `${name(row.confirmed)}, ${source}`;
   }
 

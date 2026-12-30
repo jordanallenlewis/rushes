@@ -209,9 +209,9 @@ When `band.series_text` or `poster.text` fixes the words, no language model is a
 
 ## Fewer rather than a weak one
 
-A thumbnail far weaker than the best one is left out (`rushes.thumbs.offer`). At least one is always made, and the frame or
-still that a person chose is never left out, never exchanged for another frame and comes first. It takes two things at
-once to be left out:
+A thumbnail far weaker than the best one is left out (`rushes.thumbs.offer`). The best usable picture stays, and a frame
+or still that a person chose comes first when it is usable. Rushes leaves a picture out for quality when both of the
+following conditions apply.
 
 | Thumbnail | Measured by | Not good in itself | Far behind the best |
 | --- | --- | --- | --- |
@@ -233,8 +233,10 @@ once to be left out:
 screen, up to 2.5 times closer (as `screen.max_zoom`), instead of a desktop whose text is one or two pixels tall in a
 feed. A face on the screen, such as a camera picture in a corner, is shown whole or not at all, and a picture that a person
 fills is treated as a picture of them. The part has the largest words readable and whole beside the headline, and something that stands out. White pages do
-not count as overexposed. This needs the `ocr` extra: a part that shows an email, phone number, address or password is
-never enlarged, and without a reader the whole screen is shown and `notices` says so.
+not count as overexposed. With the `ocr` extra, Rushes crops out private text such as an email address or password.
+If no crop can hide it, Rushes skips that frame even when trying another layout. The face layout skips private
+screen frames because it can show the entire frame. If no other frame is available, Rushes makes no thumbnail
+and explains why. Without a reader, Rushes does not zoom in on a screen and `notices` says why.
 
 ## Headline-band style
 

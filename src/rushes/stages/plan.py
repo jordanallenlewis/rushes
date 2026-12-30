@@ -7,6 +7,7 @@ propose chapters and a topic; code checks the ids, the order and every title, an
 gives a valid proposal. ``plan.json`` records which tier produced the text and why; so do ``decided`` events.
 
 Invariants:
+- Turning chapters off hides saved titles without deleting them. Test: tests/test_conversation.py::test_turning_chapters_off_keeps_the_titles_for_later
 - Ask only for footage ideas when cards are off. Test: tests/test_ai_roles.py::test_plan_ideas
 - After a failed repair, keep the rules plan and save no model proposal. Test: tests/test_plan_package_text.py::test_plan_bad_proposal_rejected_keeps_rules
 - Chapter titles and the topic carry no prompt label and no name nobody said. Test: tests/test_plan_package_text.py::test_plan_titles_are_clean_and_only_name_what_was_said
@@ -199,13 +200,13 @@ def plan(ctx: Ctx) -> None:
     ans_salient: list = []
     if not ctx.p("plan.llm"):
         log("plan: rules chapters and topic (plan.llm = false)")
-    if ed.get("chapters"):
+    if not ctx.p("plan.chapters", True):
+        chs, src = [], "disabled"
+        tier = {"tier": "disabled", "why": "plan.chapters = false", "attempts": []}
+    elif ed.get("chapters"):
         chs = [{"id": int(c["id"]), "title": str(c["title"])} for c in ed["chapters"]]
         src = "edits.json"
         tier = {"tier": "edits.json", "why": "chapters set by hand in edits.json", "attempts": []}
-    elif not ctx.p("plan.chapters", True):
-        chs, src = [], "disabled"
-        tier = {"tier": "disabled", "why": "plan.chapters = false", "attempts": []}
     else:
         every, gap = float(ctx.p("plan.chapter_every", 120)), float(ctx.p("plan.chapter_min_gap", 10))
         chs, src = rule_chapters(sents, cut, every, min_gap=gap), "rules"

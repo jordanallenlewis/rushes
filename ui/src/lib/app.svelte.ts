@@ -1,4 +1,5 @@
 // App-wide state: the API client, capabilities, the route (hash based, so serve only needs to serve "/").
+import { isSetupSection } from './firstSetup';
 import { Client } from './api';
 import { capsSeen, drawn, rememberCaps, type LayoutCap } from './capsSeen';
 import { sentence } from './conversation';
@@ -15,6 +16,7 @@ export interface Route {
   /** new: `footage` adds files to a project whose storyboard asked for a shot, and goes back to it. The part of the settings that is open (#/settings/appearance), or the profile that is (#/profiles/vlog). */
   /** styles: nothing for the list, `saved` for the ones somebody keeps, `handle/name` for one style, `@handle` for a person's, `share:profile` for sharing one of yours. */
   section?: string;
+  modelJob?: string;
 }
 
 /** The address of the list, of one style (`handle/name`) or of a person (`@handle`). */
@@ -33,13 +35,14 @@ export function parseHash(hash: string): Route {
   }
   if (parts[0] === 'new') return { view: 'new', take: parts[1] || null, profile: parts[3] || 'talking-head', ...(parts[2] === 'footage' ? { section: 'footage' } : {}) };
   // #/setup/reports is the one step about usage reports, for an update of a Rushes that was set up before
-  if (parts[0] === 'setup') return { view: 'setup', take: null, profile: 'talking-head', ...(parts[1] === 'reports' ? { section: 'reports' } : {}) };
+  if (parts[0] === 'setup') return { view: 'setup', take: null, profile: 'talking-head', ...(isSetupSection(parts[1]) ? { section: parts[1] } : {}), ...(parts[2] ? { modelJob: parts[2] } : {}) };
   if (parts[0] === 'hardware') return { view: 'hardware', take: null, profile: 'talking-head' };
   if (parts[0] === 'profiles' && parts[1] && parts[2] === 'share') return { view: 'styles', take: null, profile: 'talking-head', section: `share:${parts[1]}` };
   if (parts[0] === 'styles') return { view: 'styles', take: null, profile: 'talking-head', section: parts.slice(1).join('/') || undefined };
   if (parts[0] === 'profiles') return { view: 'profiles', take: null, profile: 'talking-head', section: parts[1] || undefined };
   // #/ai is the AI part of the settings (and all of them on a serve without the setup)
   if (parts[0] === 'ai') return { view: 'settings', take: null, profile: 'talking-head', section: 'ai' };
+  if (parts[0] === 'settings' && parts[1] === 'models' && parts[2]) return { view: 'settings', take: null, profile: parts[3] || 'talking-head', section: 'models', modelJob: parts[2] };
   if (parts[0] === 'settings') return { view: 'settings', take: null, profile: 'talking-head', section: parts[1] || undefined };
   if (parts[0] === 'take' && parts[1]) {
     const view = (['storyboard', 'review', 'outputs'] as const).find((v) => v === parts[3]) ?? 'run';
@@ -52,7 +55,7 @@ export function hashFor(r: Partial<Route>): string {
   if (r.view === 'new') return !r.take ? '#/new' : `#/new/${encodeURIComponent(r.take)}${r.section === 'footage' ? `/footage/${encodeURIComponent(r.profile ?? 'talking-head')}` : ''}`;
   if (r.view === 'settings' || r.view === 'profiles') return r.section ? `#/${r.view}/${encodeURIComponent(r.section)}` : `#/${r.view}`;
   if (r.view === 'styles') return r.section?.startsWith('share:') ? `#/profiles/${encodeURIComponent(r.section.slice(6))}/share` : styleHref(r.section);
-  if (r.view === 'setup') return r.section === 'reports' ? '#/setup/reports' : '#/setup';
+  if (r.view === 'setup') return r.section ? `#/setup/${encodeURIComponent(r.section)}${r.modelJob ? '/' + encodeURIComponent(r.modelJob) : ''}` : '#/setup';
   if (r.view === 'hardware') return '#/hardware';
   if (!r.take || r.view === 'takes') return '#/';
   return `#/take/${encodeURIComponent(r.take)}/${encodeURIComponent(r.profile ?? 'talking-head')}/${r.view ?? 'run'}`;
@@ -69,10 +72,29 @@ class AppState {
   has(key: LayoutCap): boolean { return drawn(key, this.caps, this.capsLoaded, this.seen); }
   route = $state<Route>(parseHash(typeof location === 'undefined' ? '' : location.hash));
   sheet = $state(false);
+  // Keep the caller mounted underneath setup, including a draft or an unsubmitted recording.
+  setupSection = $state<string | null>(null);
+  setupPending = $state(false);
+  repairJob = $state('');
+  private routeChanged() {
+    const next = parseHash(location.hash);
+    if (next.view === 'setup' && this.caps.first_setup && next.section !== 'reports') {
+      this.repairJob = next.modelJob ?? '';
+      this.setupSection = next.section ?? '';
+      if (this.route.view === 'setup') this.route = parseHash('#/');
+      return;
+    }
+    this.setupSection = null;
+    this.route = next;
+  }
+  closeSetup() {
+    this.setupSection = null;
+    history.replaceState(null, '', hashFor(this.route));
+  }
 
   async init(): Promise<void> {
     if (typeof window !== 'undefined') {
-      window.addEventListener('hashchange', () => (this.route = parseHash(location.hash)));
+      window.addEventListener('hashchange', () => this.routeChanged());
       // Keep the token out of the address bar once read (the cookie and the client carry it).
       if (this.client.token && history.replaceState) {
         const u = new URL(location.href);
@@ -83,6 +105,16 @@ class AppState {
     try {
       this.caps = await this.client.capabilities();
       rememberCaps(this.caps);
+      if (this.caps.first_setup) {
+        this.routeChanged();
+        if (this.setupSection === null && this.route.view !== 'setup') {
+          const original = location.hash;
+          void this.client.setup().then(state => {
+            this.setupPending = !state.done && !!state.dismissed;
+            if (state.first && state.owner && location.hash === original) this.go({ view: 'setup' });
+          }).catch(() => undefined);
+        }
+      }
       this.client.resumable = this.caps.upload_resume === true; // an older serve takes whole files only
     } catch (e) {
       this.error(e, 'Could not reach Rushes');
@@ -92,7 +124,7 @@ class AppState {
   }
 
   go(r: Partial<Route>): void {
-    location.hash = hashFor({ ...this.route, ...r });
+    location.hash = hashFor(r.view === 'setup' ? r : { ...this.route, ...r });
   }
 
   /** A short confirmation, or what went wrong. One follow-up action, such as Undo after a delete, makes it stay longer. */

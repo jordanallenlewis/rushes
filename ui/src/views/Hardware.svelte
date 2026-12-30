@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { msg } from '../lib/locale';
   // Hardware: every device Rushes can use as one 56 px row with its live meters and a switch; the selected device's
   // reservation, connection and last jobs are in the inspector. A change is saved at once.
   import { onMount, tick, untrack } from 'svelte';
@@ -16,7 +17,9 @@
   import AddWorker from '../components/AddWorker.svelte';
   import FirewallStep from '../components/FirewallStep.svelte';
   import EmptyState from '../components/EmptyState.svelte';
-  import OptionalTools, { tools } from '../components/OptionalTools.svelte';
+  import { tools } from '../lib/tools.svelte';
+  import OptionalTools from '../components/OptionalTools.svelte';
+  import InstallStatus from '../components/InstallStatus.svelte';
   import { managed } from '../lib/managed.svelte';
   import ManagedInstalls from '../components/ManagedInstalls.svelte';
   import ThinBar from '../components/ThinBar.svelte';
@@ -262,9 +265,11 @@
       if (r.worker) paired = paired.map((w) => (w.id === r.worker.id ? r.worker : w));
     } catch (e) { app.error(e, 'Could not test the device'); } finally { testing = false; }
   }
+  let expanded = $state<Record<string, boolean>>({});
   function select(id: string, reveal = true) {
     if (selected !== id) tested = null;
     selected = id;
+    expanded[rows.find(r => r.id === id)?.worker ?? 'local'] = true;
     if (reveal) shell.setInspector(true, 'hardware');
   }
   function rowKeys(e: KeyboardEvent, i: number) {
@@ -272,7 +277,7 @@
     if (to < 0 || to >= rows.length || to === i) return;
     e.preventDefault();
     select(rows[to].id, false);
-    list?.querySelectorAll<HTMLElement>('.pick')[to]?.focus();
+    void tick().then(() => list?.querySelectorAll<HTMLElement>('.pick')[to]?.focus());
   }
   function added(worker: PairedWorker, all: PairedWorker[], now?: Sharing) {
     sharing = now ?? sharing;
@@ -297,7 +302,7 @@
   onMount(() => commands.register([
     { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Hardware', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['details', 'right pane'], run: () => shell.toggleInspector('hardware') },
     { id: 'hardware.toggle-gpu', get title() { return `Use the GPU for Rushes: turn ${choice.gpu ? 'off' : 'on'}`; }, group: 'Hardware', icon: 'chip', aliases: ['graphics card', 'cuda', 'cpu only'], when: () => rows.some((r) => r.toggles === 'gpu'), run: () => set({ gpu: !choice.gpu }) },
-    { id: 'hardware.toggle-worker', get title() { return `Use the remote device for Rushes: turn ${choice.worker ? 'off' : 'on'}`; }, group: 'Hardware', icon: 'cloud', aliases: ['worker', 'remote', 'other computer'], when: () => !!hw?.worker, run: () => set({ worker: !choice.worker }) },
+    { id: 'hardware.toggle-worker', get title() { return `Use the remote device for Rushes: turn ${choice.worker ? 'off' : 'on'}`; }, group: 'Hardware', icon: 'cloud', aliases: ['worker', 'remote', 'other computer'], when: () => !!hw?.worker, run: () => { expanded.env = true; set({ worker: !choice.worker }); } },
     { id: 'hardware.keep', get title() { return `${KEEP}: turn ${choice.reserve === 'studio' ? 'off' : 'on'}`; }, group: 'Hardware', icon: 'lock', aliases: ['reserve', 'reservation'], when: () => canKeep, run: () => set({ reserve: choice.reserve === 'studio' ? 'run' : 'studio' }) },
     { id: 'hardware.release', title: 'Release the GPU', group: 'Hardware', icon: 'undo', aliases: ['free', 'reservation'], when: () => !!reserved && !busy, run: () => void release() },
     { id: 'hardware.test-worker', title: 'Test the connection to the device', group: 'Hardware', icon: 'link', aliases: ['worker', 'ping', 'check'], when: () => (!!hw?.worker || !!pairedOf) && !!app.caps.workers, run: () => { if (!pairedOf) select('worker'); void testWorker(); } },
@@ -462,12 +467,14 @@
         <h2>Device mesh</h2>
         <p class="note">{paired.some((w) => w.source === 'paired') ? 'This device and the ones paired with it. The heavy steps of an edit run on those you leave switched on.' : 'This device, and every device you pair with it. The heavy steps of an edit can then run on any of them.'}</p>
       </header>
-      <div class="cols" aria-hidden="true"><span>Device</span><span>Memory</span><span>Load</span><span>Temp</span><span>State</span><span class="use">Use</span></div>
       <ul class="devices" bind:this={list} aria-label="Devices">
         {#each groups as group (group.id)}
           {@const mismatch = paired.find(w => w.id === group.id && w.state === 'update' && w.update)}
+          {@const shown = !!expanded[group.id]}
+          {@const status = group.state.text === 'Offline' && missingSince[group.id] ? `Offline since ${clock(missingSince[group.id])}` : group.state.text}
           <li data-computer={group.id}>
-            <div class="computer">
+            <div class="overview">
+              <div class="identity">
               {#if editing === group.id}
                 <form onsubmit={rename}>
                   <input class="input" aria-label="Computer name" placeholder="Default name" bind:this={field} bind:value={draft} disabled={renaming}
@@ -477,12 +484,28 @@
                   {#if [...draft].length > 60}<span class="note bad" role="alert">Use up to 60 characters.</span>{/if}
                 </form>
               {:else}
-                <h2>{group.name}</h2>
-                <span class="now {group.state.tone}">{group.state.text === 'Offline' && missingSince[group.id] ? `Offline since ${clock(missingSince[group.id])}` : group.state.text}</span>
-                {#if app.caps.workers && (group.id !== 'env' || hw.worker?.address)}
-                  <button class="btn sm ghost" data-rename={group.id} aria-label="Rename {group.name}" onclick={() => edit(group.id, group.name)}>Rename</button>
-                {/if}
+                <div class="title">
+                  <h2>{group.name}</h2>
+                  {#if app.caps.workers && (group.id !== 'env' || hw.worker?.address)}
+                    <button class="btn sm ghost" data-rename={group.id} aria-label="Rename {group.name}" onclick={() => edit(group.id, group.name)}><Icon name="pencil" size={14} /></button>
+                  {/if}
+                </div>
+                <div class="kind">{group.id === 'local' ? msg('hardware.local') + ' · ' : ''}{group.devices.filter(d => d.name !== group.name).map(d => d.name).join(' · ') || group.devices[0]?.kind}</div>
               {/if}
+              </div>
+              <div class="loads">
+                {#each group.devices as d (d.id)}
+                  {#if d.util}
+                    {@render meter({ ...d.util, text: `${d.kind === 'CPU' ? 'CPU' : 'GPU'} ${d.util.text}` }, msg('hardware.load', { computer: group.name, device: d.name }), '')}
+                  {/if}
+                {/each}
+              </div>
+              {#if app.caps.readiness && group.id !== 'env' && !mismatch && !adding && (group.id === 'local' || group.state.tone === 'ready')}
+                <Readiness id={group.id} expanded={shown} oninstall={() => expanded[group.id] = true} />
+              {:else}
+                <span class="now {group.state.tone}">{status}</span>
+              {/if}
+              <button class="btn disclosure" aria-label={msg('hardware.detailsFor', { computer: group.name })} aria-expanded={shown} onclick={() => expanded[group.id] = !shown}>{msg('hardware.details')} <Icon name="chevron-down" size={12} /></button>
             </div>
             {#if mismatch}
               <div class="pad acts">
@@ -495,9 +518,9 @@
                   <span class="note">Updates are available under Settings on {group.name}.</span>
                 {/if}
               </div>
-            {:else if app.caps.readiness && group.id !== 'env' && !adding}
-              <div class="pad"><Readiness id={group.id} /></div>
             {/if}
+            <div hidden={!shown}>
+              <div class="cols" aria-hidden="true"><span>Device</span><span>Memory</span><span>Load</span><span>Temp</span><span>State</span><span class="use">Use</span></div>
             <ul class="devices" aria-label={group.name}>
               {#each group.devices as r (r.id)}
                 <li class="drow" data-device={r.id} data-tone={r.state.tone} class:on={selected === r.id}>
@@ -516,6 +539,7 @@
                 </li>
               {/each}
             </ul>
+            </div>
           </li>
         {/each}
       </ul>
@@ -625,6 +649,14 @@
           {#if sharing.paired}<p class="note ok about" role="status" data-testid="sharing-paired"><Icon name="check" size={12} />{sharing.paired.name || 'A device'} paired with this device. {newPair(sharing.paired)}</p>{/if}
         </section>
       {/if}
+      {#if app.caps.setup}
+        <div class="srow">
+          <span class="what">Plugins</span>
+          <div class="says">See what this computer can draw.</div>
+          <a class="btn" href="#/settings/plugins">Open Plugins</a>
+        </div>
+        {#if !managed.parts || !showTools}<div class="pad"><InstallStatus /></div>{/if}
+      {/if}
       {#if managed.parts && app.caps.setup}
         <details class="pad optional" bind:open={showTools}>
           <summary>Tools on this computer{#if showTools || tools.installing || tools.held} <small>{tools.status}</small>{/if}</summary>
@@ -652,14 +684,32 @@
   .cols { height: var(--h-sm); color: var(--c-faint); font-size: var(--fs-micro); line-height: var(--lh-micro); font-weight: var(--fw-micro); letter-spacing: 0.04em; text-transform: uppercase; }
   .cols .use { justify-self: end; }
   .devices { list-style: none; margin: 0; padding: 0; }
-  .computer, .computer form { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-3); }
+  [data-computer] { border-top: 1px solid var(--c-line); }
+  .overview { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.85fr) minmax(0, 1fr) auto; align-items: center; gap: var(--s-5); padding: var(--s-5); }
+  .overview :global(.readiness) { grid-column: 1 / -1; order: 1; border-top: 1px solid var(--c-line); }
+  .identity, .title h2, .overview .now { min-width: 0; overflow-wrap: anywhere; }
+  .title, .identity form { display: flex; align-items: center; gap: var(--s-2); }
+  .title h2 { font-size: var(--fs-lg); }
+  .identity form { flex-wrap: wrap; }
+  .identity input { width: 100%; }
+  .loads { display: flex; gap: var(--s-3); flex-wrap: wrap; }
+  .loads .meter { display: grid; flex: 1 1 9ch; }
+  .loads .bar { height: 4px; border-radius: var(--r-sm); overflow: hidden; }
+  .loads .bar i { background: var(--c-success); }
+  .disclosure[aria-expanded=true] :global(svg) { transform: rotate(180deg); }
+  @media (max-width: 900px) {
+    .overview { grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-3); padding: var(--s-4) var(--s-3); }
+    .loads { grid-row: 2; grid-column: 1 / -1; }
+    .loads:empty { display: none; }
+    .disclosure { grid-row: 1; grid-column: 2; }
+    .overview :global(.brief), .overview .now { grid-column: 1 / -1; }
+    .overview button { min-height: var(--h-touch); }
+  }
+  .computer { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-3); }
   .computer { margin-top: var(--s-4); padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--c-line); }
   .devices .devices .name, .devices .devices .kind { padding-left: var(--s-4); }
   .computer h2 { font-size: var(--fs-lg); overflow-wrap: anywhere; }
-  .computer .now { font-size: var(--fs-sm); overflow-wrap: anywhere; }
   .computer > button { margin-left: auto; }
-  .computer form { width: 100%; }
-  .computer input { flex: 1 1 12rem; min-width: 0; }
   .undo pre { margin: var(--s-2) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
   .said { overflow-wrap: anywhere; }
   .drow { position: relative; min-height: 56px; border-radius: var(--r-sm); }
@@ -780,7 +830,6 @@
   @media (max-width: 600px) {
     .pane { padding-inline: var(--s-2); }
     .computer { padding-inline: var(--s-3); }
-    .computer input { flex-basis: 100%; }
     .computer > button:not(.switch) { min-height: var(--h-touch); }
     .drow { column-gap: var(--s-2); padding-inline: var(--s-3); }
     .mesh, .pad, .pcols, .srow, .share .about { padding-inline: var(--s-3); }

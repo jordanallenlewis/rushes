@@ -4,14 +4,18 @@
   import { howFar } from '../lib/noticeModel';
   import { aboutRows, aboutText, type UpdateAct } from '../lib/updateModel';
   import { updates } from '../lib/updates.svelte';
+  import { tools } from '../lib/tools.svelte';
+  import CatalogueUpdates from './CatalogueUpdates.svelte';
   import Icon from './Icon.svelte';
+  import InstallStatus from './InstallStatus.svelte';
   import ThinBar from './ThinBar.svelte';
 
+  let { setup = false }: { setup?: boolean } = $props();
   const s = $derived(updates.standing);
   const v = $derived(updates.here);
   const far = $derived(s.progress ? howFar(s.progress) : null);
   const icon = $derived(s.tone === 'ok' ? 'check' : s.tone === 'bad' ? 'warn' : s.tone === 'news' ? 'download' : null);
-  const checking = $derived(updates.checking || updates.told?.phase === 'checking');
+  const checking = $derived(updates.checking || updates.checkingCatalogue || updates.told?.phase === 'checking');
   function act(id: UpdateAct) {
     if (id === 'check') void updates.check(); else updates[id]();
   }
@@ -20,6 +24,7 @@
   }
 </script>
 
+{#if v && updates.able}<h3>Rushes {v.version}</h3>{/if}
 <div class="state {s.tone}" role="status">
   {#if icon}<span class="mark"><Icon name={icon} size={16} /></span>{/if}
   <div class="what">
@@ -28,22 +33,36 @@
       <ThinBar label={s.title} fraction={far} text={s.progress.text} />
     {/if}
     {#if s.text}<p class="dim">{s.text}</p>{/if}
-    {#if s.command}
+    {#if s.command && !setup}
       <div class="command"><code>{s.command}</code><button class="btn sm" onclick={() => copy(s.command!, 'Copied the command.')}>Copy</button></div>
     {/if}
     {#if s.link}<a class="link" href={s.link.href} target="_blank" rel="noopener noreferrer">{s.link.label}<Icon name="external" size={12} /></a>{/if}
   </div>
-  {#if s.act}<button class="btn" class:primary={s.act.main} disabled={checking} onclick={() => act(s.act!.id)}>{s.act.label}</button>{/if}
+  {#if s.act}
+    <button class="btn" class:primary={s.act.main} disabled={s.act.id === 'check' ? checking || updates.connection.offline : s.act.id === 'install' && tools.busy}
+      onclick={() => act(s.act!.id)}>{s.act.label}</button>
+  {/if}
 </div>
 
 {#if v}
   <div class="set-rows airy">
-    {#if updates.able}
+    {#if updates.able && !setup}
       <div class="set-row">
-        <div class="set-what"><span id="st-auto">Look for updates automatically</span><small id="st-auto-what">{updates.byApp ? 'Rushes asks GitHub every six hours and downloads quietly. It never interrupts an edit.' : 'Rushes asks GitHub once a day while it is open. It only tells you.'}</small></div>
+        <div class="set-what">
+          <span id="st-auto">Look for updates automatically</span>
+          <small id="st-auto-what">
+            {updates.byApp ? 'The app checks every six hours. Plugins and local models are checked once a day.' : 'Rushes checks once a day while open. You choose what to install.'}
+          </small>
+          {#if updates.connection.offline}<small>You’re offline. Checks will wait until you reconnect.</small>
+          {:else if updates.connection.metered}<small>Automatic checks wait on a metered connection. You can still check now.</small>{/if}
+        </div>
         <button class="switch" role="switch" aria-labelledby="st-auto" aria-describedby="st-auto-what" aria-checked={updates.auto} onclick={() => updates.setAuto(!updates.auto)}></button>
       </div>
     {/if}
+  </div>
+  {#if app.has('setup') || updates.catalogue}<InstallStatus owner={!!v.here && (updates.catalogue?.owner ?? true)} />{/if}
+  {#if v.here && !updates.oldPage}<CatalogueUpdates />{/if}
+  <div class="set-rows airy">
     <div class="set-row">
       <div class="set-what"><span>Release notes</span><small>What this version changed. Opens in the browser.</small></div>
       <a class="btn" href={v.notes} target="_blank" rel="noopener noreferrer">Read the notes<Icon name="external" size={14} /></a>
@@ -59,7 +78,7 @@
 {/if}
 
 <style>
-  .state { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-5); min-height: var(--h-touch); margin-bottom: var(--s-6); padding: var(--s-6); border-radius: var(--r-md); background: var(--c-raised); }
+  .state { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-5); min-height: var(--h-touch); padding: var(--s-6); border-radius: var(--r-md); background: var(--c-raised); }
   .mark { display: grid; margin-top: 2px; color: var(--c-muted); }
   .ok .mark { color: var(--c-success); }
   .bad .mark { color: var(--c-danger); }

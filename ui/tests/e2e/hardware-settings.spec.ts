@@ -21,8 +21,13 @@ const without = (page: Page, ...caps: string[]) =>
     for (const c of caps) body.data.serve.capabilities[c] = false;
     await route.fulfill({ json: body });
   });
+const expand = async (page: Page) => {
+  await page.locator('[data-computer="local"] .disclosure').click();
+  await page.locator('[data-computer="env"] .disclosure').click();
+};
 const hardware = async (page: Page) => {
   await page.goto('#/hardware');
+  await expand(page);
   await expect(device(page, 'nvidia-0').getByRole('meter').first()).toBeVisible();
 };
 const run = async (page: Page, words: string, title: string | RegExp) => {
@@ -35,6 +40,38 @@ const run = async (page: Page, words: string, title: string | RegExp) => {
 };
 
 test.describe('hardware', () => {
+  test('three computers fit with live load, including an idle paired CPU, and keyboard details', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.route('**/api/workers', async route => {
+      const json = await (await route.fetch()).json();
+      json.data.workers.push({ id: 'studio', name: 'Studio', source: 'paired', state: 'ok',
+        devices: [{ name: 'Studio processor', kind: 'CPU', backend: 'cpu', on: true }] });
+      await route.fulfill({ json });
+    });
+    await page.route('**/api/hardware/live', async route => {
+      const json = await (await route.fetch()).json();
+      json.data.devices.push({ id: 'paired-studio-cpu', state: 'ready', util: 0, temp_c: null, total_mib: null, used_mib: null });
+      await route.fulfill({ json });
+    });
+    await page.goto('#/hardware');
+    const rows = devices(page).locator('[data-computer]');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.last().getByRole('meter')).toHaveAttribute('aria-valuenow', '0');
+    await expect(rows.last().getByRole('status')).toHaveText('Can smooth skin and export video.');
+    await expect(rows.first().getByRole('button', { name: /Install/ })).toHaveCount(0);
+    await expect(rows.last()).toBeInViewport({ ratio: 1 });
+    await expect(rows.getByRole('checkbox')).toHaveCount(0);
+    const button = rows.last().getByRole('button', { name: 'Details for Studio' });
+    await button.press('Enter');
+    await expect(rows.last().getByRole('switch')).toBeVisible();
+    await button.press('Space');
+    await expect(rows.last().getByRole('switch')).toBeHidden();
+    await rows.last().getByRole('button', { name: 'Install to separate a person…' }).press('Enter');
+    await expect(rows.last().getByRole('checkbox')).toBeFocused();
+    await expect(rows.last().getByRole('button', { name: /Download what's missing/ })).toBeVisible();
+    await expect(rows.last()).not.toContainText('Parts are missing');
+  });
+
   test('the graphics filters are added, stopped and removed in Hardware', async ({ page }) => {
     const set = (body: object) => page.evaluate((b) => fetch('mock/readiness', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.ok), body);
     const part = { id: 'pytorch', name: 'Graphics filters', size: 2.1e9, licence: 'BSD-3-Clause', download: true, finish: true, fix: '' };
@@ -42,6 +79,7 @@ test.describe('hardware', () => {
     try {
       await set({ missing: [{ task: 'Smooth skin', parts: [part] }, { task: 'Blur the background', parts: [part] }] });
       await page.reload();
+      await expand(page);
       await page.getByRole('button', { name: 'Add graphics filters (2.1 GB)' }).click();
       await expect(page.getByRole('progressbar', { name: 'Download progress' })).toBeVisible();
       await page.getByRole('button', { name: 'Pause', exact: true }).click();
@@ -51,6 +89,7 @@ test.describe('hardware', () => {
       await expect(page.getByRole('button', { name: 'Add graphics filters (2.1 GB)' })).toBeVisible();
       await set({ missing: [], added: [{ id: 'pytorch', name: 'Graphics filters', size: 2.1e9 }] });
       await page.reload();
+      await expand(page);
       await page.getByTestId('added-pytorch').getByRole('button', { name: 'Remove' }).click();
       await page.getByRole('button', { name: 'Remove them' }).click();
       await expect(page.getByTestId('added-pytorch')).toHaveCount(0);
@@ -178,6 +217,7 @@ test.describe('hardware', () => {
   test('a serve without live numbers still shows the states, and an offline worker within five seconds', async ({ page }) => {
     await without(page, 'hardware_live');
     await page.goto('#/hardware');
+    await expand(page);
     await expect(state(page, 'worker')).toHaveText('Ready');
     await expect(devices(page).getByRole('meter')).toHaveCount(0);
     await expect(device(page, 'nvidia-0')).toContainText('Local GPU · 16 GB');
@@ -449,6 +489,7 @@ test.describe('hardware', () => {
     const part = { id: 'wav2vec2-base-960h-onnx', name: 'Word timing', does: 'Finds where every word starts and ends, for cleaner cuts', size: 378e6, licence: 'Apache-2.0', download: true, finish: true };
     await mock({ missing: [{ task: 'Find every word', parts: [part] }], full: true });
     await page.reload();
+    await expand(page);
     const here = page.locator('[data-computer="local"] .readiness');
     await expect(here.getByLabel(/Finds where every word starts and ends/)).toBeChecked();
     await here.getByRole('button', { name: /Download what's missing \(378.0 MB\)/ }).click();
@@ -572,7 +613,7 @@ test.describe('hardware', () => {
 
 test.describe('settings', () => {
   const parts = (page: Page) => page.getByRole('navigation', { name: 'Settings' });
-  const SECTIONS = ['General', 'Account', 'Appearance', 'AI services', 'Models', 'Updates', 'Notices', 'Shortcuts', 'Advanced'];
+  const SECTIONS = ['General', 'Account', 'Appearance', 'AI services', 'Local models', 'Plugins', 'Updates', 'Notices', 'Shortcuts', 'Advanced'];
 
   test('the parts in a list on the left, the open part as 44 px rows in a form of at most 640 px', async ({ page }) => {
     await page.goto('#/settings');
@@ -581,7 +622,10 @@ test.describe('settings', () => {
     await expect(page.getByRole('heading', { name: 'General', level: 2 })).toBeVisible();
     const form = (await page.locator('.form').boundingBox())!;
     expect(form.width).toBeLessThanOrEqual(640);
-    const rows = page.locator('.set-row');
+    // The public-domain credit includes a multiline attribution below the four controls.
+    const credits = page.locator('.set-row').filter({ hasText: 'Studio credits' });
+    await expect(credits.getByRole('link', { name: 'View credits' })).toBeVisible();
+    const rows = page.locator('.set-row').filter({ hasNotText: 'Studio credits' });
     await expect(rows).toHaveCount(4);
     for (const box of await rows.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); const c = e.lastElementChild!.getBoundingClientRect(); return { h: r.height, left: e.firstElementChild!.getBoundingClientRect().x - r.x, right: r.right - c.right }; }))) {
       expect(box).toEqual({ h: 44, left: 0, right: 0 }); // the label starts the row, the control ends it
@@ -609,9 +653,9 @@ test.describe('settings', () => {
 
   test('every part fits a 900 x 640 window without a sideways scroll', async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 640 });
-    for (const id of ['', '/account', '/appearance', '/ai', '/models', '/shortcuts', '/advanced']) {
+    for (const id of ['', '/account', '/appearance', '/ai', '/models', '/plugins', '/updates', '/notices', '/shortcuts', '/advanced']) {
       await page.goto(`#/settings${id}`);
-      await expect(page.locator('.form h2')).toBeVisible();
+      await expect(page.locator('.form > #settings-title')).toBeVisible();
       if (id === '/ai') await expect(page.locator('[data-service="local"]')).toBeVisible();
       if (id === '/shortcuts') await expect(page.locator('[data-shortcut="review.keep"]')).toBeVisible();
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.settings, .pane, .parts')].every((e) => e.scrollWidth <= e.clientWidth));
@@ -650,6 +694,8 @@ test.describe('settings', () => {
   test('AI services: a row per service with what it is sent and a switch', async ({ page }) => {
     await page.goto('#/settings/ai');
     const row = (id: string) => page.locator(`[data-service="${id}"]`);
+    await expect(row('local').locator('img[data-product="ollama"]')).toHaveAttribute('alt', '');
+    await expect(row('provider:openai').locator('img[data-product]')).toHaveCount(0);
     const sends = row('local').locator('.sends');
     await expect(sends).toHaveText('Sends text only');
     expect(await sends.evaluate((e) => [getComputedStyle(e).fontSize, !!e.querySelector('svg')])).toEqual(['12px', true]);
@@ -680,7 +726,26 @@ test.describe('settings', () => {
     await expect(row('local')).toContainText('In use');
   });
 
-  test('Models: where they run, and the test of the choices', async ({ page }) => {
+  test('Local models can be installed, paused and tested without replacing a choice', async ({ page }) => {
+    await page.goto('#/settings/models');
+    const job = page.locator('[data-job=speech]');
+    await job.getByRole('button', { name: /Change/ }).press('Enter');
+    await job.getByRole('combobox').selectOption({ index: 1 });
+    await job.getByRole('button', { name: 'Install only' }).click();
+    await expect(job.getByRole('progressbar')).toBeVisible();
+    await job.getByRole('button', { name: 'Pause' }).click();
+    await expect(job.getByRole('status')).toContainText('paused');
+    await job.getByRole('button', { name: 'Resume' }).click();
+    await expect(job.getByRole('status')).toContainText('passed its test', { timeout: 15000 });
+    await expect(job).not.toContainText('Your choice is');
+    await job.getByRole('button', { name: 'Use this model' }).click();
+    await expect(job).toContainText('Your choice is Base English');
+    await job.getByRole('button', { name: 'Always use the recommended one' }).click();
+    await expect(job).not.toContainText('Your choice is');
+    await expect(job.locator('.choice')).toContainText('Small English');
+  });
+
+  test('Local models: where they run, and the test of the choices', async ({ page }) => {
     await page.goto('#/settings/models');
     await expect(page.locator('.set-row').first()).toContainText('Example GPU 16 and Example GPU 24 (other device)');
     await expect(page.locator('.set-row').nth(1)).toContainText('Local model server');
@@ -765,7 +830,7 @@ test.describe('settings', () => {
     await expect(page.locator('.set-row').filter({ hasText: 'Shortcuts' })).toContainText('1 changed.');
     await page.getByRole('button', { name: 'Reset shortcuts' }).click();
     await expect(page.locator('.set-row').filter({ hasText: 'Shortcuts' })).toContainText('Every shortcut has its own keys.');
-    await expect(page.getByRole('link', { name: 'Run the setup again' })).toHaveAttribute('href', '#/setup');
+    await expect(page.getByRole('link', { name: 'Run setup again' })).toHaveAttribute('href', '#/setup');
   });
 
   test('a serve without the AI screen or the setup lists the parts it has', async ({ page }) => {

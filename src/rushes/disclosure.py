@@ -57,10 +57,18 @@ OUTBOUND = {
     "rushes.deps:_remote_size": "no take data: version check",
     "rushes.newest:_ask": "no take data: asks GitHub for the newest release, when the person asks or switched that on",
     "rushes.examples:_download": "no take data: downloads example footage",
-    "rushes.models:_download": "no take data: downloads model weights",
+    "rushes.models:_download_part": "no take data: downloads model weights",
+    "rushes.hf_access:<module>": "no connection: http.client is imported only for the names of its errors",
+    "rushes.hf_access:allowed": "no take data: asks Hugging Face whether the person's account may download a model",
+    "rushes.model_hub:<module>": "no connection: http.client is imported only for the names of its errors",
+    "rushes.model_hub:_get": "no take data: reads the public description of a model on Hugging Face",
+    "rushes.paired_hub:<module>": "no connection: http.client is imported only for the names of its errors",
+    "rushes.plugin_install:_download": "no take data: downloads a plugin",
+    "rushes.serve.hf_oauth:<module>": "no connection: http.client is imported only for the names of its errors",
+    "rushes.serve.hf_oauth:_post": "no take data: exchanges the sign-in code of Hugging Face for its access key",
+    "rushes.update_catalogue:<module>": "no connection: http.client is imported only for the names of its errors",
+    "rushes.update_catalogue:_fetch": "no take data: reads the signed list of plugin updates",
     "rushes.speech_model:<module>": "no connection: http.client is imported only for the names of its errors",
-    "rushes.speech_model:_fetch": "no take data: downloads the speech model's small files",
-    "rushes.speech_model:_weights": "no take data: downloads the speech model's weights",
     "rushes.tools:fetch_node": "no take data: downloads a tool",
     "rushes.tools:install_deepfilternet": "no take data: downloads a tool",
     # an agent program's model sees what the Rushes tools return; files the program opens by itself are not covered
@@ -90,10 +98,11 @@ OUTBOUND = {
     # every request to the hub, shared styles and the account: ``hub._on`` refuses while shared styles are off, except to
     # end a sign-in the person ended (that one token or code is all it sends). A publish is shown and confirmed first.
     "rushes.hub:_ask_once": "no take data: shared tastes and the account, when the user asks; off: rushes taste hub off",
+    "rushes.paired_trial:<module>": "no connection: imports http.client for its exception type",
     "rushes.readiness:<module>": "no connection: http.client is imported only for the name of its error",
     "rushes.workers:<module>": "no connection: http.client is imported only for the name of its error",
     "rushes.telemetry:_post": "no take data: a usage report checked against telemetry.schema.json; not called without an address",
-    "rushes.workers:_post": "no take data: pairing messages (code proof, names, token) to a computer the user typed in",
+    "rushes.workers:_post": "no take data: pairing, preparation and built-in model test requests to a selected computer",
 }
 
 

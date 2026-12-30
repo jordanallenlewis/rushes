@@ -255,9 +255,9 @@ def test_shot_search_returns_the_range_that_shows_it(tmp_path, monkeypatch, caps
     from unittest.mock import Mock
 
     torch = pytest.importorskip("torch")
-    checkpoint = tmp_path / "siglip2-base-patch16-224"  # the real adapter, with a model that sees red
-    checkpoint.mkdir()
-    monkeypatch.setenv("RUSHES_MODELS", str(tmp_path))
+    from .picture_weights import checkpoint
+
+    checkpoint(monkeypatch, tmp_path, "siglip2-base-patch16-224")  # the real adapter, with a model that sees red
 
     def processor(text=None, images=None, **kwargs):
         if text is not None:
@@ -282,8 +282,12 @@ def test_shot_search_returns_the_range_that_shows_it(tmp_path, monkeypatch, caps
 
     monkeypatch.setattr(socket.socket, "connect", no_network)
     assert main(["log", str(tmp_path), "--shot", "Red car", "--json"]) == 0
-    transformers.AutoProcessor.from_pretrained.assert_called_once_with(checkpoint, local_files_only=True)
-    transformers.AutoModel.from_pretrained.assert_called_once_with(checkpoint, local_files_only=True, use_safetensors=True)
+    view = transformers.AutoProcessor.from_pretrained.call_args.args[0]
+    assert not view.exists()
+    transformers.AutoProcessor.from_pretrained.assert_called_once_with(view, local_files_only=True, trust_remote_code=False)
+    transformers.AutoModel.from_pretrained.assert_called_once_with(
+        view, local_files_only=True, use_safetensors=True, trust_remote_code=False
+    )
     model.get_text_features.assert_called_once()  # the description is read once, whatever the footage's length
     (hit,) = json.loads(capsys.readouterr().out)["data"]["hits"]  # three red frames, one range, up to the end
     assert (hit["file"], hit["t0"], hit["t1"]) == ("shot.mp4", 2, 7.0)

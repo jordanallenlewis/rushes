@@ -36,6 +36,18 @@ describe('AI services rows', () => {
     expect(byId(services({ none: { sends: 'nothing', in_use: true } }), 'none').step.kind).toBe('none');
   });
 
+  it('identifies the known products and keeps generic servers and other programs unbranded', () => {
+    const data = services({ agents: ['claude-code', 'codex', 'demo'].map(id => agent({ id })) });
+    expect(byId(data, 'agent:claude-code').product).toBe('claude');
+    expect(byId(data, 'agent:codex').product).toBe('chatgpt');
+    expect(byId(data, 'agent:demo').product).toBeUndefined();
+    expect(byId(data, 'local').product).toBeUndefined();
+    data.local.url = 'http://127.0.0.1:8080/v1';
+    expect(byId(data, 'local').product).toBeUndefined();
+    data.local.url = 'http://127.0.0.1:11434/v1';
+    expect(byId(data, 'local')).toMatchObject({ product: 'ollama', name: expect.stringContaining('Ollama') });
+  });
+
   it('the local server: not found, found, in use', () => {
     expect(byId(services(), 'local')).toMatchObject({ state: 'Not found', step: { kind: 'install' } });
     expect(byId(services(), 'local').test).toBeUndefined();

@@ -112,6 +112,13 @@ pub fn availability(
     }
 }
 
+/// Whether `version` is out while other computers get it first. The page must not call the older one the newest.
+pub fn comes_later(manifest: &Value, version: &str, install_id: u64, skip: &[String]) -> bool {
+    !skip.iter().any(|v| v == version)
+        && offer(Asked::User, manifest, version, install_id, skip)
+        && !offer(Asked::App, manifest, version, install_id, skip)
+}
+
 /// "Later": this version is not offered again before `until`, in seconds since 1970.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Later {
@@ -477,6 +484,16 @@ mod tests {
             assert_eq!(at(asked, true, 0, &[]), Hidden);
             assert_eq!(at(asked, true, 101, &[]), Hidden);
         }
+    }
+
+    #[test]
+    fn a_version_other_computers_get_first_is_not_kept_quiet() {
+        let first = |percent: u32| json!({"rollout": {"percent": percent}});
+        let id = (0..).find(|id| place(*id, "0.5.0") > 50).unwrap();
+        assert!(comes_later(&first(10), "0.5.0", id, &[]));
+        assert!(!comes_later(&first(100), "0.5.0", id, &[])); // it is offered
+        assert!(!comes_later(&first(0), "0.5.0", id, &[])); // it was called back
+        assert!(!comes_later(&first(10), "0.5.0", id, &["0.5.0".into()]));
     }
 
     #[test]

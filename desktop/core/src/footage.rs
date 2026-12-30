@@ -5,6 +5,7 @@
 
 use crate::links::{safe_name, take_route};
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// The engine's own lists (`VIDEO_EXT` and `AUDIO_EXT` in `src/rushes/serve/app.py`; a test compares them).
@@ -25,6 +26,32 @@ pub fn is_media(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| MEDIA.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Setup selects the library itself, even if the folder also contains recordings. Check that a project can
+/// be created and saved here before changing the engine's root. Clean up only files created by this check.
+pub fn projects_folder(selected: &Path) -> io::Result<PathBuf> {
+    let root = plain(fs::canonicalize(selected)?);
+    fs::read_dir(&root)?;
+    let scratch = root.join(format!(".rushes-check-{}", crate::updates::new_key()));
+    fs::create_dir(&scratch)?;
+    let file = scratch.join("write");
+    let saved = scratch.join("saved");
+    let check = (|| {
+        fs::File::create_new(&file)?.write_all(b"Rushes")?;
+        fs::rename(&file, &saved)?;
+        if fs::read(&saved)? != b"Rushes" {
+            return Err(io::Error::other("Could not read the saved file."));
+        }
+        fs::remove_file(&saved)?;
+        fs::remove_dir(&scratch)
+    })();
+    if check.is_err() {
+        let _ = fs::remove_file(file);
+        let _ = fs::remove_file(saved);
+        let _ = fs::remove_dir(scratch);
+    }
+    check.map(|()| root)
 }
 
 /// Where dropped or chosen paths lead. The error is a sentence for the user.
@@ -114,6 +141,19 @@ mod tests {
         }
         fs::create_dir_all(root.join("seen").join("_rushes")).unwrap();
         root
+    }
+
+    #[test]
+    fn setup_uses_the_chosen_folder_and_leaves_existing_files_alone() {
+        let library = library("setup-root");
+        let root = library.join("Team demo");
+        let recording = root.join("CAM.MP4");
+        fs::write(&recording, b"original").unwrap();
+        assert_eq!(projects_folder(&root).unwrap(), root);
+        assert!(projects_folder(&recording).is_err());
+        assert!(projects_folder(&root.join("gone")).is_err());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        assert_eq!(fs::read(&recording).unwrap(), b"original");
     }
 
     #[test]

@@ -8,16 +8,32 @@
 rushes setup
 ```
 
-Four short steps, the same ones as **Set up Rushes** in the menu of the studio's project list: the hardware Rushes may use, the AI service (or
-none), a short test that says what ran where, and how to add your footage. Enter takes the answer in brackets and `s`
-skips a step. None of it is needed before your first video: Rushes then uses what it finds and edits without further questions.
+The terminal offers four steps. Choose hardware and an optional writing service, test them, then add footage.
+Enter takes the answer in brackets and `s` skips a step.
 
-The choices go to `~/.config/rushes/settings.toml` as profile keys. Run `rushes setup` again, or open Settings in the
-studio, to change them.
+In the studio, **Run setup again** opens the guided setup from Settings or Help. Under **Your taste**, choose
+**Change** to preview captions, colour and framing on an interview still. Choose a taste already on this
+computer or load saved tastes from your account. **Use this taste** keeps new choices in a private copy.
+New projects start with these choices. Existing projects keep theirs.
+
+Setup includes Inter, Anton, Instrument Serif and Abril Fatface. Custom font files, logos, intros and outros
+stay in your existing taste. Select it by name to keep using those files. Setup cannot import new brand files.
+
+Open **Platform and quality checks** to choose the rules for delivery, enter a title pattern and add tags
+separated by commas. Changing the platform leaves the picture size alone until you choose to resize.
+These checks never publish your video. The optional picture quality alert uses VMAF where FFmpeg supports it.
+
+Under **Privacy checks**, keep the default stop for review or cut flagged sentences. With RapidOCR installed,
+you can also read and blur sensitive text on screen. **Updates & privacy** explains how to
+[check a phrase or prepare a manual blur](hide-secrets.md) for a single video. Keep private terms out of shared tastes.
+
+Hardware and writing preferences go in `settings.toml`. The studio keeps setup progress and defaults for new
+projects in a separate `settings.setup.json` beside it. A private taste has its own TOML file. Run `rushes setup`
+again or open Settings to change the computer’s preferences.
 
 To use another computer, [switch on sharing there](two-computers.md). In Hardware, choose **Add device** and
 **Find devices**, or enter `find` at the terminal prompt. Choose a result or type an address and enter the code
-shown there. In **Set up Rushes**, **Use another computer too** in the hardware step opens the same choice. You can also
+shown there. In **Set up Rushes**, open **Computers** and choose **Change**. You can also
 [set its address in the environment](../remote-workers.md).
 
 **Test these choices** runs the bundled sample through the first cut on the CPU, using its timed transcript and
@@ -28,8 +44,10 @@ The sample stays on this computer. The check also asks paired devices whether th
 ## Install first-choice tools
 
 On the studio’s Hardware screen, review the download sizes and licences and choose **Install first-choice tools**.
-In **Set up Rushes** they are under **Tools on this computer** in the hardware step. The desktop app uses the same screen.
-In the terminal, `rushes setup` offers the same downloads during the check step. Press Enter to skip installation.
+In **Set up Rushes**, review **Speech & writing** and **Extras**. The studio also selects
+[compatible plugins](plugins.md) for new projects. Untick any you want to skip.
+In the terminal, `rushes setup` offers first-choice tools during the check step. Press Enter to skip installation.
+Use `rushes plugins list` to check plugins separately.
 
 Run `rushes tools status best` for the offline list. Run `rushes tools install best` to see it and confirm once,
 or add `--yes` for an unattended install. Rushes skips ready tools, tries the remaining downloads even if one
@@ -59,7 +77,7 @@ You can use the terminal too.
 rushes taste new --ask
 ```
 
-Each prompt shows its default. The finished taste is saved under `~/.config/rushes/profiles/` with mode `0644`, then
+Each prompt shows its default. The finished taste is saved under `~/.config/rushes/profiles/` with mode `0600`, then
 can be used by name:
 
 ```bash

@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { digits, moment, paintScene, reachRing, type Score } from '../../src/lib/scenePlayer';
 import globe from './globe-moments.json';
 import data from './scene-moments.json';
@@ -52,6 +52,38 @@ test('a half is rounded up, as in Python', () => {
 test('a canvas that cannot be painted on is left alone', () => {
   const canvas = { getContext: () => null } as unknown as HTMLCanvasElement;
   expect(() => paintScene(canvas, score, 10)).not.toThrow();
+});
+
+test('only dark chart columns light up, with the cap inside the growing outline on both sides of zero', () => {
+  const gradient = () => ({ addColorStop: vi.fn() });
+  const context = {
+    setTransform() {}, scale() {}, save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+    clip: vi.fn(), fill: vi.fn(), fillRect: vi.fn(), translate: vi.fn(),
+    createLinearGradient: vi.fn(gradient), createRadialGradient: vi.fn(gradient),
+  };
+  const canvas = { width: 400, height: 360, getContext: () => context } as unknown as HTMLCanvasElement;
+  const chart = {
+    ...score, w: 400, h: 360, palette: { paper: '#03070d', ink: '#f4f8ff', column: '#a3ceff', cap: '#ffffff' },
+    nodes: [[100, 40], [200, 320]].map(([x, tip]) => {
+      const full = [x + 10, 180, x + 10, tip, x - 10, tip, x - 10, 180];
+      return { ...score.nodes[0], id: String(x), kind: 'turn', pairs: [[full.map((v, i) => i % 2 ? 180 : v), full]],
+        fill: 'column', line: 'ink', x: [[0, 0]], y: [[0, 0]], s: [[0, 1]], width: 0, mix: [], on: [0, 100], u: [[0, 0], [20, 1]] };
+    }),
+  } as Score;
+  paintScene(canvas, chart, 10);
+  expect(context.fillRect).toHaveBeenCalledWith(90, 110, 20, 4);
+  expect(context.fillRect).toHaveBeenCalledWith(190, 250, 20, -4);
+  expect(context.clip).toHaveBeenCalledTimes(2);
+  expect(context.createLinearGradient).toHaveBeenCalledWith(90, 180, 90, 110);
+  expect(context.createLinearGradient.mock.results[0].value.addColorStop).toHaveBeenCalledTimes(3);
+  paintScene(canvas, chart, 20);
+  expect(context.translate).toHaveBeenCalledWith(100, 40);
+  expect(context.translate).toHaveBeenCalledWith(200, 320);
+  expect(context.createRadialGradient).toHaveBeenCalledWith(0.78, 0.48, 0, 0.78, 0.48, 0.72);
+  delete chart.palette.cap;
+  paintScene(canvas, chart, 20);
+  expect(context.fill).toHaveBeenCalledTimes(2);
+  expect(context.createLinearGradient).toHaveBeenCalledTimes(4);
 });
 
 test('the globe turns, and its places come, leave and reach, as in Python', () => {

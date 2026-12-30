@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { msg } from '../lib/locale';
   import { tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import type { Session } from '../lib/session.svelte';
@@ -6,6 +7,9 @@
   import { fmtTime } from '../lib/runModel';
   import { addNote, removeNote } from '../lib/reviewModel';
   import Icon from './Icon.svelte';
+  import LookStrip from './LookStrip.svelte';
+  import type { Comparison } from '../lib/lookFrame';
+  import type { ReviewPack } from '../lib/types';
   import SubtitleChoice from './SubtitleChoice.svelte';
   import type { NoteMark, SubtitleChoice as Choice } from '../lib/types';
   import { applies, subtitleChange } from '../lib/changes';
@@ -15,7 +19,7 @@
   // pending. The look sliders (`--set` overrides for a draft run, R1) open from the bar. What the server
   // cannot do is not shown.
   let {
-    s,
+    s, pack, preview = $bindable(null), onshow,
     at = 0,
     ondraft,
     onseek,
@@ -25,6 +29,7 @@
     onunfold,
   }: {
     s: Session;
+    pack?: ReviewPack | null; preview?: Comparison | null; onshow?: (t: number) => void;
     /** what is picked in the list (kept for the callers; a note is about the playhead) */
     selected?: string | null;
     at?: number;
@@ -48,6 +53,7 @@
   let skin = $state(0.5);
   let previewing = $state(false);
   let lookOpen = $state(false); // the look sliders live in a drawer so the player keeps its height at 1080p
+  $effect(() => { if (!lookOpen || folded) preview = null; });
   const captions = $derived(s.edits.view?.captions);
   const shown = (mode: unknown, burn: unknown): Choice => mode === 'off' ? 'off' : burn ? 'on' : 'shorts';
   const pending = $derived(captions && !captions.lock ? s.feedbackFile().profile : undefined);
@@ -147,10 +153,14 @@
 
   {#if lookOpen && !folded}
     <div class="look enter" id="look-drawer">
+      {#if pack && onshow && app.caps.live_edit}
+        <LookStrip {s} {pack} {at} {onshow} bind:preview enabled={subtitles === 'on'} disabled={!!s.review?.saving || s.live.waits || !!s.edits.failed} />
+      {/if}
       {#if captions}
         <SubtitleChoice value={subtitles} upright={captions.upright} lock={captions.lock} disabled={s.review?.saving || s.live.waits || !!s.edits.failed} onpick={chooseSubtitles} />
       {/if}
       {#if app.caps.draft}
+      <details><summary>{msg('look.draft')}</summary><div class="draft">
       <label class="slider">
         <span>Background blur <b class="num">{blur.toFixed(2)}</b></span>
         <input type="range" min="0" max="1.5" step="0.05" bind:value={blur} />
@@ -159,7 +169,7 @@
         <span>Skin evening <b class="num">{skin.toFixed(2)}</b></span>
         <input type="range" min="0" max="0.8" step="0.05" bind:value={skin} />
       </label>
-      <button class="btn sm" disabled={previewing} onclick={previewLook} title="Render a draft with these values">Preview draft</button>
+      <button class="btn sm" disabled={previewing} onclick={previewLook} title="Render a draft with these values">Preview draft</button></div></details>
       {/if}
     </div>
   {/if}
@@ -200,7 +210,11 @@
   .bar input::placeholder { color: var(--c-faint); }
   .bar input:focus-visible { outline: none; }
   .bar:focus-within { box-shadow: inset 0 -1px 0 var(--c-accent); }
-  .look { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-6); padding: var(--s-3) var(--s-5) var(--s-4); }
+  details { margin-left: auto; }
+  details[open] { flex-basis: 100%; }
+  summary { cursor: pointer; color: var(--c-muted); font-size: var(--fs-sm); }
+  .draft { display: flex; gap: var(--s-4); flex-wrap: wrap; }
+  .look { max-height: 31dvh; overflow: auto; display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2) var(--s-4); padding: var(--s-2) var(--s-4); }
   .slider { display: flex; flex-direction: column; gap: var(--s-1); min-width: 200px; flex: 1; font-size: var(--fs-sm); color: var(--c-muted); }
   .slider b { color: var(--c-text); font-weight: 600; }
   input[type='range'] { accent-color: var(--c-accent); width: 100%; }

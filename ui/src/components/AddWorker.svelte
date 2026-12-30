@@ -11,7 +11,7 @@
   import FirewallStep from './FirewallStep.svelte';
   import Icon from './Icon.svelte';
 
-  let { onclose, onadded, ownAddress }: { ownAddress?: string | null; onclose: () => void; onadded: (worker: PairedWorker, all: PairedWorker[], sharing?: Sharing) => void } = $props();
+  let { onclose, onadded, ownAddress, setup = false }: { setup?: boolean; ownAddress?: string | null; onclose: () => void; onadded: (worker: PairedWorker, all: PairedWorker[], sharing?: Sharing) => void } = $props();
   let paired = $state<PairedWorker>();
   let made = $state<NewPair>();
   let sharing = $state<Sharing | null>(null);
@@ -51,7 +51,7 @@
     const opener = document.activeElement as HTMLElement | null;
     input?.focus();
     // suggested to who never chose; an owner who switched it off is not asked again
-    if (app.caps.sharing) app.client.sharing().then((s) => { sharing = s; share = s.on || !!s.waiting || !s.declined; }).catch(() => {});
+    if (app.caps.sharing) app.client.sharing().then((s) => { sharing = s; share = s.on || !!s.waiting || (!setup && !s.declined); }).catch(() => {});
     return () => requestAnimationFrame(() => opener?.isConnected && opener.focus());
   });
 

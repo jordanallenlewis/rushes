@@ -5,7 +5,7 @@ keys of the ``[hardware]`` and ``[llm]`` sections, local display names in ``[com
 switches everything about shared styles on the internet off (``rushes.hub``).
 `rushes.profiles.load` layers profile keys above the built-in ``base`` profile. Values in the chosen profile,
 ``--hardware`` and ``--set`` still win. ``rushes setup`` and the
-studio's setup and settings pages write it; the file existing is also how they know the first run is over. It never
+studio's setup and settings pages write it. The studio keeps its journal in ``first_setup``. It never
 holds a key or a token: only the name of the environment variable that does (``llm.api_key_env``).
 """
 
@@ -28,7 +28,7 @@ def path() -> Path:
 
 
 def exists() -> bool:
-    """The first run was finished or skipped on this computer."""
+    """Whether this computer has settings, including choices from an older CLI."""
     return path().is_file()
 
 
@@ -79,6 +79,15 @@ def write(updates: dict[str, Any], *, names: dict[str, str] | None = None, hub: 
     # one writer at a time: the read-merge-replace below would otherwise drop a concurrent save
     with file_lock(path().with_name(path().name + ".lock")):
         return _write(updates, names or {}, hub)
+
+
+def suggest_builtin_writer() -> None:
+    """A first-run suggestion cannot displace a service chosen in another window."""
+    from .cache import file_lock  # noqa: PLC0415
+
+    with file_lock(path().with_name(path().name + ".lock")):
+        if "llm.provider" not in read():
+            _write({"llm.provider": "none"}, {}, None)
 
 
 def _write(updates: dict[str, Any], names: dict[str, str], hub: bool | None) -> dict[str, Any]:

@@ -1,7 +1,6 @@
 """The speech model on this computer: whether it is there, how big it is, and its download, which can be watched and stopped.
 
-The recogniser fetches its weights by itself the first time somebody's words are read. This says so beforehand (``state``),
-fetches them where a page can show it (``Fetch``), and gives the failure plain words where they are needed (``unavailable``).
+First use can fetch the reviewed default. All other downloads need a choice. The recogniser only opens local files.
 
 Invariants:
 - Whether a model is needed is decided as the storyboard decides it. Test: tests/test_speech_model.py::test_the_state_follows_the_recogniser_that_will_run
@@ -15,31 +14,35 @@ Invariants:
 - A file that is not the expected one is never used. Test: tests/test_speech_model.py::test_a_wrong_file_is_never_used
 - A failure is told without an address, a code or a program's own text. Test: tests/test_speech_model.py::test_a_refused_connection_is_told_in_plain_words
 - A missing model never makes a storyboard without words. Test: tests/test_speech_model.py::test_a_storyboard_is_not_made_without_its_words
+- After a setup answer, a missing recogniser needs an explicit download. Test: tests/test_setup_downloads.py::test_missing_speech_after_setup_needs_a_new_explicit_request
+- Studio checks the model selected for the edit. Test: tests/test_speech_choice.py::test_saved_choice_reaches_the_recogniser
 """
 
 from __future__ import annotations
 
 import contextlib
 import errno
-import hashlib
 import math
 import os
+import secrets
 import socket
 import threading
 import time
 import urllib.error
-import urllib.request
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from fnmatch import fnmatch
-from http.client import HTTPException, IncompleteRead
+from http.client import HTTPException
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from . import models, origin
+from .contract import RushesError
 from .engines.ports import EngineError
 from .pipeline import StageFailed
-from .util import log
+from .speech_files import MODEL_REVISIONS, PACKAGES, SIZES
+from .util import log, passing_network_error
 
 REASON = "speech_model"  # ``error.reason`` of the JSON envelope, by which a page knows this failure
 SAFE = "Your footage is safe."
@@ -49,25 +52,9 @@ ANOTHER = "Another speech model is being downloaded. Try again when it is finish
 FIX = "connect to the internet and try again, or put a transcript.srt, transcript.vtt or transcript.json in the take folder"
 
 BIG = "model.bin"
-WANTED = ("config.json", "preprocessor_config.json", BIG, "tokenizer.json", "vocabulary.*")  # what faster-whisper asks for
-# Bytes of those files together, to the nearest million: the weights in 16 bits as the model's layers add up, and 3 MB of
-# word lists. For the offer only: a download counts with the sizes the hub gives.
-SIZES = {
-    "tiny": 78_000_000,
-    "tiny.en": 78_000_000,
-    "base": 148_000_000,
-    "base.en": 148_000_000,
-    "small": 486_000_000,
-    "small.en": 486_000_000,
-    "medium": 1_531_000_000,
-    "medium.en": 1_531_000_000,
-    "large-v3": 3_090_000_000,
-    "large-v3-turbo": 1_621_000_000,
-    "turbo": 1_621_000_000,
-}
+CHOOSE = "Install a speech model in Settings under Local models or add a transcript to the take folder."
+LOADER_FILES = {BIG, "config.json", "preprocessor_config.json", "tokenizer.json", "vocabulary.json", "vocabulary.txt"}
 TURBO = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
-CHUNK = 1 << 18
-TIMEOUT_S = 15
 TRIES, WAIT_S = 4, 2.0  # connections in a row that bring nothing, and the pause between them
 
 
@@ -85,56 +72,176 @@ class _Stopped(Exception):
     pass
 
 
-class _NoRoom(Exception):
-    pass
-
-
-# ------------------------------------------------------------------------------------------------------------- the state
 def repo_of(model: str) -> str | None:
-    """The hub's folder of a model name, as faster-whisper names it (without importing it for the pinned ones)."""
-    from .engines.asr import MODEL_REVISIONS  # noqa: PLC0415
-
-    if "/" in model:
-        return model
-    if model in MODEL_REVISIONS:
-        return TURBO if "turbo" in model else f"Systran/faster-whisper-{model}"
-    try:
-        from faster_whisper.utils import _MODELS  # noqa: PLC0415
-    except ImportError:
+    """Only the reviewed names have a download source."""
+    if model not in PACKAGES:
         return None
-    return _MODELS.get(model)
+    return TURBO if "turbo" in model else f"Systran/faster-whisper-{model}"
 
 
-def _pin(model: str) -> str | None:
-    from .engines.asr import MODEL_REVISIONS  # noqa: PLC0415
+def entry(model: str) -> dict:
+    """The installer's record. Aliases of one release share a folder and lock."""
+    repo = repo_of(model)
+    if not repo:
+        raise ValueError(CHOOSE)
+    revision, files = PACKAGES[model]
+    name = "large-v3-turbo" if model == "turbo" else model
+    return {
+        "id": f"speech-{name}-{revision}",
+        "name": name,
+        "licence": "MIT",
+        "tier": "core",
+        "pinned_version": revision,
+        "files": [
+            {
+                "name": filename,
+                "size": size,
+                "sha256": digest,
+                "url": f"https://huggingface.co/{repo}/resolve/{revision}/{filename}",
+            }
+            for filename, size, digest in files
+        ],
+    }
 
-    return MODEL_REVISIONS.get(model)
+
+def _serving() -> bool:
+    from .engines import remote  # noqa: PLC0415
+
+    return remote.SERVING.get() or bool(os.environ.get(remote.SERVING_ENV))
 
 
-def _root() -> Path:
-    """The folder the recogniser looks in: ``RUSHES_MODELS``, else the hub's own."""
-    from huggingface_hub import constants  # noqa: PLC0415
+def identity(model: str) -> dict[str, str]:
+    """What the recogniser opens, including helpers. Never put a folder path in a record or key."""
+    from .model_choices import revision  # noqa: PLC0415
+    from .versions import speech  # noqa: PLC0415
 
-    return Path(os.environ.get("RUSHES_MODELS") or constants.HF_HUB_CACHE).expanduser().resolve()
+    if updated := speech(model):
+        return {"model": model, "revision": updated[1]["version"], "digest": revision(updated[1])}
+    if model in PACKAGES:
+        return {"model": model, "revision": MODEL_REVISIONS[model], "digest": revision(entry(model))}
+    files = []
+    if folder := _folder(model):
+        for name in LOADER_FILES:
+            p = folder / name
+            if p.is_file():
+                files.append({"name": name, "size": p.stat().st_size, "sha256": models.digest(p)})
+    return {"model": "local folder", "digest": revision({"files": files}) if files else "missing"}
+
+
+def auto_fetch(model: str) -> bool:
+    from .first_setup import read_state  # noqa: PLC0415
+
+    if model not in ("small", "small.en") or _serving() or origin.guarded():
+        return False
+    # Once setup has offered a download, only the explicit installer may get it.
+    # A cancelled job, a smaller model or a deferral must not trigger a second download.
+    state = read_state()
+    return not (state.get("dismissed") or state.get("choices", {}).get("speech"))
+
+
+def _only_reviewed(folder: Path, record: dict) -> bool:
+    """An alternate vocabulary or preprocessor can silently change what the loader reads."""
+    extra = LOADER_FILES.difference(f["name"] for f in record["files"])
+    return not any((folder / name).exists() or (folder / name).is_symlink() for name in extra)
+
+
+def _snapshot(repo: Path, record: dict) -> Path | None:
+    """Hub snapshots can link to the repository's own blobs. Never trust or write cache metadata."""
+    folder = repo / "snapshots" / record["pinned_version"]
+    if not folder.is_dir() or folder.resolve() != folder or not _only_reviewed(folder, record):
+        return None
+    for f in record["files"]:
+        file = (folder / f["name"]).resolve()
+        if file.parent not in (folder, repo / "blobs") or not file.is_file() or file.stat().st_size != f["size"]:
+            return None
+        if models.digest(file) != f["sha256"]:
+            return None
+    return folder
+
+
+def _folder(model: str) -> Path | None:
+    from .versions import speech  # noqa: PLC0415
+
+    if updated := speech(model):
+        root, record = updated
+        if not _only_reviewed(root, record):
+            raise RushesError("missing_tool", "The tested files have changed. Check Settings, Updates.")
+        return root
+    return _original(model)
+
+
+def original_cached(model: str) -> bool:
+    """Settings can offer a replacement even when the original revision has been withdrawn."""
+    return _original(model) is not None
+
+
+def _original(model: str) -> Path | None:
+    repo = repo_of(model)
+    if repo is None:
+        # A local profile can name its own folder. Missing tokenizers trigger a separate library download.
+        if _serving() or not model:
+            return None
+        own = Path(model).expanduser()
+        if all((own / n).is_file() for n in (BIG, "config.json", "tokenizer.json")) and any(
+            (own / n).is_file() for n in ("vocabulary.txt", "vocabulary.json")
+        ):
+            return own
+        return None
+    record = entry(model)
+    root = models.models_dir()
+    managed = root / record["id"]
+    if models.status(record) == "fetched" and _only_reviewed(managed, record):
+        return managed
+    # Older Rushes versions put snapshots directly in RUSHES_MODELS. The Hub cache also stays discoverable.
+    roots = [root]
+    with contextlib.suppress(ImportError):
+        from huggingface_hub import constants  # noqa: PLC0415
+
+        roots.append(Path(constants.HF_HUB_CACHE).expanduser())
+    repos = [repo]
+    if repo == TURBO:  # renamed upstream, same pinned commit
+        repos.append("dropbox-dash/faster-whisper-large-v3-turbo")
+    for cache in roots:
+        for name in repos:
+            with contextlib.suppress(OSError, RuntimeError):
+                if found := _snapshot(cache.resolve() / ("models--" + name.replace("/", "--")), record):
+                    return found
+    return None
 
 
 def cached(model: str) -> bool:
-    """Whether the recogniser can load ``model`` (a name, a hub id or a folder) without a connection."""
-    if Path(model).is_dir():
-        return True
-    try:
-        from huggingface_hub import try_to_load_from_cache  # noqa: PLC0415
-    except ImportError:
-        return False
-    repo, pin = repo_of(model), _pin(model)
-    if repo is None:
-        return False
+    """Offline. A reviewed model must have all its expected bytes before it is offered as ready."""
+    return _folder(model) is not None
 
-    def there(name: str) -> bool:
-        return isinstance(try_to_load_from_cache(repo, name, cache_dir=_root(), revision=pin), str)
 
-    needed = (BIG, "config.json", *(["tokenizer.json"] if pin else []))
-    return all(map(there, needed)) and any(map(there, ("vocabulary.txt", "vocabulary.json")))
+def remaining(model: str) -> int:
+    if cached(model):
+        return 0
+    record = entry(model)
+    return models.remaining(record["id"], registry=[record])
+
+
+def drop_partial(model: str) -> None:
+    record = entry(model)
+    models.drop_partial(record["id"], registry=[record])
+
+
+def verified_path(model: str, *, fetch: bool = False) -> Path:
+    """A folder for the offline loader. First use may fetch only the reviewed default on this computer."""
+    if folder := _folder(model):
+        return folder
+    if fetch and auto_fetch(model):
+        try:
+            return fetch_reviewed(model)
+        except (RushesError, OSError) as exc:
+            if error := unavailable(exc, model):
+                raise error from exc
+            message = OTHER
+    else:
+        message = CHOOSE
+    err = EngineError("unavailable", message, fix=CHOOSE, envelope_kind="missing_tool", cause=REASON)
+    err.fallback = False
+    raise err
 
 
 _SOUND: dict[tuple, bool] = {}  # (path, size, time) -> whether there is a sound track
@@ -169,6 +276,12 @@ def transcripts(take: Path, files: list[Path], sound: set[Path] | None = None) -
     return {p: sidecar_of(p) or own for p in recorded}
 
 
+def _effective(prof: Any) -> Any:
+    from . import model_decision, profiles  # noqa: PLC0415
+
+    return model_decision.apply(prof) if isinstance(prof, profiles.Profile) else prof
+
+
 def _model(prof: Any) -> str:
     from .engines.asr_model import profile_model  # noqa: PLC0415
 
@@ -180,14 +293,19 @@ def state(prof: Any, take: Path | None = None) -> dict:
     download of ``size`` bytes (None: not known); ``none``: no recogniser is installed. No connection, no model is loaded."""
     from .stages import transcribe as T  # noqa: PLC0415
 
-    model = _model(prof)
-    out = {"state": "ready", "size": None, "name": "English speech model" if model.endswith(".en") else "Speech model"}
+    prof = _effective(prof)
+    out = {"state": "ready", "size": None, "name": "Speech model"}
     if take is not None:
         from .storyboard.read import material  # noqa: PLC0415
 
         found = material(take) if take.is_dir() else []
         if found and all(transcripts(take, found).values()):
             return out
+    if reason := (getattr(prof, "model_decisions", None) or {}).get("speech", {}).get("reason"):
+        return {**out, "state": "failed", "message": reason, "reason": "other"}
+    model = _model(prof)
+    if model.endswith(".en"):
+        out["name"] = "English speech model"
     ctx: Any = SimpleNamespace(p=prof.get, take=take)
     if T.asr_engine(ctx, sidecar=False) == "whisper.cpp":
         from .engines.asr_model import check_language
@@ -211,7 +329,7 @@ def _chain(e: BaseException | None) -> list[BaseException]:
 def _why(e: BaseException) -> str:
     """``disk``, ``network``, ``other`` (the hub refused for another reason), or "" when it was no download that failed."""
     seen = _chain(e)
-    if any(isinstance(x, _NoRoom) or getattr(x, "errno", None) in (errno.ENOSPC, errno.EDQUOT) for x in seen):
+    if any(getattr(x, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)) for x in seen):
         return "disk"
     home = [(type(x).__module__.partition(".")[0], type(x).__name__) for x in seen]
     if any(name in ("RepositoryNotFoundError", "RevisionNotFoundError", "RemoteEntryNotFoundError") for _, name in home):
@@ -238,25 +356,16 @@ def _in_the_hub(e: BaseException) -> bool:
     return False
 
 
-def _mb(n: float) -> str:
-    return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{math.ceil(n / 1e6)} MB"
-
-
-def _room() -> int:
-    """Bytes a download may fill, with the room left for the owner that every download leaves."""
-    from .copies import disk_room  # noqa: PLC0415
-
-    root = _root()
-    free, keep = disk_room(next(p for p in (root, *root.parents) if p.exists()))
-    return max(0, free - keep)
+def _mb(n: int) -> str:
+    return f"{math.ceil(n / 1e6)} MB" if 10**6 <= n < 10**9 else models.amount(n)
 
 
 def _no_room(need: int | None) -> str:
     said = "There is not enough room for the speech model."
-    short = (need or 0) - _room()
+    short = need - models.available(need) if need else 0
     if need and short > 0:
-        return f"{said} It needs {_mb(need)}. Free at least {_mb(short)} on this disk and try again. {SAFE}"
-    return f"{said}{f' It needs {_mb(need)}.' if need else ''} Free some space on this disk and try again. {SAFE}"
+        return f"{said} It needs {_mb(need)}. You can free at least {_mb(short)} on this disk and try again. {SAFE}"
+    return f"{said}{f' It needs {_mb(need)}.' if need else ''} You can free some space on this disk and try again. {SAFE}"
 
 
 def unavailable(e: BaseException, model: str) -> EngineError | None:
@@ -283,6 +392,7 @@ class _Job:
     total: int = 0
     over: bool = False
     paused: bool = False
+    key: str = field(default_factory=lambda: secrets.token_hex(8))
     message: str = ""
     reason: str = ""
     stopped: threading.Event = field(default_factory=threading.Event)
@@ -323,13 +433,56 @@ class Fetch:
         self._lock = threading.Lock()
         self._job: _Job | None = None
 
+    def transfer(self) -> dict | None:
+        """Observe a download from another view, independently of the current taste."""
+        with self._lock:
+            job = self._job
+            if not job or job.over and not job.paused:
+                return None
+            return dict(
+                id=job.key,
+                model=job.model,
+                state="paused" if job.paused else "downloading",
+                done=job.done,
+                size=job.total or SIZES.get(job.model),
+            )
+
+    def control(self, key: str, action: str) -> None:
+        """A late click cannot pause a different profile's download."""
+        with self._lock:
+            job = self._job
+            if not job or job.key != key or (job.over and not job.paused):
+                raise ValueError
+            if action == "cancel":
+                job.end()
+                self._job = None
+            elif action == "pause":
+                job.paused = True
+                job.end()
+            elif action == "resume" and job.paused:
+                self._begin(job.model)
+            else:
+                raise ValueError
+
+    def _begin(self, model: str) -> None:
+        job = self._job = _Job(model)
+        job.thread = threading.Thread(target=self._run, args=(job,), name="speech-model", daemon=True)
+        job.thread.start()
+
     def view(self, prof: Any, take: Path | None = None) -> dict:
         """``state``, or ``{state: downloading, done, total, left}`` (``total`` None until it is known, ``left`` in seconds or
         None), or ``{state: failed, message, reason}``; ``size`` and ``name`` are always there."""
-        now, job = state(prof, take), self._job
-        if now["state"] != "missing" or job is None or job.model != _model(prof):
+        prof = _effective(prof)
+        job = self._job
+        finishing = job is not None and not job.over
+        now = state(prof, take)
+        if job is None or now["state"] == "failed" or job.model != _model(prof):
             return now
-        if job.paused or not job.over:
+        # A final file becomes visible just before the installer checks the complete package and
+        # releases its lock. Keep the progress bar until it has finished that check.
+        if now["state"] != "missing" and not (finishing and take is None and now["state"] == "ready"):
+            return now
+        if job.paused or finishing:
             return {
                 **now,
                 "state": "downloading",
@@ -342,17 +495,22 @@ class Fetch:
             return {**now, "state": "failed", "message": job.message, "reason": job.reason}
         return now
 
-    def start(self, prof: Any) -> dict:
+    def start(self, prof: Any, *, automatic: bool = False) -> dict:
         """Begin, or go on where an earlier try ended. Pressed twice, it is the same download."""
-        now, model = state(prof), _model(prof)
+        prof = _effective(prof)
+        now = state(prof)
+        if now["state"] == "failed":
+            return now
+        model = _model(prof)
         with self._lock:
             going = self._job if self._job and (self._job.paused or not self._job.over) else None
             if going and going.model != model:
                 return {**now, "state": "failed", "message": ANOTHER, "reason": "other"} if now["state"] == "missing" else now
             if now["state"] == "missing" and going is None:
-                job = self._job = _Job(model)
-                job.thread = threading.Thread(target=self._run, args=(job,), name="speech-model", daemon=True)
-                job.thread.start()
+                selected = (getattr(prof, "model_decisions", None) or {}).get("speech", {}).get("computer")
+                if model not in PACKAGES or origin.guarded() or (automatic and (selected or not auto_fetch(model))):
+                    return {**now, "state": "failed", "message": CHOOSE, "reason": "other"}
+                self._begin(model)
         return self.view(prof)
 
     def downloading(self) -> bool:
@@ -360,6 +518,7 @@ class Fetch:
         return job is not None and not job.over and not job.paused
 
     def pause(self, prof: Any, on: bool) -> None:
+        prof = _effective(prof)
         with self._lock:
             job = self._job
             if job is None or job.model != _model(prof) or (job.over and not job.paused) or job.paused == on:
@@ -403,116 +562,56 @@ class Fetch:
             job.over = True
 
 
-def _fetch(job: _Job) -> None:
-    """The small files by the hub's own client, then the weights, which make the model ready the moment they are in place. The
-    client throws away a file it did not finish, so the large one is loaded here."""
-    from huggingface_hub import HfApi, constants, snapshot_download  # noqa: PLC0415
-    from huggingface_hub.errors import OfflineModeIsEnabled  # noqa: PLC0415
-    from tqdm.auto import tqdm  # noqa: PLC0415
+def fetch_reviewed(model: str, progress: models.Progress | None = None) -> Path:
+    """An explicit installation. Preparation can pass its usual file progress callback."""
+    return _fetch(_Job(model), progress)
 
-    def silent(self: Any, *args: Any, **kwargs: Any) -> None:
-        tqdm.__init__(self, *args, **{**kwargs, "disable": True})
 
+def _fetch(job: _Job, progress: models.Progress | None = None) -> Path:
+    """Use the common installer, including its lock, resume identity, verification and disk allowance."""
+    from huggingface_hub import constants  # noqa: PLC0415
+
+    record = entry(job.model)
+    if folder := _folder(job.model):
+        return folder
+    if origin.guarded():
+        raise RushesError("usage", CHOOSE, fix=CHOOSE)
     if constants.HF_HUB_OFFLINE:
-        raise OfflineModeIsEnabled("offline mode is switched on for the hub")
-    repo, pin, root = repo_of(job.model), _pin(job.model), _root()
-    if repo is None:
-        raise ValueError("no such model")
-    info = HfApi().model_info(repo, revision=pin, files_metadata=True)
-    files = {f.rfilename: f for f in info.siblings or [] if any(fnmatch(f.rfilename, w) for w in WANTED)}
-    big, commit = files.pop(BIG), info.sha
-    if not commit or (pin and commit != pin):
-        raise ValueError("the hub answered with another revision")
-    if big.lfs is None:
-        raise ValueError("the hub gave no checksum for the weights")
-    quiet = type("Quiet", (tqdm,), {"__init__": silent})  # no progress bar in the server's log
-    small = sum(f.size or 0 for f in files.values())
-    size, sha = int(big.lfs.size), str(big.lfs.sha256)
-    folder = root / f"models--{repo.replace('/', '--')}"
-    part = folder / f"{BIG}.{sha[:16]}.part"
-    held = part.stat().st_size if part.is_file() else 0
-    job.total, job.done = small + size, min(held, size)
-    job.check()
-    if small + size - job.done > _room():
-        raise _NoRoom
-    snapshot_download(
-        repo, revision=pin, cache_dir=root, allow_patterns=[w for w in WANTED if w != BIG], max_workers=2, tqdm_class=quiet
-    )
-    target = folder / "snapshots" / commit / BIG
-    with _alone(job, root / ".locks" / folder.name / f"{sha}.lock"):
-        if not target.is_file():
-            _weights(job, (repo, commit), part, target, size, sha, small)
+        raise ConnectionError("offline mode is switched on for the hub")
+    mid = record["id"]
+    job.total = sum(f["size"] for f in record["files"])
+    counts = {f["name"]: f["size"] - models.remaining(mid, registry=[{**record, "files": [f]}]) for f in record["files"]}
+    job.has(sum(counts.values()))
 
-
-@contextlib.contextmanager
-def _alone(job: _Job, path: Path):  # noqa: ANN202
-    """The lock the hub's client takes for the same file: a recogniser that starts meanwhile waits, then finds it there."""
-    from filelock import Timeout  # noqa: PLC0415
-    from huggingface_hub.utils import WeakFileLock  # noqa: PLC0415
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    while True:
+    def report(model: str, name: str, done: int, size: int) -> None:
         job.check()
-        lock = WeakFileLock(path, timeout=0.5)
-        try:
-            lock.__enter__()
-        except Timeout:
-            continue
-        break
-    try:
-        yield
-    finally:
-        lock.__exit__(None, None, None)
+        if name:
+            counts[name] = done
+            job.has(sum(counts.values()))
+        if progress:
+            progress(model, name, done, size)
 
-
-def _weights(job: _Job, where: tuple[str, str], part: Path, target: Path, size: int, sha: str, before: int) -> None:
-    """The large file into ``part``, from where it ended last time; moved to ``target`` once it is the expected one."""
-    from huggingface_hub import hf_hub_url  # noqa: PLC0415
-
-    from .models import _HttpsOnly  # noqa: PLC0415
-
-    url = hf_hub_url(where[0], BIG, revision=where[1])
-    secure = [_HttpsOnly] if url.startswith("https:") else []  # HF_ENDPOINT may name a server in the house
-    digest, have = hashlib.sha256(), 0
-    if part.is_file() and part.stat().st_size <= size:
-        with open(part, "rb") as old:
-            while chunk := old.read(1 << 22):
-                job.check()
-                digest.update(chunk)
-                have += len(chunk)
-    job.seen.clear()
-    job.has(before + have)
-    empty = 0
-    while have < size:
-        job.check()
-        first = have
-        headers = {"user-agent": "rushes-models"} | ({"range": f"bytes={have}-"} if have else {})
-        try:
-            request = urllib.request.Request(url, headers=headers)
-            with urllib.request.build_opener(*secure).open(request, timeout=TIMEOUT_S) as r:
-                job.response = r
-                if r.status != 206:  # the whole file again, from a server that knows no parts
-                    digest, have, first = hashlib.sha256(), 0, 0
-                with open(part, "ab" if have else "wb") as out:
-                    while have <= size and (chunk := r.read1(CHUNK)):
-                        job.check()
-                        out.write(chunk)
-                        digest.update(chunk)
-                        have += len(chunk)
-                        job.has(before + have)
-            if have < size:
-                raise IncompleteRead(b"", size - have)
-        except (OSError, HTTPException) as e:
+    def response(opened: Any) -> None:
+        job.response = opened
+        if opened is not None:
             job.check()
-            empty = 0 if have > first else empty + 1
-            if _why(e) != "network" or empty >= TRIES or 400 <= getattr(e, "code", 0) < 500:
-                raise
-            log(f"speech model: {type(e).__name__}: {e}; going on from {have} bytes")
-            job.stopped.wait(WAIT_S)
-        finally:
-            job.response = None
-    job.check()
-    if have != size or digest.hexdigest() != sha:
-        part.unlink(missing_ok=True)
-        raise ValueError("the downloaded file is not the expected one")
-    os.replace(part, target)
+
+    def retry(run: Callable[[], None], label: str) -> None:
+        empty = 0
+        while True:
+            job.check()
+            before = job.done
+            try:
+                return run()
+            except (OSError, RushesError) as e:
+                job.check()
+                empty = 0 if job.done > before else empty + 1
+                if empty >= TRIES or not any(map(passing_network_error, _chain(e))):
+                    raise
+                log(f"{label} stopped after {job.done} bytes. Trying again.")
+                job.stopped.wait(WAIT_S)
+
+    folder = models.fetch(mid, registry=[record], progress=report, response=response, retry=retry)
+    if not _only_reviewed(folder, record):
+        raise OSError("the speech model folder contains an unexpected file")
+    return folder

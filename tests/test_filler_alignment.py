@@ -185,18 +185,18 @@ def test_no_notice_when_no_trims_are_wanted(ctx_factory, ort, fetched):
     assert not _notices(sink)
 
 
-def test_other_language_is_one_info_notice_and_no_key_change(ctx_factory, ort, fetched):
-    """Review: a German take can never align; it must not churn the key or warn to set what is already set."""
-    from rushes.stages.transcribe import _key_values, align_mode
+def test_other_language_is_explained_once_without_a_key_change(ctx_factory, ort, fetched):
+    """The language summary explains unavailable cuts. Keep the alignment record without a second notice."""
+    from rushes.stages.transcribe import _align_record, _key_values, align_mode
 
     ort(False)
     de = {**TRIMS, "transcribe.language": "de"}
     ctx, sink = _run_ctx(ctx_factory, **de)
     assert _key_values(ctx, dict(de)) == de
-    assert align_mode(ctx, "whisper.cpp")[0] == "none"
-    assert align_mode(ctx, "whisper.cpp")[0] == "none"
-    (n,) = _notices(sink)
-    assert n["kind"] == "notice" and "'de'" in n["message"] and 'cut.fillers = "keep"' in n["fix"]
+    mode, why = align_mode(ctx, "whisper.cpp")
+    assert mode == "none" and not _notices(sink)
+    n = _align_record(ctx, why)["align"]
+    assert n["level"] == "notice" and "'de'" in n["problem"] and 'cut.fillers = "keep"' in n["fix"]
     assert "transcribe.align" not in n["fix"]
     assert _key_values(ctx, dict(de)) == de
 
@@ -310,8 +310,7 @@ def test_notice_lists_the_model_only_when_it_is_missing(ctx_factory, ort, fetche
     assert "models" not in n
     ctx, sink = _run_ctx(ctx_factory, **{**TRIMS, "transcribe.language": "de"})
     align_mode(ctx, "whisper.cpp")
-    (n,) = _notices(sink)
-    assert "models" not in n
+    assert not _notices(sink)
     ort(True)
     fetched["on"] = False
     ctx, sink = _run_ctx(ctx_factory, **TRIMS)

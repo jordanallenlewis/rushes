@@ -328,6 +328,7 @@ def test_a_sound_is_heard_with_the_model_loaded_once(tmp_path, monkeypatch):
             word = types.SimpleNamespace(word=" hello", start=0.2, end=0.9, probability=1.0)
             return iter([types.SimpleNamespace(words=[word])]), types.SimpleNamespace(language="en")
 
+    monkeypatch.setattr("rushes.speech_model.verified_path", lambda model, **kw: tmp_path)
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
     monkeypatch.setattr(asr, "release_model", freed.append)
     monkeypatch.setattr(asr, "cuda_devices", lambda: 0)
@@ -357,6 +358,7 @@ def test_more_threads_never_change_what_is_asked(tmp_path, monkeypatch):
             seen.append(k)
             return iter([]), types.SimpleNamespace(language="en")
 
+    monkeypatch.setattr("rushes.speech_model.verified_path", lambda model, **kw: tmp_path)
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=Model))
     seeds = []
     monkeypatch.setitem(sys.modules, "ctranslate2", types.SimpleNamespace(set_random_seed=seeds.append))

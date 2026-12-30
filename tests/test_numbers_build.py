@@ -183,7 +183,7 @@ def test_averages_of_whole_numbers(tmp_path):
     "change", [{"title": "\u5730\u7403"}, {"title": "It is hot \U0001f525"}, {"note": "\u6c17\u6e29"}, {"unit": " \u5ea6"}]
 )
 def test_letters_the_style_does_not_have_are_refused(tmp_path, change):
-    with pytest.raises(M.Refused, match="the letters of this style have no"):
+    with pytest.raises(M.Refused, match="the letters of this taste have no"):
         small(tmp_path, "year,v\n2001,1\n2002,2\n", **change)
 
 

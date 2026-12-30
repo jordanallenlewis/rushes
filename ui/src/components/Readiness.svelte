@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { msg } from '../lib/locale';
+  import { onMount, tick } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { managed } from '../lib/managed.svelte';
   import { suggestions } from '../lib/noticeSources.svelte';
@@ -10,7 +11,8 @@
   import Icon from './Icon.svelte';
 
   const EULA = 'https://docs.nvidia.com/cuda/eula/index.html';
-  let { id }: { id: string } = $props();
+  let { id, expanded, oninstall }: { id: string; expanded?: boolean; oninstall?: () => void } = $props();
+  let details = $state<HTMLDivElement>();
   let report = $state<Readiness>();
   let problem = $state('');
   let busy = $state(false);
@@ -64,32 +66,65 @@
       problem = e instanceof Error ? e.message : 'Could not reach this computer. Try again.';
     } finally { busy = false; }
   }
+  const tasks = $derived(report?.tasks ?? []);
+  // As in readiness.summary, speech weights arrive on first use. A download is
+  // worth offering here only if it can satisfy all the task's prerequisites.
+  const can = $derived(tasks.filter(t => t.state === 'ready' || (t.state === 'missing' && t.missing.length &&
+    t.missing.every(id => parts.some(p => p.id === id && p.weights)))));
+  const extras = $derived(tasks.filter(t => t.state === 'missing' && t.missing.length &&
+    t.missing.every(id => parts.some(p => p.id === id && p.download))));
+  async function installOptions() {
+    oninstall?.();
+    await tick();
+    details?.querySelector<HTMLElement>('.filters button, input[type="checkbox"]')?.focus();
+  }
+  const brief = $derived.by(() => {
+    if (problem || report?.message) return msg('hardware.unavailable');
+    if (!report) return msg('hardware.checking');
+    if (job?.state === 'waiting') return msg('hardware.waiting');
+    if (job?.state === 'paused') return msg('hardware.paused');
+    if (job?.state === 'downloading') return msg('hardware.downloading', { part: job.current || msg('hardware.selected') });
+    if (job?.state === 'failed') return msg('hardware.failed');
+    if (can.length) return msg('hardware.can', { tasks: new Intl.ListFormat('en').format(can.slice(0, 3).map(t => t.name.toLowerCase())) });
+    if (report.summary?.state === 'ready') return msg('hardware.ready');
+    if (report.summary?.state === 'none') return msg('hardware.noTasks');
+    if (extras.length || report.summary?.state === 'not') return msg('hardware.setup');
+    return report.summary?.text || msg('hardware.unknown');
+  });
   onMount(() => {
     void refresh();
-    let ticks = 0;
-    const timer = setInterval(() => {
-      if (problem || document.hidden) return;
-      // one that is off or has another version is asked again now and then: it may be back
-      if (active || (report?.message && ++ticks % 12 === 0)) void refresh();
-    }, 1200);
-    return () => {
-      clearInterval(timer);
-      if (here && active && job) void suggestions.download(null, job);
-    };
+    return () => { if (here && active && job) void suggestions.download(null, job); };
+  });
+  $effect(() => {
+    const checking = report?.summary?.state === 'checking';
+    if (problem || (!active && !checking && !report?.message)) return;
+    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, active || checking ? 1200 : 14400);
+    return () => clearInterval(timer);
   });
 </script>
 
-<div class="readiness">
+{#if expanded !== undefined}
+  <div class="brief">
+    <span role="status" class:ready={report?.summary?.state === 'ready' && !problem && !active && job?.state !== 'failed'}>{brief}</span>
+    {#if !expanded && oninstall && !problem && !report?.message && !active && extras.length}
+      <button class="install" onclick={installOptions}>{extras.length === 1
+        ? msg('hardware.installTask', { task: extras[0].name.toLowerCase() })
+        : msg('hardware.installTasks', { count: extras.length })}</button>
+    {/if}
+  </div>
+{/if}
+{#if expanded !== false}
+<div class="readiness" bind:this={details}>
   <div role="status">
     {#if problem || report?.message}
       {problem || report?.message} {report?.step ?? ''}
       {#if report?.can_update}
-        <a class="btn" href="#/settings/updates">Check for updates</a>
+        <a class="btn" href={app.caps.first_setup ? '#/setup/updates' : '#/settings/updates'}>Check for updates</a>
       {/if}
       <button class="btn sm" disabled={busy} onclick={() => refresh()}>Retry</button>
     {:else if !report}Checking what this computer can do…
     {:else}
-      {#if report.summary}<p class="sum {report.summary.state}"><Icon name={report.summary.state === 'ready' ? 'check' : 'chip'} size={14} /><span>{report.summary.text}</span></p>{/if}
+      {#if expanded === undefined && report.summary}<p class="sum {report.summary.state}"><Icon name={report.summary.state === 'ready' ? 'check' : 'chip'} size={14} /><span>{report.summary.text}</span></p>{/if}
       {#if job?.state === 'waiting'}Waiting for approval on the shared computer. Its owner finds the question there, under Hardware.
       {:else if job?.state === 'downloading' || job?.state === 'paused'}
         <ThinBar label="Download progress" done={job.done} total={job.total} paused={job.state === 'paused'} />
@@ -109,6 +144,9 @@
       {/if}
     {/if}
   </div>
+  {#if here && finish.length && !active && app.caps.first_setup}
+    <a class="btn sm" href={finish.some(p => ['ffmpeg', 'nvidia-cuda-libraries'].includes(p.id)) ? '#/setup/computers' : '#/setup/speech'}>Finish setup</a>
+  {/if}
   {#if here && (job?.state === 'downloading' || job?.state === 'paused') && !problem}
     <div class="acts">
       {#if job.manual || (job.state === 'downloading' && (!job.total || job.done < job.total))}
@@ -126,7 +164,7 @@
     {/each}
     {#if speech}<SpeechLine hardware take="" profile="talking-head" one={false} />{/if}
     {#if filters}
-      <section class="extra" data-testid="graphics-filters">
+      <section class="extra filters" data-testid="graphics-filters">
         <p class="what"><b>Graphics filters</b> Smooth skin and blur the background on this computer's graphics card instead of its processor, also for paired devices. PyTorch, {filters.licence}. {#if filters.licence.includes('NVIDIA')}<a href={EULA} target="_blank" rel="noreferrer">NVIDIA licence</a>{/if}</p>
         <button class="btn" disabled={busy} onclick={() => refresh(withFilters.map(p => p.id))}>{retryFilters ? 'Try again' : 'Add graphics filters'} ({size(withFilters.reduce((n, p) => n + (p.size ?? 0), 0))})</button>
       </section>
@@ -148,8 +186,8 @@
       <button class="btn primary" disabled={busy || !selected.length} onclick={() => refresh(selected.map(p => p.id))}>{retryModels ? 'Try again' : "Download what's missing"} ({total ? size(total) : '0 MB'})</button>
     {/if}
     <details open={job?.state === 'failed'}>
-      <summary>Details</summary>
-      {#each report.tasks ?? [] as task}
+      <summary>{expanded ? msg('hardware.tasks') : 'Details'}</summary>
+      {#each tasks as task}
         <p>{task.name} · {task.state === 'ready' ? 'Ready' : task.state === 'missing' ? 'Missing ' + task.missing.map(i => parts.find(p => p.id === i)?.name).join(', ') : 'Not possible here'}</p>
       {/each}
       {#each parts as part}
@@ -161,8 +199,13 @@
     </details>
   {/if}
 </div>
+{/if}
 
 <style>
+  .brief { display: grid; min-width: 0; overflow-wrap: anywhere; }
+  .brief .ready { color: var(--c-success); }
+  .install { background: none; border: 0; padding: 0; font-size: var(--fs-sm); color: var(--c-muted); text-align: start; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .install:hover { color: var(--c-text); }
   .readiness { display: grid; gap: var(--s-2); padding-block: var(--s-3); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
   label { display: flex; align-items: center; gap: var(--s-2); min-height: var(--h-md); }
   button { justify-self: start; white-space: normal; height: auto; min-height: var(--h-md); }

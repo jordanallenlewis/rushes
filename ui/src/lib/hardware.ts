@@ -110,7 +110,7 @@ export function deviceRows(hw: Hardware, live: HardwareLive | null, choice: Hard
     const model = first?.name || hw.worker.machine || env?.machine;
     const fallback = hw.worker.machine === undefined ? hw.worker.name : '';
     const l = of('worker');
-    const offline = l ? l.state === 'offline' : hw.worker.state === 'missing';
+    const offline = l ? l.state === 'offline' && !hw.worker.checking : hw.worker.state === 'missing';
     const since = l?.since ?? offlineSince;
     const state: DeviceRow['state'] = env?.state === 'update' ? pairedState(env, true) : offline ? { text: since ? `Offline since ${clock(since)}` : 'Offline', tone: 'danger' }
       : !choice.worker ? { text: 'Off', tone: 'muted' }
@@ -157,7 +157,7 @@ export function pairedRows(paired: PairedWorker[], live: HardwareLive | null = n
     const base = { does: '', about: '', warning: null, worker: w.id };
     function sample(id: string, on: boolean) {
       const reading = live?.devices.find((d) => d.id === id) ?? (id.endsWith('-cpu') ? undefined : live?.devices.find((d) => d.id === `paired-${w.id}`));
-      const state = w.state === 'update' || w.state === 'off' ? w.state : reading?.state === 'offline' ? 'missing' : reading?.state === 'busy' ? 'busy' : w.state;
+      const state = w.state === 'update' || w.state === 'off' ? w.state : reading?.state === 'offline' && !w.checking ? 'missing' : reading?.state === 'busy' ? 'busy' : w.state;
       return { id, ...meters(reading), state: pairedState({ ...w, state }, on) };
     }
     if (w.checking && (w.state === 'ok' || w.state === 'busy')) {
@@ -172,16 +172,17 @@ export function pairedRows(paired: PairedWorker[], live: HardwareLive | null = n
         backend: d.backend, size: d.memory_gb ? `${d.memory_gb} GB` : '',
       });
     }
-    rows.push(...componentRows(w, pairedState(w, true)));
+    rows.push(...componentRows(w, pairedState(w, true), live));
   }
   return rows;
 }
 
-function componentRows(w: PairedWorker, state: DeviceRow['state']): DeviceRow[] {
+function componentRows(w: PairedWorker, state: DeviceRow['state'], live?: HardwareLive | null): DeviceRow[] {
   return (w.components ?? []).map((part, i) => ({
     ...part, id: `component-${w.id}-${i}`, worker: w.id, toggles: null, on: false,
     state: state.tone === 'danger' ? state : { text: 'Not shared', tone: 'muted' },
-    size: '', does: '', about: '', warning: null, ...meters(undefined),
+    size: '', does: '', about: '', warning: null,
+    ...meters(part.kind === 'CPU' ? live?.devices.find(d => d.id === `paired-${w.id}-cpu`) : undefined),
   }));
 }
 
@@ -198,7 +199,7 @@ export function computerGroups(hw: Hardware, rows: DeviceRow[], workers: PairedW
     const devices = rows.filter((r) => r.worker === w.id);
     const sample = live?.devices.find((d) => d.id === `paired-${w.id}` || d.id.startsWith(`paired-${w.id}-`));
     let state = w.checking && w.state === 'ok' ? NOT_KNOWN : pairedState(w, true);
-    if (w.state !== 'update' && w.state !== 'off' && sample?.state === 'offline') state = { text: sample.since ? `Offline since ${clock(sample.since)}` : 'Offline', tone: 'danger' };
+    if (!w.checking && w.state !== 'update' && w.state !== 'off' && sample?.state === 'offline') state = { text: sample.since ? `Offline since ${clock(sample.since)}` : 'Offline', tone: 'danger' };
     else if (w.state === 'ok' && sample?.state === 'busy') state = busy(sample)!;
     groups.push({ id: w.id, name: w.name || w.machine || w.address, state, devices });
   }

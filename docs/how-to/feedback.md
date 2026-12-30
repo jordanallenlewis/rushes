@@ -113,6 +113,9 @@ these without a language model:
 | "take out the uh at 1:44", "remove the word uh", "take “uh” out" | `words` of the piece that says it (`out`). A time finds the word within 1.5 seconds of it; without one, the selected piece or the playhead decides, else the word must be said once |
 | "put the word uh back", "put back the uh at 1:44" | the same (`back`), for a word that was left out |
 | "change the caption “old words” to “new words”", "change this caption to “new words”" | `text` of that caption |
+| "add captions", "turn off subtitles" | Show captions for every sentence or turn them off. |
+| "add chapters", "turn the chapters off" | Turn chapters on or off without losing saved titles. |
+| "turn off the music", "turn sound effects off" | Turn off music or sound effects for this video. |
 | "move the camera to the top left" (`top right`, `bottom left`, `bottom right`) | `profile` `camoverlay.corner` |
 | "put the captions at the top" (`middle`, `bottom`) | `profile` `captions.position`: the nearest line there that stays clear of faces |
 | "put the captions exactly at the top" | the usual height there, whatever it covers (`captions.over_faces`) |
@@ -146,10 +149,10 @@ understood.
 If the direction does not match, Rushes tries it as a [note](#notes-in-plain-words) at the playhead.
 The preview includes the resulting change and the same time estimate as a dry run of that note.
 
-A direction neither reader understands goes, with `--propose`, to the language model through the same path as `apply
---propose` (the profile's `[llm]`); its proposals are checked like any feedback entry and returned the same way. When
-there is no language model, or it proposes nothing, `understood` is false and `message` starts with "NOT applied". The
-studio keeps the words as a note.
+With `--propose`, Rushes asks the model in your profile only if neither reader understands the request.
+The model can refer only to the decisions Rushes showed it. Rushes checks the answer and gives the model one
+short explanation if it needs to try again. If there is still no usable change, `understood` is false and
+`message` suggests a request that works without a model. The studio keeps your words as a note.
 
 ## Batch notes to a v2 proxy in one pass
 

@@ -491,6 +491,38 @@ test('says how many parts are as approved, and why one is not', async ({ page })
   await expect(box).toHaveCount(0);
 });
 
+test('shows plugin choices beside the finished video and distinguishes uncertain comparisons', async ({ page }) => {
+  const match = {
+    parts: 3, as_approved: 2, faults: 0,
+    differences: [{ part: 2, what: 'The plugin', state: 'adjusted', why: 'the recording was kept' }],
+    plugins: [
+      { part: 1, title: 'Opening', suggested: 'graphics/cinetic', used: 'graphics/cinetic', version: '3.0.0', licence: 'MIT', comparison: 'Visible', similarity: 0.99 },
+      { part: 2, title: 'The rhythm', suggested: 'graphics/hyperframes', used: 'recording', why: 'Drawing took too long.', comparison: 'Recording' },
+      { part: 3, title: 'The ending', suggested: 'graphics/hyperframes', used: 'graphics/hyperframes', comparison: 'Could not tell' },
+    ],
+  };
+  await page.route('**/api/takes/sample-take/qa?*', r => r.fulfill({ json: { ok: true, data: { info: { storyboard_match: match } } } }));
+  await page.reload();
+  const box = page.getByTestId('storyboard-match');
+  await expect(box.locator('.plugins')).toBeHidden();
+  await box.getByText('Plugins in the finished video').click();
+  await expect(box.locator('.plugins')).toBeVisible();
+  await expect(box.locator('img[data-product="graphics/cinetic"][alt=""]')).toHaveCount(2);
+  await expect(box.locator('img[data-product="recording"]')).toHaveCount(0);
+  await expect(box).toContainText('Used Cinetic 3.0.0 · MIT');
+  await expect(box).toContainText('Visible · 99% similar');
+  await expect(box).toContainText('Suggested HyperFrames');
+  await expect(box).toContainText('Used recording');
+  await expect(box).toContainText('Why it changed Drawing took too long.');
+  await expect(box).toContainText('Could not tell');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await box.scrollIntoViewIfNeeded();
+    expect(await box.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/plugins-proof-${width}.png` });
+  }
+});
+
 // What a dragged edge brings back opens the lane at its cut; the pieces before it are never covered.
 test.describe('a cut edge dragged into a wait opens the lane', () => {
   const wave = '.lane.wave';
@@ -632,4 +664,35 @@ test('an open inspector leaves room for the player below 1400 px', async ({ page
   const video = page.locator('.review video').first();
   await expect(video).toBeVisible();
   expect(await video.evaluate(v => v.getBoundingClientRect().right)).toBeLessThanOrEqual((await inspector.boundingBox())!.x);
+});
+
+test('one prepared frame compares camera and captions, including undo, without a run', async ({ page }) => {
+  let reads = 0, runs = 0;
+  await page.route('**/api/contract', async route => {
+    const json = await (await route.fetch()).json();
+    json.data.serve.capabilities.live_edit = true;
+    await route.fulfill({ json });
+  });
+  await page.route('**/look-frame?*', async route => {
+    reads++;
+    const img = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"><rect width="16" height="9" fill="white"/></svg>');
+    await route.fulfill({ json: { ok: true, data: { at: .5, main: img, cam: img, mask: img, role: 'cam', settings: {} } } });
+  });
+  page.on('request', r => { if (r.method() === 'POST' && /\/run(s)?\b/.test(r.url())) runs++; });
+  await page.reload();
+  const press = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  await press('Look');
+  for (const [name, id] of [['Rounded', 'rounded'], ['Circle', 'circle'], ['Cutout', 'cutout'], ['Background blur', 'blur']]) {
+    await press(name);
+    await expect(page.locator('.comparison svg')).toHaveAttribute('data-camera', id);
+  }
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.comparison svg')).toHaveAttribute('data-camera', 'cutout');
+  await page.getByRole('group', { name: 'Compare looks' }).getByText('Captions').click();
+  await press('Spoken word');
+  await expect(page.locator('.comparison svg')).toHaveAttribute('data-caption', 'spoken');
+  await expect(page.locator('.comparison text')).not.toBeEmpty();
+  await press('Look');
+  await expect(page.locator('.comparison')).toHaveCount(0);
+  expect([reads, runs]).toEqual([1, 0]);
 });

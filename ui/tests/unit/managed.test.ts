@@ -158,3 +158,18 @@ it('offers optional tools with their licences and can stay on the processor', as
   managed.tell({ ...offer, job: { ...job, state: 'done' } }, false);
   expect(notices.find('managed')?.tone).toBe('ok');
 });
+
+it('keeps the desktop updater informed when a metered connection changes', () => {
+  vi.stubGlobal('__RUSHES_UPDATES__', 'test key');
+  const connection = Object.assign(new EventTarget(), { metered: true });
+  vi.stubGlobal('navigator', { onLine: true, connection });
+  const part = vi.spyOn(updates, 'part').mockImplementation(() => undefined);
+  const stop = managed.start();
+  connection.metered = false;
+  connection.dispatchEvent(new Event('change'));
+  connection.dispatchEvent(new Event('change'));
+  stop?.();
+  connection.metered = true;
+  connection.dispatchEvent(new Event('change'));
+  expect(part.mock.calls).toEqual([['hello-metered'], ['hello']]);
+});

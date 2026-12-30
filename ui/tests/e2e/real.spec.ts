@@ -80,6 +80,7 @@ test('hardware samples arrive only while Hardware is open', async ({ page }) => 
   let samples = 0;
   page.on('request', (r) => { if (r.url().includes('/api/hardware/live')) samples++; });
   await page.goto('#/hardware');
+  await page.locator('[data-computer="local"] .disclosure').click();
   await page.locator('[data-device="cpu"] .pick').click();
   await expect(page.getByRole('heading', { name: 'Last jobs' })).toBeVisible();
   await expect.poll(() => samples).toBeGreaterThan(1);

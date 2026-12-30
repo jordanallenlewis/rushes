@@ -12,6 +12,7 @@ Invariants:
 - Without an approval only ``LIGHT`` steps start, whoever starts them and however. Test: tests/test_storyboard_approve.py::test_only_light_steps_run_before_approval
 - ``off`` without an approved storyboard changes no key and writes nothing. Test: tests/test_storyboard_approve.py::test_off_changes_nothing
 - Changing one part keeps the approval of the others. Test: tests/test_storyboard_approve.py::test_one_changed_part_keeps_the_other_approvals
+- A plugin approval fixes the request and the verified files before any drawing. Test: tests/test_storyboard_plugins.py::test_approval_and_pins
 - Full words that do not support a part hold the run until a person has seen which part and why. Test: tests/test_storyboard_bind.py::test_a_part_the_recording_does_not_say_holds_the_run
 - Only the person takes back that they want to see the storyboard first. Test: tests/test_storyboard_approve.py::test_only_the_person_takes_back_the_question
 - What an agent asks for itself is no request of the person. Test: tests/test_signoff.py::test_an_agents_own_hands_on_is_no_request_of_the_person
@@ -33,7 +34,7 @@ from ..contract import RushesError
 from ..decision_id import rev_of
 from ..lease import STUDIO_ENV
 from ..util import jsonable, log, now
-from . import bind, edits, pins, strategy
+from . import bind, edits, pins, plugins, strategy
 from .board import spell
 from .pins import FILE, run_folder
 
@@ -89,6 +90,15 @@ def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[
             "camera": {"kind": row["camera"]} if "camera" in row else b.get("camera"),
             "next": (b.get("next") or {}).get("join", "cut"),
         }
+        request = b.get("plugin_offer") or b.get("plugin_request") or {}
+        decision = entries.get(f"beats/{row['id']}/plugin") or {}
+        if request.get("kind") == "phrase-card" or decision.get("id") == "graphics/hyperframes":
+            own["plugin_phrases"] = True
+        if decision:
+            if decision["id"] == "graphics/cinetic":
+                own["cards"] = [c for c in own["cards"] if c["kind"] != "title-card"]
+            if choice := plugins.chosen(b, entries):
+                own["plugin"] = choice
         if hand := large_type.edits_of(entries, row["id"]):  # their places follow from this and the picture
             own["large"] = hand
         if shown := numbers.of_part(entries, b):
@@ -275,7 +285,29 @@ def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str |
     if profile is not None:
         got = (*got[:3], large_type.placed(take, run, profile, *got[:4]), got[4])
     with _LOCK:
-        out = _frozen(got, load(run), prof, by)
+        old = load(run)
+        from .. import versions
+
+        out = _frozen(got, old, prof, by)
+        selected = old.get("versions", {}) if old else versions.snapshot()
+        if selected:
+            out["versions"] = selected
+        previous = {(p["id"], p["rev"]) for p in (old or {}).get("parts", [])}
+        for p in out["parts"]:
+            answer = entries.get(f"beats/{p['id']}/plugin") or {}
+            if answer.get("decision") == "use":
+                choice = p.get("plugin")
+                if (
+                    not choice
+                    or not p["t0"] <= choice["t"] < p["t1"]
+                    or choice["t"] + choice["duration"] > p["t1"] + 0.02
+                    or any(w not in p["words"] for w in choice["anchors"])
+                ):
+                    raise RushesError(
+                        "usage", f"The plugin no longer fits part {p['n']}.", fix="Choose again or keep the recording."
+                    )
+                if (p["id"], p["rev"]) not in previous:
+                    plugins.verify(choice, Path(run) / "work")
         write_artifact(Path(run) / FILE, "storyboard_approved", out)
     return out
 

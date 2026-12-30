@@ -164,7 +164,7 @@ def here(ctx: Any) -> dict[str, Any]:
     }
 
 
-def paired(*, timed: bool = True, answer_s: float | None = None) -> list[dict[str, Any]]:
+def paired(*, timed: bool = True, answer_s: float | None = None, models: bool = False) -> list[dict[str, Any]]:
     """Every computer this one may use, all asked at once. One that is silent after `ANSWER_S` is ``unavailable``. With
     ``timed`` a connection nobody measured gets one small upload, bounded by `PROBE_S`."""
     remote = importlib.import_module("rushes.engines.remote")
@@ -179,7 +179,7 @@ def paired(*, timed: bool = True, answer_s: float | None = None) -> list[dict[st
 
     def ask(client: Any, row: dict[str, Any]) -> None:
         try:
-            health = client.live_health()
+            health = client.model_health() if models else client.live_health()
         except Exception as e:  # noqa: BLE001 - asleep, busy, another version: each is an answer
             found = {"state": "busy" if isinstance(e, remote.WorkerBusy) else "unavailable", "why": remote.printable(str(e), 200)}
         else:
@@ -223,6 +223,10 @@ def _offer(health: Mapping[str, Any]) -> dict[str, Any]:
     }
     meters = health.get("meters") or {}
     out: dict[str, Any] = {"state": "busy" if health.get("busy") else "ok", "engines": engines}
+    if health.get("local_models"):
+        from . import model_devices  # noqa: PLC0415
+
+        out["local_models"] = model_devices.offer(health)
     if isinstance(health.get("device_memory_gb"), dict):
         out["gpu_memory_gb"] = health["device_memory_gb"]
     if isinstance(cpu := meters.get("cpu"), dict) and cpu.get("total_mib"):

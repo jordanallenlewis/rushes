@@ -1,0 +1,50 @@
+{
+  "licence": "CC0-1.0",
+  "recipe": "scripts/plugin_samples.py",
+  "renders": {
+    "graphics/cinetic": {
+      "version": "3.0.0",
+      "adapter": 1,
+      "revision": "ba59853731b5c1a8053fcdc979120f62921ce040",
+      "template": "title-card/waves",
+      "template_sha256": "7b12a9a606c38dfdaa2a16d5491c0f961767387a0b836a771abc225c3af309ee",
+      "poster_frame": 17,
+      "masters": {
+        "cinetic.mp4": "018559b861b66b83408e5491aa3fce49934c9d54534d53389c494f12c3760045",
+        "cinetic.webp": "e5fde926e7c7fcb648535aba909d335454adf088c5cc84372d4391a629fcf585"
+      }
+    },
+    "graphics/hyperframes": {
+      "version": "0.10.63",
+      "adapter": 1,
+      "revision": "b05d2ebbd8967bba2fb743bc6993e95e2ececa1ef068538888fd7550d771d2b3",
+      "template": "phrase-card/night",
+      "template_sha256": "00811f75730fa7a2d6f620a68d690da6e66bbf0ec2670bd985867a531569d1ef",
+      "poster_frame": 279,
+      "masters": {
+        "hyperframes.mp4": "9d2f790b9f869c84ef549ed35b698af02e0f1dd99d0abd5f2f9fae4ebd3a3b00",
+        "hyperframes.webp": "a47a1e63a8138b05429586077072803fd8cf1b0c016dcd0b5bc2704f8267c3b5"
+      }
+    },
+    "graphics/bloodshot": {
+      "version": "0.1.0",
+      "adapter": 1,
+      "revision": "c39a3753b79a424d3648876a668f4be4cad7d021",
+      "template": "orbit/clean",
+      "template_sha256": "83a50b2013cc05b4340cb8867139cdf28c1c6204805359cb3f8887f986fea902",
+      "poster_frame": 0,
+      "masters": {
+        "bloodshot.mp4": "7279d6e258b625299fb1380fe09ba23d8add112987cdcb7e4d85ac6413d01abf",
+        "bloodshot.webp": "810407dd8f53b2531280e0a90656b5c6a230091d0e300d3a7178d5db1d3aadb7"
+      }
+    }
+  },
+  "files": {
+    "bloodshot.webm": "af6f3f3d18e4c623cf0dc4a5ef1082c337a3b113c0ba13589bf54c077338df8d",
+    "bloodshot.webp": "db375297562edca9e2caa21785e1b254dd1401aba954311ec0b537f2a1474f4c",
+    "cinetic.webm": "683c62b54fc80142c9aa9b6e64719949c23dfb6139dd2872b864da40b7a28f13",
+    "cinetic.webp": "21dd71a270fcb3b1040ddb06f2e213f55af0c724d9aa9f4e927475fe49b17d14",
+    "hyperframes.webm": "76610c6d9be0e2ceb6bca030302bd0b7ad45ca3ef58643c4660cb527cb284050",
+    "hyperframes.webp": "6759313dec7865f60ccd0f45f4f78f77aed673ab553885d32fe896370ca718c7"
+  }
+}

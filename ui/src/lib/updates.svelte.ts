@@ -9,13 +9,15 @@ import type { PartAction } from './managed.svelte';
 import { ApiError } from './api';
 import { app } from './app.svelte';
 import { rememberRow, rowSeen } from './capsSeen';
+import { network, onNetworkChange } from './connection';
 import { REPO_URL } from './home';
 import { notices } from './notices.svelte';
 import { ofBytes } from './noticeModel';
 import { readJsonPref, readPref, writeJsonPref, writePref } from './prefs';
 import { ago } from './runs';
 import { shell } from './shell.svelte';
-import { failure, notesOf, pageScript, plainVersion, standing, versionLine, workWords, type ShellAsk, type Told, type VersionState } from './updateModel';
+import { tools } from './tools.svelte';
+import { failure, notesOf, offered, pageScript, plainVersion, standing, versionLine, workWords, type Catalogue, type ShellAsk, type Told, type UpdatePreference, type VersionState } from './updateModel';
 import { whileVisible } from './whileVisible';
 
 const SEEN = 'rushes.version.seen';
@@ -24,6 +26,7 @@ const UNTOLD = 'no-updates';
 const LATER_S = 3 * 24 * 3600;
 const LOOK_MS = 60_000;
 const AUTO_MS = 3600_000;
+const DAY_MS = 24 * AUTO_MS;
 const WORK_MS = 3000;
 /** Between two questions to the app: a second address would take the place of one that is still on its way. */
 const GAP_MS = 400;
@@ -40,6 +43,14 @@ export class Updates {
   get shown(): boolean { return this.byApp || !this.untold; }
   told = $state.raw<Told | null>(null);
   checking = $state(false);
+  catalogue = $state.raw<Catalogue | null>(null);
+  checkingCatalogue = $state(false);
+  changing = $state(false);
+  problem = $state('');
+  connection = $state.raw(network());
+  private attempt = 0;
+  private reading = 0;
+  private announced = '';
   private page: string | null = null;
   private queue: string[] = [];
   private asking: ReturnType<typeof setTimeout> | undefined;
@@ -59,16 +70,51 @@ export class Updates {
   }
   set work(value: readonly string[]) { this.engineWork = value; }
   get busy(): boolean { return this.work.length > 0; }
-  get auto(): boolean { return this.byApp ? this.told!.auto : !!this.here?.auto; }
+  get auto(): boolean {
+    if (bridge().__RUSHES_UPDATES__ && !this.told) return false;
+    return this.byApp ? this.told!.auto : !!this.here?.auto && this.told?.auto !== false;
+  }
   /** Whether this page can look for updates, or the person has to go to the device or the app. */
   get able(): boolean { return this.byApp || (!!this.here?.here && this.here.method !== 'menu'); }
   get standing() { return standing(this.here, this.told, { checking: this.checking, oldPage: this.oldPage, work: this.work, ago }); }
-  get line() { return this.here && versionLine(this.here, this.told, this.oldPage); }
+  get offers() { return this.here?.here && this.catalogue?.owner ? this.catalogue.items.filter(offered) : []; }
+  get line() {
+    const line = this.here && versionLine(this.here, this.told, this.oldPage);
+    return line && !line.news && this.offers.length ? { ...line, news: 'Updates available' } : line;
+  }
 
   start(): () => void {
     this.page = pageScript();
-    const stops = [whileVisible(() => void this.look(), LOOK_MS), whileVisible(() => void this.lookByItself(), AUTO_MS), whileVisible(() => { if (this.waits) void this.lookAtWork(); }, WORK_MS)];
-    void this.look().then(() => { this.installed(); return this.lookByItself(); });
+    // The engine owns the daily limit across windows and restarts. While open, also keep a
+    // local timer so that a busy or metered start can wait without a stream of requests.
+    let closed = false;
+    const daily = () => { if (!closed) void this.checkList(true); };
+    const timer = setInterval(daily, LOOK_MS);
+    let first = true;
+    const local = async () => {
+      await this.look();
+      if (closed || !this.here) return;
+      if (first || (!this.catalogue && this.problem)) void this.refreshCatalogue().then(daily);
+      if (first) {
+        first = false;
+        this.installed();
+        void this.lookByItself();
+      }
+    };
+    const stops = [
+      whileVisible(local, LOOK_MS),
+      whileVisible(() => void this.lookByItself(), AUTO_MS),
+      whileVisible(() => { if (this.waits) void this.lookAtWork(); }, WORK_MS),
+    ];
+    stops.push(onNetworkChange(() => {
+      const limited = this.connection.offline || this.connection.metered;
+      this.connection = network();
+      if (limited && !this.connection.offline && !this.connection.metered) {
+        void this.lookByItself();
+        daily();
+      }
+    }));
+    void local();
     let hello: ReturnType<typeof setInterval> | undefined;
     if (bridge().__RUSHES_UPDATES__) {
       bridge().__RUSHES_UPDATE__ = (told) => this.hear(told);
@@ -77,7 +123,9 @@ export class Updates {
       hello = setInterval(() => { if (this.told || !--left) clearInterval(hello); else this.ask('hello'); }, 3000);
     }
     return () => {
+      closed = true;
       for (const stop of stops) stop();
+      clearInterval(timer);
       clearInterval(hello);
       clearTimeout(this.asking);
       clearTimeout(this.waiting);
@@ -105,16 +153,72 @@ export class Updates {
     if (kinds.join() !== this.engineWork.join()) this.work = kinds;
   }
   private async lookByItself(): Promise<void> {
-    if (this.byApp || !this.here?.auto || !this.able) return;
-    try { this.here = await app.client.checkUpdates(true); } catch { /* the next look */ }
+    if (this.byApp || !this.auto || !this.able || this.connection.offline || this.connection.metered) return;
+    try {
+      const found = await app.client.checkUpdates(true);
+      if (this.auto) this.here = found; // a late reply cannot turn the switch back on
+    } catch { /* the next look */ }
+  }
+
+  /** Read only this computer, including the last verified list when disconnected. */
+  async refreshCatalogue(): Promise<void> {
+    if (!this.here?.here || this.oldPage || this.checkingCatalogue || this.changing) return;
+    const mine = ++this.reading;
+    try {
+      const list = await app.client.catalogue();
+      if (mine === this.reading) { this.catalogue = list; this.problem = ''; }
+    } catch (e) {
+      if (mine === this.reading && !(e instanceof ApiError && e.status === 404)) {
+        this.problem = 'Rushes could not read the list on this computer.';
+      }
+    }
+  }
+  private async checkList(auto: boolean): Promise<void> {
+    if (!this.catalogue?.owner || !this.here?.here || !this.able || this.oldPage || this.checkingCatalogue || this.changing) return;
+    this.connection = network();
+    if (this.connection.offline) return;
+    if (auto) {
+      const last = Math.max(this.attempt, (this.catalogue.attempted ?? this.catalogue.checked ?? 0) * 1000);
+      if (!this.auto || this.connection.metered || tools.busy || shell.running.length || shell.doing || this.installingPart || (this.waits && this.busy) ||
+        (last && Date.now() - last < DAY_MS)) return;
+    }
+    this.reading++;
+    this.checkingCatalogue = true;
+    try {
+      this.catalogue = await app.client.checkCatalogue(auto, this.connection);
+      // A paired job can start after the local idle check. If the engine declined,
+      // it returns its previous attempt time and the timer will try again when idle.
+      this.attempt = 0;
+      this.problem = '';
+    } catch {
+      this.attempt = Date.now();
+      this.problem = 'The check did not finish. Your current versions still work.';
+    } finally { this.checkingCatalogue = false; }
+  }
+  async prefer(id: string, action: UpdatePreference): Promise<void> {
+    if (!this.catalogue?.owner || this.checkingCatalogue || this.changing || tools.busy) return;
+    this.changing = true;
+    this.reading++;
+    try { this.catalogue = await app.client.updatePreference(id, action); }
+    catch (e) { app.error(e, 'Could not save that choice'); }
+    finally { this.changing = false; }
   }
 
   // ---- what the person asks for
   async check(): Promise<void> {
-    if (this.byApp) return this.ask('check');
-    if (this.checking || !this.able) return;
+    if (this.checking || this.checkingCatalogue || !this.able || this.connection.offline) return;
     this.checking = true;
-    try { this.here = await app.client.checkUpdates(); } catch (e) { app.error(e, 'Could not check for updates'); } finally { this.checking = false; }
+    try {
+      if (!this.catalogue) await this.refreshCatalogue();
+      if (this.byApp) {
+        this.ask('check');
+        await this.checkList(false);
+      } else {
+        const [found] = await Promise.all([app.client.checkUpdates(), this.checkList(false)]);
+        this.here = { ...found, auto: this.here?.auto ?? found.auto };
+      }
+    } catch (e) { app.error(e, 'Could not check for updates'); }
+    finally { this.checking = false; }
   }
   install(): void {
     const t = this.told;
@@ -134,12 +238,16 @@ export class Updates {
     if (this.here?.newest) writeJsonPref(LATER, { version: this.here.newest, until: Math.round(Date.now() / 1000) + LATER_S });
   }
   async setAuto(on: boolean): Promise<void> {
-    if (this.byApp) {
-      this.told = { ...this.told!, auto: on };
-      return this.ask(on ? 'auto-on' : 'auto-off');
+    if (this.told) {
+      this.told = { ...this.told, auto: on };
+      this.ask(on ? 'auto-on' : 'auto-off');
+      if (this.byApp) return;
     }
+    await this.setEngineAuto(on);
+  }
+  private async setEngineAuto(on: boolean): Promise<void> {
     try { this.here = await app.client.autoUpdates(on); } catch (e) { return app.error(e, 'Could not change that'); }
-    if (on) void this.lookByItself();
+    if (on) { void this.lookByItself(); void this.checkList(true); }
   }
 
   // ---- the desktop app
@@ -161,7 +269,15 @@ export class Updates {
   hear(told: Told): void {
     clearTimeout(this.waiting);
     const news = told.phase !== this.told?.phase;
+    const before = this.told;
     this.told = told;
+    // A packaged app may have a menu but rely on the engine for checks. Respect
+    // either saved opt-out on startup, then mirror an explicit change in the menu.
+    if (told.phase === 'cannot' && before && before.auto !== told.auto) void this.setEngineAuto(told.auto);
+    else if (told.auto && !before?.auto) {
+      if (told.phase === 'cannot') void this.lookByItself();
+      void this.checkList(true);
+    }
     if (news && this.waits) void this.lookAtWork();
   }
   /** Never "Installing" for ever: when the app says nothing, say so. */
@@ -184,6 +300,17 @@ export class Updates {
   }
   /** Keep the card in step with the state. Called in an effect: it reads all it depends on. */
   tell(): void {
+    const offers = this.offers;
+    const key = offers.map(o => `${o.id}@${o.version}`).join();
+    if (this.announced !== key) {
+      this.announced = key;
+      if (!offers.length) notices.withdraw('catalogue');
+      else notices.post({
+        key: 'catalogue', topic: 'updates', quiet: true,
+        text: offers.length === 1 ? `An update is available for ${offers[0].name}.` : `${offers.length} updates are available.`,
+        main: { label: 'View updates', run: () => app.go({ view: 'settings', section: 'updates' }) },
+      });
+    }
     const t = this.told; const v = this.here; const work = this.work;
     // the settings page says all of this itself: there it only goes to the list
     const quiet = app.route.view === 'settings' && app.route.section === 'updates';

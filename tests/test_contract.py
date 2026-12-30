@@ -77,8 +77,14 @@ def test_contract_lists_every_subcommand():
         flags = {s for a in p._actions if a.help != argparse.SUPPRESS for s in a.option_strings}
         hidden = {s for a in p._actions if a.help == argparse.SUPPRESS for s in a.option_strings}
         assert flags <= set(c["commands"][name]["flags"]), name
-        # hidden from --help and from the list alike, and only what waits for a site of shared styles (#825)
-        assert not hidden & set(c["commands"][name]["flags"]) and (not hidden or name in {"profile", "taste"}), name
+        # Private installer hand-offs and pending taste actions stay out of the public CLI.
+        assert not hidden & set(c["commands"][name]["flags"]), name
+        if name == "updates":
+            assert hidden == {"--expected", "--revision"}
+        elif name == "tools":
+            assert hidden == {"--setup-runtime"}
+        else:
+            assert not hidden or name in {"profile", "taste"}, name
     assert "contract" in c["commands"]
 
 
@@ -308,10 +314,35 @@ def test_stage_fingerprints_leave_out_the_cli():
     # 43 with rushes.which, which finds programs for Windows on Python 3.11
     names = [m.lower() for m in fingerprint_modules("rushes.stages.ingest")]
     assert "rushes.sdr" in names and len(names) <= 43
+    assert not {"rushes.tools", "rushes.update_catalogue", "rushes.plugin_catalogue"} & set(names)
+    assert {"rushes.plugin_catalogue", "rushes.plugin_render"} <= set(fingerprint_modules("rushes.stages.graphics"))
+    # Setting up, updating and choosing is no part of an edit: an update of Rushes must not make old edits again.
+    assert len(fingerprint_modules("rushes.stages.cards")) <= 75
+    chosen = {"rushes.first_setup", "rushes.model_choices", "rushes.plugin_install", "rushes.versions"}
+    assert not [s for s in stages if chosen & set(fingerprint_modules(f"rushes.stages.{s}"))]
     assert len(names) == len(set(names))  # one file under two spellings, where the file system ignores letter case
     assert not {"rushes.roles", "rushes.draft_review", "rushes.relocate"} & set(fingerprint_modules("rushes.stages.ingest"))
     for stage in ("ingest", "audio"):
         assert not [m for m in fingerprint_modules(f"rushes.stages.{stage}") if m.startswith("rushes.generate")], stage
+
+
+@pytest.mark.parametrize(
+    "stage,asset", [("audio", "tool/deepfilternet3"), ("analyze", "model/yunet"), ("transcribe", "speech/small")]
+)
+def test_stage_key_tracks_installed_assets(ctx_factory, monkeypatch, stage, asset):
+    """Changing the selected bytes changes the stage key even when the installer code is unchanged."""
+    from dataclasses import replace
+
+    from rushes import versions
+    from rushes.pipeline import cache_key, load_stages
+
+    ctx = ctx_factory()
+    step = replace(load_stages()[stage], inputs=[], tool=None, engine=None, key_values=None)
+    current = {asset: {"current": "a" * 64}}
+    monkeypatch.setattr(versions, "active", lambda: current)
+    before = cache_key(ctx, step)
+    current[asset]["current"] = "b" * 64
+    assert cache_key(ctx, step) != before
 
 
 def test_compute_only_profile_changes_keep_every_stage_key_identical(tmp_path):

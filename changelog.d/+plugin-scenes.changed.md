@@ -1,0 +1,1 @@
+Preview Cinetic title waves, HyperFrames words over a moonlit landscape and a Bloodshot orbit in Extras and Settings. Request a scene in the brief and choose it on the storyboard. Setup also shows a larger Bloodshot wordmark on cards and lets you scroll through every check on the last page.

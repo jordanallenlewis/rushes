@@ -1,10 +1,96 @@
 # Model weights
 
-Rushes never hosts weights. `components/registry.yaml` (the `models:` list) points each model at its upstream release
-file with a sha256 and a size. Downloading these is a separate, explicit step: by default
-`rushes run` downloads none of them. Two models are not in this list and come by themselves: the speech model of
-faster-whisper, from Hugging Face the first time it is used, and an image model you name for
-[`local:diffusers`](generate.md) when it is not on the computer yet.
+Rushes downloads reviewed files from their publishers. The [registry](../components/registry.yaml),
+[speech packages](../src/rushes/speech_files.py) and [picture packages](../src/rushes/data/picture-models.json)
+pin the files, sizes and SHA-256 checksums. Rushes checks the complete set before loading it offline.
+A profile alone cannot start an arbitrary download from Hugging Face. See [picture generation](generate.md)
+for the separate installation of FLUX.
+
+## Local models
+
+Open **Settings → Local models** in the studio or expand **Local models** during setup. Rushes suggests a model and
+a computer for each job. It checks your profile, spoken languages, available tools, memory and disk space on this
+computer and others you [pair in Hardware](how-to/two-computers.md). The suggested downloads need no account.
+
+1. Check **Spoken languages**. Choose more than one for mixed speech. A language set in the profile takes priority.
+2. Choose **Change** to pick a different model or computer. Where there are alternatives, **Compare** shows speed,
+   quality, disk space and memory side by side. Speed stays unknown until Rushes has a comparable estimate or test.
+3. **Skip** leaves a job out of this installation. Check the download total and remaining space on each computer.
+   **Install the suggested models** downloads missing files and tests the selected models. It keeps your saved choices.
+   You can pause and resume a download or retry a failed job. A paired computer may ask its owner to
+   [approve the download](remote-workers.md#checking-a-paired-computer).
+
+For one job, **Install only** leaves your preference alone. **Use this model** installs any missing files and saves
+your choice on this computer only after the model passes an offline test. If the test fails, times out or you cancel,
+your previous choice stays in place. Choose **Always use the recommended one** to reset the preference.
+Preparing a model leaves disabled jobs off and keeps the same permissions for sharing footage.
+
+**Measure speed** runs the model on a built-in recording on the chosen computer. No recording of yours is sent.
+After a warm-up, Rushes takes the middle of three times and shows seconds per minute of footage or per thumbnail.
+Startup time is shown separately. The test stops after a minute or at the memory limit.
+
+Under **Installed on this computer**, choose **Remove** to see which jobs use the files and how much space you can
+free before confirming. Rushes removes only copies it manages, including their verified conversions. Shared files
+stay in place. A saved choice stays visible if its files are missing.
+
+### Which model edits the video
+
+Rushes reads your choices when the edit starts. Changes in Settings apply to the next edit. A model named by the
+project, command line or profile takes priority. Otherwise Rushes uses your saved model and computer for that job.
+On automatic, Rushes can use a recommended model that passed the sample on that computer. Without one it follows
+the usual defaults for the job.
+
+For example, if you choose multilingual Small for speech, it stays multilingual even on an English recording.
+For automatic language detection or more than one spoken language, choose a multilingual model. If a saved speech
+model is missing or incompatible, open **Change** to install it again or choose another. With automatic speech
+recognition, a [supplied transcript](stages/transcribe.md) still comes first. For faster-whisper, check
+`model`, `revision` and `digest` in `work/transcribe.json` to see which files the edit used.
+
+### Find more on Hugging Face
+
+1. Open **Change → Find more on Hugging Face** beside a job. Search by model name, `@author` or `author/model`.
+   For example, try `yunet` under **Find faces**. Searches are anonymous. Hugging Face gets the search terms and
+   job type. Rushes checks your computers locally.
+2. Check the original author, who exported the model, the licence and the download size. Expand **Pinned revision**
+   to see the exact version, files and checksums. Each computer shows whether the model fits its memory and disk.
+   If no computer can run it, search for the full `author/model` to see why.
+3. Here, choose **Review download**, check the licence and choose **Install and try**. For a paired computer,
+   choose **Review on** that computer, then **Send for review**. Its owner opens **Local models → Review**, checks
+   the licence and chooses **Allow this download** there. Even with automatic permission for missing Rushes parts,
+   each Hugging Face download needs approval on the computer that will run it.
+4. **Show details** opens progress. You can pause, resume or cancel. **Retry** checks the same revision and files.
+   Rushes verifies sizes and SHA-256 checksums, then runs a short offline test on the chosen computer.
+   After it passes, select that model and computer under **Change** and choose **Use this model** to save it.
+
+Search currently accepts ONNX files and helpers that match the reviewed versions for face detection, separating a
+person, thumbnail cut-outs, English word timing, depth and sound recognition. A new source can supply the same
+files. **Should fit, not tested** means you can try that source by hand. **Tested by Rushes** identifies the
+reviewed source and revision. Rushes refuses unknown weights, unclear or conflicting licences, pickle files and
+models that require code from the repository. For speech, use the reviewed Whisper packages under **Change**.
+
+### When a model needs a Hugging Face account
+
+Searching and downloading open models are anonymous. For a model that needs permission, sign in on the computer
+that will download it. Under **Paste a token**, follow [Create a token on Hugging Face](https://huggingface.co/settings/tokens/new?tokenType=fineGrained),
+give it read access to the selected model and paste it into **Access token**. You can also choose **Use the
+Hugging Face sign-in on this computer**. Rushes asks before reading that sign-in.
+
+If the author asks you to accept terms, use **Review terms on Hugging Face**. The author may need to approve
+your request. Rushes checks again while you wait and continues the same download once you have access.
+Choose **Check again** to check immediately, or cancel and choose an open model.
+
+By default a new sign-in lasts for one download. You can save it in Windows Credential Manager, macOS Keychain
+or Linux Secret Service when available. **Sign out** cancels pending use and clears the Rushes sign-in on
+this computer, even offline. Other applications keep their own sign-ins. A paired computer never receives
+your access token from this studio.
+
+Browser sign-in stays hidden until Rushes Studio has a public OAuth registration. Builds with a public
+client ID in `hf_access.CLIENT_ID` can open Hugging Face in the system browser and request only
+`gated-repos` access. On the same computer the browser returns to a temporary loopback address.
+For another browser, approve sign-in for the named computer and enter the short code on Hugging Face.
+Only that computer checks for approval. If the code expires, start again or use a token there.
+
+## Command line
 
 ```
 rushes models list                  # id, tier, licence, size, status (fetched | missing | unavailable)
@@ -17,6 +103,10 @@ rushes models path <id>             # the verified local file; exit "missing_too
 
 Store: `$RUSHES_MODELS`, else `<user cache>/models/<id>/` (`$XDG_CACHE_HOME/rushes/models` on Linux).
 
+If a download stops, you can repeat the same command. Rushes checks the files already there, including
+the whole set with `--core`, and checks how much space the rest needs before downloading. It continues
+from the saved beginning when the server allows it. If that beginning is damaged, only that file starts over.
+
 ## The core set
 
 A fresh install has no models. The **core set** (`core_set: true` in the registry) is the permissively licensed
@@ -26,9 +116,9 @@ filler and false-start cuts need (`wav2vec2-base-960h-onnx`, 378 MB; it also nee
 all. `rushes models fetch --core` fetches all of them, and `rushes doctor` prints that command while any is missing
 (and whether filler cuts can run).
 
-`rushes run` does not download any of these by default. It does fetch the speech model the first time it transcribes with
-faster-whisper; after that a run needs no network. (For a speech model Rushes does not know by name, the library asks Hugging
-Face for a newer one each time.) When a stage degrades because a model is
+`rushes run` does not download any of these by default. The reviewed Small speech model (English or multilingual)
+can download on first use. Rushes also recognizes a complete verified copy in the shared Hugging Face cache.
+Choose other speech models in the studio. Offline you can supply a transcript. When a stage degrades because a model is
 missing (analyze finds no face engine; transcribe cannot align the words for filler cuts; the thumbnail cut-out has no
 BiRefNet model and no remote worker offers it),
 the run logs one `WARNING` per run naming the command, and emits a `notice` event (`kind`, `message`, `fix`,
@@ -104,8 +194,7 @@ and is not checked. The scan writes coverage records (source digest, member, mod
 policy revision, state) to `work/scan.json`, also when it is disabled. Every network call that Rushes makes itself is
 listed in `rushes.disclosure.OUTBOUND` (gated, or why it carries no take data); a test fails for one that is not. A
 program you name with `cli:` in `[generate]` is not checked yet: it gets the wording of a picture (except for drawn
-scenes, which are checked) or the text to speak. The two model downloads that a library does (the speech model and
-`local:diffusers`) are not in that list; they carry no take data.
+scenes, which are checked) or the text to speak. Model downloads carry no take data. The speech and picture loaders work offline.
 
 A proposal that fails its checks (schema, ids, phrase and length rules, lint) gets one repair round, then the next
 tier is asked; with no valid proposal the rules result stands. A local endpoint is probed before each request, so a
@@ -245,6 +334,8 @@ Signed-in programs and hosted APIs receive full skill texts with interactive ste
 removed. For a local server Rushes checks the context window, budgets the request and reply, then tries
 the full set followed by the short set. It uses the local tokenizer when available and otherwise budgets
 one token per UTF-8 byte. It reserves 128 tokens for chat formatting and 1,024 per attached image.
+For typed changes, Rushes also leaves room for a short correction. If the edit is too long, it keeps the
+selected decision or those at the playhead and leaves out more distant decisions first.
 An unknown window defaults to short. Rushes never clips a skill to fit and never lets a job run without its skills.
 If neither set fits beside a request, Rushes tries these in order:
 

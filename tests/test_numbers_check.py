@@ -157,3 +157,61 @@ def test_bars_stand_over_their_own_rows(faulty, kind):
             left[::2], right[::2] = right[::2], left[::2]
 
     assert "another row" in faulty(swap, kind)
+
+
+@pytest.mark.parametrize("years", [True, False])
+def test_dark_bars_hold_real_readings_with_the_row_that_arrived(tmp_path, years):
+    from rushes.scenes import make, play
+    from tests.number_scenes import folder, row
+
+    folder(tmp_path)
+    # Selected intervals from the four NASA recordings in the example manifest.
+    file = "excerpts.csv"
+    labels = ["Adapter", "Welding", "Globe", "Washcloth"]
+    values = [70.2, 53.4, 82.0, 71.6]
+    raw = "row,seconds\n" + "".join(f"{label},{v}\n" for label, v in zip(labels, values))
+    if years:
+        file = "temperature.csv"
+        raw = (TABLES / file).read_text()
+    else:
+        (tmp_path / "data" / file).write_text(raw)
+    words, data = case(
+        "bars",
+        **(
+            {}
+            if years
+            else {
+                "file": file,
+                "title": "NASA example footage",
+                "marks": None,
+                "note": None,
+                "unit": " s",
+                "source": "Rushes example manifest",
+            }
+        ),
+    )
+    plans, _ = make.plans(words, [w.t0 for w in words], [row(words, data)], [], False, 3, 20, tmp_path)
+    score = make.make(
+        plans[0], words, 30.0, words[-1].t1 + 8, make.style_of({}, chart={}), (1920, 1080), 0.8, take=tmp_path
+    ).score
+    rows = D.resolve(data, T.parse(file, raw.encode()))
+    bars = [n for n in score["nodes"] if n.get("fill") == "column"]
+    assert len(bars) == len(rows.rows)
+    read = next(n for n in score["nodes"] if n["id"] == _of(score, "reading"))
+    for frame, value, mode in read["value"]:
+        assert mode == "hold"
+        assert play.value(read["value"], frame) == value
+        if years:
+            year = next(n for n in score["nodes"] if n["kind"] == "number" and n is not read)
+            name = str(int(play.value(year["value"], frame)))
+        else:
+            name = next(n["_text"] for n in score["nodes"] if n.get("_text") in labels and n["on"][0] <= frame < n["on"][1])
+        k = rows.names.index(name)
+        assert value == rows.value(k)
+        assert play.value(bars[k]["u"], frame) == 1.0
+    if years:
+        cue = score["facts"][1]["f"]
+        assert play.value(year["value"], cue) == 2024
+        assert any("1951 to 1980" in n.get("_text", "") for n in score["nodes"])
+    read["value"][0][1] += 1
+    assert any("reading outside the table" in s for s in check.values(score, rows, rows))

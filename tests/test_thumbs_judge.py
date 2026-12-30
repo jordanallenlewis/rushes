@@ -95,12 +95,24 @@ def test_rules_pick_the_best_with_no_model(strong, weak, tmp_path):
     assert record["flags"] == []
 
 
-def test_a_best_that_fails_its_gates_is_flagged(strong, weak):
-    strong["pass"] = False
+def test_only_a_passing_candidate_can_be_best(strong, weak):
+    from rushes.stages.thumbnails import _judged
+
+    cfg = {"thumbnails": {"judge": {"provider": "none"}}}
+    strong["gates"] = {"contrast": False}  # an individual failure wins over a stale aggregate
+    for pair in ([strong, weak], [weak, strong]):
+        record = _judged(pair, cfg, {"score": 0.0})
+        assert record["best"] == pair.index(weak)
+        assert not strong["judged_best"] and weak["judged_best"]
+        assert not record["flags"]
+    strong["gates"] = {"contrast": True}
+    strong["fails"] = ["contrast"]
+    assert _judged([strong, weak], cfg, {"score": 0.0})["best"] == 1
     weak["pass"] = False
-    record = judge([weak, strong], {"thumbnails": {"judge": {"provider": "none"}}})
-    assert record["best"] == 1
-    assert any("fails its gates" in flag for flag in record["flags"])
+    record = _judged([weak, strong], cfg, {"score": 0.0})
+    assert record["pairs"][0]["winner"] == 1  # the comparison remains available for inspection
+    assert record["best"] is None and not strong["judged_best"] and not weak["judged_best"]
+    assert record["flags"] == ["No thumbnail passed all checks."]
 
 
 def _reply(winner, **criteria):
@@ -178,8 +190,11 @@ def test_stage_records_the_judged_best(ctx_factory, tmp_path):
     items = doc["items"]
     assert verdict["schema"] == SCHEMA_ID and verdict["method"] == "rules"  # no model tier in tests
     assert len(verdict["pairs"]) == len(items) - 1
-    assert [item["judged_best"] for item in items].count(True) == 1
-    assert items[verdict["best"]]["judged_best"]
+    winners = [i for i, item in enumerate(items) if item["judged_best"]]
+    if any(item["pass"] for item in items):
+        assert winners == [verdict["best"]] and items[winners[0]]["pass"]
+    else:
+        assert items and not winners and verdict["best"] is None and verdict["flags"]
     assert read_artifact(ctx.o("thumbnails.json"), "thumbnails")
 
 

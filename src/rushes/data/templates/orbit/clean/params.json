@@ -1,0 +1,17 @@
+{
+  "name": "orbit/clean",
+  "kind": "orbit",
+  "licence": "Apache-2.0",
+  "description": "Rings tilt around a blue planet as satellites trace their orbits.",
+  "params": {},
+  "box": {"w": 1, "h": 1},
+  "anchors": ["center"],
+  "hold": {"min": 1, "max": 8},
+  "colors": {"accent": "#a3ceff", "surface": "#0b0b0c", "text": "#e5f3ff"},
+  "motion": {
+    "arrive": {"ease": "power4.out", "from": "below", "overlap_frames": 1, "delay": 0},
+    "exit": {"ease": "power4.in", "duration": 0.25},
+    "weights": {"normal": {"travel": 0.09, "duration": 0.25}},
+    "blur": {"text": 0, "surface": 18}
+  }
+}

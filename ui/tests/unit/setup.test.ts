@@ -81,7 +81,7 @@ it('shows sizes and licences before starting one install and reports the job fai
   const { cleanup, render, screen, fireEvent } = await import('@testing-library/svelte');
   const { vi } = await import('vitest');
   const { app } = await import('../../src/lib/app.svelte');
-  const { default: Setup } = await import('../../src/views/Setup.svelte');
+  const { default: Setup } = await import('../../src/views/LegacySetup.svelte');
   try {
     vi.spyOn(app.client, 'hardware').mockResolvedValue(hardware());
     vi.spyOn(app.client, 'setupTools').mockResolvedValue({ items: [{ id: 'deepfilternet', name: 'DeepFilterNet', size: '36 MB', licence: 'MIT' }], guides: ['WanGP guide'] });

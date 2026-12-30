@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+import shutil
 from pathlib import Path
 
 # The version of this API: the routes, the ready line and the supervised start. A program that runs the server for its
@@ -31,6 +33,12 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/studio/choices", None),
     ("GET", "/api/setup", None),
     ("POST", "/api/setup", None),
+    ("POST", "/api/setup/storage", None),
+    ("POST", "/api/setup/movie", None),
+    ("GET", "/api/setup/movie/{key}", None),
+    ("GET", "/api/plugins", None),
+    ("POST", "/api/plugins", None),
+    ("GET", "/api/plugins/samples/{name}", None),
     ("GET", "/api/setup/tools", None),
     ("POST", "/api/setup/tools", None),
     ("POST", "/api/setup/check", None),
@@ -41,6 +49,9 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/hardware", None),
     ("POST", "/api/hardware", None),
     ("POST", "/api/hardware/release", "setup"),
+    ("GET", "/api/local-models", None),
+    ("POST", "/api/local-models", None),
+    ("POST", "/api/local-models/hub", None),
     ("GET", "/api/workers", None),
     ("POST", "/api/workers", None),
     ("POST", "/api/workers/search", None),
@@ -112,6 +123,9 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/updates", None),
     ("POST", "/api/updates", None),
     ("POST", "/api/updates/check", None),
+    ("GET", "/api/updates/catalogue", "updates"),
+    ("POST", "/api/updates/catalogue", "updates"),
+    ("POST", "/api/updates/catalogue/check", "updates"),
     ("GET", "/api/takes/{take}/room", None),
     ("GET", "/api/takes/{take}/files", None),
     ("GET", "/api/takes/{take}/start", None),
@@ -153,6 +167,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/api/takes/{take}/data/{name}", None),
     ("POST", "/api/takes/{take}/open", None),
     ("GET", "/api/takes/{take}/storyboard", "storyboard show"),
+    ("GET", "/api/takes/{take}/storyboard/plugin/{beat}", None),
     ("POST", "/api/takes/{take}/storyboard/edits", None),
     ("POST", "/api/takes/{take}/storyboard/numbers", None),
     ("POST", "/api/takes/{take}/storyboard/make", "storyboard make"),
@@ -166,6 +181,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("POST", "/api/takes/{take}/private", "project private"),
     ("GET", "/media/{take}/@found/{id}/{what}", None),
     ("GET", "/api/takes/{take}/live", None),
+    ("GET", "/api/takes/{take}/look-frame", None),
     ("GET", "/api/takes/{take}/outputs", None),
     ("POST", "/api/takes/{take}/export", "export"),
     ("GET", "/api/takes/{take}/export/{id}", None),
@@ -191,6 +207,11 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
 ]
 
 FEEDBACK_LIVE = True  # R3 (rushes feedback): show, save and apply are wired in
+
+
+def screen_reader_installed() -> bool:
+    """Availability only. The scan and final quality check still require real coverage."""
+    return all(importlib.util.find_spec(module) is not None for module in ("rapidocr", "onnxruntime"))
 
 
 def capabilities(parser) -> dict:  # noqa: ANN001
@@ -229,6 +250,9 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         "copilot": "--copilot" in run_flags and FEEDBACK_LIVE,
         "ai_services": True,  # GET /api/ai and POST /api/ai/test: the AI services screen
         "doctor": True,  # GET /api/doctor: rushes doctor for the first run, each failure with its fix (#44)
+        "scan_ocr": screen_reader_installed(),  # local privacy choices, omitted from remote responses
+        "scan_gitleaks": bool(shutil.which("gitleaks")),
+        "first_setup": True,  # versioned setup answers, storage and private sample movie
         "setup": True,  # GET/POST /api/setup, /api/hardware and POST /api/ai/choose: the first run and the settings page
         "telemetry": True,  # GET/POST /api/telemetry and GET /api/telemetry/report: the anonymous usage reports
         # POST /api/profile/draft and /save take "set": reviewed keys (SAFE_SET_KEYS) written after the answers (#723)
@@ -240,6 +264,7 @@ def capabilities(parser) -> dict:  # noqa: ANN001
         # GET/POST /api/workers (pair with a code), .../{worker}/name|test|device|remove, /api/sharing (+ /code, /pairs) (#776)
         "workers": True,
         "readiness": True,
+        "local_models": True,  # Only the person at this computer may see and change these choices.
         "going": True,  # GET/POST /api/going: everything that stopping this server would end
         "updates": True,  # GET/POST /api/updates and POST .../check; per request: true only for a loopback client
         "sharing": True,
