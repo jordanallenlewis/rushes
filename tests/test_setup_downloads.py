@@ -1,15 +1,19 @@
 """Setup shares existing transfers, validates a displayed budget and respects deferrals without network access."""
 
 import threading
+import tomllib
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
 from rushes import first_setup, model_choices, model_devices, model_tests, readiness, speech_model, tools
 from rushes.contract import RushesError
+from rushes.engines import EngineCtx, lanes
+from rushes.engines.matte import MatteReq
 from rushes.serve.local_models import LocalModels
 
-from .test_model_advice import device
+from .test_model_advice import GIB, device
 from .test_model_install import finished
 
 
@@ -30,6 +34,61 @@ def test_unsaved_taste_recalculates_speech_without_saving(studio):
     assert es["rows"][0]["current"]["model"] == "small"
     assert not es["rows"][1]["enabled"]
     assert not model_choices.path().exists()
+
+
+def test_edge_choice_uses_birefnet_and_only_suggests_it_on_a_roomy_graphics_card(studio, monkeypatch):
+    from rushes.profile_builder import ProfileBuilderError, build_profile
+
+    draft = dict(answers={"name": "Interview"}, set={"matte.enabled": True, "matte.params.edge": "best"})
+    assert tomllib.loads(build_profile(draft["answers"], draft["set"]))["matte"]["params"]["edge"] == "best"
+    with pytest.raises(ProfileBuilderError):
+        build_profile(draft["answers"], {"matte.params.edge": "anything"})
+
+    def option(d):
+        monkeypatch.setattr(model_devices, "readings", lambda _: [d])
+        result = studio.answer("talking-head", [], {"preview": draft})
+        return next(r["current"] for r in result["rows"] if r["job"] == "matte")
+
+    cpu = option(device())
+    assert cpu["engine"] == "matte/birefnet" and not cpu["edge"]["suggest"]
+    gpu = device(engines={"matte/birefnet": ["cuda"]})
+    assert option(gpu)["edge"]["suggest"]
+    assert not option(gpu | {"busy": True})["edge"]["suggest"]
+    gpu["cards"]["cuda"]["total"] = 8 * GIB
+    assert not option(gpu)["edge"]["suggest"]
+
+
+def test_edge_speed_compares_only_completed_local_runs_with_matching_settings(studio, monkeypatch, tmp_path):
+    from rushes.edge_timing import record
+
+    monkeypatch.setattr(lanes, "store", lambda: tmp_path / "speed.json")
+    gpu = device(engines={"matte/birefnet": ["cuda"]})
+    monkeypatch.setattr(model_devices, "readings", lambda _: [gpu])
+    draft = dict(answers={"name": "Interview"}, set={"matte.enabled": True})
+
+    def edge():
+        reply = studio.answer("talking-head", [], {"preview": draft})
+        return next(r["current"] for r in reply["rows"] if r["job"] == "matte")["edge"]
+
+    # Only the six required frames are available at the end of the recording. The last 15 are padding.
+    req = MatteReq(tmp_path / "clip", 0, 21, 30, stride=2)
+    params = {"model": "portrait", "precision": "fp16"}
+    ctx = EngineCtx("cuda", tmp_path, params, lambda _: None, take=tmp_path)
+    best = replace(ctx, params={**params, "edge": "best"})
+    for other in (replace(best, take=None), replace(best, backend="remote:cuda"), replace(best, cancelled=lambda: True)):
+        record(other, req, 64, 36, 6, 10.5, 7.5)
+    record(best, req, 64, 36, 5, 10.5, 7.5)
+    record(best, replace(req, temporal_reset=6), 64, 36, 6, 10.5, 7.5)
+    assert edge() == {"suggest": True, "ratio": None, "extra": None}
+    record(ctx, replace(req, stride=1), 64, 36, 6, 1, None)
+    record(replace(ctx, params={**params, "trt": True}), req, 64, 36, 6, 1, None)
+    record(ctx, req, 128, 72, 6, 1, None)
+    record(best, req, 64, 36, 6, 10.5, 7.5)
+    assert edge() == {"suggest": True, "ratio": None, "extra": 1.25}
+    record(ctx, req, 64, 36, 6, 3, None)
+    assert edge()["ratio"] == 3.5
+    record(best, req, 64, 36, 6, 6, 3)
+    assert edge()["ratio"] == 2
 
 
 def test_missing_tools_offer_only_runtime_ids_and_a_separate_preview(studio, monkeypatch):

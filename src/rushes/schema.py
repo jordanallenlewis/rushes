@@ -16,6 +16,9 @@ if TYPE_CHECKING:
 
 S, I, F, B, L, D = "string", "integer", "number", "boolean", "array", "object"
 
+# The BiRefNet engine declares matte.params.edge. The studio offers the same choices.
+MATTE_EDGES = ["standard", "best"]
+
 # What transitions.broll_in and broll_out can be; rushes.join_style draws them (a test keeps the two equal). Listed here, not
 # imported, so that code stays out of every stage's code fingerprint.
 BROLL_JOINS = ["none", "dissolve", "dip", "whip", "zoom", "slide"]

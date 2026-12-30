@@ -2136,7 +2136,11 @@ class RemoteEngine:
         if callable(split):
             material = self.request_cache_material(req, ctx.backend, ctx.params, self.cache_material(ctx.backend))
             fixed = dataclasses.replace(ctx, cache_material=material)
-            return split(req, fixed, lambda r, timings: self._send(r, fixed, wait_s, timings))
+            wire = fixed
+            if self.manifest.id == "matte/birefnet" and "edge" in ctx.params:
+                # The client chooses the crops. Existing workers take the same model inputs as always.
+                wire = dataclasses.replace(fixed, params={k: v for k, v in ctx.params.items() if k != "edge"})
+            return split(req, fixed, lambda r, timings: self._send(r, wire, wait_s, timings))
         return self._send(req, ctx, wait_s, None)
 
     def _send(self, req: Any, ctx: EngineCtx, wait_s: int, timings: Any) -> Any:

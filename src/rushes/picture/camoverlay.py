@@ -28,6 +28,7 @@ Pure functions the ``camoverlay`` stage strings together; no profile or run fold
 Invariants:
 - Screen activity cannot move or hide a pinned corner. Test: tests/test_camoverlay.py::test_explicit_corner_is_never_moved_or_hidden_by_busyness
 - Keep one corner state throughout each sentence. Test: tests/test_camoverlay.py::test_never_moves_mid_sentence
+- Best edge limits the soft edge's colour without changing its alpha. Test: tests/test_camoverlay.py::test_best_edge_rejects_a_colour_cast_even_when_the_brightness_fits
 """
 
 from __future__ import annotations
@@ -546,7 +547,47 @@ def shape_alpha(style: str, w: int, h: int, matte: np.ndarray | None = None) -> 
     return _rrect(w, h, _radius(style, w, h))
 
 
-def cutout_edge(img: np.ndarray, matte: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _inside_colour(
+    image: np.ndarray, alpha: np.ndarray, band: np.ndarray, solved: np.ndarray, cancelled: Callable[[], bool] | None
+) -> np.ndarray:
+    """Bound the solved straight RGB at soft pixels by the nearby subject colour, nearest scale first.
+
+    Erode the solid interior to exclude spill. Blur the weighted colours and their weights together at
+    successively coarser scales. Only the band has an accumulator. Where no interior is in reach, keep
+    the ordinary edge solve. Distances here are in pixels of the already scaled camera card.
+    """
+    import cv2  # noqa: PLC0415
+
+    inner = cv2.erode(np.clip((alpha - 0.985) / 0.015, 0, 1), None)
+    if not inner.any():
+        return solved
+    samples = np.empty((*alpha.shape, 4), np.float32)
+    np.multiply(image, inner[..., None], out=samples[..., :3])
+    samples[..., 3] = inner
+    colour = np.zeros_like(solved)
+    weight = np.zeros_like(solved[:, :1])
+    h, w = alpha.shape
+    for scale, sigma in ((1, 2), (2, 4.5), (4, 10), (8, 22.5)):
+        if cancelled and cancelled():
+            raise KeyboardInterrupt("camera overlay cancelled")
+        if scale > 1:
+            samples = cv2.resize(samples, (max(1, w // scale), max(1, h // scale)), interpolation=cv2.INTER_AREA)
+        blurred = cv2.GaussianBlur(samples, (0, 0), sigma / scale)
+        if scale > 1:
+            blurred = cv2.resize(blurred, (w, h), interpolation=cv2.INTER_LINEAR)
+        nearby = blurred[band]
+        support = nearby[:, 3:]
+        take = np.clip((support - 0.004) / 0.03, 0, 1) * (1 - weight)
+        colour += nearby[:, :3] * (take / np.maximum(support, 1e-4))
+        weight += take
+    colour /= np.maximum(weight, 1e-4)
+    mix = np.clip((0.985 - alpha[band, None]) / 0.25, 0, 1) * weight
+    return solved + mix * (np.clip(solved, colour - 0.10, colour + 0.10) - solved)
+
+
+def cutout_edge(
+    img: np.ndarray, matte: np.ndarray, *, best: bool = False, cancelled: Callable[[], bool] | None = None
+) -> tuple[np.ndarray, np.ndarray]:
     """The cut-out's soft edge with the room's background taken out: ``(straight RGB, alpha)``, the camera picture
     ``img`` (float or uint8, 0..255, H x W x 3) and its matte (0..1). Only samples with ``0 < a < 1`` change;
     opaque and clear samples are returned exactly.
@@ -563,10 +604,12 @@ def cutout_edge(img: np.ndarray, matte: np.ndarray) -> tuple[np.ndarray, np.ndar
     bokeh. The premultiplied subject ``aF = I - (1 - a) B`` is kept in ``[0, a]`` per
     channel and its luma within ``a`` times the luma range of the definite subject nearby (`subject_luma_range`, on
     the subject's own luma: an alpha-0.95 sample would lend the range its 5 % of window; a uniform shift, so the hue
-    is kept), then ``F = aF / a``."""
+    is kept), then ``F = aF / a``. Best edge also limits each colour channel from the solid interior."""
     from .bokeh import EDGE_LO, REC709, _bbox, _smoothstep, consistent_alpha_yuv, subject_luma_range  # noqa: PLC0415
     from .plate import push_pull  # noqa: PLC0415
 
+    if cancelled and cancelled():
+        raise KeyboardInterrupt("camera overlay cancelled")
     rgb = np.asarray(img, np.float32)
     a = np.clip(np.asarray(matte, np.float32), 0.0, 1.0)
     band = (a > 0.0) & (a < 1.0)
@@ -586,7 +629,10 @@ def cutout_edge(img: np.ndarray, matte: np.ndarray) -> tuple[np.ndarray, np.ndar
     fg = np.clip(fg + (np.clip(y, av[:, 0] * f_lo, av[:, 0] * f_hi) - y)[:, None], 0.0, av)
     out_rgb, out_a = rgb.copy(), a.copy()
     region, alpha_region = out_rgb[box], out_a[box]
-    region[bb] = fg / np.maximum(av, 1e-6) * 255.0
+    solved = fg / np.maximum(av, 1e-6)
+    if best and (ab < EDGE_LO).any():
+        solved = _inside_colour(I, ab, bb, solved, cancelled)
+    region[bb] = solved * 255.0
     alpha_region[bb] = av[:, 0]
     return out_rgb, out_a
 
@@ -749,6 +795,9 @@ class Styler:
         matte: np.ndarray | None = None,
         scale: float = 1.0,
         at: tuple[float, float] | None = None,
+        *,
+        best: bool = False,
+        cancelled: Callable[[], bool] | None = None,
     ) -> np.ndarray:
         cw, ch = self.canvas
         out = np.zeros((ch, cw, 4), np.uint8)
@@ -761,7 +810,7 @@ class Styler:
         if self.shape is None and matte is not None:
             from .alpha_health import added_edge_steps, edge_steps_fail  # noqa: PLC0415
 
-            img, edged = cutout_edge(img, matte)
+            img, edged = cutout_edge(img, matte, best=best, cancelled=cancelled)
             measure = added_edge_steps(np.clip(np.asarray(matte, np.float32), 0.0, 1.0), edged)
             with self._edge_lock:
                 self._edge_frames += 1
@@ -969,7 +1018,7 @@ def render_run(run: dict, cfg: dict, dst: Path) -> dict | None:
 
     ``run``: ``style``; ``size`` [W, H] of the output frame; ``fps``; ``box`` [x, y, w, h] (output px, the clip's
     extent); ``overlay`` [x, y, w, h] (the camera picture inside the box); ``crop`` [x, y, w, h] (camera px);
-    ``sources`` [{path, f0, frames, matrix?, range?, alpha?, alpha_f0?, dissolve?}] in output order (``alpha``: the matte file
+    ``sources`` [{path, f0, frames, matrix?, range?, alpha?, alpha_f0?, edge?, dissolve?}] in output order (``alpha``: the matte file
     for the cut-out, read from its frame ``alpha_f0``, default 0; ``dissolve``: a cut cover, the join with the source before is mixed); ``enter`` / ``exit`` (pop in / out). ``cfg``: ``morph_s``, ``shadow``."""
     from ..compute import thread_count  # noqa: PLC0415
     from ..media import count_frames, fps_rational  # noqa: PLC0415
@@ -1024,7 +1073,14 @@ def render_run(run: dict, cfg: dict, dst: Path) -> dict | None:
                     yield cam, vis, next(mattes) if mattes is not None else None, at
 
             # the cut-out's edge (`cutout_edge`) costs about 0.25 s a frame at 4K: frames are drawn on a few threads
-            yield from _ordered_map(lambda job: styler.frame(job[0], job[1], job[2], at=job[3]), jobs(), workers)
+            best = style == "cutout" and src.get("edge") == "best"
+
+            def draw(job: tuple) -> np.ndarray:
+                return styler.frame(job[0], job[1], job[2], at=job[3], best=best, cancelled=cfg.get("cancelled"))
+
+            # Limit the concurrent colour estimates to one HD picture or one larger card.
+            count = min(workers, max(1, (1920 * 1080) // (ow * oh))) if best else workers
+            yield from _ordered_map(draw, jobs(), count)
 
         # a covered cut is dissolved on the styled RGBA frames, so the silhouette and shadow mix with the picture
         for fr in dissolve_joins((styled(src, base), bool(src.get("dissolve"))) for src, base in zip(run["sources"], starts)):

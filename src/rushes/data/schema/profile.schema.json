@@ -1752,6 +1752,15 @@
      "type": "object",
      "description": "Engine parameters for the matte family; each engine reads the keys it declares (plugin engines may add keys; the selected engine's own schema checks them at run time).",
      "properties": {
+      "edge": {
+       "type": "string",
+       "enum": [
+        "standard",
+        "best"
+       ],
+       "default": "standard",
+       "description": "Standard uses the whole picture. Best edge also looks closely at hair and clothing. It takes longer and uses the same BiRefNet model."
+      },
       "model": {
        "type": "string",
        "enum": [

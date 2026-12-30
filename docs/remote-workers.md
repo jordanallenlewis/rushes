@@ -13,7 +13,9 @@ A remote worker is `python -m rushes.worker serve` on the GPU machine. On the ma
 unreachable, busy or fails. Results, cache keys and gates are the same as for a local GPU run (ADR 0011).
 
 This is one of the few things that use the network ([SECURITY.md](../SECURITY.md#what-can-use-the-network)): with the variable set, the engine's inputs are
-uploaded to the worker. Matte inference sends a downscaled lossless proxy of each requested range. Matte finishing
+uploaded to the worker. Matte inference sends a downscaled lossless proxy of each requested range.
+[Best edge](stages/matte.md#best-edge) also sends up to three close-ups per picture at the model's input size
+and finishes the cut-out on this computer. Matte finishing
 on a worker's processor sends the **whole source file**, including unused footage, and the low-resolution alpha.
 Other engines can also send whole files. The token and footage travel over **plain HTTP** unless a TLS proxy is in
 front of it. Use it only with your own machine on a trusted local network (see Security notes below).

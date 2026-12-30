@@ -7,6 +7,7 @@ export interface ModelOption extends ModelKey {
   size: number; extra: number; disk: number; ram: number; graphics: number;
   speed: number | null; evidence: string; method: string; unit: 'task' | 'minute';
   measurement?: { load: number; seconds: number; ram: number | null; graphics: number | null } | null;
+  edge?: { suggest: boolean; ratio: number | null; extra: number | null };
   quality: number | null; reason: string; busy: boolean; slow: boolean; default: boolean;
 }
 export interface ModelRow {

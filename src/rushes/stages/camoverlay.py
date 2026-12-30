@@ -29,6 +29,7 @@ box = overlay + shadow room, in output time) so graphics and captions keep clear
 Invariants:
 - Add both the audio offset and picture delay to the camera start. Test: tests/test_camoverlay.py::test_overlay_source_uses_audio_offset_plus_picture_delay
 - Fall back to rounded cards when cutouts have no matte. Test: tests/test_camoverlay.py::test_cutout_without_any_matte_falls_back_to_rounded
+- Apply the range's edge choice only when drawing its cut-out. Test: tests/test_camoverlay.py::test_best_edge_follows_only_its_cutout_range
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ from ..holds import held_sources
 from ..holds import split as split_holds
 from ..media import fps_rational, output_colour, probe, video_stream
 from ..picture import camoverlay as C
-from ..pipeline import Ctx, StageFailed, stage
+from ..pipeline import Ctx, StageFailed, cancelled, stage
 from ..range_cache import piece_range
 from ..render.camera import cover_region
 from ..render.moves_io import load_segments, moves_input
@@ -478,6 +479,14 @@ def planned_matte_ranges(ctx: Ctx, role: str, placed: list, fps: float) -> list[
     return out
 
 
+def _attach_matte(src: dict, matte: dict | None, alpha: Path, first: int) -> dict:
+    rec = (matte or {}).get("pieces", {}).get(alpha.stem, {})
+    src["alpha"], src["alpha_f0"] = str(alpha), first
+    if rec.get("edge") == "best":
+        src["edge"] = "best"
+    return rec
+
+
 @stage(
     "camoverlay",
     version=6,
@@ -494,6 +503,7 @@ def camoverlay(ctx: Ctx) -> None:
         _empty(ctx, "camoverlay.enabled = false")
         return
     cfg = _cfg(ctx)
+    cfg["cancelled"] = lambda: cancelled(ctx)
     plan = read_artifact(ctx.w("picture.json"), "picture") if ctx.w("picture.json").exists() else {}
     cfg["exposure"] = grade(plan, "main")
     style = str(cfg["style"])
@@ -710,8 +720,7 @@ def camoverlay(ctx: Ctx) -> None:
                             f"camoverlay: planned cut-out range {aa}..{zz} has no matte ({why})",
                             detail="The outline of the person is missing for part of the video.",
                         )
-                    src["alpha"], src["alpha_f0"] = str(alpha), alpha_f0
-                    matte_rec = (matte or {}).get("pieces", {}).get(Path(alpha).stem, {})
+                    matte_rec = _attach_matte(src, matte, alpha, alpha_f0)
                     if matte_rec.get("foreground_flicker") is not None:
                         alpha_flicker.append(float(matte_rec["foreground_flicker"]))
                     if matte_rec.get("foreground_coverage") is not None:
@@ -1199,13 +1208,14 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
                 if why or alpha is None:
                     fallback = f"no matte for piece {k:04d} ({why}); drawn rounded"
                     break
-                src |= {"alpha": str(alpha), "alpha_f0": alpha_f0}
+                _attach_matte(src, matte, alpha, alpha_f0)
             if fallback:
                 s = "rounded"
                 recs[g["broll"]]["fallback"] = fallback
                 for src in srcs:
                     src.pop("alpha", None)
                     src.pop("alpha_f0", None)
+                    src.pop("edge", None)
             recs[g["broll"]]["style"] = s
         all_groups.append({"t0": g["t0"], "t1": g["t1"], "pieces": g["pieces"], "broll": g["broll"], "corner": c, "style": s})
         all_groups[-1]["scores"] = {sd: scores[sd][n] for sd in C.SIDES}

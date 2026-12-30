@@ -3,8 +3,8 @@
     "rev": 1
   },
   "features": {
-    "rev": 26,
-    "watch": "58d43e4a63e9ceeb4de10005bc5b9b20625fba97cc2ad833490379079062fafb"
+    "rev": 27,
+    "watch": "be1ac3a25f813e184f99d75e24337eb700a49f3c7008e823ed9640ce752efa4b"
   },
   "plugins": {
     "rev": 4,
@@ -24,7 +24,7 @@
   },
   "studio": {
     "rev": 1,
-    "watch": "96fd03d83a6e3d2ba1b66b4615a3f4b70dbf63e4914dca66c2e4b0043cfc5c90"
+    "watch": "d48a1b240f30e3ab55aaf3cb2c61eda8fe1da361fd3b1512e3b0fac445a45f32"
   },
   "studio_interview": {
     "rev": 1,
@@ -32,6 +32,6 @@
   },
   "thumbnails": {
     "rev": 1,
-    "watch": "55cc40d443418ae945d641c856c298b1ae8b61f68fd9fdac871f5349afacaa0a"
+    "watch": "82c00cc61631a5ff55dcac75f2283ec8509dbee556e3c7a4de8f3d0352cea245"
   }
 }

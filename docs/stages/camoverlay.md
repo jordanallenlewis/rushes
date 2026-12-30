@@ -40,7 +40,10 @@ the camera instead.
   left too translucent for what the camera shows (a dark, blurred hand over a window) is raised toward the least alpha
   that explains it: the bokeh composite's edge physics. That raise is one smooth, monotonic remap of the matte (a
   lift in log-odds, spread over the edge and fading in from alpha 0), so a motion blur keeps its gradient and gains no
-  hard step where the raise ends. Opaque and clear samples are never changed. The camera picture is
+  hard step where the raise ends. With [Best edge](matte.md#best-edge), Rushes also samples colours just
+  inside the speaker's outline, starting with the nearest solid areas. These colours limit how much of a
+  tint the old room can leave on a soft edge. Only the cut-out drawn over the screen or B-roll gets this
+  correction. It leaves the opacity unchanged. Opaque and clear samples are never changed. The camera picture is
   otherwise only cropped and scaled; a face is never generated or altered (ADR 0010).
 - **Captions**: rounded and circle cards retain the reserved-band lift. A cut-out remains bottom-anchored; centred
   captions that miss it horizontally do not move, and colliding captions use one sideways or narrower layout for the

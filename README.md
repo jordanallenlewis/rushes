@@ -98,7 +98,7 @@ If Rushes saved you an edit, a star helps others find it.
 | **Cut** | Keep or cut any sentence. Automatic speech cuts work in English |
 | **Sound** | A cleaner voice, even loudness, music and effects |
 | **Captions** | Check the language at first preview. Get [captions in English and 13 other languages](docs/how-to/languages.md), plus SRT and VTT files |
-| **Picture** | Background blur, gentle skin evening, camera moves that follow what is said |
+| **Picture** | Background blur, [Best edge](docs/stages/matte.md#best-edge) for speaker cut-outs, gentle skin evening, camera moves that follow what is said |
 | **B-roll and graphics** | Pictures and cards that arrive on the words they belong to |
 | **Your numbers** | [Charts and maps from a table](docs/stages/data-pictures.md), drawn on the words that talk about them |
 | **Shorts and packaging** | Upright clips, thumbnails, a title, a description and chapters |

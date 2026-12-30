@@ -270,6 +270,7 @@ refine = "off"
 
 [matte.params]
 model = "auto"
+edge = "standard"
 precision = "auto"
 cuda_algo = "exhaustive"
 trt = false

@@ -161,6 +161,7 @@ def _thumbnail_matte_params(ctx: Ctx, matte: BoundEngine) -> dict[str, dict]:
             continue
         for backend in bound.backends:
             params = bound.params(ctx, backend)
+            params.pop("edge", None)  # Stills have their own hair and edge treatment, independent of the video.
             model = _quality_matte_model(ctx, bound, backend)
             out[backend] = {**params, **({"model": model} if model else {})}
     return out
@@ -242,6 +243,7 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
         values.update(
             {k: v for k, v in ctx.profile.matte_defaults.items() if k == "matte.engine" or k.startswith("matte.params.")}
         )
+    values.pop("matte.params.edge", None)
     if ctx.p("thumbnails.count", 0) and not _safe_title(ctx, _title(ctx)):
         values = {**values, "title": "none: no words"}  # such covers once carried a stand-in; no others are made again
     if not ctx.p("thumbnails.count", 0) or ctx.p("thumbnails.style") in ("band", "poster"):

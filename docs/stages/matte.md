@@ -46,7 +46,7 @@ recording) or ends after its last frame by more than the hold is **skipped** wit
 the picture delay or the time the sound runs on past the picture, whichever is longer. Those frames are clones of the
 last one, as render clones them.
 
-Every engine's raw matte goes through the same steps: inference at low resolution, a guided-filter upsample against the
+With **Standard**, every engine's raw matte goes through the same steps: inference at low resolution, a guided-filter upsample against the
 full-resolution luma that may only move the edge inside the low-resolution matte's own 3x3 band (no dark-hair smear),
 the motion-adaptive temporal filter (still pixels average over frames, moving pixels follow at once; strength
 `matte.params.temporal`), and a 0.8 px feather at 1920 px wide.
@@ -144,6 +144,35 @@ A piece where the analyze face track has no face at any sample (a screen-only pi
 **skipped** with a reason in `matte.json`; it never gets an empty subject. Without a face track (analyze skipped, or no
 face engine installed) every piece is matted.
 
+## Best edge
+
+**Standard** is the default. With BiRefNet, **Best edge** takes a closer look at the outline of the speaker.
+For example, a profile can use the same Portrait model for the whole picture and for the close-ups.
+
+```toml
+[matte.params]
+model = "portrait"
+edge = "best"
+```
+
+Rushes selects up to three overlapping squares along the outline in each picture. The squares stay on a fixed
+grid and a close decision favours the previous positions. Each prediction fades towards its borders. Where a
+close-up disagrees strongly with the whole picture, the whole picture wins. A guided filter follows the light
+and dark edges in the original picture. The usual smoothing over time and feathering follow this step.
+
+At a stride of one, that means up to four model calls per picture instead of one. At higher strides,
+Rushes can reuse the close-ups for up to two still pictures, checking the original picture each time.
+Movement can trigger an earlier update, so the relative cost can be higher.
+The [studio](../how-to/gui.md#cutout-edge) shows timings from this computer.
+The [benchmark](../explanation/matting-benchmark.md#how-steady-is-best-edge) compares how much the edge
+changes from one picture to the next.
+
+The close-ups share one model session. Rushes blends them one at a time and filters the picture in strips
+with enough overlap for both passes of the filter. Stopping an edit interrupts a local model call and
+prevents further close-ups. A [worker](../remote-workers.md) can process the small pictures. The original
+picture stays here for the blend. Each finished range records `"edge": "best"` in `matte.json` so that
+[camera overlays](camoverlay.md) can also remove a colour cast from the previous background.
+
 ## Engines
 
 | Engine | Licence | Needs | Note |
@@ -212,6 +241,7 @@ numerics check, then inspect `state.json` for `engines[].cache_material.precisio
 | `matte.stride` | `auto` | `auto`, 1, 2 or 3; inference spacing with flow reconstruction and adaptive refinement. |
 | `matte.refine` | `off` | Experimental. `off`, `colour`, or `auto` (`colour` over `matte/mediapipe`, `off` over every other engine). |
 | `matte.params.model` | `auto` | BiRefNet model (`auto`, `hr-matting`, `portrait`, `general-lite`). |
+| `matte.params.edge` | `standard` | With BiRefNet, `best` adds close-ups along the speaker's outline. |
 | `matte.params.precision` | `auto` | `auto` uses fp16 on CUDA when conversion is available; `fp32` or `fp16` pins it. Non-CUDA backends use fp32. |
 | `matte.params.cuda_algo` | `exhaustive` | cuDNN convolution search on CUDA: `exhaustive` or faster-starting `heuristic`. |
 | `matte.params.trt` | `false` | Use TensorRT EP when available; its first engine build can take minutes. |
