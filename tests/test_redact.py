@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from rushes import redact as R
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.contract import RushesError
 from rushes.pipeline import StageFailed
+from rushes.render.windows import split_windows
 from rushes.stages import scan as scan_mod
 from rushes.timeline import frame_pieces
 
@@ -531,6 +533,38 @@ def test_held_donor_blurred_through_hold(ctx_factory, hold, span, expected):
     hit = dict(source="ocr", rush="main", span=span, box=dict(x=0, y=0, w=0.2, h=0.2), rule="test", kind="test")
     boxes = scan_mod.build_redactions(ctx, edl, [hit], True)
     assert [(b["t0"], b["t1"]) for b in boxes] == [expected]
+
+
+@pytest.mark.parametrize("fps", [24000 / 1001, 25.0, 30000 / 1001, 30.0, 60.0])
+@pytest.mark.parametrize(("t0", "t1"), [(0.001, 0.010), (0.02, 0.04), (1.018, 1.049), (1.02, 2.01), (1.0, 2.0), (3.99, 4.0)])
+def test_every_touched_frame_is_blurred_in_every_picture(ctx_factory, fps, t0, t1):
+    ctx = ctx_factory()
+    n = round(4 * fps)
+    end = n / fps
+    a, b = min(t0, end - 0.005), min(t1, end)
+    edl = {"source": "take.mkv", "out_fps": fps, "pieces": [dict(src0=0, src1=end, out0=0, out1=end, f0=0, f1=n)]}
+    touched = {k for k in range(n) if k / fps < b - 1e-6 and (k + 1) / fps > a + 1e-6}
+    assert touched
+    for rush in ("main", "cam"):
+        hit = dict(source="ocr", rush=rush, span=(a, b), box=dict(x=0, y=0, w=0.2, h=0.2), rule="test", kind="test")
+        boxes = scan_mod.build_redactions(ctx, edl, [hit], True)
+        if rush == "main":
+            windows = split_windows(end, fps, R.as_windows(boxes, W, H))
+            got = {k for w in windows if w.overlays for k in range(w.f0, w.f1)}
+            short = ";".join(R.short_graph(boxes, "in", "out", W, H, 0.0, end, fps))
+            first, last = re.search(r"between\(n,(\d+),(\d+)\)", short).groups()
+            assert touched <= set(range(int(first), int(last) + 1))
+        else:
+            src = dict(f0=0, frames=n)
+            R.camera_source(src, boxes, 0, fps, (W, H))
+            got = {k for x, y, *_ in src["blurs"] for k in range(x, y)}
+        assert touched <= got and len(got) <= len(touched) + 1
+
+
+def test_camera_box_shorter_than_half_a_frame_still_blurs():
+    src = dict(f0=0, frames=1)
+    R.camera_source(src, [dict(rush="cam", t0=0.001, t1=0.010, x=0.1, y=0.1, w=0.2, h=0.2)], 0, 30, (640, 360))
+    assert [b[:2] for b in src["blurs"]] == [(0, 1)]
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")

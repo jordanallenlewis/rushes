@@ -22,7 +22,9 @@ Rushes 0.4.6 cuts people out with cleaner edges, keeps faces in the frame of a S
 
 - Rushes now uses the same spoken words to adjust the voice and check the finished sound. A loud passage without words can no longer trigger a false tone warning or hide a delay in the voice. ([#1282](https://github.com/jordanallenlewis/rushes/pull/1282))
 - The transcript and the tables of a review no longer write out sentences that the privacy scan left out.
+- A blur over private information now covers every frame it touches. Before, the first or last frame could stay readable, and a very short blur on the camera picture could be missing.
 - When a wide recording fills a 9:16 video, Rushes now follows the speaker if it detects a face.
+- When a local model crashes on Windows, the message now always names its exit code.
 
 
 ## [0.4.5] - 2026-12-29
