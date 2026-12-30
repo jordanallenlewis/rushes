@@ -819,6 +819,14 @@
    {
     "message": "thumbnails: 2 of 3 made: the other picture was too weak",
     "say": "I made 2 of 3 thumbnails. The other pictures were too weak."
+   },
+   {
+    "message": "Rushes made fewer thumbnails because it could not crop out private text.",
+    "say": "I made fewer thumbnails because I could not crop out private text."
+   },
+   {
+    "message": "Rushes made no thumbnail because it could not crop out private text.",
+    "say": "I made no thumbnail because I could not crop out private text."
    }
   ],
   "stages/thumbnails.py::thumbnails": [

@@ -233,18 +233,20 @@ def _review(ctx):
 
 @pytest.mark.parametrize("service", ["openai", *llm.TEXT_PROGRAMS])
 def test_only_the_request_check_shortens_known_ids(ctx_factory, sent_prompts, service, monkeypatch):
-    from rushes import detect, feedback
+    from rushes import detect, feedback, review_pack
 
     ctx = _take(ctx_factory, ["clean"])
-    pack = _review(ctx)
-    own, duplicate = "trim:8282771666", "trim:8282771666-2"
+    graphic = {"kind": "lower-third", "f0": 0, "f1": 25, "out0": 0, "out1": 1, "anchor": {"t": 1}}
+    pack = review_pack.pack({"fps": 25, "pieces": []}, graphics=[graphic, graphic])
+    write_artifact(ctx.w("draft/review.json"), "review_pack", pack)
+    own, duplicate = (g["id"] for g in pack["graphics"])
     checked = []
     monkeypatch.setattr(detect, "gitleaks_scan", lambda text: (checked.append(text) or [], "ran"))
     note = {"t": 0, "near": [own, duplicate], "text": "shorten this"}
     with disclosure.bound(ctx):
         assert feedback.propose(llm.Provider({"provider": service}), pack, {"notes": [note]}) == ([], {}, [])
     assert f"on screen: {own}, {duplicate}" in sent_prompts[0]
-    assert "on screen: trim:, trim:" in checked[-1] and own not in checked[-1]
+    assert "on screen: graphic:lower-third:, graphic:lower-third:" in checked[-1] and own not in checked[-1]
 
 
 def test_5000_generated_decision_ids_pass_the_request_check(ctx_factory):

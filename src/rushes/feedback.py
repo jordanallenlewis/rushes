@@ -1349,7 +1349,10 @@ def propose(
         return f"; drawn: a {m['shape']} from ({m['x0']:.2f}, {m['y0']:.2f}) to ({m['x1']:.2f}, {m['y1']:.2f}){on}"
 
     asks: list[tuple[float | None, str]] = [
-        (float(n["t"]), f"note at {n['t']} s (on screen: {', '.join(n['near'])}{drawn(n.get('mark'))}): {n['text']}")
+        (
+            float(n["t"]),
+            f"note at {n['t']} s (on screen: {', '.join(n['near']) or 'nothing to change'}{drawn(n.get('mark'))}): {n['text']}",
+        )
         for n in notes
     ]
     if for_agent.get("text"):
