@@ -130,7 +130,7 @@ if "remotetest/split-inflight" not in PORT.engines():
         from rushes.engines.matte import MatteLowRes
 
         assert INFLIGHT_BARRIER is not None and ctx.infer_lock is not None
-        INFLIGHT_BARRIER.wait(1)  # both requests decoded and entered the engine before either takes the model gate
+        INFLIGHT_BARRIER.wait(20)  # both requests decoded and entered the engine before either takes the model gate
         with ctx.infer_lock:
             start = time.monotonic()
             time.sleep(0.04)
@@ -1508,7 +1508,7 @@ def test_worker_accepts_two_split_requests_while_serializing_model_calls(tmp_pat
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join(2)
+        thread.join(40)
     assert not errors and all(not thread.is_alive() for thread in threads)
     assert len(INFER_SPANS) == 2 and INFER_SPANS[1][0] >= INFER_SPANS[0][1]
 

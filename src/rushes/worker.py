@@ -93,6 +93,7 @@ from .events import relay
 
 STREAM_HEARTBEAT_S = 5.0  # detects a disconnected streaming client promptly even when an engine is quiet
 CANCEL_GRACE_S = 10.0  # cooperative child cancellation before a stuck runtime is terminated
+CRASH_EXIT_WAIT_S = 15.0  # a child that closed its pipe without a result may take this long to end
 STOP_JOIN_S = 5.0  # ... then this long for the terminated child to end, and again after a kill
 # The longest an aborted job (cancelled, or its lease expired) stays active: a model call that never looks at its flag
 # ends with its child process.
@@ -1450,7 +1451,10 @@ class Worker:
             vram["child_reusable"] = False
             raise
         if result is None and error is None:
-            process.join(1)
+            # The exit code tells a crash from too little memory; a busy machine needs a while. A cancel ends the wait.
+            until = time.monotonic() + CRASH_EXIT_WAIT_S
+            while process.is_alive() and not control.event.is_set() and time.monotonic() < until:
+                process.join(0.2)
         if not process.is_alive():
             process.join()
         exitcode = process.exitcode

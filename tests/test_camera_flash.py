@@ -161,7 +161,8 @@ def test_a_private_part_of_the_still_stays_hidden_in_the_corner_and_in_a_short()
 
     pieces = [Piece("main", 1.0, 2.0, 0.0, 1.0, 0, 30, cam_hold=((10, 14),))]
     assert to_output_windows(pieces, 0.0, 40 / 30, 30.0, "cam") == [(0.0, pytest.approx(14 / 30, abs=1e-6))]
-    assert to_output_windows(pieces, 0.0, 40 / 30, 30.0) == [(0.0, pytest.approx(10 / 30, abs=1e-6))]  # the main file runs on
+    # the main file runs on: up to the box's end and one frame more
+    assert to_output_windows(pieces, 0.0, 40 / 30, 30.0) == [(0.0, pytest.approx(11 / 30, abs=1e-6))]
 
 
 @pytest.mark.parametrize("rush", ["cam", "main"])
@@ -176,7 +177,7 @@ def test_the_scan_writes_the_box_for_the_whole_still(ctx_factory, tmp_path, rush
     (ctx.take / "edits.json").write_text(json.dumps({"redact": [box]}), encoding="utf-8")
     ctx.stage = "scan"
     (got,) = build_redactions(ctx, read_artifact(ctx.w("edl.json"), "edl"), [], False)
-    assert got["t1"] == pytest.approx((24 if rush == "cam" else 20) / 30, abs=1e-5)
+    assert got["t1"] == pytest.approx((24 if rush == "cam" else 21) / 30, abs=1e-5)  # the still, or one frame more
 
 
 def test_a_redaction_on_the_still_stays_on_it():

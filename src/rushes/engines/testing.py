@@ -7,7 +7,9 @@ Invariants:
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import gc
 import json
 import os
 import sys
@@ -66,6 +68,13 @@ def worker_isolation(req: WorkerIsolationReq, ctx: EngineCtx) -> WorkerIsolation
         _WORKER_LOADS += 1
     started = time.monotonic()
     if req.action == "crash":
+        os._exit(23)
+    if req.action == "slow_crash":  # the pipe is gone before the process is, as on a busy machine
+        for item in gc.get_objects():
+            if type(item).__name__ in ("Connection", "PipeConnection"):
+                with contextlib.suppress(OSError):
+                    item.close()
+        time.sleep(req.seconds)
         os._exit(23)
     if req.action == "stderr_crash":
         print("second-job-stderr", file=sys.stderr, flush=True)

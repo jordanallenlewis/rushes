@@ -10,6 +10,7 @@ a blurred region (the blur is part of the picture, not a layer captions must avo
 
 from __future__ import annotations
 
+from math import ceil, floor
 from typing import TYPE_CHECKING
 
 from .artifacts import read_artifact
@@ -32,11 +33,24 @@ def pad_box(box: dict, pad: float) -> dict:
     return {"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0}
 
 
+def touched_frames(t0: float, t1: float, fps: float) -> tuple[int, int]:
+    """Every frame ``[a, b)`` that ``[t0, t1)`` touches, never fewer: a frame left out would show what the box hides. The
+    margin is the microsecond to which the file rounds times, so a frame's own edge stays on that frame."""
+    a = floor((t0 + 1e-6) * fps)
+    return a, max(a + 1, ceil((t1 - 1e-6) * fps))
+
+
 def to_output_windows(
     pieces: list[Piece], s0: float, s1: float, hold_fps: float | None = None, role: str = "main"
 ) -> list[tuple[float, float]]:
     """Source seconds ``[s0, s1)`` -> output second windows, one per overlapping piece. With hold_fps, include every clone of a
-    covered donor in the picture of the rush ``role``."""
+    covered donor in the picture of the rush ``role``, and widen each window to the whole frames it touches, inside its piece.
+
+    An output frame shows the picture of a moment between its start and its end, both included: the conform to the output
+    rate takes the nearest source frame, and a piece starts on the nearest frame (``media.source_frame``). So the last
+    source frame of a box can be shown one output frame later. One frame more on each side covers every rate and offset."""
+    if hold_fps:
+        s0, s1 = s0 - 1 / hold_fps, s1 + 1 / hold_fps
     out = []
     for p in pieces:
         a, b = max(s0, p.src0), min(s1, p.src1)
@@ -47,6 +61,9 @@ def to_output_windows(
                     if held and s0 < p.src0 + (donor + 1) / hold_fps and s1 > p.src0 + donor / hold_fps:
                         lo = min(lo, (p.f0 + k) / hold_fps)
                         hi = max(hi, (p.f0 + k + n) / hold_fps)
+            if hold_fps:
+                first, last = touched_frames(lo, hi, hold_fps)
+                lo, hi = max(first, min(p.f0, p.f1 - 1)) / hold_fps, max(min(last, p.f1), p.f0 + 1) / hold_fps
             out.append((round(lo, 6), round(hi, 6)))
     return out
 
@@ -135,7 +152,7 @@ def camera_source(src: dict, boxes: list[dict], at: int, fps: float, size: tuple
     for box in boxes:
         if box.get("rush") != "cam":
             continue
-        a, b = round(box["t0"] * fps), round(box["t1"] * fps)
+        a, b = touched_frames(box["t0"], box["t1"], fps)
         if a < at + src["frames"] and b > at:
             src.setdefault("blurs", []).append((a + offset, b + offset, box, size))
 
@@ -161,7 +178,7 @@ def short_graph(boxes: list[dict], inp: str, out: str, sw: int, sh: int, t0: flo
         raise RushesError("internal", "redaction boxes exist but the source size is unknown", fix="re-run the ingest stage")
     for k, (b, a, e) in enumerate(hits):
         nxt = out if k == len(hits) - 1 else f"sb{k}"
-        f0, f1 = round(a * fps), round(e * fps)
+        f0, f1 = touched_frames(a, e, fps)
         lines += blur_filters(cur, nxt, b, sw, sh, f"sr{k}", f"between(n,{f0},{f1 - 1})")
         cur = nxt
     return lines
