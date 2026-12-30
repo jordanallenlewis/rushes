@@ -79,7 +79,8 @@ def test_edits_v1_file_still_accepted(tmp_path):
     ed = read_artifact(p, "edits")
     assert ed["schema"] == "rushes.edits/2"
     assert ed["cut"] == [2, 4] and ed["keep"] == [3] and ed["chapters"][0]["title"] == "Intro"
-    assert ed["redact"] == [] and ed["overlays"] == [] and ed["shorts"] == []
+    # a list nobody wrote stays unsaid: an empty one would be a decision
+    assert not {"redact", "overlays", "shorts"} & ed.keys()
     assert p.read_text() == json.dumps({"cut": [2, 4], "keep": [3], "chapters": [{"id": 0, "title": "Intro"}]})  # never rewritten
 
 
