@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from .. import model_advice, model_choices, model_copies, model_devices, model_tests, origin, profiles, readiness, tools
 from ..contract import RushesError
+from ..edge_timing import advice as edge_advice
 from .model_work import Work
 
 if TYPE_CHECKING:
@@ -125,6 +126,12 @@ class LocalModels:
             devices = model_devices.readings(loaded)
             model_tests.include(devices)
             advice = model_advice.advise(loaded, devices)
+            for row in advice["rows"]:
+                if row["job"] != "matte":
+                    continue
+                for option in row["options"]:
+                    if option["computer"] == "local" and option["engine"] == "matte/birefnet":
+                        option["edge"] = edge_advice(option, devices[0]["cards"])
             if packages := _packages(advice["rows"], loaded, devices[0]):
                 advice["packages"] = packages
             if action is not None and "picks" in action:

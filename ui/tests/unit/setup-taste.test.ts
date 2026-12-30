@@ -7,7 +7,9 @@ import { ApiError } from '../../src/lib/api';
 import { app } from '../../src/lib/app.svelte';
 import { AutonomyState } from '../../src/lib/autonomy.svelte';
 import { hub } from '../../src/lib/hub.svelte';
+import { keyOf, type ModelOption, type ModelRow } from '../../src/lib/localModels';
 import { profileStore } from '../../src/lib/profiles.svelte';
+import { downloads } from '../../src/lib/setupDownloads.svelte';
 import { SetupTaste, setupTaste } from '../../src/lib/setupTaste.svelte';
 import type { ProfileRow } from '../../src/lib/types';
 
@@ -24,6 +26,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup(); vi.restoreAllMocks(); profileStore.made = {}; hub.state = null;
+  downloads.advice = undefined; downloads.picks = {};
   delete app.caps.scan_ocr; delete app.caps.scan_gitleaks;
   delete app.caps.profile_keys; delete app.caps.hub;
 });
@@ -114,6 +117,71 @@ it('shows a readable highlight and accounts for the model needed by a cutout', a
   await fireEvent.change(screen.getByLabelText('Camera shape'), { target: { value: 'cutout' } });
   expect(setupTaste.draft?.set['matte.enabled']).toBe(true);
   expect(setupTaste.facts['camoverlay.style']).toBe('cutout');
+});
+
+it('keeps Standard selected, offers the measured cost and saves Best edge only on request', async () => {
+  function show(edge: ModelOption['edge'], engine = 'matte/birefnet') {
+    const current = { computer: 'local', engine, name: 'BiRefNet Portrait', edge, speed: 834, evidence: 'Estimated' } as ModelOption;
+    const row = { job: 'matte', enabled: true, origin: 'manual', current, options: [current] } as ModelRow;
+    downloads.advice = { rows: [row], devices: [], languages: [], tools: [] };
+  }
+  await setupTaste.load({});
+  show({ suggest: false, extra: null, ratio: null });
+  render(Taste, { change: true });
+  await fireEvent.click(screen.getByText('Picture and sound'));
+  expect(screen.queryByLabelText('Cutout edge')).toBeNull();
+  await fireEvent.change(screen.getByLabelText('Camera shape'), { target: { value: 'cutout' } });
+  expect(screen.getByLabelText('Cutout edge')).toHaveValue('standard');
+  expect(screen.getByText(/after you try Best edge/)).toBeVisible();
+  expect(screen.queryByText(/suggests Best edge|834|times as long/)).toBeNull();
+  show({ suggest: true, extra: 1.25, ratio: null });
+  expect(await screen.findByText(/suggests Best edge/)).toHaveTextContent('1.25 seconds');
+  expect(setupTaste.draft?.set['matte.params.edge']).toBeUndefined();
+  await fireEvent.change(screen.getByLabelText('Cutout edge'), { target: { value: 'best' } });
+  expect(setupTaste.draft?.set['matte.params.edge']).toBe('best');
+  show({ suggest: true, extra: 1.25, ratio: 3.5 });
+  expect(await screen.findByText(/3.5 times as long/)).toHaveTextContent('this computer');
+  await fireEvent.change(screen.getByLabelText('Cutout edge'), { target: { value: 'standard' } });
+  expect(setupTaste.draft?.set['matte.params.edge']).toBe('standard');
+  show(undefined, 'matte/mediapipe');
+  await screen.findByText(/Best edge needs BiRefNet/);
+  expect(screen.queryByLabelText('Cutout edge')).toBeNull();
+});
+
+it('offers local BiRefNet beside automatic MediaPipe and keeps paired computer choices separate', async () => {
+  const cpu = { computer: 'local', engine: 'matte/mediapipe', model: 'multiclass' } as ModelOption;
+  const local = { computer: 'local', engine: 'matte/birefnet', model: 'portrait', name: 'BiRefNet Portrait',
+    edge: { suggest: true, ratio: 3.7, extra: null } } as ModelOption;
+  const remote = { ...local, computer: 'other', edge: undefined };
+  function show(current: ModelOption, options = [remote, local, cpu]) {
+    const row = { job: 'matte', enabled: true, origin: 'automatic', current, options } as ModelRow;
+    downloads.advice = { rows: [row], devices: [], languages: [], tools: [] };
+  }
+  await setupTaste.load({});
+  show(cpu);
+  render(Taste, { change: true });
+  await fireEvent.click(screen.getByText('Picture and sound'));
+  await fireEvent.click(screen.getByLabelText('Blur background'));
+  expect(screen.getByLabelText('Cutout edge')).toHaveValue('standard');
+  expect(screen.getByText(/suggests Best edge/)).toHaveTextContent('BiRefNet Portrait');
+  expect(screen.getByText(/3.7 times as long/)).toHaveTextContent('this computer');
+  expect(downloads.picks).toEqual({});
+  expect(setupTaste.draft?.set['matte.params.edge']).toBeUndefined();
+  downloads.picks = { matte: keyOf(cpu) };
+  await screen.findByText(/Best edge needs BiRefNet/);
+  expect(screen.queryByLabelText('Cutout edge')).toBeNull();
+  downloads.picks = {};
+  show(cpu, [remote, cpu]);
+  await screen.findByText(/Best edge needs BiRefNet/);
+  expect(screen.queryByLabelText('Cutout edge')).toBeNull();
+  show(remote);
+  // Setup keeps an automatic suggestion local until the other computer is explicitly chosen.
+  expect(downloads.rows.selected[0].option).toBe(local);
+  expect(await screen.findByText(/3.7 times as long/)).toHaveTextContent('this computer');
+  downloads.picks = { matte: keyOf(remote) };
+  await screen.findByText(/other computer/);
+  expect(screen.queryByText(/suggests Best edge|times as long/)).toBeNull();
+  expect(downloads.picks).toEqual({ matte: keyOf(remote) });
 });
 
 it('offers the built-in suggestion when a saved taste has been removed', async () => {

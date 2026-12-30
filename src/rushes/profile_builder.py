@@ -24,6 +24,7 @@ from typing import Any
 from . import profiles
 from .cache import read_text_shared, rename_shared, replace_shared
 from .profile_edit import toml_value
+from .schema import MATTE_EDGES
 from .serve.spec import screen_reader_installed
 
 
@@ -326,6 +327,9 @@ def _reviewed(keys: object) -> dict[str, Any]:
             # A closed set for the taste builder. This does not extend the per-run or agent allowlist.
             if not isinstance(value, str) or (value not in {"auto", "zh-Hans", "zh-Hant"} and value not in NAMES):
                 raise ProfileBuilderError("Choose a supported spoken language.")
+        elif key == "matte.params.edge":
+            if value not in MATTE_EDGES:
+                raise ProfileBuilderError("You can choose Standard or Best edge.")
         elif not isinstance(key, str) or not (is_safe_set_key(key) or key in proposable() or key == "style.notes"):
             raise ProfileBuilderError(f"'{key}' is not a key the studio may set")
         if not isinstance(value, (str, int, float)):  # bool is an int

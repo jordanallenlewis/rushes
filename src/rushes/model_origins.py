@@ -130,6 +130,9 @@ def resolve(
         pin = _speech(profile, usual)
     elif job in ("matte", "thumbnail", "face", "depth", "audiotag"):
         pin = _engine(profile, "matte" if job == "thumbnail" else job)
+        if job == "matte" and not pin and profile.get("matte.params.edge") == "best":
+            # The faster automatic CPU choice cannot do the close-up pass.
+            pin = {"origin": origin(profile, "matte.params.edge"), "engine": "matte/birefnet"}
     elif job == "align" and (mode := _chosen(profile, "transcribe.align")):
         if mode == "none":
             pin = {"origin": origin(profile, "transcribe.align"), "reason": "This profile skips word timing."}

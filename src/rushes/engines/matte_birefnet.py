@@ -26,6 +26,7 @@ Invariants:
 - Automatic model selection uses general-lite on CPU and honours explicit overrides. Test: tests/test_matte.py::test_birefnet_auto_model_follows_backend_and_gpu_memory
 - It takes the best model that fits and is downloaded, and says when a better one would fit. Test: tests/test_matte_auto_model.py::test_a_large_card_takes_the_best_model_that_is_there
 - Enable low-memory session options only on CPU. Test: tests/test_matte.py::test_birefnet_low_memory_session_only_on_cpu
+- Stopping Best edge interrupts the current local inference. Test: tests/test_best_edge.py::test_cancel_stops_the_active_onnx_call
 - A conversion binds the actual source bytes, recipe and output. Test: tests/test_matte_fp16.py::test_only_verified_conversions_belong_to_a_model
 """
 
@@ -45,8 +46,10 @@ from pathlib import Path
 import numpy as np
 
 from ..picture.alpha_health import DIP_FRACTION_LIMIT, dip_bound, interior_dips, repair_interior, solidify_shallow_interior
+from ..schema import MATTE_EDGES
 from .face import display_size
 from .matte import (
+    INFERENCE_HOOKS,
     MATTE,
     OVERLAP_S,
     TEMPORAL,
@@ -93,6 +96,7 @@ MEAN_FP16_ALPHA_DIFF = 0.5 / 255
 P999_FP16_ALPHA_DIFF = 4 / 255
 MAX_FP16_ALPHA_DIFF = 64 / 255
 ALPHA_HEALTH_VERSION = 4
+BEST_EDGE_VERSION = 2  # close-up selection, blending and guidance in Best edge range keys and timings
 MAX_HEALTH_COMPARISONS = 2
 BLACK_ALPHA = 0.05  # an alpha that nowhere exceeds this is all black
 _FP16_LOCK = threading.Lock()
@@ -117,6 +121,13 @@ AUTO_PORTRAIT_VRAM_GB = 10.0  # portrait needs about 7.6 GB for the session at 1
 AUTO_HR_VRAM_GB = 24.0  # hr-matting's 2048 px input needs about four times the activations
 
 PARAMS = {
+    "edge": {
+        "type": "string",
+        "enum": MATTE_EDGES,
+        "default": "standard",
+        "description": "Standard uses the whole picture. Best edge also looks closely at hair and clothing. "
+        "It takes longer and uses the same BiRefNet model.",
+    },
     "model": {
         "type": "string",
         "enum": ["auto", *MODELS],
@@ -506,13 +517,40 @@ def _new_session(model: Path, source: Path, backend: str, threads: int, cuda_alg
 
 def _ort_run(sess, inp: str, out: str, x: np.ndarray, *, io_binding: bool) -> np.ndarray:  # noqa: ANN001
     """One ONNX call. CUDA binds the CPU input and GPU output explicitly, then performs the one required readback."""
-    if not io_binding or not all(hasattr(sess, name) for name in ("io_binding", "run_with_iobinding")):
-        return np.asarray(sess.run([out], {inp: x})[0])
-    binding = sess.io_binding()
-    binding.bind_cpu_input(inp, x)
-    binding.bind_output(out, "cuda", 0)
-    sess.run_with_iobinding(binding)
-    return np.asarray(binding.copy_outputs_to_cpu()[0])
+
+    def run(**kwargs: object) -> np.ndarray:
+        if not io_binding or not all(hasattr(sess, name) for name in ("io_binding", "run_with_iobinding")):
+            return np.asarray(sess.run([out], {inp: x}, **kwargs)[0])
+        binding = sess.io_binding()
+        binding.bind_cpu_input(inp, x)
+        binding.bind_output(out, "cuda", 0)
+        sess.run_with_iobinding(binding, **kwargs)
+        return np.asarray(binding.copy_outputs_to_cpu()[0])
+
+    active = INFERENCE_HOOKS.get()
+    if active is None or not hasattr(sess, "get_session_options"):
+        return run()
+    import onnxruntime as ort  # noqa: PLC0415
+
+    # Reuse the CUDA arena until the stage releases the session. Only the stop flag is needed per call.
+    options = ort.RunOptions()
+
+    def stop() -> None:
+        options.terminate = True
+
+    hooks, cancelled = active
+    hooks.add(stop)
+    try:
+        if not cancelled():  # A stop between precision checks has already fired the hooks.
+            result = run(run_options=options)
+            if not options.terminate:
+                return result
+    except Exception:
+        if not options.terminate:
+            raise
+    finally:
+        hooks.discard(stop)
+    raise EngineError("failed", "The cut-out was cancelled.")
 
 
 def _input_picture(x: np.ndarray, i: int) -> np.ndarray:
@@ -981,6 +1019,8 @@ def _request_cache_material(req: object, backend: str, params: dict, advertised:
     precision = str(params.get("precision") or "auto")
     out = _precision_material(precision, backend)
     out["alpha_health"] = ALPHA_HEALTH_VERSION
+    if params.get("edge") == "best":
+        out["best_edge"] = BEST_EDGE_VERSION
     out["tensorrt"] = bool(params.get("trt", False) and _trt_available(backend))
     return out
 
@@ -1000,6 +1040,8 @@ def _remote_request_cache_material(req: object, backend: str, params: dict, adve
     version = str(advertised.get("fp16_converter") or "")
     out = _precision_material(precision, backend, auto=str(advertised.get("precision") or ""), version=version)
     out["alpha_health"] = ALPHA_HEALTH_VERSION
+    if params.get("edge") == "best":
+        out["best_edge"] = BEST_EDGE_VERSION
     out["tensorrt"] = bool(params.get("trt", False) and advertised.get("tensorrt_available", False))
     if not isinstance(req, MatteReq):
         return out
@@ -1099,6 +1141,8 @@ def _resolve_values(params: dict, backend: str, *, remote: bool = False, remote_
     """Resolve model and precision once for the backend. ``remote``: for a worker, whose downloaded models and converter
     (``remote_precision``) are its own."""
     out, reasons = dict(params), []
+    if out.get("edge") == "standard":
+        del out["edge"]  # Keep the original range keys and worker requests.
     if out.get("model", "auto") == "auto":
         out["model"], why = auto_model(backend) if remote else downloaded_model(backend)
         reasons.append(why)

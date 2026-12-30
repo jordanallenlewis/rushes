@@ -16,6 +16,7 @@ engine wrote, in this process:
   client's, not the worker's.
 - ``stability`` = mean share of pixels crossing 0.5 between consecutive frames, over pairs where the *source* barely
   changes (mean luma difference <= ``STATIC_DIFF``): the number the ``matte_stability`` gate reads.
+- ``edge_change`` compares Standard and Best edge on the same pixels when both run with the same settings.
 - ``halo`` = mean `rushes.picture.halo.halo_score` over every ``HALO_STRIDE``-th frame; ``area`` = mean subject share.
 
 The result is also written to ``<out>/bench-matte.json``; each alpha stays in ``<out>/alpha/``.
@@ -37,6 +38,7 @@ import subprocess
 import sys
 import time
 import traceback
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -51,7 +53,7 @@ from .engines.ports import Engine
 from .engines.remote import Client, RemoteEngine, config_from_env, worker_for
 from .engines.select import probed_backends
 from .media import fps_rational, probe, video_stream
-from .picture.halo import halo_score
+from .picture.halo import BAND_PX_AT_1080P, halo_score
 from .util import log, put_in_place
 
 STATIC_DIFF = 0.004  # mean |luma difference| between two source frames at most this: a still shot
@@ -306,6 +308,48 @@ def measure(clip: Path, alpha: Path, f0: int, f1: int, fps: float) -> dict[str, 
     }
 
 
+def edge_change(left: Iterable[np.ndarray], right: Iterable[np.ndarray]) -> tuple[float | None, float | None, int]:
+    """Mean absolute alpha change for each run over neighbouring frames and the number of pairs with an edge.
+
+    Both runs use the union of all four contour bands so that shifting or narrowing one edge cannot hide changes.
+    """
+    import cv2  # noqa: PLC0415
+
+    def band(alpha: np.ndarray) -> np.ndarray:
+        k = max(2, round(BAND_PX_AT_1080P * alpha.shape[1] / 1920))
+        return cv2.morphologyEx((alpha >= 0.5).astype(np.uint8), cv2.MORPH_GRADIENT, None, iterations=k).astype(bool)
+
+    total_a = total_b = 0.0
+    pairs = 0
+    previous = None
+    for a, b in zip(left, right, strict=True):
+        here = band(a) | band(b)
+        if previous is not None:
+            old_a, old_b, there = previous
+            mask = here | there
+            if mask.any():
+                total_a += float(np.abs(a[mask] - old_a[mask]).mean(dtype=np.float64))
+                total_b += float(np.abs(b[mask] - old_b[mask]).mean(dtype=np.float64))
+                pairs += 1
+        previous = a, b, here
+    return (total_a / pairs, total_b / pairs, pairs) if pairs else (None, None, 0)
+
+
+def _compare_edges(out: Path, rows: list[dict], row: dict) -> None:
+    from .engines.matte import read_alpha  # noqa: PLC0415
+
+    wanted = row["params"] | {"edge": "standard" if row["params"].get("edge") == "best" else "best"}
+    for other in reversed(rows):
+        if other["status"] != "ok" or other["engine"] != row["engine"] or other["backend"] != row["backend"]:
+            continue
+        if {"edge": "standard", **other["params"]} != wanted:
+            continue
+        x, y, pairs = edge_change(read_alpha(out / other["alpha"]), read_alpha(out / row["alpha"]))
+        other.update(edge_change=x, edge_pairs=pairs)
+        row.update(edge_change=y, edge_pairs=pairs)
+        break
+
+
 def _blank(engine: str, backend: str, status: str, reason: str, params: dict | None = None) -> dict[str, Any]:
     row: dict[str, Any] = {"engine": engine, "backend": backend, "status": status, "reason": reason}
     row |= {k: None for k in FIELDS} | {"params": params or {}, "budget_rtf": None, "budget_met": False}
@@ -385,6 +429,11 @@ def bench(
             run_eng, machine = runner.get(b, (eng, ""))
             b_slug = b.replace(":", "-")
             slug = f"{m.id.split('/')[-1]}-{b_slug}" + (f"-{params['model']}" if "model" in params else "")
+            if params.get("edge") == "best":
+                slug += "-best"
+            # A different smoothing strength can otherwise overwrite the mask for a later comparison.
+            if any(r.get("alpha") == f"alpha/{slug}.mkv" for r in rows):
+                slug += f"-{len(rows) + 1}"
             dst = out / "alpha" / f"{slug}.mkv"
             log(f"bench: {m.id} on {b} {info['frames']} frames")
             res, peak = _isolated(
@@ -413,6 +462,8 @@ def bench(
                     row["utilization"] = res.get("utilization") or {}
                     row["utilization_gate"] = utilization_gate(row)
                 row |= measure(clip, dst, info["f0"], info["f1"], info["fps"])
+                if "edge" in props:
+                    _compare_edges(out, rows, row)
                 row["budget_rtf"], row["budget_met"] = None, False
             if machine:
                 row["machine"] = machine
@@ -498,6 +549,8 @@ def table(res: dict) -> str:
     for r in res["rows"]:
         model = (r.get("params") or {}).get("model") or (r.get("params") or {}).get("mediapipe_model")
         name = r["engine"] + (f" ({model})" if model else "")
+        if (r.get("params") or {}).get("edge") == "best":
+            name += " Best edge"
         backend = r["backend"] + (f", {r['machine']}" if r.get("machine") else "")
         if r["status"] != "ok":
             peak = f"{r['peak_rss_gb']:.1f} GB" if r.get("peak_rss_gb") else "-"

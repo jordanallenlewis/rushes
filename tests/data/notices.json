@@ -701,6 +701,10 @@
   ],
   "stages/matte.py::matte.warn_fallback": [
    {
+    "message": "Running the matte locally on cpu. Best edge may take longer here.",
+    "say": "This computer cuts you out of the background itself."
+   },
+   {
     "message": "Running the matte locally on cpu. Estimated CPU time for 300 frames at 0.17 frames/s is 30 min.",
     "say": "This computer cuts you out of the background itself. That takes about 30 minutes."
    },

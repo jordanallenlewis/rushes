@@ -79,6 +79,7 @@ from ..engines.lanes import ARRIVED, Outlook
 from ..engines.matte import (
     FINISH_PLACE,
     HOLDS_FRAMES,
+    INFERENCE_HOOKS,
     MIN_FRAMES,
     TAIL_CLONE,
     MatteReq,
@@ -995,6 +996,8 @@ def resolve_refine(value: str | None, engine_id: str) -> str:
 def _key_values(ctx: Ctx, values: dict) -> dict:
     """The stage key's profile values with ``matte.refine`` resolved for the engine in front; dropped when ``off``."""
     values = {k: v for k, v in values.items() if k != "hardware.remote_busy"}  # policy only
+    if values.get("matte.params.edge") == "standard":
+        values.pop("matte.params.edge")
     large = _large_type(values.get)
     if not large:  # off, the key is the one from before large type existed
         values.pop("graphics.type", None)
@@ -1290,6 +1293,12 @@ def matte(ctx: Ctx) -> None:
         return MatteReq(rush=rush_path, f0=s0, f1=s1, fps=out_fps, seed_mask=None, stride=stride, tail_clone=tail_clone)
 
     def warn_fallback(backend: str, why: str = "") -> None:
+        if ctx.p("matte.params.edge") == "best":
+            ctx.events.notice(
+                "warning",
+                f"Running the matte locally on {backend}. Best edge may take longer here." + (f" {why}" if why else ""),
+            )
+            return
         frames = sum(item[3].frames for item in runnable)
         minutes = frames / 0.17 / 60  # observed CPU throughput on a 4K interview
         estimate = f"{math.ceil(minutes)} min" if minutes < 120 else f"{minutes / 60:.1f} hours"
@@ -1338,7 +1347,11 @@ def matte(ctx: Ctx) -> None:
             counts = active.record(ctx).setdefault("refine_cache", {"hits": 0, "misses": 0})
         client = getattr(active.engine, "client", None) if active.backend.startswith("remote:") else None
         cancel_remote = getattr(active.engine, "cancel_all", None) or (client.cancel_all if client is not None else None)
-        there = Processors.of(ctx, "matte_finish/tiles", rush_path, total) if client is not None else None
+        best = ctx.p("matte.params.edge") == "best"
+        if best and active.manifest.id != "matte/birefnet":
+            raise EngineError("bad_input", "Best edge needs BiRefNet.", fix="You can choose BiRefNet or use Standard.")
+        # Best edge needs the model again during finishing. A processor-only job has no model.
+        there = Processors.of(ctx, "matte_finish/tiles", rush_path, total) if client is not None and not best else None
         if there is not None and cancel_remote is not None:
             stop_model, stop_there = cancel_remote, there.stop
 
@@ -1392,8 +1405,16 @@ def matte(ctx: Ctx) -> None:
                     source=rush_path,
                     src_t0=s0 / out_fps,
                 ):
-                    limit = _pipeline_bytes(p.frames, width, height, overlap) if client is not None else matte_budget()
+                    limit = (
+                        _pipeline_bytes(PIPELINE_FRAMES if best else p.frames, width, height, overlap)
+                        if client is not None
+                        else matte_budget()
+                    )
                     with contextlib.ExitStack() as hooks:
+                        if best and client is None:
+                            stops = ctx._shared.setdefault("cancel_hooks", set())
+                            token = INFERENCE_HOOKS.set((stops, lambda: run_cancelled(ctx)))
+                            hooks.callback(INFERENCE_HOOKS.reset, token)
                         if client is not None and not splits:
                             hooks.enter_context(room.held(ordinal, limit))  # it says nothing of when it holds frames
                         elif client is not None:
@@ -1548,6 +1569,8 @@ def matte(ctx: Ctx) -> None:
                     _spread(dst, held[key].order, out_fps)
                 rec = {"engine": active.manifest.id, "backend": active.backend, "fps": out_fps, "frames": p.frames}
                 rec |= {**scope, "src": [s0, s1]}
+                if best:
+                    rec["edge"] = "best"
                 if method != "off":
                     rec |= {"refine": method, "refine_area_loss": checks["area_loss"]}
                     rec["refine_blockiness"] = checks["blockiness"]

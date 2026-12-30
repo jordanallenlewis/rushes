@@ -73,6 +73,7 @@ progress event and records a ``remote_busy`` notice (with a CPU time estimate fr
 record, which qa lists. The policy is never part of a stage key: it changes when and where a result is made, not what.
 
 Invariants:
+- A later close-up cannot overwrite a downloaded matte. Test: tests/test_best_edge.py::test_worker_closeups_cannot_overwrite_the_whole_picture
 - A worker only gets a selected model when all its files match. Test: tests/test_model_worker.py::test_only_workers_with_the_same_files_join
 - The fail policy reports a busy worker as unavailable without waiting or falling back. Test: tests/test_remote_busy.py::test_fail_policy_is_unavailable_without_fallback
 - A worker whose model did not start is asked again for the same piece before the run leaves it. Test: tests/test_remote_start_retry.py::test_pieces_go_back_to_the_worker_after_a_failed_start
@@ -2136,7 +2137,11 @@ class RemoteEngine:
         if callable(split):
             material = self.request_cache_material(req, ctx.backend, ctx.params, self.cache_material(ctx.backend))
             fixed = dataclasses.replace(ctx, cache_material=material)
-            return split(req, fixed, lambda r, timings: self._send(r, fixed, wait_s, timings))
+            wire = fixed
+            if self.manifest.id == "matte/birefnet" and "edge" in ctx.params:
+                # The client chooses the crops. Existing workers take the same model inputs as always.
+                wire = dataclasses.replace(fixed, params={k: v for k, v in ctx.params.items() if k != "edge"})
+            return split(req, fixed, lambda r, timings: self._send(r, wire, wait_s, timings))
         return self._send(req, ctx, wait_s, None)
 
     def _send(self, req: Any, ctx: EngineCtx, wait_s: int, timings: Any) -> Any:
@@ -2184,11 +2189,8 @@ class RemoteEngine:
                 for item, result in zip(group, results, strict=True):
                     src = Path(result.alpha)
                     dst = item.ctx.scratch / f"alpha-lo-{uuid.uuid4().hex}.mkv"
-                    if src != dst:
-                        try:
-                            os.link(src, dst)
-                        except OSError:
-                            shutil.copy2(src, dst)
+                    # The next reply reuses the download name and opens it for writing.
+                    shutil.move(src, dst)
                     item.result = dataclasses.replace(result, alpha=dst)
             except BaseException as e:  # every waiter sees the same batch failure
                 for item in group:

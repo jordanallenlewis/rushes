@@ -612,9 +612,9 @@ def test_render_run_gives_a_one_frame_duration_two_eased_transition_frames(tmp_p
     positions = []
     original = C.Styler.frame
 
-    def capture(self, cam, vis=1.0, matte=None, scale=1.0, at=None):  # noqa: ANN001,ANN202
+    def capture(self, cam, vis=1.0, matte=None, scale=1.0, at=None, **kwargs):  # noqa: ANN001,ANN202
         positions.append(at)
-        return original(self, cam, vis, matte, scale, at)
+        return original(self, cam, vis, matte, scale, at, **kwargs)
 
     monkeypatch.setattr(C.Styler, "frame", capture)
     C.render_run(run, {**CFG, "morph_s": 0.0, "shadow": False}, tmp_path / "move.mov")
@@ -873,6 +873,41 @@ def test_hidden_groups_register_no_box(ctx_factory, tmp_path):
     )
     doc = _run(ctx)
     assert {g["corner"] for g in doc["groups"]} == {"hidden"} and O.load(ctx) == []
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("role", ["main", "cam"])
+def test_best_edge_follows_only_its_cutout_range(ctx_factory, tmp_path, monkeypatch, role):
+    """Camera and B-roll cards both take their edge choice from the range they actually draw."""
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages import camoverlay
+
+    from .test_bokeh import _clip, _ctx
+
+    video = _clip(tmp_path / "camera.mkv", 12)
+    cfg = {"camoverlay.enabled": True, "camoverlay.style": "cutout", "camoverlay.morph_s": 0.0}
+    cfg |= {"render.width": 640, "render.height": 360}
+    ctx, _ = _ctx(ctx_factory, video, 0.4, [(0.0, 0.2), (0.2, 0.4)], **cfg)
+    ctx.stage = "camoverlay"
+    if role == "main":
+        span = {"id": "broll:x", "layout": "screen+cam", "f0": 0, "f1": 12, "out0": 0.0, "out1": 0.4}
+        monkeypatch.setattr(camoverlay, "load_spans", lambda _ctx: [span])
+    else:
+        ing = read_artifact(ctx.w("ingest.json"), "ingest")
+        write_artifact(ctx.w("ingest.json"), "ingest", ing | {"cam": str(video)})
+    doc = read_artifact(ctx.w("matte.json"), "matte")
+    doc["pieces"]["0001"]["edge"] = "best"
+    write_artifact(ctx.w("matte.json"), "matte", doc | {"role": role})
+    seen = []
+    original = C.cutout_edge
+
+    def track(img, a, **kwargs):
+        seen.append(kwargs.get("best", False))
+        return original(img, a, **kwargs)
+
+    monkeypatch.setattr(C, "cutout_edge", track)
+    _run(ctx)
+    assert seen == [False] * 6 + [True] * 6
 
 
 @ffmpeg_only
@@ -1365,6 +1400,57 @@ def test_cutout_edge_takes_the_window_out_of_blurred_fingertips():
     assert np.allclose(alpha, a, atol=2e-3)  # every edge sample is consistent with the picture: alpha kept
 
 
+def test_best_edge_rejects_a_colour_cast_even_when_the_brightness_fits():
+    """The camera saw more of the blue wall than the matte estimated, including far out in a soft blur."""
+    shirt = np.array([160, 75, 20], np.float32)
+    wall = np.array([40, 110, 185], np.float32)
+    a = np.zeros((55, 107), np.float32)
+    a[:, :39] = 1
+    a[:, 39:71] = 0.5
+    picture = a[..., None] * shirt + (1 - a[..., None]) * wall
+    band = a == 0.5
+    picture[band] = 0.25 * shirt + 0.75 * wall
+    original = picture.copy()
+    standard, alpha = C.cutout_edge(picture, a)
+    best, edged = C.cutout_edge(picture, a, best=True)
+    assert np.abs(standard[band] - shirt).min(axis=0).max() > 65
+    assert np.abs(best[band] - shirt).max() < 30
+    assert np.array_equal(edged, alpha) and np.array_equal(best[~band], original[~band])
+    assert np.array_equal(original, picture)
+
+
+def test_best_edge_keeps_an_honest_mix():
+    picture, a = _blurred_hand()
+    correct, _ = C.cutout_edge(picture, a, best=True)
+    assert np.abs(correct[(a > 0.05) & (a < 0.95)] - SKIN).max() < 4
+
+
+@pytest.mark.parametrize("missing", [0, 1])
+def test_best_edge_needs_a_solid_interior_and_a_visible_background(missing):
+    picture, a = _blurred_hand()
+    a[a == missing] = 0.7
+    standard = C.cutout_edge(picture, a)
+    best = C.cutout_edge(picture, a, best=True)
+    assert all(np.array_equal(x, y) for x, y in zip(standard, best, strict=True))
+
+
+def test_best_edge_stops_between_colour_estimates(monkeypatch):
+    import cv2
+
+    picture, a = _blurred_hand()
+    blur = cv2.GaussianBlur
+    calls = []
+
+    def track(*args):
+        calls.append(args[0].shape)
+        return blur(*args)
+
+    monkeypatch.setattr(cv2, "GaussianBlur", track)
+    with pytest.raises(KeyboardInterrupt, match="cancelled"):
+        C.cutout_edge(picture, a, best=True, cancelled=lambda: bool(calls))
+    assert len(calls) == 1
+
+
 def test_cutout_edge_keeps_opaque_and_clear_samples_exactly():
     picture, a = _blurred_hand()
     picture += np.random.default_rng(3).normal(0, 3, picture.shape).astype(np.float32)
@@ -1600,7 +1686,7 @@ def test_styler_judges_every_frame_so_a_tiny_one_step_frame_cannot_mask_a_real_p
 
     measures = iter([TINY_STEP, REAL_PATCH, {"added_steps": 0, "soft_pixels": 9000, "added_fraction": 0.0}])
     monkeypatch.setattr(alpha_health, "added_edge_steps", lambda before, after: dict(next(measures)))
-    monkeypatch.setattr(C, "cutout_edge", lambda img, matte: (img, np.asarray(matte, np.float32)))
+    monkeypatch.setattr(C, "cutout_edge", lambda img, matte, **kwargs: (img, np.asarray(matte, np.float32)))
     styler = C.Styler("cutout", (40, 30), (40, 30), (0, 0), 640, shadow=False)
     matte = np.full((30, 40), 0.5, np.float32)
     for _ in range(3):

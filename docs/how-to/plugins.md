@@ -5,6 +5,9 @@
 system, processor, graphics requirements, free space and licence. All three current plugins can use
 the processor alone. Offline, you can keep installed plugins and edit with the built-in tools.
 
+If you already use BiRefNet to cut out the speaker, [Best edge](gui.md#cutout-edge) uses the same
+model and needs no extra plugin.
+
 Only plugins that pass their installation test are available for suggestions when you start a project.
 A failed download leaves the first edit available. Retry in **Settings → Plugins**. Existing projects keep
 their choices, and installing a plugin never approves a scene.

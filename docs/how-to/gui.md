@@ -104,6 +104,17 @@ Press Enter on a page title to continue. **Back** returns to the previous step. 
 page takes you to Projects. Choose **Finish later** or press Escape to leave. If choices are open, Escape
 closes them first. Return with **Finish setup** in Projects or **Run setup again** in Settings → Advanced or Help.
 
+### Cutout edge
+
+In Setup, **Change** opens your taste choices. Under **Picture and sound**, choosing **Cutout** for the
+camera shape or turning on **Blur background** lets you choose a **Cutout edge** with BiRefNet.
+**Standard** is the default. [**Best edge**](../stages/matte.md#best-edge) looks more closely at hair and
+shoulders. Rushes suggests it only when an available graphics card has enough memory.
+
+You can try Best edge on a short clip. After a local edit, the studio can show how long the extra step took
+per picture. Once both choices have run here with matching settings, it can compare their times for the
+whole cut-out. A paired computer's time stays out of that comparison.
+
 ## Start a new project
 
 Without a project the home page is a place for a video: drop one on it, or press **Choose a video**. You can do this

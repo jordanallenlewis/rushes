@@ -267,6 +267,10 @@
           "minimum": 1,
           "description": "Frames whose subject shrank and grew back that could not be judged, because the camera moves; absent when none."
         },
+        "edge": {
+          "const": "best",
+          "description": "The cut-out used Best edge. The usual cut-out omits this field."
+        },
         "refine": {
           "type": "string",
           "description": "The refinement applied to the engine's alpha (matte.refine as resolved, e.g. colour); absent when off."
