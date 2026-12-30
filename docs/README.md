@@ -51,6 +51,7 @@ All four are listed in [use cases](use-cases/README.md).
 | [Governance](../GOVERNANCE.md) and [name and logo](../TRADEMARKS.md) | Who decides, and how the name may be used |
 | [Glossary](design/GLOSSARY.md) | The project's words |
 | [Design records](design/README.md) | What was planned and decided. They tell the history; the pages above tell how it is today |
+| [One edit plan](design/plans/edit-plan.md) | The design of the planning stage, its [editing rules](design/plans/edit-craft.md), [advice and approval](design/plans/for-c.md), [who is believed](design/plans/edit-plan-trust.md) and [measurements](design/plans/evidence/README.md) |
 
 These pages are checked against the code: `scripts/docs_check.py` compares the commands, options, names of
 settings, files and defaults in tables and in plain forms such as "the default is 5". Every pull request checks links
