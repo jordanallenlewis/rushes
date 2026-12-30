@@ -5,7 +5,7 @@
 The soundscape is three layers under the finished voice. Each layer is a reviewable choice, and each asset carries a
 licence on record.
 
-With a readable, empty `work/words.json` and no words in the edit, both `simple` and `voice` mix requested beds.
+When a readable `work/words.json` shows that the edit keeps no words, both `simple` and `voice` mix the requested beds.
 Music sits `sound.music_gap_db` below the loudness target, before the master gain, and ambience stays at `sound.ambience_db`. Neither ducks
 under wind or trail noise. Fades, beat alignment and the dip before a peak still apply when configured.
 With speech, use `audio.chain = "voice"` for soundscape beds. The simple chain reports skipped beds in QA notices.

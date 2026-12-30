@@ -126,6 +126,25 @@ def test_low_crest_is_squashed_not_corrupted():
 
     cause, fix = explain("crest", {"crest": 6.2, "min_crest": 9.0})
     assert "6.2" in cause and "corrupted" not in cause and "qa.min_crest" in fix
+    cause, _ = explain("crest", {"crest": 14.0, "crest_med": 6.2, "min_crest": 9.0})
+    assert "6.2" in cause and "14.0" not in cause
+
+
+@pytest.mark.parametrize("floor", [None, "not measured (too little room tone between words)", -38.0])
+def test_missing_pauses_are_not_reported_as_hiss(floor):
+    from rushes.failed_checks import failed_checks
+    from rushes.gatehelp import failure
+
+    facts = {"floor_pause": floor}
+    message, fix = failure("QA", ["pause_floor"], facts)
+    (check,) = failed_checks(["pause_floor"], {"loudness": facts})
+    if floor == -38.0:
+        assert "-38.0" in message and "too loud" in check["sentence"]
+        assert "audio.denoise" in check["fix"]
+    else:
+        assert "not measured" in message and "not measured" in check["sentence"]
+        assert "hiss" not in message and "audio.denoise" not in fix
+        assert check["fix"] == fix and not check["fixable"]
 
 
 def test_track_hint_suggests_the_best_other_stream():

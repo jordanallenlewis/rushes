@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from .cut_spans import minus
 from .media import r128
 
 BANDS = [
@@ -135,14 +136,17 @@ def hf_ratio(sp: np.ndarray, sr: int, cut: float = HF_CUT) -> float | None:
     return band_ratio(sp, sr, cut, None)
 
 
+def word_spans(words: list[tuple[float, float]], loud: list[tuple[float, float]] | None = None) -> list[tuple[float, float]]:
+    """A start alone gives one 50 ms frame. Stop even that frame at a passage kept without words."""
+    spans = [(a, b if b > a else a + 0.05) for a, b in words if b >= a]
+    return minus(spans, loud) if loud else spans
+
+
 def _timed_samples(x: np.ndarray, sr: int, words: list[tuple[float, float]] | None) -> tuple[np.ndarray, list[tuple[int, int]]]:
     """Join timed words once, keeping their original sample ranges for wall-clock measurements."""
     if not words:
         return x, [(0, len(x))]
-    spans = [(a, b) for a, b in words if b > a]
-    if not spans:  # Point timings identify only the 50 ms analysis frame at each word.
-        spans = [(a, a + 0.05) for a, b in words if a == b]
-    ranges = [(max(0, round(a * sr)), min(len(x), round(b * sr))) for a, b in speech_phrases(spans, 0.0)]
+    ranges = [(max(0, round(a * sr)), min(len(x), round(b * sr))) for a, b in speech_phrases(word_spans(words), 0.0)]
     ranges = [(i, j) for i, j in ranges if j > i]
     return (np.concatenate([x[i:j] for i, j in ranges]) if ranges else x[:0]), ranges
 
@@ -152,7 +156,9 @@ def word_samples(x: np.ndarray, sr: int, words: list[tuple[float, float]] | None
     return _timed_samples(x, sr, words)[0]
 
 
-def _speech(x: np.ndarray, sr: int) -> np.ndarray:
+def speech_samples(x: np.ndarray, sr: int, words: list[tuple[float, float]] | None = None) -> np.ndarray:
+    """Apply the speech level threshold inside the kept words, or across the track without timings."""
+    x = word_samples(x, sr, words)
     x = x.mean(1) if x.ndim > 1 else x
     fr, _n = frames(np.asarray(x, np.float32), sr)
     if len(fr) == 0:
@@ -165,7 +171,7 @@ def tone_ratios(x: np.ndarray, sr: int, words: list[tuple[float, float]] | None 
     """Speech energy ratios in dB over the kept words when timed. Exclude rumble from the HF reference so
     high-pass filtering alone cannot raise the measured brightness. Low-mid and sub-150 shares use the whole band."""
     # Select before estimating speech levels. A loud passage without words can drown out the voice.
-    sp = _speech(word_samples(x, sr, words), sr)
+    sp = speech_samples(x, sr, words)
     return {
         "hf_ratio": band_ratio(sp, sr, HF_CUT, None, ref_lo=BOOM_CUT),
         "lowmid_ratio": band_ratio(sp, sr, *LOWMID),
@@ -173,9 +179,9 @@ def tone_ratios(x: np.ndarray, sr: int, words: list[tuple[float, float]] | None 
     }
 
 
-def speech_hf_ratio(x: np.ndarray, sr: int) -> float | None:
+def speech_hf_ratio(x: np.ndarray, sr: int, words: list[tuple[float, float]] | None = None) -> float | None:
     """``hf_ratio`` of the speech frames of ``x`` (mono or ``(n, channels)``), picked as ``measure`` picks them."""
-    return hf_ratio(_speech(x, sr), sr)
+    return hf_ratio(speech_samples(x, sr, words), sr)
 
 
 def momentary_series(path: str | Path) -> list[float]:
@@ -342,18 +348,23 @@ def dynamics_gates(
 
 
 def measure(
-    path: str | Path, words: list[tuple[float, float]] | None = None, loud: list[tuple[float, float]] | None = None
+    path: str | Path,
+    words: list[tuple[float, float]] | None = None,
+    loud: list[tuple[float, float]] | None = None,
+    *,
+    skip_s: float = 0.0,
 ) -> dict:
-    """Use the full track for delivery levels and clipping, timed words for voice levels and ordinary pauses for room tone."""
+    """Use the full track for delivery levels and clipping, timed words for voice levels and ordinary pauses for room tone.
+    Word and pause times start after the intro. An empty list confirms there are no words. None means unknown timings."""
     x2, sr = sf.read(str(path), dtype="float32", always_2d=True)
-    x = x2.mean(1)  # levels on the mid channel (a centred voice reads as one channel of it); peaks on every channel
-    fr, n = frames(x, sr)
-    if len(fr) == 0:
+    if not len(x2):
         return {"file": str(path), "dur": 0.0, "I": -70.0, "TP": -70.0, "LRA": 0.0, "clipped": 0}
+    body = x2[round(skip_s * sr) :]
+    fr, n = frames(body.mean(1), sr)  # Start the 50 ms and 400 ms windows where the edit starts.
     frms = np.sqrt((fr.astype(np.float64) ** 2).mean(1)) + 1e-12
     fdb = 20 * np.log10(frms)
-    voice, ranges = _timed_samples(x2, sr, words)
-    sp = _speech(voice, sr)
+    voice, ranges = (body[:0], []) if words == [] else _timed_samples(body, sr, words)
+    sp = speech_samples(voice, sr)
     # A 400 ms peak window must be continuous. Joining separate syllables can hide a flattened voice.
     act = np.zeros(len(fr), bool)
     for i, j in ranges:
@@ -366,7 +377,7 @@ def measure(
     m = r128(path)
     res = {
         "file": str(path),
-        "dur": round(len(x) / sr, 2),
+        "dur": round(len(x2) / sr, 2),
         "I": m["I"],
         "LRA": m["LRA"],
         "TP": m["TP"],
@@ -374,7 +385,7 @@ def measure(
         "peak": round(db(np.abs(x2).max()), 2),
         "floor": round(db(np.sqrt((q**2).mean())), 1),
         "clipped": int((np.abs(x2) >= 0.999).sum()),
-        "speech_frac": round(sp.size / fr.size, 3),
+        "speech_frac": round(sp.size / fr.size, 3) if fr.size else 0.0,
         "crest_med": None,
     }
     if sp.any():

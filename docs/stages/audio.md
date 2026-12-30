@@ -12,8 +12,8 @@ The sound of a join can change some frames away from its picture (`split` in `wo
 recording, or a J-cut or an L-cut, see [cut](cut.md)). The join is then made where the sound changes, by whole samples, and what one piece
 gives the other one loses, so the length stays the same.
 
-**Edits without speech.** Rushes uses this mode only when `work/words.json` is readable and contains zero words
-and the edit has no words. Missing or unreadable timing data leaves the usual voice processing and tone checks in place.
+**Edits without speech.** Rushes uses this mode when a readable `work/words.json` shows that the recording
+has no words or the edit kept none of them. Missing or unreadable timing data leaves the usual voice processing and tone checks in place.
 Both chains use the stereo master bus in this mode. Rushes keeps `audio.highpass`, explicit `audio.eq` bands,
 the loudness target and true-peak limiting. It skips voice cleanup, shaping and dynamics and records the reason in
 `work/audio.json`. Wind and other location sound leave music and ambience at their between-phrases levels.
@@ -107,15 +107,18 @@ With the voice chain, `audio` gates the finished mix (and `qa` gates the deliver
 | `pause_floor` | Room tone in the pauses (10th percentile of 50 ms frames at least 120 ms from any word) is at or below the limit. Pauses of digital silence count as -100 dBFS. | `qa.max_pause_floor` |
 | `no_clipping` | No sample reaches full scale. | |
 
-On both chains, `qa` follows the word times through the cut. It compares the same words in the cut recording
+Both chains use the kept words to decide whether to adjust the tone of the voice.
+The final check compares the same words in the cut recording
 (`work/voice_edit.wav`) and the finished voice before music and effects (`work/voice_bus.wav`). It also reports
 what those words sound like in the delivered mix under `info.tone.mix`. Music and effects can change those
 numbers, so only the voice comparison can fail the tone checks.
-If the transcript gives only start times, Rushes uses 50 ms at each start. If timings are missing or
+For each word with only a start time, Rushes uses up to 50 ms from that start. It stops at a loud passage
+or an inserted intro and skips words marked as unheard. If timings are missing or
 unreadable, the tone check estimates speech from sound levels as before.
 
-The voice level and peak checks use the timed words. Each 400 ms peak window must fit inside continuous
-speech. A passage kept for its sound and marked `loud` in the edit counts toward overall loudness, true peak
+The voice level and peak checks use the timed words. The peak check starts its 400 ms windows after any
+opening intro and counts only windows that fit inside continuous speech. A passage kept for its sound and
+marked `loud` in the edit counts toward overall loudness, true peak
 and clipping. It cannot supply a voice peak or a sample of background noise between words.
 
 - `harshness`: the voice may be at most `qa.max_harshness` (1 dB) brighter than its source. Brightness is the speech frames' energy above 5 kHz relative to the energy from 150 Hz up (`audiolab.tone_ratios`). A voice more than 2.5 dB darker than its source gets a notice ("may sound dull", naming `audio.deesser` and `audio.eq`), never a failure.

@@ -126,7 +126,16 @@ from .. import voice_lead as VL
 from ..artifacts import artifact_names, read_artifact, write_artifact
 from ..audio import beats as beatlib
 from ..audio import sfxfamily, soundrun
-from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios, word_samples
+from ..audiolab import (
+    BOOM_SOURCE_RISE,
+    dynamics_gates,
+    lag_samples,
+    measure,
+    speech_dynamics,
+    tone_ratios,
+    word_samples,
+    word_spans,
+)
 from ..cache import read_text_shared
 from ..canvas import crop_notice
 from ..caption_band import Band
@@ -215,14 +224,14 @@ class QARun:
             )
         return self._arts["speech"]
 
-    @property
+    @functools.cached_property
     def word_times(self) -> list[tuple[float, float]]:
-        return [(float(w[0]), float(w[1])) for w in self.speech_words]
+        return word_spans([(float(w[0]), float(w[1])) for w in self.speech_words], loud_spans(self.edl or {}))
 
     @property
     def no_speech(self) -> bool:
         """An empty transcript or a cut that removed every word. Missing timings alone prove neither."""
-        return not self.speech_words and (self.transcript == [] or bool(self.transcript and (self.edl or {}).get("pieces")))
+        return soundrun.no_speech(self.transcript, self.word_times, (self.edl or {}).get("pieces"))
 
     @property
     def fps(self) -> float:
@@ -386,6 +395,9 @@ def voice_dynamics_info(r: QARun) -> None:
     """Report speech-only voice LRA and the spread of p90 speech level across 30 s windows; never add a gate."""
     import soundfile as sf  # noqa: PLC0415
 
+    if r.no_speech:
+        r.info["voice_dynamics"] = "not measured (no speech in this edit)"
+        return
     voice = r.ctx.w("voice_bus.wav")
     if not voice.exists():
         r.info["voice_dynamics"] = "not measured (no voice bus)"
@@ -606,7 +618,9 @@ def dialogue_change(master: np.ndarray, voice: np.ndarray, sr: int, words: list)
     end = min(len(voice), len(master))
     step = round(0.1 * sr)
     gains = []
-    for a in range(max(0, end - 2 * sr), end - step + 1, step):
+    # Include both ends even if the spoken samples do not fill an exact number of windows.
+    start = max(0, end - 2 * sr)
+    for a in np.linspace(start, end - step, (end - start) // step, dtype=int):
         x, y = voice[a : a + step], master[a : a + step]
         power = float(x @ x)
         if len(x) == len(y) == step and power > step * 1e-5:
@@ -683,9 +697,9 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
 
     head = round(offset * sr)
     voice = r.ctx.w("voice_bus.wav")
-    if words and voice.exists():
-        start = max(0, round(words[-1][1] * sr) - 2 * sr)
-        closing = [(w[0] - start / sr, w[1] - start / sr) for w in words if w[1] > start / sr]
+    if r.word_times and voice.exists():
+        start = max(0, round(r.word_times[-1][1] * sr) - 2 * sr)
+        closing = [(a - start / sr, b - start / sr) for a, b in r.word_times if b > start / sr]
         change = dialogue_change(mono(wav, head + start), mono(voice, start), sr, closing)
         r.info["final_dialogue_change_db"] = change if change is not None else "not measured (too little speech)"
         r.info["final_dialogue_music"] = soundrun.has_music(r.art("work/audio.json", "audio", {}) or {})
@@ -716,14 +730,11 @@ def sound_gates(r: QARun) -> None:
     ctx, Q = r.ctx, r.Q
     wav = ctx.w("qa_audio.wav")
     run(["ffmpeg", "-v", "error", "-y", "-i", r.master, "-map", "0:a:0", "-c:a", "pcm_f32le", wav])
-    offset = master_offset_s(r.edl, r.master_json)
-    words = [(a + offset, b + offset) for a, b in r.word_times]
-    loud = [(a + offset, b + offset) for a, b in loud_spans(r.edl)]
-    if offset:
-        loud.append((0.0, offset))
+    words = r.word_times if r.word_times or r.no_speech else None
+    loud = loud_spans(r.edl)
     if master_tail_s(r.edl, r.master_json) and "runtime" in r.edl:
-        loud.append((offset + r.edl["runtime"], math.inf))
-    m = measure(wav, words or None, loud)
+        loud.append((r.edl["runtime"], math.inf))
+    m = measure(wav, words, loud, skip_s=master_offset_s(r.edl, r.master_json))
     audio_offset_check(r, wav)
     harshness_check(r, wav)
     voice_dynamics_info(r)

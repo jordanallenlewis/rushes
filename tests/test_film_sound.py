@@ -139,11 +139,14 @@ def test_one_very_short_word_never_drives_the_limiter(ctx_factory):
     assert rep["stages"]["master"]["gain_db"] <= chain.BED_HEADROOM + 0.01
 
 
-def test_too_little_speech_is_reported_before_the_final_check(ctx_factory):
+def test_too_little_speech_is_reported_before_the_final_check(ctx_factory, monkeypatch):
+    messages = []
+    monkeypatch.setattr("rushes.stages.audio.log", messages.append)
     x = np.random.default_rng(7).normal(0, 0.05, SR * 3)
     rep, _ = _run(ctx_factory, x, [(1.0, 1.02)], **{"sound.music": "none", "qa.warn_only": ["pause_floor"]})
     assert "crest" not in rep["gates"]
     assert "not measured" in rep["notes"]["crest"]
+    assert "not measured" in messages[-1] and "None" not in messages[-1]
 
 
 def test_intro_and_loud_sound_are_not_room_tone(ctx_factory):
@@ -175,6 +178,34 @@ def test_silent_pauses_and_sparse_words_are_measured(tmp_path):
     sf.write(tmp_path / "line.wav", line, SR, subtype="FLOAT")
     assert m["crest"] == pytest.approx(measure(tmp_path / "line.wav")["crest"], abs=0.5)
     assert m["crest_med"] is None or m["crest_med"] > 0
+
+
+def test_an_intro_cannot_hide_a_flattened_word(ctx_factory):
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**load("talking-head").values)
+    master = ctx.w("master.wav")
+    voice = 0.1 * np.sin(2 * np.pi * 200 * np.arange(SR) / SR)
+    voice[round(0.9 * SR)] = 0.8  # A single high peak in the next word.
+    sf.write(master, np.concatenate([np.ones(SR // 10), voice]), SR, subtype="FLOAT")
+    r = qa.QARun(ctx, ctx.profile.section("qa"), master, {})
+    r._arts = {
+        "work/edl.json": {"pieces": [{"out0": 0, "out1": 1}], "runtime": 1, "fps": 30},
+        "work/words_out.json": [[0, 0.41, "one"], [0.87, 0.99, "two"]],
+        "out/master.json": {"intro_frames": 3, "bumper_frames": 3},
+        "work/audio.json": {"limiter_share": 0.0},
+    }
+    qa.sound_gates(r)
+    m = r.info["loudness"]
+    assert m["crest"] > 9 and m["crest_med"] == pytest.approx(3.01, abs=0.01)
+    assert not r.gates["crest"] and not r.gates["no_clipping"]
+
+
+def test_clipping_counts_even_without_a_full_speech_frame(tmp_path):
+    path = tmp_path / "short.wav"
+    sf.write(path, np.ones(SR // 30), SR, subtype="FLOAT")
+    m = measure(path, [])
+    assert m["clipped"] == SR // 30 and "crest" not in m
 
 
 @pytest.mark.parametrize("seconds", [2, 8])

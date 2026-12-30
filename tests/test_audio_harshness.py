@@ -10,6 +10,7 @@ import pytest
 import soundfile as sf
 from scipy import signal
 
+from rushes.artifacts import read_artifact, write_artifact
 from rushes.profiles import load
 
 from .conftest import has_ffmpeg
@@ -116,8 +117,6 @@ def test_qa_harshness_gate_fails_a_brighter_master_and_logs_both_numbers(ctx_fac
 @pytest.mark.parametrize("changed_voice", [False, True])
 @pytest.mark.parametrize("points", [False, True])
 def test_tone_checks_only_the_words(ctx_factory, tmp_path, changed_voice, points):
-    from rushes.artifacts import write_artifact
-
     voice, words = speechlike(6.0, seed=8, level=0.03)
     noise = _bright(np.random.default_rng(1).normal(0, 0.3, 8 * SR), -10)
     ctx = ctx_factory()
@@ -132,23 +131,80 @@ def test_tone_checks_only_the_words(ctx_factory, tmp_path, changed_voice, points
         assert r.info["tone"]["source"] == r.info["tone"]["voice"]
 
 
-def test_tone_skips_a_cut_that_keeps_no_words(ctx_factory, tmp_path):
-    from rushes.stages import qa
+def test_voice_times_stop_at_a_loud_cut(ctx_factory):
+    from rushes.audiolab import word_samples
+    from rushes.stages import audio, qa
 
-    ctx = ctx_factory(**load("talking-head").values)
-    master = tmp_path / "master.wav"
-    sf.write(master, np.random.default_rng(4).normal(0, 0.08, SR * 3), SR, subtype="FLOAT")
-    r = qa.QARun(ctx, ctx.profile.section("qa"), master, {})
-    r._arts["work/words.json"] = [{"w": "go", "t0": 0.1, "t1": 0.4}]
-    r._arts["work/edl.json"] = {"pieces": [{"src0": 1.0, "src1": 4.0, "out0": 0.0, "out1": 3.0}]}
-    r._arts["work/audio.json"] = {"limiter_share": 0.0, "voice_floor_in_master": -65.0}
+    ctx = ctx_factory()
+    pieces = [
+        {"src0": 0, "src1": 1, "out0": 0, "out1": 1},
+        {"src0": 3, "src1": 5, "out0": 1, "out1": 3, "loud": True},
+    ]
+    words = [
+        {"t0": 0.2, "t1": 0.4, "w": "one", "unheard": True},
+        {"t0": 0.99, "t1": 0.99, "w": "two"},
+        {"t0": 3.2, "t1": 3.4, "w": "three"},
+    ]
+    write_artifact(ctx.w("words.json"), "words", words)
+    r = qa.QARun(ctx, {}, ctx.w("mix.wav"), {})
+    r._arts["work/edl.json"] = {"pieces": pieces}
+    samples = np.arange(300)
+    for times in (r.word_times, audio._words_out(ctx, pieces)):
+        assert word_samples(samples, 100, times).tolist() == [99]
+
+
+@pytest.mark.parametrize("chain", ["voice", "simple"])
+@pytest.mark.parametrize("keep_words", [True, False])
+def test_audio_and_qa_follow_the_same_words(ctx_factory, chain, keep_words):
+    from rushes.stages import audio, qa
+
+    from .test_sound_stage import OFF, _ctx
+
+    voice, words = _sample_voice(0.6, 8.4)
+    tail = 0.225 * np.tanh(np.random.default_rng(1).standard_normal(7 * SR))
+    ctx = _ctx(ctx_factory, np.concatenate([voice * 0.45, tail]), words, **OFF, **{"audio.chain": chain, "qa.min_crest": 9.0})
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    (piece,) = edl["pieces"]
+    start = 8.4 if keep_words else 0.0
+    edl["runtime"] = start + 7
+    edl["pieces"] = [piece | {"src1": 8.4, "out1": 8.4, "f1": 252}] if keep_words else []
+    edl["pieces"].append(
+        piece
+        | {
+            "src0": 8.4,
+            "out0": start,
+            "out1": start + 7,
+            "f0": round(start * 30),
+            "f1": round((start + 7) * 30),
+            "sids": [],
+            "loud": True,
+        }
+    )
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    audio.audio(ctx)
+    rep = read_artifact(ctx.w("audio.json"), "audio")
+    r = qa.QARun(ctx, ctx.profile.section("qa"), ctx.w("mix.wav"), {})
     qa.sound_gates(r)
+    assert all(r.gates.values()), r.info
+    if keep_words:
+        assert {"harshness", "lowmid", "boom", "audio_offset"} <= r.gates.keys()
+        if chain == "voice":
+            assert rep["stages"]["bright_match"]["source_hf_ratio"] == r.info["tone"]["source"]["hf_ratio"]
+            assert rep["stages"]["tone_match"]["source_hf_ratio"] == rep["in"]["hf_ratio"]
+            assert rep["stages"]["warmth"]["mud_db"] == 0
+        else:
+            assert rep["levelling"]["tone_match"]["source_hf_ratio"] < -10
+        return
+    assert rep["no_speech"] and not {"crest", "pause_floor"} & rep["gates"].keys()
+    assert rep["voice"]["speech_frac"] == 0 and rep["out"]["hf_ratio"] is None
+    assert "no speech in this edit" in r.info["voice_dynamics"]
     assert r.info["tone"] == "not checked (no speech in this edit)"
     assert "not measured" in r.info["loudness"]["crest"]
     assert "not measured" in r.info["loudness"]["floor_pause"]
     assert "not measured" in r.info["audio_offset_ms"]
     assert not {"harshness", "lowmid", "boom", "audio_offset", "crest", "pause_floor"} & r.gates.keys()
-    assert {"loudness", "true_peak", "no_clipping", "limiter"} <= r.gates.keys()
+    assert {"loudness", "true_peak", "no_clipping"} <= r.gates.keys()
+    assert ("limiter" in r.gates) == (chain == "voice")
 
 
 def test_qa_harshness_passes_highpass_only(ctx_factory, tmp_path):
@@ -220,8 +276,6 @@ def test_deesser_band_never_reaches_under_4500_hz():
 
 @pytest.mark.parametrize("transcript", ["empty", "missing", "broken", "edited_words", "source_words"])
 def test_noise_only_skips_tone_gates_with_confirmed_empty_transcript(ctx_factory, tmp_path, transcript):
-    from rushes.artifacts import write_artifact
-
     ctx = ctx_factory()
     ctx.work.mkdir(parents=True, exist_ok=True)
     if transcript == "broken":
@@ -337,10 +391,10 @@ def _finished(tmp_path, x, words, **cfg):  # noqa: ANN001, ANN003, ANN202
     sf.write(src, x, SR, subtype="FLOAT")
     rep = finish(src, words, {"target_lufs": -14.0, "true_peak": -1.5, **cfg}, tmp_path / "w")
     bus, _ = sf.read(tmp_path / "w" / "voice_bus.wav", dtype="float32")
-    return rep, bus, round(tone_ratios(bus, SR)["hf_ratio"] - tone_ratios(x, SR)["hf_ratio"], 2)
+    return rep, bus, round(tone_ratios(bus, SR, words)["hf_ratio"] - tone_ratios(x, SR, words)["hf_ratio"], 2)
 
 
-@pytest.mark.parametrize(("t0", "seconds"), [(0.6, 2.0), (37.5, 2.0), (37.5, 3.0)])
+@pytest.mark.parametrize(("t0", "seconds"), [(0.6, 2.0), (37.5, 2.0), (0.6, 3.0)])
 def test_a_clip_of_a_few_words_is_no_brighter_than_the_final_check_allows(tmp_path, t0, seconds):
     """#1007: tone match measured before the peaks were caught, and catching them made a short clip more than 1 dB brighter."""
     x, words = _sample_voice(t0, seconds)
@@ -381,7 +435,7 @@ def test_a_final_bass_correction_cannot_undo_the_brightness_check(tmp_path, monk
         return (y, info) if len(calls) == 1 else (_bright(x, 6.0), info | {"shelf_db": -1.0})
 
     monkeypatch.setattr(chain, "boom_match", boom)
-    rep, _, delta = _finished(tmp_path, *_sample_voice(37.5, 3.0))
+    rep, _, delta = _finished(tmp_path, *_sample_voice(0.6, 3.0))
     bright = rep["stages"]["bright_match"]
     assert delta <= round(bright["before_hf_ratio"] - bright["source_hf_ratio"], 2)
     assert len(calls) == 2 and bright["shelf_db"] == 0
@@ -418,9 +472,11 @@ def test_both_shelves_share_one_budget(tmp_path, monkeypatch):
     rooms = []
     real = chain.bright_match
     monkeypatch.setattr(
-        chain, "bright_match", lambda x, sr, ref, over, limit, cap: rooms.append(cap) or real(x, sr, ref, over, limit, cap)
+        chain,
+        "bright_match",
+        lambda x, sr, ref, over, limit, cap, **kw: rooms.append(cap) or real(x, sr, ref, over, limit, cap, **kw),
     )
-    rep, _, _ = _finished(tmp_path, *_sample_voice(0.6, 1.0))
+    rep, _, _ = _finished(tmp_path, *_sample_voice(37.5, 3.0))
     first, last = (rep["stages"][k]["shelf_db"] for k in ("tone_match", "bright_match"))
     assert first < 0 and rooms == [pytest.approx(chain.TONE_MAX + first)] and -first - last <= chain.TONE_MAX
 
@@ -432,7 +488,7 @@ def test_the_bass_stays_in_its_limit_when_the_treble_is_taken_back(tmp_path, mon
     asked = []
     real = chain.boom_match
     monkeypatch.setattr(chain, "boom_match", lambda *a, **k: asked.append(1) or real(*a, **k))
-    x, words = _sample_voice(37.5, 3.0)
+    x, words = _sample_voice(0.6, 3.0)
     rep, _, _ = _finished(tmp_path, x, words)
     assert rep["stages"]["bright_match"]["shelf_db"] < 0 and len(asked) >= 2
     boom = rep["stages"]["boom_match"]
