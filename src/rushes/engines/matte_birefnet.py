@@ -96,7 +96,7 @@ MEAN_FP16_ALPHA_DIFF = 0.5 / 255
 P999_FP16_ALPHA_DIFF = 4 / 255
 MAX_FP16_ALPHA_DIFF = 64 / 255
 ALPHA_HEALTH_VERSION = 4
-BEST_EDGE_VERSION = 1  # the client's close-up selection, blending and guidance, only in Best edge range keys
+BEST_EDGE_VERSION = 2  # close-up selection, blending and guidance in Best edge range keys and timings
 MAX_HEALTH_COMPARISONS = 2
 BLACK_ALPHA = 0.05  # an alpha that nowhere exceeds this is all black
 _FP16_LOCK = threading.Lock()
@@ -527,26 +527,30 @@ def _ort_run(sess, inp: str, out: str, x: np.ndarray, *, io_binding: bool) -> np
         sess.run_with_iobinding(binding, **kwargs)
         return np.asarray(binding.copy_outputs_to_cpu()[0])
 
-    hooks = INFERENCE_HOOKS.get()
-    if hooks is None or not hasattr(sess, "get_session_options"):
+    active = INFERENCE_HOOKS.get()
+    if active is None or not hasattr(sess, "get_session_options"):
         return run()
     import onnxruntime as ort  # noqa: PLC0415
 
-    # Keep the CUDA wrapper's arena shrink request. Never share a termination flag with another call.
-    options = getattr(sess, "_options", ort.RunOptions)()
+    # Reuse the CUDA arena until the stage releases the session. Only the stop flag is needed per call.
+    options = ort.RunOptions()
 
     def stop() -> None:
         options.terminate = True
 
+    hooks, cancelled = active
     hooks.add(stop)
     try:
-        return run(run_options=options)
-    except Exception as exc:
-        if options.terminate:
-            raise EngineError("failed", "The cut-out was cancelled.") from exc
-        raise
+        if not cancelled():  # A stop between precision checks has already fired the hooks.
+            result = run(run_options=options)
+            if not options.terminate:
+                return result
+    except Exception:
+        if not options.terminate:
+            raise
     finally:
         hooks.discard(stop)
+    raise EngineError("failed", "The cut-out was cancelled.")
 
 
 def _input_picture(x: np.ndarray, i: int) -> np.ndarray:

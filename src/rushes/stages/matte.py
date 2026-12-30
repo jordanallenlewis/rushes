@@ -1413,7 +1413,8 @@ def matte(ctx: Ctx) -> None:
                     with contextlib.ExitStack() as hooks:
                         if best and client is None:
                             stops = ctx._shared.setdefault("cancel_hooks", set())
-                            hooks.callback(INFERENCE_HOOKS.reset, INFERENCE_HOOKS.set(stops))
+                            token = INFERENCE_HOOKS.set((stops, lambda: run_cancelled(ctx)))
+                            hooks.callback(INFERENCE_HOOKS.reset, token)
                         if client is not None and not splits:
                             hooks.enter_context(room.held(ordinal, limit))  # it says nothing of when it holds frames
                         elif client is not None:

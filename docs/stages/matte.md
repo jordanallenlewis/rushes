@@ -162,6 +162,7 @@ and dark edges in the original picture. The usual smoothing over time and feathe
 
 At a stride of one, that means up to four model calls per picture instead of one. At higher strides,
 Rushes can reuse the close-ups for up to two still pictures, checking the original picture each time.
+With smoothing turned off, each picture gets its own close-ups.
 Movement can trigger an earlier update, so the relative cost can be higher.
 The [studio](../how-to/gui.md#cutout-edge) shows timings from this computer.
 The [benchmark](../explanation/matting-benchmark.md#how-steady-is-best-edge) compares how much the edge

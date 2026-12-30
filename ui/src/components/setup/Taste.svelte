@@ -1,7 +1,6 @@
 <script lang="ts">
   import { app } from '../../lib/app.svelte';
   import { hub } from '../../lib/hub.svelte';
-  import { picked } from '../../lib/localModels';
   import { downloads } from '../../lib/setupDownloads.svelte';
   import { captionFaces, setupTaste as taste } from '../../lib/setupTaste.svelte';
   import { shapeOf } from '../../lib/start';
@@ -35,7 +34,8 @@
   const setting = (key: string, fallback: string | number | boolean) => taste.options.set[key] ?? facts[key] ?? fallback;
   const cutout = $derived(taste.options.answers.camoverlay_style === 'cutout' || setting('bokeh.enabled', false) === true);
   const matte = $derived(downloads.advice?.rows.find(r => r.job === 'matte'));
-  const selected = $derived(matte && picked(matte, downloads.picks));
+  const selected = $derived(matte?.options.length
+    ? downloads.rows.selected.find(r => r.job === 'matte')?.option ?? matte.current : undefined);
   // The fastest automatic choice can be MediaPipe even on a computer that can run Best edge.
   const edgeModel = $derived(!downloads.picks.matte && matte?.origin === 'automatic'
     && selected?.computer === 'local' && selected.engine === 'matte/mediapipe'
@@ -203,7 +203,7 @@
               Rushes can show the extra time after you try Best edge on a short clip here.
             {/if}
           </p>
-        {:else if cutout}<p>Rushes needs a model to separate you from the background.</p>{/if}
+        {:else if cutout}<p>MediaPipe uses Standard. Best edge needs BiRefNet.</p>{/if}
       </details>
       <details name="setup-taste-options">
         <summary>Output and clips</summary>

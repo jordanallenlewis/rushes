@@ -144,7 +144,7 @@ it('keeps Standard selected, offers the measured cost and saves Best edge only o
   await fireEvent.change(screen.getByLabelText('Cutout edge'), { target: { value: 'standard' } });
   expect(setupTaste.draft?.set['matte.params.edge']).toBe('standard');
   show(undefined, 'matte/mediapipe');
-  await screen.findByText(/needs a model to separate/);
+  await screen.findByText(/Best edge needs BiRefNet/);
   expect(screen.queryByLabelText('Cutout edge')).toBeNull();
 });
 
@@ -168,16 +168,20 @@ it('offers local BiRefNet beside automatic MediaPipe and keeps paired computer c
   expect(downloads.picks).toEqual({});
   expect(setupTaste.draft?.set['matte.params.edge']).toBeUndefined();
   downloads.picks = { matte: keyOf(cpu) };
-  await screen.findByText(/needs a model to separate/);
+  await screen.findByText(/Best edge needs BiRefNet/);
   expect(screen.queryByLabelText('Cutout edge')).toBeNull();
   downloads.picks = {};
   show(cpu, [remote, cpu]);
-  await screen.findByText(/needs a model to separate/);
+  await screen.findByText(/Best edge needs BiRefNet/);
   expect(screen.queryByLabelText('Cutout edge')).toBeNull();
   show(remote);
+  // Setup keeps an automatic suggestion local until the other computer is explicitly chosen.
+  expect(downloads.rows.selected[0].option).toBe(local);
+  expect(await screen.findByText(/3.7 times as long/)).toHaveTextContent('this computer');
+  downloads.picks = { matte: keyOf(remote) };
   await screen.findByText(/other computer/);
   expect(screen.queryByText(/suggests Best edge|times as long/)).toBeNull();
-  expect(downloads.picks).toEqual({});
+  expect(downloads.picks).toEqual({ matte: keyOf(remote) });
 });
 
 it('offers the built-in suggestion when a saved taste has been removed', async () => {

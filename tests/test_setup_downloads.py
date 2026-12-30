@@ -47,7 +47,9 @@ def test_edge_choice_uses_birefnet_and_only_suggests_it_on_a_roomy_graphics_card
     def option(d):
         monkeypatch.setattr(model_devices, "readings", lambda _: [d])
         result = studio.answer("talking-head", [], {"preview": draft})
-        return next(r["current"] for r in result["rows"] if r["job"] == "matte")
+        row = next(r for r in result["rows"] if r["job"] == "matte")
+        assert {o["engine"] for o in row["options"]} == {"matte/birefnet"}
+        return row["current"]
 
     cpu = option(device())
     assert cpu["engine"] == "matte/birefnet" and not cpu["edge"]["suggest"]
@@ -75,6 +77,8 @@ def test_edge_speed_compares_only_completed_local_runs_with_matching_settings(st
     params = {"model": "portrait", "precision": "fp16"}
     ctx = EngineCtx("cuda", tmp_path, params, lambda _: None, take=tmp_path)
     best = replace(ctx, params={**params, "edge": "best"})
+    # Older comparisons could mix different smoothing settings.
+    lanes.learn(lanes.HERE, "matte-edge/1:portrait:cuda:ratio", 10.5)
     for other in (replace(best, take=None), replace(best, backend="remote:cuda"), replace(best, cancelled=lambda: True)):
         record(other, req, 64, 36, 6, 10.5, 7.5)
     record(best, req, 64, 36, 5, 10.5, 7.5)
@@ -82,6 +86,8 @@ def test_edge_speed_compares_only_completed_local_runs_with_matching_settings(st
     assert edge() == {"suggest": True, "ratio": None, "extra": None}
     record(ctx, replace(req, stride=1), 64, 36, 6, 1, None)
     record(replace(ctx, params={**params, "trt": True}), req, 64, 36, 6, 1, None)
+    record(replace(ctx, params={**params, "temporal": 0}), req, 64, 36, 6, 1, None)
+    record(replace(ctx, params={**params, "cuda_algo": "heuristic"}), req, 64, 36, 6, 1, None)
     record(ctx, req, 128, 72, 6, 1, None)
     record(best, req, 64, 36, 6, 10.5, 7.5)
     assert edge() == {"suggest": True, "ratio": None, "extra": 1.25}

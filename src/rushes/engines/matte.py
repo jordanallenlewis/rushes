@@ -28,6 +28,7 @@ Engines: ``matte/birefnet`` (``matte_birefnet``) and ``matte/mediapipe`` (``matt
 Invariants:
 - Keep all frame queues within the effective byte budget or refuse the request. Test: tests/test_matte.py::test_matte_plan_fits_its_byte_budget_or_refuses
 - Best edge reserves space for blending and never queues another inference behind a close-up. Test: tests/test_best_edge.py::test_best_edge_budget_at_4k
+- With smoothing off, each picture gets its own close-ups. Test: tests/test_best_edge.py::test_zero_temporal_keeps_each_key_pictures_own_edge
 - Retained guides cannot occupy a lent frame budget. Test: tests/test_matte_finish.py::test_a_prefetched_piece_cannot_keep_the_next_pieces_frame_budget
 - Check the worker's low alpha before finishing. Test: tests/test_matte_finish.py::test_finish_checks_the_low_alpha_before_decoding
 - Remote stride reconstruction and refinement reuse the proxy pass. Test: tests/test_matte.py::test_remote_two_decodes_match_reference
@@ -617,7 +618,9 @@ class Timings:
 MATTE_FRAME_BUDGET = 384 * 2**20  # default bytes of frames all of a matte's queues may hold together
 MIN_FRAMES = 9  # the smallest pipeline: one frame in each queue, the decoder's and the post-processing's own
 # Best edge makes its local model calls on the stage thread. A native call can register its own stop hook.
-INFERENCE_HOOKS: contextvars.ContextVar[set | None] = contextvars.ContextVar("rushes_matte_hooks", default=None)
+INFERENCE_HOOKS: contextvars.ContextVar[tuple[set, Callable[[], bool]] | None] = contextvars.ContextVar(
+    "rushes_matte_hooks", default=None
+)
 _FRAME_BUDGET: contextvars.ContextVar[int | None] = contextvars.ContextVar("rushes_matte_frame_budget", default=None)
 _FRAME_POOL: contextvars.ContextVar[ThreadPoolExecutor | None] = contextvars.ContextVar("rushes_matte_pool", default=None)
 
@@ -980,7 +983,7 @@ def _finish(
                             a16,
                             crops,
                             lambda: _cancelled(ctx),
-                            guide=g if stride > 1 else None,
+                            guide=g if stride > 1 and strength else None,
                             refresh=reset or i % stride == 0,
                         )
                     _cancelled(ctx)

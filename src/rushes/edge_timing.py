@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 def record(ctx: EngineCtx, req: MatteReq, width: int, height: int, frames: int, wall: float, extra: float | None) -> None:
     """Time the whole pass per frame, including decode and encode. Benchmarks and stills do not count."""
     from .engines.matte import OVERLAP_S  # noqa: PLC0415
-    from .engines.matte_birefnet import MODELS  # noqa: PLC0415
+    from .engines.matte_birefnet import BEST_EDGE_VERSION, MODELS, PARAMS  # noqa: PLC0415
 
     model = ctx.params.get("model")
     # run_range pads the end by half a second. Only that padding can be missing at the end of a recording.
@@ -35,8 +35,9 @@ def record(ctx: EngineCtx, req: MatteReq, width: int, height: int, frames: int, 
         or ctx.cancelled()
     ):
         return
-    base = f"matte-edge/1:{model}:{ctx.backend}"
-    key = f"{base}:{width}x{height}:{req.stride}:{ctx.params.get('precision')}:{ctx.params.get('trt', False)}:{ctx.threads}"
+    base = f"matte-edge/{BEST_EDGE_VERSION}:{model}:{ctx.backend}"
+    settings = (ctx.params.get(k, spec["default"]) for k, spec in PARAMS.items() if k not in ("model", "edge"))
+    key = f"{base}:{width}x{height}:{req.stride}:{ctx.threads}:" + ":".join(map(str, settings))
     best = ctx.params.get("edge") == "best"
     elapsed = wall / frames
     lanes.learn(lanes.HERE, key + (":best" if best else ":standard"), elapsed)
@@ -49,12 +50,12 @@ def record(ctx: EngineCtx, req: MatteReq, width: int, height: int, frames: int, 
 
 def advice(option: dict, cards: dict) -> dict:
     """Only a local BiRefNet option that already fits the selected device reaches here."""
-    from .engines.matte_birefnet import AUTO_HR_VRAM_GB, AUTO_PORTRAIT_VRAM_GB  # noqa: PLC0415
+    from .engines.matte_birefnet import AUTO_HR_VRAM_GB, AUTO_PORTRAIT_VRAM_GB, BEST_EDGE_VERSION  # noqa: PLC0415
 
     model, backend = option["variant"], option["backend"]
     total = (cards.get(backend, {}).get("total") or 0) / (1 << 30)
     needed = AUTO_HR_VRAM_GB if model == "hr-matting" else AUTO_PORTRAIT_VRAM_GB
-    base = f"matte-edge/1:{model}:{backend}"
+    base = f"matte-edge/{BEST_EDGE_VERSION}:{model}:{backend}"
     return {
         "suggest": backend != "cpu" and not option["busy"] and total >= needed,
         "ratio": lanes.known(lanes.HERE, base + ":ratio"),

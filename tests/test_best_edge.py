@@ -16,7 +16,7 @@ from rushes.engines import matte as mt
 from rushes.engines import matte_birefnet as mb
 from rushes.engines.remote import RemoteEngine
 from rushes.picture.best_edge import BestEdge
-from rushes.pipeline import cache_key, cancel_run, load_stages, run_stage
+from rushes.pipeline import cache_key, cancel_run, cancelled, load_stages, run_stage
 
 from .test_matte import _ctx, _two_colour_clip, ffmpeg_only
 
@@ -189,30 +189,72 @@ def test_stage_reuses_the_model_and_keeps_the_standard_range(ctx_factory, tmp_pa
     assert best.shape == plain.shape == (6, 90, 160) and not np.array_equal(plain, best)
     assert np.array_equal(run("standard"), plain) and not calls
     assert not ctx._shared["cancel_hooks"]
-    from rushes.engines import lanes
+    from rushes.edge_timing import advice
 
-    assert lanes.known(lanes.HERE, "matte-edge/1:portrait:cpu:ratio") > 0
+    assert advice(dict(variant="portrait", backend="cpu", busy=False), {})["ratio"] > 0
 
 
-def test_cancel_stops_the_active_onnx_call(ctx_factory, monkeypatch):
+@pytest.mark.parametrize("cuda", [False, True])
+@pytest.mark.parametrize("when", ["before", "interrupted", "completed"])
+def test_cancel_stops_the_active_onnx_call(ctx_factory, monkeypatch, when, cuda):
+    from rushes.hardware import _ArenaShrinkSession
+
     ctx = ctx_factory()
     hooks = ctx._shared.setdefault("cancel_hooks", set())
-    monkeypatch.setitem(sys.modules, "onnxruntime", SimpleNamespace(RunOptions=lambda: SimpleNamespace(terminate=False)))
+
+    class Options:
+        terminate = False
+
+        def add_run_config_entry(self, key, value):
+            raise RuntimeError("Unsupported run option for arena shrinkage")
+
+    monkeypatch.setitem(sys.modules, "onnxruntime", SimpleNamespace(RunOptions=Options))
 
     def run(names, inputs, run_options):
+        assert when != "before"
         assert not run_options.terminate
         cancel_run(ctx)
         assert run_options.terminate
+        if when == "completed":
+            return [np.zeros((1, 1, 4, 4), np.float32)]
         raise RuntimeError("Interrupted")
 
     session = SimpleNamespace(get_session_options=lambda: None, run=run)
-    token = mt.INFERENCE_HOOKS.set(hooks)
+    if cuda:
+        binding = SimpleNamespace(bind_cpu_input=lambda *_: None, bind_output=lambda *_: None)
+        binding.copy_outputs_to_cpu = lambda: [np.zeros((1, 1, 4, 4), np.float32)]
+        session.io_binding = lambda: binding
+        session.run_with_iobinding = lambda b, opts: run(None, None, opts)
+        session = _ArenaShrinkSession(session)
+    token = mt.INFERENCE_HOOKS.set((hooks, lambda: cancelled(ctx)))
     try:
+        if when == "before":  # Between the first model call and a second precision check.
+            cancel_run(ctx)
         with pytest.raises(EngineError, match="cancelled"):
-            mb._ort_run(session, "input", "output", _silhouette(), io_binding=False)
+            mb._ort_run(session, "input", "output", _silhouette(), io_binding=cuda)
         assert not hooks
     finally:
         mt.INFERENCE_HOOKS.reset(token)
+
+
+def test_worker_closeups_cannot_overwrite_the_whole_picture(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUSHES_REMOTE_TINY_FRAMES", "48")
+    worker = RemoteEngine(mb.birefnet, SimpleNamespace())
+    ctx = EngineCtx("remote:cuda", tmp_path, {"model": "portrait"}, lambda _: None)
+
+    def download(req, ctx, wait_s, timings):
+        # Each job supplies the same filename, opened for writing by Client.get_file.
+        path = ctx.scratch / "alpha-lo.mkv"
+        path.write_bytes(req.proxy.name.encode())
+        return mt.MatteLowRes(path, 1)
+
+    monkeypatch.setattr(worker, "_send_one", download)
+    timing = SimpleNamespace(frames=1)
+    first = worker._send(mt.MatteLowReq(tmp_path / "frame", 64, 36, 24), ctx, 0, timing)
+    whole = first.alpha.replace(tmp_path / "whole.mkv")
+    close = worker._send(mt.MatteLowReq(tmp_path / "crop", 64, 64, 24), ctx, 0, timing)
+    assert close.alpha.read_bytes() == b"crop"
+    assert whole.read_bytes() == b"frame"
 
 
 @ffmpeg_only
@@ -270,6 +312,37 @@ def test_movement_refreshes_the_closeups_even_when_the_same_squares_still_fit():
         frame[30:45, 90:105] += change
         edge.refine(frame, low, infer, lambda: None, guide=mt.luma(frame), refresh=False)
     assert len(calls) == 2
+
+
+def test_zero_temporal_keeps_each_key_pictures_own_edge(tmp_path, monkeypatch):
+    # Both pictures are keys at any stride. A slight change at the boundary leaves the same squares selected.
+    first = np.full((96, 160, 3), 210, np.uint8)
+    first[:, :76] = 40
+    first[:, 76:80] = 127
+    last = first.copy()
+    last[:, 76:80] = 131
+    monkeypatch.setattr(mt, "display_size", lambda _: (160, 96))
+    monkeypatch.setattr(mt, "decode_range", lambda *a, **kw: iter((first, last)))
+
+    def infer(rgb):
+        red = rgb[..., 0]
+        return np.interp(red, [40, 127, 131, 210], [1, 0.52, 0.88, 0]).astype(np.float32)
+
+    def run(stride):
+        masks = []
+
+        def write(path, frames, *args, **kwargs):
+            masks.extend(frames)
+            return len(masks)
+
+        monkeypatch.setattr(mt, "write_alpha", write)
+        ctx = EngineCtx("cpu", tmp_path, {"edge": "best", "temporal": 0}, lambda _: None, threads=1)
+        mt.run_matte(mt.MatteReq(tmp_path / "clip", 0, 2, 24, stride=stride), ctx, infer, 160)
+        return masks
+
+    every = run(1)
+    assert every[1][45, 77] > every[0][45, 77]
+    np.testing.assert_array_equal(run(3), every)
 
 
 @ffmpeg_only
