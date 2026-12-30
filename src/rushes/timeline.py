@@ -199,6 +199,13 @@ def words_in_pieces(words: list[dict], pieces: list[Piece], min_share: float = 0
     return out
 
 
+def heard_words(words: list[dict], pieces: list[dict], trimmed: set[int] | frozenset[int] = frozenset()) -> list[list]:
+    """The words that can be heard in the edit, in output time: no possible recogniser insertions (``unheard``) and none
+    that a word-level trim removed."""
+    kept = [w for k, w in enumerate(words) if not w.get("unheard") and int(w.get("i", k)) not in trimmed]
+    return words_in_pieces(kept, from_dicts(pieces))
+
+
 def screen_indices(decisions: list[dict], pieces: list[Piece]) -> list[int] | None:
     """Reuse a screen plan only when it covers the current EDL in piece order."""
     if len(decisions) != len(pieces):
