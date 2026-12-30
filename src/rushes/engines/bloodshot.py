@@ -2,6 +2,7 @@
 
 Invariants:
 - The film, MIT licence and notices are a single reviewed set. Test: tests/test_bloodshot.py::test_install
+- Before publication, only a verified local ZIP can be installed. Test: tests/test_bloodshot.py::test_pending_release
 - Only bounded numbers reach the film. Test: tests/contracts/test_bloodshot.py::test_command
 - No usable mask means no overlay, even on a graphics card. Test: tests/test_bloodshot.py::test_invalid_plate
 - Orbit puts the stars behind the traced objects and samples one closed period. Test: tests/test_bloodshot.py::test_orbit
@@ -21,7 +22,7 @@ from typing import IO
 
 import numpy as np
 
-from .. import newest, templates, util
+from .. import newest, templates, tools, util
 from ..contract import RushesError
 from ..ffpipe import Pipe
 from .graphics import GraphicsReq, GraphicsRes, expected_frames, fps_arg
@@ -31,24 +32,37 @@ PROGRAM = "film.exe" if os.name == "nt" else "film"
 FILES = {PROGRAM, "LICENSE", "THIRD-PARTY-NOTICES.md"}
 
 
+def package_path(spec: dict) -> tuple[Path, bool]:
+    """Check the local cache without downloading anything, including during release testing."""
+    from .. import models  # noqa: PLC0415
+
+    pins = spec["files"]
+    if pins.get("system") != tools._platform():
+        raise RushesError("missing_tool", "Bloodshot has no package for this system and processor.")
+    root = util.user_data_dir()
+    cache = root / "downloads" / "bloodshot" / pins["name"]
+    if not all(models._safe(p, root) for p in (cache, cache.with_suffix(".zip.part"), models._stamp(cache))):
+        raise RushesError("usage", "The Bloodshot download folder must not contain links.")
+    cached = cache.is_file() and cache.stat().st_size == spec["download_bytes"] and models.digest(cache) == pins["archive_sha256"]
+    if not cached and pins["reviewed"] is not True:
+        raise RushesError("missing_tool", "The Bloodshot package for this system is not yet available for download.")
+    return cache, cached
+
+
 def install(spec: dict, dest: Path) -> None:
     """Reuse verified bytes offline. Only the fixed names below can ever be extracted."""
     from .. import models  # noqa: PLC0415
     from ..plugin_catalogue import digest  # noqa: PLC0415
 
-    name = "bloodshot-scenes-linux-x64.zip"
+    cache, cached = package_path(spec)
+    name = cache.name
     package = {
         "name": name,
         "size": spec["download_bytes"],
         "sha256": spec["files"]["archive_sha256"],
         "url": f"{newest.RELEASES}/download/bloodshot-{spec['version']}/{name}",
     }
-    cache = util.user_data_dir() / "downloads" / "bloodshot" / name
-    if any(
-        p.is_symlink() for p in (cache, cache.parent, cache.parent.parent, cache.with_suffix(".zip.part"), models._stamp(cache))
-    ):
-        raise RushesError("usage", "The Bloodshot download folder must not contain links.")
-    if not cache.exists() or digest(cache) != package["sha256"]:
+    if not cached:
         try:
             models._download(package, cache, "Bloodshot", resume=True)
         except RushesError as exc:

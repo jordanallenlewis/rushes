@@ -3,6 +3,7 @@
 import dataclasses
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 from rushes.engines.graphics import GraphicsReq, GraphicsRes
 from rushes.engines.ports import EngineCtx, EngineError, Manifest
 from rushes.engines.subprocess_adapter import JobLimits, SubprocessEngine
+from rushes.ffpipe import Pipe
 
 from .programs import gone
 
@@ -95,6 +97,25 @@ def test_managed_environment(job, monkeypatch):
     result = engine.run(REQ, job)
     assert result == GraphicsRes(job.scratch.resolve() / "clip.mov", 1)
     assert not Path(result.clip.read_text()).exists()
+
+
+def test_windows_hides_adapter_and_film(monkeypatch):
+    """The studio starts a Python adapter, which starts the native film and encoder."""
+    from rushes import procs
+
+    flags = []
+
+    def start(_cmd, **kwargs):
+        flags.append(kwargs.get("creationflags", 0))
+        raise OSError("test launch")
+
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    monkeypatch.setattr(subprocess, "Popen", start)
+    with pytest.raises(EngineError, match="cannot start"):
+        _ = _engine().manifest
+    with pytest.raises(OSError, match="test launch"):
+        Pipe(["film.exe"], stdout=True)
+    assert flags == [procs.start_flags() | subprocess.CREATE_NO_WINDOW, subprocess.CREATE_NO_WINDOW]
 
 
 def test_mismatched_manifest():

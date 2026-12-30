@@ -525,30 +525,44 @@ def test_publish_catalogue(hub, monkeypatch, tmp_path):
     archive, signed = tmp_path / "bloodshot-scenes-linux-x64.zip", tmp_path / "catalog.json"
     envelope = hub.sign()
     util.jsave(tmp_path / "components" / "update-list.json", envelope["catalogue"])
-    film = SimpleNamespace(version="0.1.0", download_bytes=4, files={"archive_sha256": sha(b"film")})
-    monkeypatch.setattr(publisher, "manifest", lambda _: film)
+    other = tmp_path / "bloodshot-scenes-macos-arm64.zip"
+    linux = {"name": archive.name, "reviewed": True, "download_bytes": 4, "archive_sha256": sha(b"film")}
+    mac = {**linux, "name": other.name, "archive_sha256": sha(b"draw")}
+    pending = {**linux, "name": "bloodshot-scenes-windows-x64.zip", "reviewed": False}
+    monkeypatch.setattr(publisher, "bloodshot_packages", lambda: {"linux-x64": linux, "darwin-arm64": mac, "win-x64": pending})
     calls = []
     existing = {}
 
     def gh(cmd, **kwargs):
         calls.append(cmd)
         missing = cmd[2] == "view" and cmd[3] not in existing
+        if cmd[2] == "create":
+            existing[cmd[3]] = {"isPrerelease": True, "isDraft": False, "assets": []}
         return SimpleNamespace(returncode=int(missing), stdout=json.dumps(existing.get(cmd[3])))
 
     monkeypatch.setattr(publisher, "run", gh)
     for size, data in ((3, b"film"), (4, b"fake")):
-        film.download_bytes = size
+        linux["download_bytes"] = size
         archive.write_bytes(data)
-        with pytest.raises(SystemExit, match="SHA-256"):
+        with pytest.raises(SystemExit, match=archive.name):
             publisher.publish(archive, signed)
     archive.write_bytes(b"film")
+    # Even a bad second ZIP must stop publication before the first network request.
+    util.jsave(signed, envelope)
+    for data in (None, b"film"):
+        if data:
+            other.write_bytes(data)
+        with pytest.raises(SystemExit, match=other.name):
+            publisher.publish(tmp_path, signed)
+    other.write_bytes(b"draw")
     util.jsave(signed, envelope | {"signature": "bad"})
     with pytest.raises(RushesError, match="verify"):
         publisher.publish(archive, signed)
     assert not calls
     util.jsave(signed, envelope)
-    publisher.publish(archive, signed)
+    publisher.publish(tmp_path, signed)
     created = [cmd for cmd in calls if cmd[2] == "create"]
+    assert [cmd[4] for cmd in calls if cmd[2] != "view"] == [str(archive), str(other), str(signed)]
     assert [cmd[3] for cmd in created] == ["bloodshot-0.1.0", "catalog-v1"]
     assert all("--prerelease" in cmd and "--latest=false" in cmd for cmd in created)
 

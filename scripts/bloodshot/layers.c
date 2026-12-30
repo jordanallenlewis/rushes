@@ -2,6 +2,18 @@
 // The command line carries numeric data only. Nothing in a project can supply a film or texture.
 #include "aov.h"
 #include <stdio.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
+#ifdef __APPLE__
+// Darwin has no pthread barriers. Only a plume would start the fluid solver in fire/clock.c.
+#include "fire/domain.h"
+const char *fire_advance(Fire *f, unsigned end) {
+    return "This film cannot draw fire.";
+}
+#endif
 
 #ifndef RUSHES_WGPU
 // Only a separately reviewed device build links the extended WGSL path.
@@ -105,6 +117,9 @@ static const char *draw_frame(Scene *scene, unsigned w, unsigned h, float *out, 
 #include "orbit.h"
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    if (_setmode(_fileno(stdout), _O_BINARY) == -1) return 1;
+#endif
     unsigned w, h, frames, rgb24[3];
     float gap = 0;
 #ifdef RUSHES_WGPU

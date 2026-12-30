@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish the first signed list and the reviewed Linux film from the repository root."""
+"""Publish the first signed list and every reviewed Bloodshot ZIP from the repository root."""
 
 import argparse
 import json
@@ -7,7 +7,7 @@ from pathlib import Path
 from subprocess import run
 
 from rushes import newest, update_catalogue
-from rushes.plugin_catalogue import digest, manifest
+from rushes.plugin_catalogue import bloodshot_packages, digest, manifest
 
 
 def upload(tag: str, path: Path) -> None:
@@ -27,21 +27,28 @@ def upload(tag: str, path: Path) -> None:
     run(["gh", "release", "upload", tag, str(path), *repo], check=True)
 
 
-def publish(archive: Path, catalogue: Path) -> None:
-    film = manifest("graphics/bloodshot")
-    if archive.name != "bloodshot-scenes-linux-x64.zip" or catalogue.name != "catalog.json":
-        raise SystemExit("Expected bloodshot-scenes-linux-x64.zip and catalog.json.")
-    if archive.stat().st_size != film.download_bytes or digest(archive) != film.files["archive_sha256"]:
-        raise SystemExit("The Bloodshot ZIP does not match the reviewed size and SHA-256.")
+def publish(packages: Path, catalogue: Path) -> None:
+    reviewed = {p["name"]: p for p in bloodshot_packages().values() if p["reviewed"] is True}
+    # The original command names the Linux ZIP. Its reviewed siblings must pass the same checks.
+    if packages.name in reviewed:
+        packages = packages.parent
+    if not reviewed or not packages.is_dir() or catalogue.name != "catalog.json":
+        raise SystemExit("Expected the folder of reviewed Bloodshot ZIPs and catalog.json.")
+    for name, pin in reviewed.items():
+        archive = packages / name
+        if not archive.is_file() or archive.stat().st_size != pin["download_bytes"] or digest(archive) != pin["archive_sha256"]:
+            raise SystemExit(f"{name} is missing or does not match the reviewed size and SHA-256.")
     if update_catalogue.verify(json.loads(catalogue.read_bytes())) != json.loads(Path("components/update-list.json").read_bytes()):
         raise SystemExit("The signed list does not match components/update-list.json.")
-    upload(f"bloodshot-{film.version}", archive.absolute())
+    film = manifest("graphics/bloodshot")
+    for name in reviewed:
+        upload(f"bloodshot-{film.version}", (packages / name).absolute())
     upload("catalog-v1", catalogue.absolute())
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path)
+    parser.add_argument("packages", type=Path)
     parser.add_argument("catalogue", type=Path)
     args = parser.parse_args()
-    publish(args.archive, args.catalogue)
+    publish(args.packages, args.catalogue)

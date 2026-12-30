@@ -3,7 +3,7 @@
   // The server supplies only eligible choices. A download changes availability, never the storyboard.
   import { untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import { bytes } from '../lib/noticeModel';
+  import { amount } from '../lib/localModels';
   import { layerOrder } from '../lib/plugins';
   import { tools } from '../lib/tools.svelte';
   import type { BoardSession } from '../lib/boardSession.svelte';
@@ -129,7 +129,9 @@
       <p>Choose and preview plugins on the computer running Rushes.</p>
     {:else if mayChoose}
       {#if offer.installable && !offer.ready}
-        <button class="btn" disabled={tools.busy || !editable} onclick={() => tools.installPlugin(offer.id)}>Install here · {bytes(offer.download_bytes)}</button>
+        <button class="btn" disabled={tools.busy || !editable} onclick={() => tools.installPlugin(offer.id)}>
+          Install here{offer.download_bytes ? ` · ${amount(offer.download_bytes)}` : ''}
+        </button>
       {/if}
       {#if !accepted && offer.ready}
         <label><input type="checkbox" bind:checked={fallback} disabled={!editable} /> Keep the recording if drawing fails</label>

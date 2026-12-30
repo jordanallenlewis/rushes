@@ -35,6 +35,7 @@ def machine(cfg: Cfg, section: Callable[[str], dict] | None = None, decisions: d
     from .util import find_deep_filter  # noqa: PLC0415
 
     cin, hf = cinetic_status(), tools.hyperframes_status()
+    film = status("graphics/bloodshot")
     grants = set(cfg("plugins.allow", []) or [])
     for key, availability in (("graphics/cinetic", cin), ("graphics/hyperframes", hf)):
         if key in grants and (row := status(key))["managed"]:
@@ -74,7 +75,10 @@ def machine(cfg: Cfg, section: Callable[[str], dict] | None = None, decisions: d
         ),
         "Cinetic": (bool(cin["ok"]), "rushes tools install best"),
         "HyperFrames": (bool(hf["ok"]), tools.INSTALL_CMD),
-        "Bloodshot": (status("graphics/bloodshot")["ready"], "rushes plugins install graphics/bloodshot --yes"),
+        "Bloodshot": (
+            film["ready"],
+            film["reason"] if film["state"] == "unavailable" else "rushes plugins install graphics/bloodshot --yes",
+        ),
         "earshot": gen("earshot", how="rushes tools install best"),
         "DeepFilterNet": (find_deep_filter() is not None, "rushes tools install deepfilternet"),
         "BiRefNet cut-out": (

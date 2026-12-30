@@ -129,7 +129,8 @@ Add `--offline` to an update to use complete cached downloads only.
 
 ## What was tested
 
-The managed builds have been checked on Linux x64. All need FFmpeg and ffprobe. The two text plugins also use the Inter fonts supplied with Rushes.
+All three plugins need FFmpeg and ffprobe. Rushes installs the two text plugins on Linux x64.
+They use the Inter fonts supplied with Rushes.
 The [registry](../../components/registry.yaml) lists the reviewed versions and terms.
 
 - **Cinetic Studio 3.0.0** uses the two pinned MIT scripts and the [locked wheels](../../src/rushes/data/cinetic-requirements.txt)
@@ -137,9 +138,12 @@ The [registry](../../components/registry.yaml) lists the reviewed versions and t
 - **HyperFrames 0.10.63** uses the [npm lock](../../src/rushes/data/node/hyperframes/package-lock.json),
   Chrome Headless Shell 158.0.8127.107 and Node 22.19 or newer. Rushes can install private Node 22.23.5.
   The browser needs its Linux runtime libraries, including NSS and NSPR.
-- **Bloodshot 0.1.0** uses a [reviewed 3D film](../reference/bloodshot.md), glibc 2.27 or newer and NumPy.
-  The first release uses the processor. The graphics card version needs a matching coverage mask for the edges.
-  Until the steward publishes the archive, use the [local release recipe](../reference/bloodshot.md#reproduce-the-linux-release).
+- **Bloodshot 0.1.0** draws three layers and an orbit on the processor with NumPy and OpenCV.
+  The [reviewed Linux x64 film](../reference/bloodshot.md#reproduce-the-linux-release) needs glibc 2.27 or newer.
+  The Windows x64 package passed the [picture comparison](../reference/bloodshot.md#check-both-scenes-on-each-system)
+  on a Windows 11 PC and awaits release. The Mac package needs Apple silicon and macOS 13 or newer.
+  It still needs a test on a hosted Mac.
+  There’s no package for Linux or Windows on ARM, or for Intel Macs.
 
 The following installation tests ran on Ubuntu 24.04 x64, Python 3.12.3, FFmpeg 6.1.1 and an existing Node 22.24.0,
 with three logical CPUs available to the test. Each plugin drew 75 silent ProRes 4444 frames with transparency at 30 fps.

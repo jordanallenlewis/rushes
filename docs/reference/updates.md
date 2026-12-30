@@ -28,7 +28,8 @@ on 1 April 2027. Publish a higher serial before then.
 ## First publication
 
 From the merged checkout with the development environment active, point `SIGNING_KEY_FILE` at the
-desktop update key in minisign format and `RUSHES_TEST_BLOODSHOT` at the [reviewed ZIP](bloodshot.md#reproduce-the-linux-release).
+desktop update key in minisign format and `RUSHES_TEST_BLOODSHOT_PACKAGES` at the folder of
+[reviewed ZIPs](bloodshot.md#reproduce-the-linux-release).
 Run the following in Bash with `minisign` and an authenticated `gh`. Only the steward signs.
 
 ```bash
@@ -37,12 +38,13 @@ work=$(mktemp -d)
 python scripts/update_catalogue.py components/update-list.json "$work/payload"
 minisign -S -s "$SIGNING_KEY_FILE" -m "$work/payload"
 python scripts/update_catalogue.py "$work/payload" "$work/catalog.json" --signature "$work/payload.minisig"
-python scripts/publish_catalogue.py "$RUSHES_TEST_BLOODSHOT" "$work/catalog.json"
+python scripts/publish_catalogue.py "$RUSHES_TEST_BLOODSHOT_PACKAGES" "$work/catalog.json"
 ```
 
-The [publisher](../../scripts/publish_catalogue.py) checks the ZIP size and SHA-256 against the
-installer's catalogue and verifies the signed list against `components/update-list.json` before contacting GitHub.
-It publishes the ZIP on `bloodshot-0.1.0`, then `catalog.json` on `catalog-v1`. Both are pre-releases
+The [publisher](../../scripts/publish_catalogue.py) checks the size and SHA-256 of every ZIP marked
+`reviewed: true` in the installer's catalogue and verifies the signed list against `components/update-list.json`
+before contacting GitHub. It skips packages awaiting [native checks](bloodshot.md#check-both-scenes-on-each-system).
+It publishes the reviewed ZIPs on `bloodshot-0.1.0`, then `catalog.json` on `catalog-v1`. Both are pre-releases
 with `--latest=false`. It leaves existing files alone. For later reviewed lists, repeat the signing
 steps and replace only the envelope with `gh release upload catalog-v1 "$work/catalog.json" --clobber`.
 

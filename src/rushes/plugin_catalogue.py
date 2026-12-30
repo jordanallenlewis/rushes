@@ -3,6 +3,7 @@
 Invariants:
 - Never list or launch an unreviewed adapter. Test: tests/test_plugin_catalogue.py::test_only_reviewed_jobs
 - The launcher and installer agree on all template and helper pins. Test: tests/test_plugin_catalogue.py::test_manifest
+- Each Bloodshot film has its own size and hashes. Test: tests/test_plugin_catalogue.py::test_bloodshot_packages
 """
 
 from __future__ import annotations
@@ -73,6 +74,11 @@ def _reviewed() -> list[dict]:
     ]
 
 
+def bloodshot_packages() -> dict[str, dict]:
+    """The release builder and publisher need the pins for every system, including other processors."""
+    return next(c["studio_plugin"]["packages"] for c in _reviewed() if c["id"] == "bloodshot")
+
+
 def _manifest(c: dict) -> PluginManifest:
     from .engines.graphics_cinetic import KINDS, PARAMS
 
@@ -89,7 +95,27 @@ def _manifest(c: dict) -> PluginManifest:
         kinds = KINDS
     elif scene:
         revision = spec.pop("revision")
-        files = spec.pop("files")
+        packages = spec.pop("packages")
+        system = tools._platform()
+        spec["systems"] = list(packages)
+        package = packages.get(system, {})
+        spec["download_bytes"] = package.get("download_bytes", 0)
+        spec["installed_estimate_bytes"] = package.get("installed_estimate_bytes", 0)
+        spec["dependencies"] = [*package.get("dependencies", []), *spec["dependencies"]]
+        files = {}
+        if package:
+            program = "film.exe" if system == "win-x64" else "film"
+            files = {
+                "system": system,
+                "name": package["name"],
+                "reviewed": package["reviewed"],
+                "archive_sha256": package["archive_sha256"],
+                "contents": {
+                    program: package["program_sha256"],
+                    "LICENSE": spec["licence_sha256"],
+                    "THIRD-PARTY-NOTICES.md": package["notices_sha256"],
+                },
+            }
         kinds = ("three-layers", "orbit")
     else:
         if version != tools.HYPERFRAMES_PIN:

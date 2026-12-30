@@ -1,7 +1,7 @@
 <script lang="ts">
   import ProductLogo from './ProductLogo.svelte';
   import { app } from '../lib/app.svelte';
-  import { bytes } from '../lib/noticeModel';
+  import { amount } from '../lib/localModels';
   import { tools } from '../lib/tools.svelte';
   import { updates } from '../lib/updates.svelte';
   import type { Plugin } from '../lib/types';
@@ -12,6 +12,9 @@
   import PluginSample from './PluginSample.svelte';
 
   type Inventory = Awaited<ReturnType<typeof app.client.plugins>>;
+  const systems: Record<string, string> = {
+    'linux-x64': 'Linux x64', 'win-x64': 'Windows x64', 'darwin-arm64': 'Mac with Apple silicon',
+  };
   const playback = new Playback();
   let { onupdates, oninventory }: { onupdates?: () => void; oninventory?: (data: Inventory) => void } = $props();
   let inventory = $state.raw<Inventory>();
@@ -53,7 +56,7 @@
 
   function impact(p: Plugin) {
     const kept = p.projects.length ? `Approved choices in ${p.projects.join(', ')} will need this plugin again.` : 'No projects use this copy.';
-    return `Removing the Rushes copy frees ${bytes(p.installed_bytes)}. ${kept} Shared files stay here, including ${p.shared.join(', ')}.`;
+    return `Removing the Rushes copy frees ${amount(p.installed_bytes)}. ${kept} Shared files stay here, including ${p.shared.join(', ')}.`;
   }
 </script>
 
@@ -90,10 +93,12 @@
         </header>
         <p>{p.description}</p>
         <p class="muted">On this computer · {p.licence} · No fee</p>
-        <p class="muted">
-          {#if p.download_bytes}About {bytes(p.download_bytes)} to download · {/if}
-          {p.installed_bytes ? `${bytes(p.installed_bytes)} installed` : `About ${bytes(p.installed_estimate_bytes)} after installation`}
-        </p>
+        {#if p.installed_bytes || p.installable}
+          <p class="muted">
+            {#if p.installable && p.download_bytes}About {amount(p.download_bytes)} to download · {/if}
+            {p.installed_bytes ? `${amount(p.installed_bytes)} installed` : `About ${amount(p.installed_estimate_bytes)} after installation`}
+          </p>
+        {/if}
         {#if p.reason}<p>{p.reason}</p>{/if}
         {#if p.personal}
           <p class="muted">{p.disconnected ? 'Your copy is disconnected.' : 'Your copy stays in its own folder.'} The storyboard only suggests verified copies.</p>
@@ -123,8 +128,8 @@
         {/if}
         <details>
           <summary>Requirements and licence</summary>
-          <p>{p.systems.map(s => s === 'linux-x64' ? 'Linux x64' : s).join(', ')} · {p.mem_gb} GB of memory · {bytes(p.temp_bytes)} of temporary space</p>
-          <p>{p.id === 'graphics/bloodshot' ? 'Uses a tested graphics card when available. Drawing on the processor takes longer.' : 'Runs on the processor. No graphics card needed.'}</p>
+          <p>{p.systems.map(s => systems[s] ?? s).join(', ')} · {p.mem_gb} GB of memory · {amount(p.temp_bytes)} of temporary space</p>
+          <p>{p.backends?.includes('gpu') ? 'This plugin can use a tested graphics card.' : 'This plugin runs on the processor without a graphics card.'}</p>
           <p>Uses {p.dependencies.join(', ')}.</p>
           {#if p.installed_version}<p>Installed version {p.installed_version}</p>{/if}
           <p>{p.terms}</p>

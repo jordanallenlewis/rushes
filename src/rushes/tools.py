@@ -595,7 +595,7 @@ def best_plan(profile=None) -> dict:  # noqa: ANN001
         key = entry["id"].split("/")[1]
         if entry["ready"] or ready[entry["name"]][0]:
             continue
-        if entry["installable"]:
+        if entry["installable"] and entry["files"].get("reviewed", True):
             offer(key, entry["name"], f"~{entry['download_bytes'] / 1e6:g} MB", entry["licence"])
         else:
             guides.append(f"{entry['name']}: {entry['reason']}")
