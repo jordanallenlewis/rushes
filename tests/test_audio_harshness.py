@@ -10,6 +10,8 @@ import pytest
 import soundfile as sf
 from scipy import signal
 
+from rushes.profiles import load
+
 from .conftest import has_ffmpeg
 from .test_audio_chain import SR, speechlike
 
@@ -112,13 +114,14 @@ def test_qa_harshness_gate_fails_a_brighter_master_and_logs_both_numbers(ctx_fac
 
 
 @pytest.mark.parametrize("changed_voice", [False, True])
-def test_tone_checks_only_the_words(ctx_factory, tmp_path, changed_voice):
+@pytest.mark.parametrize("points", [False, True])
+def test_tone_checks_only_the_words(ctx_factory, tmp_path, changed_voice, points):
     from rushes.artifacts import write_artifact
 
     voice, words = speechlike(6.0, seed=8, level=0.03)
     noise = _bright(np.random.default_rng(1).normal(0, 0.3, 8 * SR), -10)
     ctx = ctx_factory()
-    write_artifact(ctx.w("words_out.json"), "words_out", [[a, b, "go"] for a, b in words])
+    write_artifact(ctx.w("words_out.json"), "words_out", [[a, a if points else b, "go"] for a, b in words])
     source = np.concatenate([voice, noise])
     finished = np.concatenate([_bright(voice, 6), noise] if changed_voice else [voice, _bright(noise, 6)])
     r = _qa_run(ctx_factory, tmp_path, finished, source)
@@ -132,12 +135,20 @@ def test_tone_checks_only_the_words(ctx_factory, tmp_path, changed_voice):
 def test_tone_skips_a_cut_that_keeps_no_words(ctx_factory, tmp_path):
     from rushes.stages import qa
 
-    ctx = ctx_factory()
-    r = qa.QARun(ctx=ctx, Q={}, master=Path("unused.mp4"), probe={})
+    ctx = ctx_factory(**load("talking-head").values)
+    master = tmp_path / "master.wav"
+    sf.write(master, np.random.default_rng(4).normal(0, 0.08, SR * 3), SR, subtype="FLOAT")
+    r = qa.QARun(ctx, ctx.profile.section("qa"), master, {})
     r._arts["work/words.json"] = [{"w": "go", "t0": 0.1, "t1": 0.4}]
     r._arts["work/edl.json"] = {"pieces": [{"src0": 1.0, "src1": 4.0, "out0": 0.0, "out1": 3.0}]}
-    qa.harshness_check(r, tmp_path / "none.wav")
+    r._arts["work/audio.json"] = {"limiter_share": 0.0, "voice_floor_in_master": -65.0}
+    qa.sound_gates(r)
     assert r.info["tone"] == "not checked (no speech in this edit)"
+    assert "not measured" in r.info["loudness"]["crest"]
+    assert "not measured" in r.info["loudness"]["floor_pause"]
+    assert "not measured" in r.info["audio_offset_ms"]
+    assert not {"harshness", "lowmid", "boom", "audio_offset", "crest", "pause_floor"} & r.gates.keys()
+    assert {"loudness", "true_peak", "no_clipping", "limiter"} <= r.gates.keys()
 
 
 def test_qa_harshness_passes_highpass_only(ctx_factory, tmp_path):
@@ -240,6 +251,82 @@ def _sample_voice(t0: float, seconds: float, only: tuple[float, float] | None = 
     x = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", *cut], capture_output=True, check=True).stdout, np.float32)
     words = [(w["t0"] - t0, w["t1"] - t0) for w in json.loads((root / "transcript.json").read_text(encoding="utf-8"))["words"]]
     return x, [(a, b) for a, b in words if a >= 0 and b <= seconds]
+
+
+@pytest.mark.parametrize("change", ["tail", "harshness", "lowmid", "audio_offset"])
+def test_voice_checks_follow_the_words_through_a_cut_and_intro(ctx_factory, change):
+    from rushes.audiolab import tone_ratios
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**load("talking-head").values)
+    voice, words = _sample_voice(0.6, 8.4)
+    voice = voice * 0.45
+    tail = 0.225 * np.tanh(np.random.default_rng(1).standard_normal(7 * SR))
+
+    def late(x):
+        return np.pad(x, (round(0.020 * SR), 0))[: len(x)]
+
+    finished = voice
+    if change == "harshness":
+        finished = _bright(voice, 9.0)
+    elif change == "lowmid":
+        finished = voice + 9 * signal.sosfiltfilt(signal.butter(3, [180, 340], "bandpass", fs=SR, output="sos"), voice)
+    elif change == "audio_offset":
+        finished = late(voice)
+    source_tail = _bright(tail, -10) if change == "tail" else tail
+    bus = np.concatenate([finished, late(tail) if change == "tail" else tail])
+    sf.write(ctx.w("voice_edit.wav"), np.concatenate([voice, source_tail]), SR, subtype="FLOAT")
+    sf.write(ctx.w("voice_bus.wav"), bus, SR, subtype="FLOAT")
+    master = ctx.w("master.wav")
+    sf.write(master, np.concatenate([np.zeros(SR), bus]), SR, subtype="FLOAT")
+    r = qa.QARun(ctx, ctx.profile.section("qa"), master, {})
+    pieces = [
+        {"src0": 0.6, "src1": 9.0, "out0": 0.0, "out1": 8.4},
+        {"src0": 11.0, "src1": 18.0, "out0": 8.4, "out1": 15.4, "loud": True},
+    ]
+    r._arts = {
+        "work/words.json": [{"w": "go", "t0": a + 0.6, "t1": b + 0.6} for a, b in words],
+        "work/edl.json": {"pieces": pieces, "fps": 60, "runtime": 15.4, "master_offset_s": 1.0},
+        "out/master.json": {} if change == "audio_offset" else {"intro_frames": 60, "bumper_frames": 60},
+        "work/audio.json": {"limiter_share": 0.0},
+    }
+    qa.sound_gates(r)
+    tone = r.info["tone"]
+    assert tone["source"] == tone_ratios(voice, SR, words)
+    assert r.info["audio_offset_ms"]["value"] == pytest.approx(20 if change == "audio_offset" else 0, abs=0.1)
+    assert tone["mix"]["hf_ratio"] == pytest.approx(tone["voice"]["hf_ratio"], abs=0.02)
+    if change == "tail":
+        assert tone["source"] == tone["voice"]
+        assert {"harshness", "lowmid", "boom", "audio_offset", "crest", "pause_floor"} <= r.gates.keys()
+        assert all(r.gates.values()), r.info
+    else:
+        assert not r.gates[change] and change not in r.warn_only
+
+
+@pytest.mark.parametrize("duration", [0.02, 0.5])
+def test_too_little_voice_cannot_be_measured_from_the_loud_tail(ctx_factory, duration):
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**load("talking-head").values)
+    x = np.random.default_rng(2).normal(0, 0.08, 3 * SR)
+    if duration == 0.5:
+        x[: SR // 2] = 0
+    for name in ("voice_edit.wav", "voice_bus.wav"):
+        sf.write(ctx.w(name), x, SR, subtype="FLOAT")
+    r = qa.QARun(ctx, ctx.profile.section("qa"), ctx.w("voice_bus.wav"), {})
+    r._arts = {
+        "work/words_out.json": [[0.0, duration, "a"]],
+        "work/edl.json": {"pieces": [{"out0": 0.0, "out1": duration}, {"out0": duration, "out1": 3.0, "loud": True}]},
+        "work/audio.json": {"limiter_share": 0.0},
+    }
+    qa.sound_gates(r)
+    for key in ("tone", "harshness", "audio_offset_ms", "voice_dynamics", "final_dialogue_change_db"):
+        assert "not measured" in r.info[key]
+    for key in ("crest", "floor_pause"):
+        assert "not measured" in r.info["loudness"][key]
+    assert not any(r.gates.get(k) for k in ("harshness", "lowmid", "boom", "audio_offset", "crest", "pause_floor"))
+    assert "crest" not in r.gates
+    assert any("not measured" in note for note in r.notices)
 
 
 def _finished(tmp_path, x, words, **cfg):  # noqa: ANN001, ANN003, ANN202

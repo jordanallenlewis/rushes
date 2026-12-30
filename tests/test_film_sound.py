@@ -12,6 +12,7 @@ from rushes.audio import chain
 from rushes.audio.dsp import integrated_loudness
 from rushes.audiolab import SILENT_FLOOR, measure, near_words, sparse_speech
 from rushes.pipeline import StageFailed, load_stages
+from rushes.profiles import load
 
 from .conftest import has_ffmpeg
 from .test_audio_chain import speechlike
@@ -138,6 +139,33 @@ def test_one_very_short_word_never_drives_the_limiter(ctx_factory):
     assert rep["stages"]["master"]["gain_db"] <= chain.BED_HEADROOM + 0.01
 
 
+def test_too_little_speech_is_reported_before_the_final_check(ctx_factory):
+    x = np.random.default_rng(7).normal(0, 0.05, SR * 3)
+    rep, _ = _run(ctx_factory, x, [(1.0, 1.02)], **{"sound.music": "none", "qa.warn_only": ["pause_floor"]})
+    assert "crest" not in rep["gates"]
+    assert "not measured" in rep["notes"]["crest"]
+
+
+def test_intro_and_loud_sound_are_not_room_tone(ctx_factory):
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**load("talking-head").values)
+    master = ctx.w("master.wav")
+    sf.write(master, np.random.default_rng(4).normal(0, 0.08, SR * 7), SR, subtype="FLOAT")
+    r = qa.QARun(ctx, ctx.profile.section("qa"), master, {})
+    pieces = [{"out0": 0, "out1": 1}, {"out0": 2, "out1": 3}, {"out0": 3, "out1": 5, "loud": True}]
+    intro = {"place": "after_hook", "at_frame": 30, "frames": 30}
+    r._arts = {
+        "work/edl.json": {"pieces": pieces, "runtime": 5, "intro": intro},
+        "work/words_out.json": [[0.0, 1.0, "one"], [2.0, 3.0, "two"]],
+        "out/master.json": {"intro_frames": 30, "timeline_intro_frames": 30, "bumper_frames": 90},
+        "work/audio.json": {"limiter_share": 0.0},
+    }
+    qa.sound_gates(r)
+    assert "not measured" in r.info["loudness"]["floor_pause"]
+    assert not r.gates["pause_floor"]
+
+
 def test_silent_pauses_and_sparse_words_are_measured(tmp_path):
     x, words = film(30, 0.05, 1)
     sf.write(tmp_path / "x.wav", x, SR, subtype="FLOAT")
@@ -147,6 +175,24 @@ def test_silent_pauses_and_sparse_words_are_measured(tmp_path):
     sf.write(tmp_path / "line.wav", line, SR, subtype="FLOAT")
     assert m["crest"] == pytest.approx(measure(tmp_path / "line.wav")["crest"], abs=0.5)
     assert m["crest_med"] is None or m["crest_med"] > 0
+
+
+@pytest.mark.parametrize("seconds", [2, 8])
+def test_only_whole_mix_levels_and_clipping_include_the_loud_passage(tmp_path, seconds):
+    rng = np.random.default_rng(4)
+    line = rng.normal(0, 0.01, SR)
+    words = [(0, 0.55), (0.5, 1.0)]
+    path = tmp_path / "voice.wav"
+    sf.write(path, line, SR, subtype="FLOAT")
+    alone = measure(path, words)
+    noise = np.full(SR * seconds, 0.4) * np.sign(rng.standard_normal(SR * seconds))
+    noise[-1] = 1.0
+    sf.write(path, np.concatenate([line, noise]), SR, subtype="FLOAT")
+    both = measure(path, words, [(1.0, 1.0 + seconds)])
+    for key in ("rms_speech", "crest", "crest_med", "crest999", "hf_ratio", "lowmid_ratio", "floor"):
+        assert both[key] == alone[key]
+    assert both["floor_pause"] is None
+    assert both["clipped"] == 1 and both["I"] > alone["I"] and both["TP"] > alone["TP"]
 
 
 def test_the_closing_fade_still_ends_in_silence(ctx_factory):

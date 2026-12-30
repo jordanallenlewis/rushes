@@ -27,7 +27,7 @@ does not:
 
 - *Voice levels are read near the words* when words cover under 25 % of the edit (`stages.sparse_speech` in
   `work/audio.json`). The de-plosive, de-esser and parallel compressor take "loud speech" as a percentile. Over a track that is mostly silence
-  that percentile is silence, and every word was treated as a burst. The crest measurement follows the same rule. A
+  that percentile is silence, and every word was treated as a burst. The final voice crest check uses only the timed words. A
   word or two too short to reach the target gets as much level as its peaks allow, never more through the limiter.
 - *The music carries the level between the lines* (`stages.music_carry` in `work/audio.json`). Loudness is integrated over the whole film,
   so music at its usual distance under the voice pulls the film under the target, and raising the master would push the
@@ -107,7 +107,16 @@ With the voice chain, `audio` gates the finished mix (and `qa` gates the deliver
 | `pause_floor` | Room tone in the pauses (10th percentile of 50 ms frames at least 120 ms from any word) is at or below the limit. Pauses of digital silence count as -100 dBFS. | `qa.max_pause_floor` |
 | `no_clipping` | No sample reaches full scale. | |
 
-`qa` also gates the tone of the finished voice on both chains unless the edit is confirmed to have no speech. It compares `work/voice_bus.wav` (the voice chain's output, before any music bed or SFX) with `work/voice_edit.wav` (the spliced source), on speech frames. The voice bus is used, not the delivered mix: a bed 18 dB under the voice moves the mix's ratios by several dB without saying anything about the voice. The delivered audio's ratios are recorded as information only (`info.tone.mix`).
+On both chains, `qa` follows the word times through the cut. It compares the same words in the cut recording
+(`work/voice_edit.wav`) and the finished voice before music and effects (`work/voice_bus.wav`). It also reports
+what those words sound like in the delivered mix under `info.tone.mix`. Music and effects can change those
+numbers, so only the voice comparison can fail the tone checks.
+If the transcript gives only start times, Rushes uses 50 ms at each start. If timings are missing or
+unreadable, the tone check estimates speech from sound levels as before.
+
+The voice level and peak checks use the timed words. Each 400 ms peak window must fit inside continuous
+speech. A passage kept for its sound and marked `loud` in the edit counts toward overall loudness, true peak
+and clipping. It cannot supply a voice peak or a sample of background noise between words.
 
 - `harshness`: the voice may be at most `qa.max_harshness` (1 dB) brighter than its source. Brightness is the speech frames' energy above 5 kHz relative to the energy from 150 Hz up (`audiolab.tone_ratios`). A voice more than 2.5 dB darker than its source gets a notice ("may sound dull", naming `audio.deesser` and `audio.eq`), never a failure.
 - `lowmid`: the 150-400 Hz share within `qa.max_lowmid` (3 dB) of the source's, either way.
@@ -118,13 +127,14 @@ With less than 1 s of timed words, up to 2 dB over the `harshness` limit gives a
 
 `out/qa.json` `info.tone` holds the source, voice and mix ratios and the deltas; `info.harshness` holds the harshness numbers.
 
-`out/qa.json` `info.voice_dynamics` is informational, never a gate. `voice_lra` is p95-p10 of the VAD-gated
-three-second speech series. `speech_p90_30s_lufs` lists that series' p90 for every 30-second wall-clock window that
-contains speech, and `speech_p90_spread_db` is the spread between those values. The 100 ms analysis frames are selected
-by overlap with timed phrases, so short and point-aligned words are retained while between-phrase pauses do not count.
-Without word timings the measurement is reported as not measured because speech is not confirmed.
+`info.voice_dynamics` describes [voice consistency](qa.md). It measures the level of the words in 100 ms
+steps and excludes the pauses. Without word timings the report says `not measured`.
 
-`qa` also checks `audio_offset` for both chains. It cross-correlates the delivered audio against the spliced source voice (`work/voice_edit.wav`; without speech but with music, against `work/mix.wav`), which is in sync with the picture by construction, and allows half a frame. It is skipped when an intro or outro is joined.
+For `audio_offset`, Rushes lines up the first 30 seconds of timed words in the delivered sound with those same
+words in the cut recording. It skips any opening intro or held picture. The limit is half a frame or
+`qa.av_sync_ms`, whichever is smaller. In a video with music and no speech it checks the music against
+`work/mix.wav`. When too little speech remains to measure voice timing, tone or levels, the report says
+`not measured` and explains why.
 
 A failing gate stops the run with a plain-language cause and a concrete fix (`rushes.gatehelp`), then the gate names and the measured values. For example, a NaN crest reads: "The voice track is clipped or corrupted (crest factor not a number)", with the fix "Try ingest.audio_track = 1 ('Mic raw (edit)'), or turn the de-esser off with audio.deesser = false". The other track it suggests comes from the track choice in `work/ingest.json`. The cause and the fix go to the JSON envelope, state.json and the `error` event. Gate names listed in `qa.warn_only` only warn; the simple chain's own checks in this stage do not read that list.
 

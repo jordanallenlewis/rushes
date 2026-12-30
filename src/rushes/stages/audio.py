@@ -12,6 +12,7 @@ Invariants:
 - Only a built-in target may back off for the limiter alone. Test: tests/test_audio_chain.py::test_limiter_fallback
 - End the opening fade by the measured onset. Test: tests/test_edges.py::test_head_fade_stops_before_an_early_word
 - The simple chain gives the whole edit one gain; its limiter takes at most ``LIMIT_MOST`` dB. Test: tests/test_simple_chain_level.py::test_the_voice_keeps_one_gain
+- A loud passage kept for its sound never counts as room tone. Test: tests/test_simple_chain_level.py::test_a_loud_passage_cannot_supply_missing_room_tone
 - Levelling leaves the voice as bright as it was. Test: tests/test_simple_chain_level.py::test_levelling_leaves_the_voice_as_bright_as_it_was
 - Stop the intro tail at the first prohibited sample. Test: tests/test_declared_reads.py::test_the_intro_tail_stops_at_a_prohibited_span
 - Changing audio inside a dropped sentence must leave the splice unchanged. Test: tests/test_declared_reads.py::test_a_planted_signal_in_a_dropped_sentence_reaches_no_audio_output
@@ -577,7 +578,11 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
             dm = dynamics_gates(floor_src, None, **lim)
             rep["gates"]["limiter"] = dv["limiter"]
             if not no_speech:  # both judge a voice; without one there is nothing for them to measure
-                rep["gates"].update(crest=dv["crest"], pause_floor=dm["pause_floor"])
+                rep["gates"]["pause_floor"] = dm["pause_floor"]
+                if "crest" in dv:
+                    rep["gates"]["crest"] = dv["crest"]
+                else:
+                    rep["crest"] = "not measured (too little speech)"
         rep["gates"]["no_clipping"] = fin["clipped"] == 0
         failed = [k for k, ok in rep["gates"].items() if not ok and k not in warn_only]
         if failed != ["limiter"] or target <= -18 or not _builtin_target(ctx):
@@ -608,8 +613,8 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
     if no_speech:
         rep["pause_floor"] = "not checked (no speech in this edit)"
     elif fin.get("floor_pause") is None:
-        rep["pause_floor"] = "not measured (no words in pauses: transcribe the take, or a take without pauses)"
-    rep["notes"] = {k: rep[k] for k in ("pause_floor",) if k in rep}
+        rep["pause_floor"] = "not measured (too little room tone between words)"
+    rep["notes"] = {k: rep[k] for k in ("pause_floor", "crest") if k in rep}
     rep["pass"] = not failed
     _record_versions(rep)
     rep["cut_hash"] = cut_mark(edl)
@@ -874,7 +879,8 @@ def _audio(ctx: Ctx) -> None:
     no_speech = soundrun.no_speech(source, words)
     if no_speech or A.get("chain", "simple") == "voice":
         return _voice(ctx, A, edit, words, edl, no_speech=no_speech)
-    before = measure(edit, words, loud_spans(edl))
+    loud = loud_spans(edl)
+    before = measure(edit, words, loud)
     rep: dict = {"in": before, "steps": []}
     requested = [f"sound.{k}" for k in ("music", "ambience") if S.get(k, "none") != "none"]
     if requested:
@@ -987,7 +993,7 @@ def _audio(ctx: Ctx) -> None:
     else:
         rep["loudnorm"] = loudnorm_2pass(pre, ctx.w("mix.wav"), target, tp)
         rep["steps"].append("loudness: ffmpeg loudnorm two-pass (linear)")
-    fin = measure(ctx.w("mix.wav"), words)
+    fin = measure(ctx.w("mix.wav"), words, loud)
     rep["steps"].append("stereo, centred (-3 dB per channel, loudness kept)")
     tol, tpmax = float(ctx.p("qa.loudness_tolerance", 1.0)), float(ctx.p("qa.max_true_peak", -1.0))
     rep["out"] = fin
