@@ -1308,7 +1308,8 @@ def refine(
                 t["close"] = before > 0 and c0 < sound_span(words[before - 1])[1] + TAIL - 1e-6
 
 
-REPEAT_CONNECTORS = frozenset({"and", "so", "uh", "um", "er", "ah"})
+# Active fillers already join the repeat in _groups. A repeat cannot take a filler that stayed.
+REPEAT_CONNECTORS = frozenset({"and", "so"})
 
 
 def _repeat_elsewhere(t: dict, words: list[dict], span, tight: tuple) -> tuple:  # noqa: ANN001
@@ -1434,12 +1435,11 @@ def apply(
     from .stages.cut import build_pieces  # noqa: PLC0415
 
     base = build_pieces(words, kept, sents, E)
-    # Include a stranded sentence opener in the restart (or the filler, where the opener alone is under min_piece and
-    # would keep it in) before testing min_piece. Fillers already have their own candidate and share the span via _groups.
+    # Only a restart can take its opener with it. A filler that would strand a short word stays with it instead.
     for group in _groups(found):
         restart = group[0]
         i = restart["w0"] - 1
-        if restart["reason"] not in ("false_start", "filler") or i < 1 or lang.split("-")[0] != "en":
+        if restart["reason"] != "false_start" or i < 1 or lang.split("-")[0] != "en":
             continue
         # A contrast or alternative ("but", "or") may carry the meaning of the reply.
         if words[i]["w"].lower() not in {"and", "and,", "so,"} or any(t["w0"] <= i <= t["w1"] for t in found):
@@ -1449,19 +1449,13 @@ def apply(
         piece = next((p for p in base if p["src0"] <= words[i]["t0"] < restart["cut0"] <= p["src1"]), None)
         if not piece or words[i - 1]["t1"] > piece["src0"] or restart["cut0"] - piece["src0"] >= 1:
             continue
-        if restart["reason"] == "filler" and restart["cut0"] - piece["src0"] >= E["min_piece"] - 1e-9:
-            continue
-        opener = _cand(words, restart["reason"], i, i)
+        opener = _cand(words, "false_start", i, i)
         missing = annotate([opener], restart["rush"], keep=unmatched)
         if unmatched:
             unmatched[:] = missing
         found.insert(found.index(restart), opener)
         if opener["action"] == "cut":
-            opener["explanation"] = (
-                "isolated connector under one second before a removed restart"
-                if restart["reason"] == "false_start"
-                else "connector too short to stand alone before a removed filler"
-            )
+            opener["explanation"] = "isolated connector under one second before a removed restart"
             opener["cut0"], opener["cut1"] = piece["src0"], restart["cut1"]
     while True:
         # The connector can bridge two removals. All decisions then share the outer bounds (again after a narrowing

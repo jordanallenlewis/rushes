@@ -311,7 +311,11 @@ Which sentences are cut: those flagged by `retakes` (retake, filler, editor, fra
 
 Rules first and deterministic (`src/rushes/trims.py`):
 
-- **Fillers:** English filler sounds, plus `cut.filler_words`. A run of fillers is one trim.
+- **Fillers** include English hesitation sounds and words in `cut.filler_words`. A run of fillers is one trim.
+  Before removing a sound such as “um”, Rushes checks the letters the alignment model heard on its own.
+  It also compares the start of the sound with what came just before it. This catches the “s” in “so” even
+  with an older transcript. If either check suggests a word, the speech stays. If the whole gap between
+  words is quiet, it counts as a pause. In both cases the mistaken “um” stays out of the captions.
 - **Repeats:** the same word or phrase twice in a row ("the the"), except grammatical doubles ("had had", "is is").
   A doubled discourse marker ("so", "well", "now") is a repeat when a function word follows it ("and so so these
   are"); elsewhere it stays a word ("it was so-so"). "is, is" before a verb in -ing ("the probe is, is sitting") is a
@@ -401,8 +405,8 @@ the voice against the background around it, not against the quietest part of the
 dip when that lies at least 10 dB under it and under the removed sound. So street noise in a pause no longer counts as
 the word's own ending. A word that runs straight into the filler still stays, with it (`why: tight`).
 
-A repeat whose first copy has no clean cut (glued to the word before it: "and so, so these") moves the removal: to the
-first copy with the connector before it ("and so", when that is and, so or a filler sound), else to the second copy.
+When the first copy of a repeat runs into “and” or “so”, Rushes can remove both together, as in “and so, so these”.
+Otherwise it can remove the second copy. An adjacent filler joins the cut only if it passed its own checks.
 The trim keeps its anchor and id, so a veto still names it, and `trims.json` records the words actually removed
 (`w0`..`w1`, `words`) with `moved: connector` or `moved: second`.
 
@@ -426,8 +430,8 @@ pieces, beyond the same slack (two frames, at most a quarter of the word): what 
 An English “and” or “so,” alone in a piece under one second immediately before a removed false start goes with the
 restart. The connector gets its own vetoable `false_start` decision sharing the removal span. Adjacent filler trims
 already share that span when enabled. Answers, contrasts such as “but”, and openers that continue without a cut
-stay. The same goes for a sentence-opening “and” or “so,” that a removed filler would leave alone in a piece shorter than
-`cut.min_piece` (its decision is then a `filler`). A chapter whose first word was trimmed starts at the first surviving piece of that sentence.
+stay. In “so, um, we”, removing “um” keeps “so” with “we”. If this would leave a piece shorter than
+`cut.min_piece`, the audio keeps all three words. A chapter whose first word was trimmed starts at the first surviving piece of that sentence.
 
 **Every trim is a review decision.** `work/trims.json` (`rushes.trims/1`) lists every candidate, cut or not:
 

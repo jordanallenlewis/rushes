@@ -880,7 +880,8 @@ def align_ctc(ctx: Ctx, wav16: Path, words: list[dict], letters: Callable | None
     x, rate = sf.read(str(wav16), dtype="float32")
     if x.ndim > 1:
         x = x.mean(axis=1)
-    out, n = align.align_words(x, words, letters or align.onnx_emitter(model_path(align.MODEL_ID)), rate)
+    emit = letters or align.onnx_emitter(model_path(align.MODEL_ID))
+    out, n = align.align_words(x, words, emit, rate, check_fillers=ctx.p("cut.fillers") == "remove")
     q = align.quality(out)
     log(
         f"transcribe: aligned {n} of {len(words)} words ({align.MODEL_ID}); {q['unaligned_s']:.1f} s on recogniser "
@@ -1012,6 +1013,8 @@ def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
         asked.extend([ctx.p("transcribe.align"), ctx.p("transcribe.verbatim"), trims_wanted(ctx), align.readiness() is None])
     if amode == "ctc" or (_lang(ctx) == "auto" and ctx.p("transcribe.align", "auto") != "none"):
         asked.append(_align_revision())
+        if ctx.p("cut.fillers") == "remove":
+            asked.append("check_fillers")
     return vhash([HEAR, engine, model, amode, context, *asked])[:12]
 
 

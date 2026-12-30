@@ -503,6 +503,58 @@ def test_each_filler_of_a_run_gets_the_whole_gap():
     assert (out[1]["gap_t0"], out[1]["gap_t1"]) == (out[2]["gap_t0"], out[2]["gap_t1"]) == (lo, hi)
 
 
+@pytest.mark.parametrize("heard", ["so", "we", "me", "am", "but", "are", "um", "uh"])
+def test_a_forced_um_cannot_overrule_the_letters(tmp_path, heard):
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages.transcribe import align_ctc
+    from tests.test_outdoor_cuts import build, cut_ctx, noise, voice
+
+    # The level and tone alone would allow every cut. Only the aligner's independent reading changes.
+    spec = [("We", 0.5, 0.7), ("go", 0.8, 1.0), ("Um,", 1.5, 1.7), ("with", 2, 2.2), ("it.", 2.4, 2.6)]
+    x = voice(4, [(0.5, 1, -20), (1.4, 1.7, -24), (2, 2.6, -20)]) + noise(4 * 16000, -55)
+    ctx = cut_ctx(tmp_path, spec, x)
+    words = read_artifact(ctx.w("words.json"), "words")
+    emit = fake_emitter([(heard if i == 2 else w, a) for i, (w, a, _) in enumerate(spec)], 200)
+    aligned = align_ctc(ctx, ctx.w("voice.wav"), words, emit)
+    assert aligned[2]["aligned"] and aligned[2]["w"] == "Um,"
+    write_artifact(ctx.w("words.json"), "words", aligned)
+    edl, items = build(ctx)
+    if heard in ("are", "um", "uh"):  # the letter model often spells the sound of "uh" as "are"
+        assert [(t["w0"], t["action"]) for t in items] == [(2, "cut")]
+    else:
+        assert not items and not edl.get("trimmed_words") and edl["caption_dropped_words"] == [2]
+        assert any(p["src0"] <= 1.4 and p["src1"] >= 1.7 for p in edl["pieces"])
+
+
+def test_the_filler_check_respects_word_boundaries():
+    # A held N belongs to the previous word. Two separate vowels are two words, even if each could be an "uh".
+    lp = planted(40, {f: align.VOCAB.index(c) for f, c in [(4, "N"), (5, "N"), (9, "A"), (12, "|"), (13, "I")]})
+    words = [{"w": "in", "t1": 0.1}, {"w": "um", "t0": 0.18, "t1": 0.22}, {"w": "it", "t0": 0.26}]
+    align._check_fillers(words, lp)
+    assert not words[1].get("word_under_filler")
+    words[2]["t0"] = 0.4
+    align._check_fillers(words, lp)
+    assert words[1]["word_under_filler"]
+
+
+def test_keeping_fillers_skips_both_sound_checks(tmp_path, monkeypatch):
+    from rushes import word_cuts
+    from rushes.stages import transcribe
+    from tests.test_outdoor_cuts import build, cut_ctx, voice
+
+    spec = [("It", 0.5, 0.7), ("um", 1.2, 1.4), ("works.", 1.8, 2.2)]
+    ctx = cut_ctx(tmp_path, spec, voice(3, [(a, b, -18) for _, a, b in spec]), **{"transcribe.language": "en"})
+    before = transcribe.hear_key(ctx, "whisper.cpp", "ctc")
+    ctx.profile.values["cut.fillers"] = "keep"  # removing repeats still requests the same prompt and alignment
+    assert transcribe.hear_key(ctx, "whisper.cpp", "ctc") != before
+    monkeypatch.setattr(align, "_check_fillers", lambda *args: pytest.fail("read the letters"))
+    monkeypatch.setattr(word_cuts, "sound_changes_at", lambda *args: pytest.fail("read the sound"))
+    words = [dict(w=w, t0=a, t1=b) for w, a, b in spec]
+    transcribe.align_ctc(ctx, ctx.w("voice.wav"), words, fake_emitter([(w, a) for w, a, _ in spec], 150))
+    edl, items = build(ctx)
+    assert [t["why"] for t in items] == ["profile"] and not edl.get("caption_dropped_words")
+
+
 # --- #46: words the recogniser added that the audio does not hold ----------------------------------------------------
 
 

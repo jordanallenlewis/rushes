@@ -279,6 +279,10 @@ Only `cut`'s word-level trims read the gap (to find a removed filler's sound, an
 removal next to it); pause tightening, captions and loudness see the letters' times, so a kept filler never hides the
 pause around it. `work/trims.json` `aligned_share` (and the cut log line) says what share of words aligned.
 
+When removing English fillers, Rushes also reads the most likely letters within each mark and up to 100 ms
+on either side, stopping at the neighbouring words. If they suggest a word such as “so”, the transcript
+keeps its original text and times and adds `word_under_filler` so the cut keeps the speech.
+
 `transcribe.verbatim = auto` primes the recogniser only when the words will be aligned: without alignment (no model,
 no onnxruntime, a language without a model) the fillers could never be cut and would only show in the captions.
 `transcribe.json` `timing` is `aligned` when alignment ran, `sidecar` for a JSON sidecar, `asr` for recogniser or

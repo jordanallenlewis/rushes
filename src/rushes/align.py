@@ -54,6 +54,7 @@ MODEL_ID = "wav2vec2-base-960h-onnx"
 LANGS = ALIGN_LANGS
 RATE = 16000
 HOP = 320  # samples per output frame (20 ms)
+FILLER_EDGE_S = 0.1  # look either side of the forced letters for the onset or end of a word
 CHUNK_S = 25.0
 MARGIN_S = 2.5
 MIN_MEAN_LOGP = -2.0  # a chunk's mean letter log-probability at its spikes
@@ -406,6 +407,27 @@ def _letter_runs(logp: np.ndarray) -> list[tuple[int, int, int, int]]:
         elif k > SEP:
             out.append((f, f, k, group))
     return out
+
+
+def _check_fillers(words: list[dict], logp: np.ndarray) -> None:
+    """A forced "um" can sit on a whole word. Read the letters without forcing them, including the onset
+    just outside the mark but never a neighbouring word. An "uh" often gives no letters, a vowel or "are"."""
+    step = HOP / RATE
+    for i, w in enumerate(words):
+        if not _is_filler(w["w"]):
+            continue
+        lo = max(w["t0"] - FILLER_EDGE_S, words[i - 1]["t1"] if i else 0.0)
+        hi = min(w["t1"] + FILLER_EDGE_S, words[i + 1]["t0"] if i + 1 < len(words) else len(logp) * step)
+        a, b = round(lo / step), round(hi / step)
+        # A letter still sounding from the preceding frame belongs to the word before.
+        start = max(0, a - 1)
+        runs = [(VOCAB[k], group) for f, _, k, group in _letter_runs(logp[start:b]) if start + f >= a]
+        if not runs:
+            continue
+        letters = "".join(c for c, _ in runs)
+        vowel = re.fullmatch(r"[AEIOU]+(?:RE?)?", letters)
+        if runs[0][1] != runs[-1][1] or not (_is_filler(letters) or vowel):
+            w["word_under_filler"] = True
 
 
 @functools.lru_cache(maxsize=1)
@@ -853,7 +875,9 @@ def _split(words: list[dict], a: int, b: int) -> int:
     return max((words[k]["t0"] - words[k - 1]["t1"], -abs(k - (a + b) / 2), k) for k in range(lo, hi + 1))[2]
 
 
-def align_words(samples: np.ndarray, words: list[dict], emit: Emitter, rate: int = RATE) -> tuple[list[dict], int]:
+def align_words(
+    samples: np.ndarray, words: list[dict], emit: Emitter, rate: int = RATE, *, check_fillers: bool = False
+) -> tuple[list[dict], int]:
     """Words ``{w, t0, t1, ...}`` (recogniser times, in the recogniser's order) -> (aligned copies in the same order,
     number of words aligned). Every copy carries ``aligned`` (bool) and the recogniser's ``asr_t0``/``asr_t1``.
     Chunks that cannot be aligned or score too low (``chunk_ok``), and words whose local window scores too low
@@ -949,6 +973,8 @@ def align_words(samples: np.ndarray, words: list[dict], emit: Emitter, rate: int
     heard, settled = [out[k] for k in stay], [done[k] for k in stay]
     _place_unaligned(heard, settled)
     _spread_fillers(heard, settled)
+    if check_fillers:
+        _check_fillers(heard, logp)
     for k in sorted(never, reverse=True):  # between its neighbours, taking no time from them
         lo = next((out[j]["t1"] for j in range(k - 1, -1, -1) if j not in never), 0.0)
         # against the word it was the start of: a sentence that opens with it does not begin in the pause before
