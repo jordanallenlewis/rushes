@@ -23,7 +23,7 @@ Pick the row that fits you now.
 | [Recording languages](how-to/languages.md) | Check what Rushes heard, change the language and find the subtitles |
 | [Taste Library](profiles.md) | Make a taste, reuse it or share it as a file |
 | [Your Rushes account](how-to/account.md) | Find website saves and published tastes in the Taste Library |
-| [Starter tastes](styles/README.md) | Ten finished tastes to begin with |
+| [Starter tastes](styles/README.md) | Sixteen tastes you can try on your own recording. |
 | [Every command](reference/cli.md) | Commands, options, error kinds and exit codes |
 | [Every setting](profile-reference.md) | What a taste can hold |
 | [Every stage](stages/README.md) | What each step of an edit does, with its settings and its guide |

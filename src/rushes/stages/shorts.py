@@ -16,8 +16,7 @@ Picture (``shorts.fit``):
   cards at a readable size, inserts across the width clear of the face, the presenter cut-out left out, and qa's text
   size and overlap checks run on the result (``layout_gates`` in shorts.json). The vertical word-highlight captions are burned last, in the caption
   band above the platforms' bottom UI zone and clear of the right-hand buttons. Lossless FFV1 parts, one delivery
-  encode. Applying the crop path with ``sendcmd`` on a ``crop`` is this stage's own small renderer: the moves stage's
-  renderer (``render.camera``) crops at the frame's own aspect, not 9:16. Shorts ignore work/moves.json (no second
+  encode. Upright masters and Shorts share the same crop filters. Shorts ignore work/moves.json (no second
   move on top of the reframe). The base is the speaker (``shorts.base``, `short_base`): on a screen + camera take the
   camera rush (skin's retouched camera pieces where there are some, the camera's own grade and redaction boxes, its
   face track), so the picture-in-picture is the picture rather than dropped; else the main rush.
@@ -70,7 +69,6 @@ from ..pipeline import MEZZANINE_KEYS, Ctx, StageFailed, mezzanine_writer, stage
 from ..render.compose import (
     Source,
     WindowSources,
-    _esc,
     ass_filter,
     compose_window,
     concat_windows,
@@ -81,7 +79,7 @@ from ..render.compose import (
 from ..render.fastpath import cut_chain, delivery_choices, encode
 from ..render.windows import limit_runs, overlay_frames, split_windows
 from ..shorts_layout import caption_band, layout_gates, place_overlays, safe_box
-from ..shorts_reframe import crop_path, crop_y, sendcmd_lines
+from ..shorts_reframe import crop_path, crop_y
 from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
 from ..util import cut_mark, log, norm_words, put_in_place
 from .captions import (
@@ -98,7 +96,7 @@ from .captions import (
 )
 from .cut import out_time
 from .picture import fit_chain, load_plan
-from .render import burn_fontsdir
+from .render import burn_fontsdir, portrait_filters
 
 CONN = re.compile(r"^(and|so|but|this|that|it|which|also|then|or|because)\b", re.I)
 REFS = re.compile(r"\b(as i said|earlier|like i mentioned|that one|this one|these|those)\b", re.I)
@@ -931,14 +929,7 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
     cw, ch = path.crop
     cy = crop_y(samples, sh, ch)  # a source taller than 9:16: the crop's top on the face (static)
     cmds = ctx.w(f"short{k}.crop")
-    cmds.write_text(sendcmd_lines(path.x, f, "crop@rf"), encoding="utf-8")
-    post = [
-        "format=yuv444p",
-        f"sendcmd=f='{_esc(cmds)}'",
-        f"crop@rf=w={cw}:h={ch}:x={int(path.x[0])}:y={cy}",
-        f"scale={W}:{H}:flags=lanczos",
-        "setsar=1",
-    ]
+    post = portrait_filters(path, cy, f, cmds, W, H)
     # the layout: safe zones of the vertical platforms, the caption band, the overlays re-placed
     portrait = vertical_captions(ctx)
     size, lines = float(portrait["size"]), int(portrait["lines"])

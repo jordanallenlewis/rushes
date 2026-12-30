@@ -86,6 +86,7 @@ def video_graph(
     main_tail_clone: int = TAIL_CLONE,
     cam_tail_clone: int = TAIL_CLONE,
     mark: str | None = None,
+    portrait: list[str] | None = None,
 ) -> str:
     """The whole fast-path filter graph, ``[0:v]`` (and ``[1:v]`` for the camera) to ``[v]``. ``moves`` apply to the
     main picture only, never to the camera picture-in-picture or the captions. ``fades``: ``compose.edge_fades``
@@ -102,7 +103,7 @@ def video_graph(
         + exposure_match.filters(exposure_match.timeline(plan, "main", pieces, fps), 0, total)
         + ("," + mv if mv else "")
         + "[in]",
-        fit_chain(plan["fit"], W, H),
+        "[in]" + ",".join(portrait) + "[out]" if portrait else fit_chain(plan["fit"], W, H),
     ]
     last = "out"
     if cam_input and plan.get("pip"):

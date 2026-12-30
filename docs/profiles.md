@@ -201,7 +201,7 @@ keeping each one as `<file>.bak-<UTC time>`.
 
 Like the look of a finished video? [Use the look of a video](how-to/copy-a-look.md) reads it and makes a taste.
 
-Want a finished look first? [Starter tastes](styles/README.md) are ten ready files in `examples/styles`.
+You can try any of the sixteen [starter tastes](styles/README.md) in `examples/styles`.
 
 See [examples/profiles/](../examples/profiles/) for a complete example and [profile-reference.md](profile-reference.md)
 for every key.

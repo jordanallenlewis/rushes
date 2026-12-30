@@ -1,0 +1,59 @@
+# A Rushes taste. Needs Rushes 0.4.0 or newer: rushes taste import <this file>
+description = "One podcast guest fills a phone screen as mint highlights follow the voice. A wide shot of two guests needs more room. A face detector centres the guest."
+extends = "builtin:short-vertical"
+
+[share]
+format = 1
+id = ""
+version = 1
+schema = 1
+made_with = "0.4.4"
+licence = "CC0-1.0"
+values_sha256 = "59c4b12d288e75b658b440883681e2c5ddb244251c84a2e9ef66977f83a02afc"
+
+[brand_values]
+accent_color = "#54F4D1"
+outline_color = "#082024"
+
+[captions]
+animate = "rise"
+max_chars = 14
+outline = 0.075
+position = 0.758
+
+[cut]
+false_starts = "keep"
+fillers = "keep"
+key_pause = 1.2
+max_pause = 0.85
+min_piece = 1.35
+post_roll = 0.4
+pre_roll = 0.25
+repeats = "keep"
+
+[moves]
+style = "off"
+
+[picture]
+eq = "contrast=1.02:saturation=0.68:gamma=1.12:gamma_b=1.09"
+
+[retakes]
+enabled = false
+
+[screen]
+reframe = "off"
+
+[skin]
+enabled = false
+
+[sound]
+ambience = "pack"
+music = "none"
+sfx = "off"
+
+[thumbnails]
+height = 1920
+poster.look = "outline"
+poster.position = "bottom"
+style = "poster"
+width = 1080

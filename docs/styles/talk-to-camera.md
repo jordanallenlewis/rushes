@@ -1,58 +1,58 @@
 # Talk to camera
 
-One person, one camera, one line of large captions with the spoken word in amber. The voice stands alone; music only opens and closes the video.
+A closer view frames one speaker as an amber highlight follows the voice.
 
-File: [`talk-to-camera.rushes-profile.toml`](../../examples/styles/talk-to-camera.rushes-profile.toml). It builds on the built-in `talking-head`; what the
-file does not name comes from there. [How to use a starter taste](README.md#use-one).
+[`talk-to-camera.rushes-profile.toml`](../../examples/styles/talk-to-camera.rushes-profile.toml) builds on `talking-head`.
+[How to use a starter taste](README.md#use-one) explains how to try it.
 
 ## What it is for
 
-- Explaining, commenting, an update, a short lesson without a screen.
-- Videos of two to fifteen minutes.
+This taste suits a personal update, a short lesson or a few minutes of commentary from one speaker.
+The middle of the talk is free of music.
 
 ## What it is not for
 
-- Two people at once: take [two-person-interview](two-person-interview.md).
-- A screen recording: take [screen-lesson](screen-lesson.md).
-- A quiet, slow talk: this taste tightens every pause over 0.8 seconds. Take [calm-and-slow](calm-and-slow.md).
+The camera may crop out a second speaker. [Two-person interview](two-person-interview.md) keeps the wide shot.
+The large captions can hide small controls in a demonstration. [Screen lesson](screen-lesson.md) leaves more room.
+For a reading with deliberate pauses, [Calm and slow](calm-and-slow.md) leaves longer gaps.
 
 ## What you need
 
-- Camera: one, on a stand, eyes in the upper half. A 4K camera leaves room for the slow drift; from a 1080p picture it stays smaller.
-- Microphone: one close to the mouth. The taste evens out a voice but does not repair a room full of echo.
-- Graphics memory: none. Everything here runs on the processor. A graphics card only makes speech recognition and the export faster.
-- Optional: `rushes[asr,align,face]` and `rushes models fetch --core` (about 400 MB).
+One steady camera and a close microphone are enough. A face model can guide a slow move towards the speaker.
+A speech model supplies captions, and a word alignment model can help trim false starts in English.
 
 ## When something is missing
 
-- No speech recognition installed: no captions, and the cut works on silence instead of words.
-- No word aligner: the filler sounds and false starts stay in. Rushes says so in a notice.
-- No face finder: the camera does not drift or push in, and skin evening does nothing. The picture stands still.
-- Video shorter than 60 seconds: no music at all, because music that only opens and closes a video needs a middle.
+A [transcript with word times](../stages/transcribe.md#inputs-and-outputs) can replace the speech models.
+Without words, there are no captions. Without face detection, the 3:2 frame stays centred.
+No graphics plugin is needed. Edits shorter than a minute have no music.
 
 ## Why it looks and sounds like this
 
 | Setting | Reason |
 |---|---|
-| `cut.max_pause = 0.8` | Quick enough to hold attention, long enough that a thought still lands. |
-| `cut.pre_roll = 0.25` | Keeps the breath before a sentence, so cuts do not sound clipped. |
-| `cut.post_roll = 0.35` | A short beat after a sentence. |
-| `cut.min_piece = 1.0` | No jump cut is shorter than one second. |
-| `captions.max_chars = 18` | Three or four words at a time. The eye can stay on the face. |
-| `captions.position = 0.88` | On the chest, under the chin and clear of the player bar. |
-| `captions.outline = 0.06` | A slightly thicker edge, because walls and shirts come in every brightness. |
-| `brand_values.accent_color = "#FFC83D"` | Amber stands out from skin and from most rooms. |
-| `picture.eq = "contrast=1.04:saturation=1.06"` | A small lift. Skin stays skin. |
-| `screen.reframe = "off"` | If you put a screen recording in, it is shown whole. |
-| `sound.music_mood = "warm"` | A warm track fits a person talking. Of the tracks that come with Rushes that is `warm-keys`. |
-| `sound.music_where = "bookends"` | Nothing plays under the talk itself, so every word is clear. |
-| `sound.bookend_max_s = 12.0` | The opening track is gone before the point is made. |
-| `thumbnails.style = "poster"` | A real frame of you with big words. It needs no cut-out model, so the cover is complete on the first day. |
+| `cut.max_pause = 0.8` | Brief pauses stay while longer waits between ordinary sentences get shorter. |
+| `cut.pre_roll = 0.25` | A little room before the first syllable keeps the cut from sounding abrupt. |
+| `cut.post_roll = 0.35` | A final consonant has time to sound before the cut. |
+| `cut.min_piece = 1.0` | The cut tries to leave at least a second of picture around a short line. |
+| `captions.size = 0.104` | Large letters keep even short phrases easy to read on a phone. |
+| `captions.max_chars = 10` | A few words fit in a glance. |
+| `captions.position = 0.87` | The line sits below the chin in a chest-up shot. |
+| `captions.outline = 0.06` | A dark edge helps the letters stand out on a light shirt. |
+| `brand_values.accent_color = "#FFC83D"` | Amber picks out the spoken word. |
+| `render.width = 1620` | A 3:2 frame brings a lone speaker closer and trims the edges of a wide recording. |
+| `picture.eq = "contrast=1.06:saturation=1.1:gamma=1.12"` | The room gains a little contrast and colour. |
+| `screen.reframe = "off"` | A screen recording gets no automatic zoom. |
+| `sound.music_mood = "warm"` | The included track `warm-keys` gives the talk a gentle opening. |
+| `sound.music_where = "bookends"` | Only the opening and closing sections can have music. |
+| `sound.bookend_max_s = 12.0` | Each musical section lasts at most twelve seconds. |
+| `thumbnails.style = "poster"` | The cover puts large words on a frame of the speaker. |
 
 ## What it cannot do yet
 
-- The slow drift follows a face. Without the face finder there is none.
+Camera moves need room around the face. A tight close-up leaves little space to move without losing detail.
 
 ## Best clip for a preview
 
-One person at chest height in a normal room, who moves their hands and laughs once. Forty to ninety seconds, with two false starts left in, so the cut has something to show.
+A speaker pauses, starts a sentence again and makes a point with a hand gesture. A finished talk over a
+minute long also lets you hear the music drop away and return.

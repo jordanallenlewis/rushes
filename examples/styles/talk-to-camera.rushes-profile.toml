@@ -1,5 +1,5 @@
 # A Rushes taste. Needs Rushes 0.4.0 or newer: rushes taste import <this file>
-description = "One person talking to the camera: steady pace, large amber captions, slow camera drift, music only at the start and the end"
+description = "An amber highlight guides the eye through a personal update. A second speaker may leave the frame. A face model helps the camera follow one person."
 extends = "builtin:talking-head"
 
 [share]
@@ -7,17 +7,18 @@ format = 1
 id = ""
 version = 1
 schema = 1
-made_with = "0.4.0b1"
+made_with = "0.4.4"
 licence = "CC0-1.0"
-values_sha256 = "ca61950159643df40c82d1bf9d2e207225f72925dec132666adffc572d6fcd99"
+values_sha256 = "da5ea1f9ff71777f551a8a0f27e0f80ca91e712ec0bf9892d2d996a87bffeb62"
 
 [brand_values]
 accent_color = "#FFC83D"
 
 [captions]
-max_chars = 18
+max_chars = 10
 outline = 0.06
-position = 0.88
+position = 0.87
+size = 0.104
 
 [cut]
 max_pause = 0.8
@@ -26,7 +27,10 @@ post_roll = 0.35
 pre_roll = 0.25
 
 [picture]
-eq = "contrast=1.04:saturation=1.06"
+eq = "contrast=1.06:saturation=1.1:gamma=1.12"
+
+[render]
+width = 1620
 
 [screen]
 reframe = "off"

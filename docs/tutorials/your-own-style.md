@@ -112,7 +112,7 @@ same folder: a taste in `profiles/` is found from there.
 ## Where next
 
 - [Every setting](../profile-reference.md) a taste can hold, and [how tastes build on each other](../profiles.md).
-- [Starter tastes](../styles/README.md): ten finished ones to begin with.
+- You can start with one of sixteen [starter tastes](../styles/README.md).
 - [Taste settings](../how-to/house-style.md): write down what your videos should measure, and let Rushes compare.
 - [Cuts and pauses](../how-to/cuts-and-pauses.md), [captions](../how-to/captions.md) and [sound](../how-to/sound.md): more to
   change.
