@@ -208,9 +208,14 @@ def load_framing(ctx: Ctx) -> list[Framing]:
     ]
 
 
+def _upright(width: int | None, height: int | None) -> bool:
+    """A 9:16 picture. A draft rounds its width to an even number, up to one pixel off. An unset size keeps the recording's."""
+    return bool(width and height) and abs(width * 16 - height * 9) <= 16
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
     fixed = ["edl.json", "picture.json", "captions.ass", "ingest.json", "redact.json"]
-    if (ctx.p("render.width") or 0) * 16 == (ctx.p("render.height") or 1) * 9:  # unset means the recording's own size
+    if _upright(ctx.p("render.width"), ctx.p("render.height")):
         fixed.append("analysis.json")
     master = master_audio(ctx, strict=False)  # sfx.json keys the render only when it carries SFX (mix_sfx.wav)
     audio = [master] + ([ctx.w("sfx.json")] if master != ctx.w("mix.wav") else [])
@@ -370,7 +375,7 @@ def _portrait(
     from ..engines.face import display_size  # noqa: PLC0415
 
     w, h = plan["width"], plan["height"]
-    if plan.get("fit") != "crop" or w * 16 != h * 9 or ing.get("cam") or not ctx.w("analysis.json").exists():
+    if plan.get("fit") != "crop" or not _upright(w, h) or ing.get("cam") or not ctx.w("analysis.json").exists():
         return None, []
     analysis = read_artifact(ctx.w("analysis.json"), "analysis")
     main = analysis["rushes"].get("main", {})

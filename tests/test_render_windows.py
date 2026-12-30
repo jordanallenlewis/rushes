@@ -271,6 +271,15 @@ def _full_ctx(tmp_path: Path, **values) -> tuple[Ctx, dict]:
     return ctx, edl
 
 
+def test_every_upright_draft_counts_as_upright():
+    """A draft is 304 x 540 or 404 x 720, not exactly 9:16. It must follow the speaker like the finished video."""
+    from rushes.draft import HEIGHTS, draft_size
+    from rushes.stages.render import _upright
+
+    assert all(_upright(*draft_size(w, h, d)) for w, h in ((1080, 1920), (2160, 3840), (720, 1280)) for d in HEIGHTS)
+    assert not any(_upright(*size) for size in ((1920, 1080), (1080, 1080), (1080, 1350), (None, None)))
+
+
 @ffmpeg_only
 @pytest.mark.parametrize("windows", [False, True])
 def test_portrait_master_follows_the_face_across_cuts(tmp_path, monkeypatch, windows):
