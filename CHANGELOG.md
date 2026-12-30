@@ -7,6 +7,44 @@ writes them in below.
 
 <!-- changelog fragments go below this line at release -->
 
+## [0.4.5] - 2026-12-29
+
+Rushes 0.4.5 sets itself up in eight short steps, lets you choose the local models, and draws scenes with Cinetic, Bloodshot and HyperFrames.
+
+    pip install -U rushes
+
+### Added
+
+- Preview and install Cinetic and HyperFrames in Settings → Plugins, choose or decline suggestions for each storyboard scene, and see what appeared in the finished video. Plugins running as separate programs now return their drawings to Rushes for checking. ([#1312](https://github.com/jordanallenlewis/rushes/pull/1312))
+- In **Settings → Local models**, compare models that fit your hardware, install them here or on a paired computer and measure their speed on a built-in recording. ([#1313](https://github.com/jordanallenlewis/rushes/pull/1313))
+- Bloodshot draws its 3D scenes on Windows x64 too, on the processor. The version for Macs with Apple silicon follows after its test. Settings explains when a package is awaiting release or unavailable for your computer.
+- Builds with a registered Hugging Face client can sign in through the system browser and continue a waiting download after approval.
+- Install compatible Hugging Face models here or ask a paired computer’s owner to approve them there. Rushes verifies the files and tries a sample before you choose **Use this model**.
+- New users can set up Rushes in one click or take eight steps at their own pace. Compare moving previews, install missing tools and watch a short edit of the example interview. Reopen setup from Settings or Help.
+- Search Hugging Face by job in **Local models**. Check the author, licence, exact files and which computers can run them.
+- Settings checks for updates to plugins and local models once a day. Choose what to install, undo an update or keep a version. Approved videos keep their versions. Ask for 3D on the storyboard to try a Bloodshot scene showing three layers on Linux x64.
+- The studio shows product logos beside editor exports, AI services, Hugging Face downloads and plugin choices and checks.
+- Use a read token or an existing Hugging Face sign-in for a chosen download. Save it in the system credential store if you wish. Open models need no sign-in.
+- With a registered client, approve a download on a paired computer using a short Hugging Face code. The sign-in stays on the downloading computer.
+
+### Changed
+
+- Edits now use the model and computer you saved for each job unless the project, command line or profile specifies another choice. A change takes effect on the next edit.
+- Preview Cinetic title waves, HyperFrames words over a moonlit landscape and a Bloodshot orbit in Extras and Settings. Request a scene in the brief and choose it on the storyboard. Setup also shows a larger Bloodshot wordmark on cards and lets you scroll through every check on the last page.
+- Setup selects compatible Cinetic, HyperFrames and Bloodshot plugins for new projects. Untick any to reduce the download. The storyboard asks before each use, and you can still edit offline or after a failed download.
+
+### Fixed
+
+- Desktop download links and update checks stay on the previous release until the new files are ready. Settings shows a quiet notice when the plugin update list is unavailable.
+- Interrupted model downloads keep their progress, even when the disk fills up. Rushes checks for space before downloading and fetches only the files that need repair.
+- Paired computers can offer work while Rushes checks their graphics cards. Details that are still missing appear as “Not known yet”.
+- Rushes handles simple requests such as “Add captions” and “Add chapters” without a model. For other requests, it leaves room for a local model to correct an incomplete answer and suggests a working example if the edit still fails.
+- Rushes now keeps speech such as “so we” when the English transcript mistakes a word for “um”. A quiet gap between words counts as a pause.
+- Rushes skips frames where it cannot crop out private text. If no other frame is available, Rushes makes no thumbnail and explains why.
+- The app no longer says "You have the newest version" when a newer one is out and other computers get it first.
+- The progress of a render no longer jumps back by a picture when several pieces render at the same time.
+
+
 ## [0.4.4] - 2026-12-29
 
 Rushes 0.4.4 installs FFmpeg and NVIDIA support inside the studio, signs in from the app and hears 13 more languages.
