@@ -1,6 +1,7 @@
 """Local speed results and the short check have separate effects and the same sample requirements."""
 
 import copy
+import os
 import threading
 import time
 
@@ -55,7 +56,8 @@ def test_only_an_explicit_successful_use_changes_the_choice(choice, monkeypatch)
     assert option["measurement"] == SPEED and option["unit"] == "minute"
     start(work, m, d)
     assert done(work)["state"] == "passed" and saved() == m.model
-    assert not model_tests._path().stat().st_mode & 0o077
+    if os.name != "nt":  # Windows has no such bits, the user's own folder protects the file there
+        assert not model_tests._path().stat().st_mode & 0o077
 
 
 def test_timings_do_not_follow_settings_or_hardware_changes(choice, monkeypatch):

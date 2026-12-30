@@ -26,6 +26,7 @@ RUN npm ci --ignore-scripts
 COPY ui/ ./
 COPY docs/assets/thumbs-target/ /src/docs/assets/thumbs-target/
 COPY src/rushes/data/fonts/ /src/src/rushes/data/fonts/
+COPY examples/example-interview/ /src/examples/example-interview/
 RUN npm run build
 
 # --- the wheel (pure Python) and a hash-pinned requirements file from uv.lock, both built on the build platform ----------
