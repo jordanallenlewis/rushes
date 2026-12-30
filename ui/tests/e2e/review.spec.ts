@@ -458,7 +458,7 @@ test('says how many parts are as approved, and why one is not', async ({ page })
   // #1088: pictures of the style that the approved storyboard leaves out
   without = [{ file: 'wall.mp4', part: 2, title: 'The wall', word: 'the wall' }, { file: 'low-water.mp4', part: 5, title: '', word: 'low water' }];
   await page.reload();
-  await box.getByText('2 pictures of your style are not in the storyboard you approved').click();
+  await box.getByText('2 pictures of your taste are not in the storyboard you approved').click();
   await expect(box.getByRole('listitem').first()).toHaveText(/wall.*Part 2, “The wall”, when “the wall” is said\./);
   await expect(box.getByRole('button', { name: 'Add them in the storyboard' })).toBeVisible();
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/left-out.png` });

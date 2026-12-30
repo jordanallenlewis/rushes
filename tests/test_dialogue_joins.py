@@ -11,6 +11,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rushes import review_pack, trims
+from rushes.artifacts import write_artifact
 from rushes.audio.soundscape import accent_peak, mix_sfx
 from rushes.pipeline import Ctx
 from rushes.profiles import load
@@ -398,6 +399,7 @@ def test_tight_release_before_dropped_sentence():
 def test_word_past_recording_is_limited_and_reviewable(tmp_path):
     ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=load("talking-head", hardware="cpu"))
     words = words_of([("Last.", 631.1, 631.6)])
+    write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "sidecar", "language": "en", "confirmed": "en"})
     ctx.w("words.json").write_text(json.dumps({"schema": "rushes.words/1", "words": words}))
     ctx.w("sentences.json").write_text(json.dumps({"schema": "rushes.sentences/1", "sentences": sentences_from_words(words)}))
     ctx.w("ingest.json").write_text('{"main":"take.mp4","duration":631.30,"fps":30}')

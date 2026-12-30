@@ -3,7 +3,7 @@
 Bright, brisk and honest about colour. Short captions slide up; detail shots zoom in on the word that names them.
 
 File: [`product-demo.rushes-profile.toml`](../../examples/styles/product-demo.rushes-profile.toml). It builds on the built-in `talking-head`; what the
-file does not name comes from there. [How to use a starter style](README.md#use-one).
+file does not name comes from there. [How to use a starter taste](README.md#use-one).
 
 ## What it is for
 
@@ -19,13 +19,13 @@ file does not name comes from there. [How to use a starter style](README.md#use-
 
 - Camera: one, with the product in even light. Daylight or two lamps.
 - Detail shots: short extra clips, named with the words they belong to. See [Your own pictures](README.md#your-own-pictures).
-- Microphone: one close to the mouth. The style evens out a voice but does not repair a room full of echo.
+- Microphone: one close to the mouth. The taste evens out a voice but does not repair a room full of echo.
 - Graphics memory: none. Everything here runs on the processor. A graphics card only makes speech recognition and the export faster.
 - Optional: `rushes[asr,align,face]` and the core models.
 
 ## When something is missing
 
-- No detail shots: the main picture runs through. The style then looks plainer, because the zooms belong to those shots.
+- No detail shots: the main picture runs through. The taste then looks plainer, because the zooms belong to those shots.
 - No speech recognition installed: no captions, and the cut works on silence instead of words.
 - No word aligner: the filler sounds and false starts stay in. Rushes says so in a notice.
 - Fewer than three chapters, or a video under half a minute: no labels.

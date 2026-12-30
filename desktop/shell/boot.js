@@ -17,8 +17,20 @@ function draw(screen) {
   drawn = now;
   $('title').textContent = screen.title;
   $('detail').textContent = screen.detail;
-  $('busy').hidden = !screen.busy;
-  $('log').hidden = !screen.log.length;
+  const bar = $('busy');
+  bar.hidden = !screen.busy;
+  if (screen.total > 0) {
+    const done = Math.min(screen.done, screen.total);
+    bar.setAttribute('aria-valuemax', screen.total);
+    bar.setAttribute('aria-valuenow', done);
+    bar.firstElementChild.style.width = (100 * done / screen.total) + '%';
+  } else {
+    bar.removeAttribute('aria-valuemax');
+    bar.removeAttribute('aria-valuenow');
+    bar.firstElementChild.style.removeProperty('width');
+  }
+  $('details').hidden = !screen.log.length;
+  if (before?.busy !== screen.busy) $('details').open = !screen.busy && screen.log.length > 0;
   $('log').textContent = screen.log.join('\n');
 
   // The buttons and the tick box are only made anew when they change, so a press or the focus is never lost to a redraw.

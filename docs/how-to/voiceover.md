@@ -7,7 +7,7 @@ recording, and writes a take folder that `rushes run` then edits like any other 
 
 Any `voice` provider works ([generate](../generate.md)): a command-line text-to-speech program on the laptop
 ([A text-to-speech program](../generate.md#a-text-to-speech-program)) or a WanGP server ([wangp](wangp.md)). For
-example, in a profile `narrated.toml`:
+example, in a taste `narrated.toml`:
 
 ```toml
 extends = "screen-tutorial"
@@ -41,8 +41,8 @@ Each sentence is spoken as one line, so a long section is several short requests
 ## 3. Build the narrated take
 
 ```bash
-rushes voiceover recording.mp4 --script script.txt --out narrated-take --profile narrated.toml
-rushes run narrated-take --profile narrated.toml
+rushes voiceover recording.mp4 --script script.txt --out narrated-take --taste narrated.toml
+rushes run narrated-take --taste narrated.toml
 ```
 
 A section's first line starts at its cue; the lines after it follow `--gap` seconds apart (default 0.3). When a
@@ -57,6 +57,7 @@ The folder holds:
 | `screen.mkv` | the recording with the holds (H.264), the narration as its one audio stream (24-bit PCM, 48 kHz) |
 | `narration.wav` | the same narration on its own |
 | `transcript.srt` | one cue per line, on its speech: transcribe aligns the known words to the audio (`transcribe.align`), so captions break on the spoken words without speech recognition |
+| `_rushes/languages.json` | the spoken language, when the script is clearly English. For any other language, choose it in the studio or set `transcribe.language`. |
 | `voiceover.json` | `rushes.voiceover/1`: the sections, every line's text, times, provider and model, the holds, what was generated in the recording under the voice (`under`), and the size and SHA-256 of the two files above (`files`). Keep it beside them: the upload details know the generated voice by it |
 
 Install `rushes[align]` and run `rushes models fetch --core` for word times measured in the audio. Without them each word's time is only

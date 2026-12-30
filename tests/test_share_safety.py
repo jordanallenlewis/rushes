@@ -18,7 +18,7 @@ from rushes.contract import RushesError
 from rushes.pipeline import load_stages
 from tests.fixtures.share.make_bad_files import setting, style
 
-NOT_HERE = "does not belong in a shared style"
+NOT_HERE = "does not belong in a shared taste"
 REFUSED = [  # what it tries, the setting, its value, the words of the reason
     # start or choose a program, a plugin, a script, a page
     ("choose auto-editor", "cut.engine", '"auto-editor"', "starts auto-editor, a program that has to be installed"),
@@ -125,10 +125,10 @@ def test_the_built_ins_keep_every_order():
     ids=["dotted", "quoted-dotted", "header", "inline", "tables", "version", "format"],
 )
 def test_a_small_file_never_takes_long(body):
-    start = time.perf_counter()
+    start = time.thread_time()  # its own work: a busy machine makes nobody wait longer here
     with pytest.raises(share.ShareError):
         share.read(body.encode())
-    assert time.perf_counter() - start < 2
+    assert time.thread_time() - start < 2
 
 
 # ---------------------------------------------------------------------------------------------- the rules themselves
@@ -204,27 +204,27 @@ def test_an_agent_is_not_shown_a_strangers_text(tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize(
     ("name", "why"),
     [
-        ("talking-head", "is, or looks like, the built-in profile talking-head"),
-        ("Talking_Head", "looks like, the built-in profile talking-head"),
-        ("ta1king-head", "looks like, the built-in profile talking-head"),
-        ("base", "the built-in profile base"),
+        ("talking-head", "is, or looks like, the built-in taste talking-head"),
+        ("Talking_Head", "looks like, the built-in taste talking-head"),
+        ("ta1king-head", "looks like, the built-in taste talking-head"),
+        ("base", "the built-in taste base"),
         ("CON", "a device on Windows"),
         ("aux.v2", "a device on Windows"),
         ("lpt1", "a device on Windows"),
         ("calm.", "an ending"),
         ("calm.toml", "an ending"),
-        ("example--quick-cuts", "marks a style kept by version"),
+        ("example--quick-cuts", "marks a taste kept by version"),
         ("brand", "a name for brand files"),
-        (".calm", "not a plain profile name"),
-        ("-calm", "not a plain profile name"),
-        ("calm cuts", "not a plain profile name"),
-        ("c\u0430lm", "not a plain profile name"),  # a Cyrillic a
-        ("calm\u200b", "not a plain profile name"),
-        ("..\\calm", "not a plain profile name"),
-        ("c:calm", "not a plain profile name"),
-        ("x" * 65, "not a plain profile name"),
-        ("My-Show", "looks like your profile my_show"),
-        ("my-sh0w", "looks like your profile my_show"),
+        (".calm", "not a plain taste name"),
+        ("-calm", "not a plain taste name"),
+        ("calm cuts", "not a plain taste name"),
+        ("c\u0430lm", "not a plain taste name"),  # a Cyrillic a
+        ("calm\u200b", "not a plain taste name"),
+        ("..\\calm", "not a plain taste name"),
+        ("c:calm", "not a plain taste name"),
+        ("x" * 65, "not a plain taste name"),
+        ("My-Show", "looks like your taste my_show"),
+        ("my-sh0w", "looks like your taste my_show"),
     ],
 )
 def test_a_style_cannot_take_such_a_name(tmp_path, name, why):
@@ -234,7 +234,7 @@ def test_a_style_cannot_take_such_a_name(tmp_path, name, why):
 
 def test_the_import_refuses_the_name_of_a_built_in_and_prints_no_escape(tmp_path, capsys):
     rc, out = _import(tmp_path, capsys, "vlog.rushes-profile.toml", style(), "--yes")
-    assert rc != 0 and "the built-in profile vlog" in out["error"]["message"] and "rename" in out["error"]["fix"]
+    assert rc != 0 and "the built-in taste vlog" in out["error"]["message"] and "rename" in out["error"]["fix"]
     if os.name == "nt":  # no file there can have such a name
         assert not (tmp_path / "p").exists()
         return
@@ -250,7 +250,7 @@ def test_ordinary_names_are_taken(tmp_path, name):
 
 @pytest.mark.parametrize("ref", ["con/calm@1", "example/aux@1", "nul/x@1", "example/com1@2"])
 def test_a_hub_name_is_never_a_device(ref):
-    with pytest.raises(P.ProfileError, match="is not a shared style"):
+    with pytest.raises(P.ProfileError, match="is not a shared taste"):
         share.hub_file(f"hub:{ref}")
     assert not share._ref_ok(ref)
 
@@ -291,8 +291,8 @@ def test_the_rules_hold_for_a_shared_file_that_is_used_without_an_import(tmp_pat
     (tmp_path / "mine.toml").write_text('extends = "bad.rushes-profile"\n')
     with pytest.raises(P.ProfileError, match="never switches off the privacy check"):
         P.load("mine", [str(tmp_path)])
-    assert {n: d for n, _p, d in P.list_profiles([str(tmp_path)])}["bad.rushes-profile"] == "(not a valid shared style)"
-    with pytest.raises(RushesError, match="is a shared style"):
+    assert {n: d for n, _p, d in P.list_profiles([str(tmp_path)])}["bad.rushes-profile"] == "(not a valid shared taste)"
+    with pytest.raises(RushesError, match="is a shared taste"):
         profile_edit.set_keys(good, [("scan.enabled", False, "p")])
 
 

@@ -61,7 +61,7 @@ def split(text: str) -> tuple[str, int | None]:
     if not hub.good_id(ref) or (at and not re.fullmatch(r"[1-9][0-9]{0,5}", version)):
         raise RushesError(
             "usage",
-            f"{share.clean(str(text))[:80]!r} is not the name of a shared style",
+            f"{share.clean(str(text))[:80]!r} is not the name of a shared taste",
             fix="write handle/name or handle/name@version, for example example/quick-cuts@4",
         )
     return ref, int(version) if version else None
@@ -114,7 +114,7 @@ def _open(ref: str, notes: list[str]) -> Here:
 def blocked(ref: str, why: str) -> HubError:
     return HubError(
         "blocked", f"{ref} was blocked by the people who run the hub: {why or 'no reason given'}",
-        "choose another style: rushes profile search", "profile_invalid",
+        "choose another taste: rushes taste search", "profile_invalid",
     )  # fmt: skip
 
 
@@ -179,7 +179,7 @@ def _wanted(text: str) -> tuple[str, list[str], hub.Index | None]:
     if not file_sha:
         raise HubError(
             "not_listed",
-            f"{full} is not in the hub's signed list of styles",
+            f"{full} is not in the hub's signed list of tastes",
             "if it was published just now, try again in five minutes; otherwise it is gone",
             "usage",
         )
@@ -286,7 +286,7 @@ def _facts(here: Here) -> tuple[dict[str, Any], list[str]]:
         f"{ref}, version {version}, by {author}",
         *([f"  {text}"] if text else []),
         f"  licence {table['licence']}: anyone may use and change it; made with Rushes {table['made_with']}",
-        f"  builds on the built-in profile {data['extends']}" + (f"; made from {data['parent']}" if data["parent"] else ""),
+        f"  builds on the built-in taste {data['extends']}" + (f"; made from {data['parent']}" if data["parent"] else ""),
         f"It changes {len(rows)} setting{'s' * (len(rows) != 1)}:",
         *(f"  {r['label']}: {say(r['value'])} (usually {say(r['usual'])})" for r in rows),
     ]
@@ -295,10 +295,10 @@ def _facts(here: Here) -> tuple[dict[str, Any], list[str]]:
     if data["fixed"]:
         lines += [f"The author recommends keeping: {', '.join(data['fixed'])}"]
     if check.local:
-        lines += ["The author also set these, which a style never carries, so yours can look or sound different:"]
+        lines += ["The author also set these, which a taste never carries, so yours can look or sound different:"]
         lines += [f"  {', '.join(check.local)}"]
     if check.changed:
-        lines += [f"Rushes changed {len(check.changed)} of its settings since then; the style keeps them as they were made."]
+        lines += [f"Rushes changed {len(check.changed)} of its settings since then; the taste keeps them as they were made."]
     if check.gone:
         lines += [f"This Rushes no longer has: {', '.join(check.gone)}"]
     lines += here.notes
@@ -329,12 +329,12 @@ def compare(text: str, profile: str, paths: list[str] | None = None) -> dict[str
 
 
 # ------------------------------------------------------------------------------------------------ your profiles
-_OURS = re.compile(r"Shared style [a-z0-9/-]+, version [0-9]+, by [a-z0-9-]+\Z")  # a description this module wrote
+_OURS = re.compile(r"Shared (?:taste|style) [a-z0-9/-]+, version [0-9]+, by [a-z0-9-]+\Z")  # a description this module wrote
 
 
 def _described(ref: str) -> str:
     name, _, version = ref.rpartition("@")
-    return f"Shared style {name}, version {version}, by {name.partition('/')[0]}"
+    return f"Shared taste {name}, version {version}, by {name.partition('/')[0]}"
 
 
 def _new_file(name: str) -> Path:
@@ -347,7 +347,7 @@ def _new_file(name: str) -> Path:
     f = folder / f"{name}.toml"
     if f.exists() or f.is_symlink():
         raise RushesError(
-            "usage", f"you have a profile {name} already", fix="give another name at the end of the command, or update that one"
+            "usage", f"you have a taste {name} already", fix="give another name at the end of the command, or update that one"
         )
     return f
 
@@ -358,7 +358,7 @@ def _create(f: Path, text: str) -> dict[str, Any]:
         with open(f, "xb") as h:  # never over a file that came in between
             h.write(text.encode())
     except FileExistsError:
-        raise RushesError("usage", f"you have a profile {f.stem} already", fix="choose another name") from None
+        raise RushesError("usage", f"you have a taste {f.stem} already", fix="choose another name") from None
     try:
         P.load(str(f))
     except BaseException:
@@ -391,8 +391,8 @@ def _my_file(name: str) -> tuple[Path, str]:
     if name not in have:
         raise RushesError(
             "usage",
-            f"{share.clean(name)[:80]!r} is not a profile of yours that builds on a shared style",
-            fix=f"yours are: {', '.join(have)}" if have else "get one first: rushes profile search",
+            f"{share.clean(name)[:80]!r} is not a taste of yours that builds on a shared taste",
+            fix=f"yours are: {', '.join(have)}" if have else "get one first: rushes taste search",
         )
     return user_profiles_dir() / f"{name}.toml", have[name]
 
@@ -404,18 +404,18 @@ def _own_settings(f: Path) -> dict[str, Any]:
 
 def get(text: str, name: str | None = None) -> Plan:
     """A profile of yours that builds on the style."""
-    hub.person_only("install a style", leave=hub.GET_LEAVE)
+    hub.person_only("install a taste", leave=hub.GET_LEAVE)
     f = _new_file(name or split(text)[0].partition("/")[2])
     here = bring(text)
     data, lines = _facts(here)
     body = (
-        f"# Your changes go below and win over the shared style. New version: rushes profile update {f.stem}\n"
+        f"# Your changes go below and win over the shared taste. New version: rushes taste update {f.stem}\n"
         f'description = "{_described(here.name)}"\n'
         f'extends = "{P.HUB}{here.name}"\n'
     )
     return Plan(
         data | {"profile": f.stem, "file": str(f), "done": False},
-        [*lines, f"It becomes your profile {f.stem}. Nothing else of yours changes."],
+        [*lines, f"It becomes your taste {f.stem}. Nothing else of yours changes."],
         f"get it as {f.stem}?",
         lambda: _create(f, body),
     )
@@ -423,7 +423,7 @@ def get(text: str, name: str | None = None) -> Plan:
 
 def fork(text: str, name: str) -> Plan:
     """A copy of every value in a profile of yours that follows nobody. It names what it was made from."""
-    hub.person_only("copy a style")
+    hub.person_only("copy a taste")
     f = _new_file(name)
     here = bring(text)
     data, lines = _facts(here)
@@ -442,7 +442,7 @@ def update(name: str, seen: int | None = None) -> Plan | dict[str, Any]:
     whose changes the person was shown: that one, or nothing."""
     from .style_notes import label  # noqa: PLC0415
 
-    hub.person_only("update a style")
+    hub.person_only("update a taste")
     f, old = _my_file(name)
     ref, _, had = old.rpartition("@")
     try:
@@ -516,14 +516,14 @@ def _repoint(f: Path, old: str, new: str, why: str = "") -> dict[str, Any]:
         raise RushesError(
             "usage", f"{f.name} is laid out in a way Rushes cannot change", fix=f'write extends = "hub:{new}" by hand'
         )
-    H.snapshot(f, why or f"before rushes profile update to {new}")
+    H.snapshot(f, why or f"before rushes taste update to {new}")
     _write(f, text)
     try:
         P.load(str(f))
     except BaseException:
         _write(f, before.decode("utf-8"))
         raise
-    return {"back": f"rushes profile restore {f.stem}@{len(H.versions(f))}"}
+    return {"back": f"rushes taste restore {f.stem}@{len(H.versions(f))}"}
 
 
 def before(name: str) -> int | None:
@@ -543,11 +543,11 @@ def before(name: str) -> int | None:
 
 def back(name: str) -> dict[str, Any]:
     """Undo an update: the version before, with everything you changed yourself left as it is now. Asks nobody."""
-    hub.person_only("change a style")
+    hub.person_only("change a taste")
     f, full = _my_file(name)
     n = before(name)
     if n is None:
-        raise RushesError("usage", f"there is no older version of {name} to go back to", fix=f"rushes profile history {name}")
+        raise RushesError("usage", f"there is no older version of {name} to go back to", fix=f"rushes taste history {name}")
     ref = full.rpartition("@")[0]
     _repoint(f, full, f"{ref}@{n}", f"before going back to {ref}@{n}")
     return {"profile": name, "style": ref, "from": int(full.rpartition("@")[2]), "version": n, "done": True}
@@ -590,7 +590,7 @@ def remove(text: str) -> Plan:
     """Delete a profile of yours that builds on a shared style, or one stored version nobody here uses."""
     from . import profile_history as H  # noqa: PLC0415
 
-    hub.person_only("remove a style")
+    hub.person_only("remove a taste")
     if "/" in text:
         ref, version = split(text)
         full = f"{ref}@{version}"
@@ -598,7 +598,7 @@ def remove(text: str) -> Plan:
         if f is None or not f.is_file():
             raise RushesError("usage", f"{ref}{f'@{version}' if version else ''} is not on this computer", fix="name its version")
         if users := [k for k, v in mine().items() if v == full]:
-            raise RushesError("usage", f"your profile {users[0]} builds on it", fix=f"rushes profile remove {users[0]}")
+            raise RushesError("usage", f"your taste {users[0]} builds on it", fix=f"rushes taste remove {users[0]}")
 
         def drop() -> dict[str, Any]:
             for x in (f, f.with_suffix(".lock.json"), f.with_suffix(".sha256"), _receipt(full)):
@@ -612,12 +612,12 @@ def remove(text: str) -> Plan:
     own = _own_settings(f)
 
     def delete() -> dict[str, Any]:
-        kept = H.snapshot(f, "before rushes profile remove")
+        kept = H.snapshot(f, "before rushes taste remove")
         f.unlink()
         return {"kept": str(kept) if kept else None}
 
-    lines = [f"Your profile {text} ({full}) is deleted. Finished videos and their folders stay."]
-    lines += [f"You changed these in it: {', '.join(own)}. A copy stays in the profile's history."] if own else []
+    lines = [f"Your taste {text} ({full}) is deleted. Finished videos and their folders stay."]
+    lines += [f"You changed these in it: {', '.join(own)}. A copy stays in the taste's history."] if own else []
     return Plan({"profile": text, "style": full.rpartition("@")[0], "yours": own, "file": str(f), "done": False}, lines, "delete it?", delete)  # fmt: skip
 
 
@@ -631,8 +631,8 @@ def warnings(prof: P.Profile) -> list[str]:
         if why is not None:
             names = [k for k, v in mine().items() if v == ref]
             name = prof.name if prof.name in names else names[0] if names else ""
-            todo = f"rushes profile update {name}, or rushes profile remove {name}" if name else "use another style"
-            out.append(f"the shared style {ref} was blocked by the people who run the hub ({why}). It still works here: {todo}")
+            todo = f"rushes taste update {name}, or rushes taste remove {name}" if name else "use another taste"
+            out.append(f"the shared taste {ref} was blocked by the people who run the hub ({why}). It still works here: {todo}")
     return out
 
 
@@ -652,7 +652,7 @@ def _own_name(text: str) -> tuple[str, int | None]:
     handle = hub.handle()
     ref, version = split(text if "/" in text else f"{handle}/{text}")
     if ref.partition("/")[0] != handle:
-        raise HubError("not_yours", f"{ref} is not a style of yours (@{handle})", "", "usage")
+        raise HubError("not_yours", f"{ref} is not a taste of yours (@{handle})", "", "usage")
     return ref, version
 
 
@@ -661,13 +661,13 @@ def publish(
     not_for: str | None = None, base: int | None = None, paths: list[str] | None = None,
 ) -> Plan:  # fmt: skip
     """Exactly what would become public. ``Plan.data["seen"]`` is its hash; ``Plan.do`` sends that and nothing else."""
-    hub.person_only("publish a style")
+    hub.person_only("publish a taste")
     prof = P.load(profile, paths)
     made = share.export(prof)
     slug = name or made.slug
     if not share.SLUG.match(slug):
         raise RushesError(
-            "usage", "a style's name is small letters, digits and single dashes", fix="give one with --as quick-cuts"
+            "usage", "a taste's name is small letters, digits and single dashes", fix="give one with --as quick-cuts"
         )
     if why := share.name_problem(slug):
         raise RushesError("usage", f"the name {slug!r} {why}", fix="give another one with --as")
@@ -684,7 +684,7 @@ def publish(
     if mine_there["status"] == "removed":
         raise HubError(
             "removed", f"{ref} was taken down by the people who run the hub, and nothing more can be published under that name",
-            "the reason is on your page there; another style can have another name: --as", "usage",
+            "the reason is on your page there; another taste can have another name: --as", "usage",
         )  # fmt: skip
     latest = mine_there["latest"]
     base = latest if base is None else base
@@ -720,9 +720,9 @@ def publish(
         *(f"  | {row}" for row in file.splitlines()),
         "",
         *(f"{label}: {texts[k]}" for k, label in (("changes", "What changed"), ("good_for", "Good for"), ("not_for", "Not for")) if texts[k]),
-        *(["You had withdrawn this style. This makes it public again."] if mine_there["status"] == "withdrawn" else []),
+        *(["You had withdrawn this taste. This makes it public again."] if mine_there["status"] == "withdrawn" else []),
         "The hub fills in the id and the version of the file.",
-        f"With it goes its lock: all {len(lock.shared)} look settings as your profile has them now, with their values.",
+        f"With it goes its lock: all {len(lock.shared)} look settings as your taste has them now, with their values.",
         f"It changes {len(rows)} setting{'s' * (len(rows) != 1)} of {new['extends']}, the file and the lock together:",
         *(f"  {r['label']}: {say(r['value'])} (usually {say(r['usual'])})" for r in rows),
         *([f"The lock also says that you set, without the value: {', '.join(sorted(lock.local))}"] if lock.local else []),
@@ -790,18 +790,18 @@ def _send(ref: str, body: dict[str, Any], values: dict[str, Any], profile: str) 
     if not public:
         note = "it could not be read back yet: look at its page"
     elif public != values:
-        note = f"the hub shows other settings than you sent: look at its page, or rushes profile withdraw {ref}"
+        note = f"the hub shows other settings than you sent: look at its page, or rushes taste withdraw {ref}"
     return {"created": d.get("created") is True, "page": f"{hub.address()}/styles/{ref}", "note": note}
 
 
 def withdraw(text: str) -> Plan:
     """Take a style, or one version of it, out of the hub."""
-    hub.person_only("withdraw a style")
+    hub.person_only("withdraw a taste")
     ref, version = _own_name(text)
     slug, there = ref.partition("/")[2], hub.my_styles()
     if slug not in there:
         have = ", ".join(sorted(k for k, v in there.items() if v["status"] == "public"))
-        raise HubError("not_found", f"you have not published a style {slug}", f"yours are: {have}" if have else "", "usage")
+        raise HubError("not_found", f"you have not published a taste {slug}", f"yours are: {have}" if have else "", "usage")
     if version and version > there[slug]["latest"]:
         raise HubError("not_found", f"{ref} has no version {version}: the newest is {there[slug]['latest']}", "", "usage")
     if there[slug]["status"] in ("withdrawn", "removed"):
@@ -825,7 +825,7 @@ def withdraw(text: str) -> Plan:
 def describe(text: str, good_for: str | None = None, not_for: str | None = None, videos: list | None = None) -> dict[str, Any]:
     """Change what people read about a style of yours, without a new version. Public, like the style. ``None`` leaves a
     text as it is. ``videos``: ``[{title, url}]``, all of them, and only where the hub keeps such links."""
-    hub.person_only("change a style on the hub")
+    hub.person_only("change a taste on the hub")
     ref, _ = _own_name(text)
     body: dict[str, Any] = {
         k: _my_words(f"--{k.replace('_', '-')}", v, hub.MAX_ABOUT)
@@ -873,7 +873,7 @@ def rating(
 ) -> Plan:  # fmt: skip
     """Your rating of a style, or a new one in place of the old. Public, with your handle. ``used_for``: the kind of
     video, only where the hub keeps it (``rating_kind`` in what it says of itself)."""
-    hub.person_only("rate a style")
+    hub.person_only("rate a taste")
     hub.handle()  # signed in, or said so before anybody is asked for a yes
     ref, version = split(text)
     if not isinstance(stars, int) or isinstance(stars, bool) or not 1 <= stars <= 5:
@@ -887,9 +887,9 @@ def rating(
     if used_for and used_for not in hub.KINDS:
         raise RushesError("usage", "that is not a kind of video", fix=f"one of: {', '.join(hub.KINDS)}")
     if ref.partition("/")[0] == hub.account():
-        raise HubError("own_style", "you cannot rate your own style", "", "usage")
+        raise HubError("own_style", "you cannot rate your own taste", "", "usage")
     if used_for and not (hub.takes()["rating_kind"] or hub.takes(again=True)["rating_kind"]):
-        raise RushesError("usage", "this hub does not keep what kind of video a style was used for", fix="leave it out")
+        raise RushesError("usage", "this hub does not keep what kind of video a taste was used for", fix="leave it out")
     if version is None:
         version = used_version(ref) or hub.style(ref)["version"]
     body = {
@@ -939,7 +939,7 @@ def _comment_id(v: str) -> str:
 
 def comment(text: str, said: str, reply_to: str | None = None) -> dict:
     """Say something about a style, or answer someone. Public, with your handle."""
-    hub.person_only("comment on a style")
+    hub.person_only("comment on a taste")
     ref, _ = split(text)
     body = {"text": _my_lines(said)} | ({"reply_to": _comment_id(reply_to)} if reply_to else {})
     hub.as_person("POST", f"/hub/v1/profiles/{ref}/comments", body)
@@ -961,14 +961,14 @@ def report(*a: Any, **kw: Any) -> dict:
 def reporting(text: str, reason: str, note: str | None = None, *, kind: str = "style", which: str = "") -> Plan:
     """Tell the people who run the hub about a style, or a comment or rating on it (``kind`` and its id in ``which``).
     It is not public, and nothing disappears by itself."""
-    hub.person_only("report a style")
+    hub.person_only("report a taste")
     hub.handle()  # signed in, or said so before anybody is asked for a yes
     ref, version = split(text)
     if reason not in hub.REASONS:
         raise RushesError("usage", "say why", fix=f"--reason, one of: {', '.join(hub.REASONS)}")
     note = _my_words("the note", note, hub.MAX_NOTE, "take it out: the people who run the site read this text")
     if kind not in ("style", "comment", "rating"):
-        raise RushesError("usage", "a style, a comment or a rating can be reported", fix="type: style, comment or rating")
+        raise RushesError("usage", "a taste, a comment or a rating can be reported", fix="type: style, comment or rating")
     target = ref if kind == "style" else _comment_id(which)
     body = {"type": kind, "target": target, "reason": reason, "note": note} | ({"version": version} if version else {})
     lines = [

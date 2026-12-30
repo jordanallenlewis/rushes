@@ -5,10 +5,10 @@ read the screen and blur what it finds. It misses things, so watch the video you
 
 ## Know what is looked for
 
-The check of the spoken words is on in every profile:
+The check of the spoken words is on in every taste:
 
 ```bash
-rushes run my-take --profile talking-head --to scan
+rushes run my-take --taste talking-head --to scan
 ```
 
 ```text
@@ -40,10 +40,10 @@ With the free tool `gitleaks` installed, its rules for secrets are used as well.
 words = ["project falcon", "elm street"]
 ```
 
-Put the lines in [your own profile](first-run-profile.md#make-a-profile), or give them for one run:
+Put the lines in [your own taste](first-run-profile.md#make-a-profile), or give them for one run:
 
 ```bash
-rushes run my-take --profile talking-head --set 'scan.words=["project falcon"]' --to scan
+rushes run my-take --taste talking-head --set 'scan.words=["project falcon"]' --to scan
 ```
 
 Capitals do not matter. Each entry is a search pattern, so `.` stands for any character.
@@ -85,7 +85,7 @@ This needs an extra:
 
 ```bash
 pipx install --force "rushes[asr,align,face,serve,ocr]"
-rushes run my-take --profile screen-tutorial --set scan.ocr=true --to scan
+rushes run my-take --taste screen-tutorial --set scan.ocr=true --to scan
 ```
 
 Name every extra you use: the new list replaces the old one ([extras](install.md#extras)).

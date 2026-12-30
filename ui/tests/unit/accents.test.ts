@@ -47,11 +47,10 @@ describe('gold for position and blue for choices', () => {
     expect([...css.matchAll(/--you: (#[\da-f]{6});/g)].map((m) => m[1])).toEqual([YOU, YOU_ON_LIGHT, YOU_ON_LIGHT]);
     expect(accentFindings(css)).toEqual([YOU, YOU_ON_LIGHT, YOU_ON_LIGHT]);
     const canvas = read(setup);
-    const gold = HERE.replace('#', '0x');
     const blue = YOU.replace('#', '0x');
-    expect(canvas).toContain(`here: ${gold},`);
+    expect(canvas).toContain(`ink: ${THEMES.dark.text.replace("#", "0x")},`);
     expect(canvas).toContain(`you: ${blue},`);
-    expect(accentFindings(canvas).sort()).toEqual([gold, blue].sort());
+    expect(accentFindings(canvas)).toEqual([blue]);
     expect(accentFindings(read(dmg))).toEqual([HERE]);
   });
 

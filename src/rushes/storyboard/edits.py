@@ -19,14 +19,17 @@ Invariants:
 - Undoing every edit gives the proposal's own order, parts and lengths. Test: tests/test_storyboard_edits.py::test_no_edits_is_the_proposal
 - A picture chosen by hand replaces the proposal's, and taking it back gives that one again. Test: tests/test_storyboard_steer.py::test_a_picture_is_added_swapped_and_removed
 - An edit never reaches outside the part the proposal chose, and at least one part stays. Test: tests/test_storyboard_edits.py::test_refused
+- Non-English captions keep the source joins and never invent highlight times. Test: tests/test_storyboard_edits.py::test_caption_language
 """
 
 from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
 from typing import Any
 
+from .. import languages
 from ..clip_time import SENTENCE_S, times
 from ..contract import RushesError
 from ..edit_log import AUTOMATIC
@@ -342,6 +345,8 @@ def words_of(doc: dict, files: dict[str, list[dict]], unclean: dict[str, dict] |
             "after": min((r3(w["t0"]) for w in rows if w["t0"] >= at["t1"] - 0.02), default=None),
             **{key: spots for key, spots in no.items() if spots},
         }
+        if any("sep" in w or w.get("cue") or w.get("placed") == "spread" for w in inside):
+            out[b["id"]]["boundaries"] = [{k: w[k] for k in ("sep", "cue", "placed") if k in w} for w in inside]
         # the times that are named in its sentences, also just outside it, as long as the words are in the video
         own = [
             [r3(x) for x in m]
@@ -366,12 +371,46 @@ def taken_out(t0: float, t1: float, trims: list[list[float]]) -> bool:
     return any(a <= (t0 + t1) / 2 <= b or (a - air <= t0 and t1 <= b + air) for a, b in trims)
 
 
-def captions_of(doc: dict, words: dict[str, dict], *, tall: bool = False) -> dict[str, list[list]]:
+def _caption_rows(said: dict, trims: list, tag: str, fits: Callable[[str], bool], fps: float) -> list[list]:
+    """Use the same breaks and timed tokens as the export, on the original recording clock."""
+    from .. import caption_lines  # noqa: PLC0415
+
+    tokens, source, rows = [], [], []
+    boundaries = said.get("boundaries")
+    for i, (text, start, end) in enumerate(said.get("words", [])):
+        if not taken_out(start, end, trims):
+            tokens.append([start, end, text])
+            source.append({"w": text, **(boundaries[i] if boundaries else {})})
+    pos = 0
+    for group in caption_lines.groups(tokens, source, tag, fits, 1, 0.5, 7.0):
+        cue = caption_lines.Cue(group, source[pos : pos + len(group)], tag, fits)
+        starts = [w[0] for w in group] if caption_lines.can_highlight(cue, languages.base(tag), fps) else []
+        rows.append([group[0][0], group[-1][1], "\n".join(cue.lines), starts])
+        pos += len(group)
+    return rows
+
+
+def captions_of(
+    doc: dict,
+    words: dict[str, dict],
+    *,
+    tall: bool = False,
+    fits: dict[str, Callable[[str], bool]] | None = None,
+    fps: float = 30,
+) -> dict[str, list[list]]:
     """Per part its captions as ``[t0, t1, text, starts]`` in the recording's time: the page only moves them.
     ``starts``: when each word of the text is said, for the word that lights up."""
     spelling = {s["heard"]: s["write"] for s in doc.get("spelling", [])}
+    speech = doc.get("made", {}).get("languages", {})
     most, out = CAPTION_CHARS_TALL if tall else CAPTION_CHARS, {}
     for b in [*doc["beats"], *doc["left_out"]]:
+        file = b.get("at", {}).get("file")
+        if file in speech and languages.base(tag := speech[file].get("confirmed") or "") != "en":
+            from ..caption_lines import length  # noqa: PLC0415
+
+            fit = (fits or {}).get(file) or (lambda text: length(text) <= most)
+            out[b["id"]] = _caption_rows(words.get(b["id"]) or {}, b["heard"]["trims"], tag, fit, fps)
+            continue
         cues: list[list] = []
         for text, t0, t1 in (words.get(b["id"]) or {}).get("words", []):
             if taken_out(t0, t1, b["heard"]["trims"]):

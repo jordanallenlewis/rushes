@@ -1,6 +1,7 @@
 """transcribe: word-timed transcript (whisper.cpp, faster-whisper, or a sidecar file) -> words.json + sentences.json.
 
 Invariants:
+- Explain unavailable automatic alignment once per run. Test: tests/test_filler_alignment.py::test_other_language_is_one_info_notice_and_no_key_change
 - Repair reversed word times before grouping sentences. Test: tests/test_asr_context.py::test_repair_word_ends_before_grouping
 - Spell sign names before grouping recognised words, never on a sidecar. Test: tests/test_signs.py::test_transcript
 - Master QA skips an unavailable selected engine. Test: tests/test_master_speech.py::test_selected_but_missing_engine_skips
@@ -30,7 +31,7 @@ from pathlib import Path
 from statistics import median
 from typing import TYPE_CHECKING, Any
 
-from .. import hearing, signs, voice_activity
+from .. import hearing, languages, signs, speech_text, voice_activity
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
@@ -150,6 +151,8 @@ def align_mode(ctx: Ctx, engine: str, exact: bool = False) -> tuple[str, str]:
     from ..models import degraded  # noqa: PLC0415
 
     mode = str(ctx.p("transcribe.align", "auto"))
+    if _lang(ctx) == "auto":
+        return "none", "not needed"  # decide for each file after detection
     if mode == "none" or engine == "none":
         return "none", "off"
     if mode == "auto" and ((engine == "sidecar" and exact) or not trims_wanted(ctx)):
@@ -167,7 +170,6 @@ def align_mode(ctx: Ctx, engine: str, exact: bool = False) -> tuple[str, str]:
                 detail="Word timing is unavailable. Choose automatic timing.",
             )
         _unaligned_notice(ctx, "notice", f"{what} ({note[0]})", note[1], None)
-        log(f"transcribe: {note[0]}; word-level trims stay in")
         return "none", note[0]
     auto_fetch = bool(ctx.p("models.auto_fetch_core", False))
     if auto_fetch and align.model_missing():  # checked on its own: onnxruntime missing too must not stop the fetch
@@ -269,7 +271,11 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     engine = asr_engine(ctx)
     if engine in ("whisper.cpp", "faster-whisper") and (said := _storyboard_said(ctx, engine, blocked)):
         values = {**values, "storyboard.said": said}
-    if str(ctx.p("transcribe.align", "auto")) != "auto" or not trims_wanted(ctx) or align.language_note(_lang(ctx)):
+    if (
+        str(ctx.p("transcribe.align", "auto")) != "auto"
+        or not trims_wanted(ctx)
+        or (_lang(ctx) != "auto" and align.language_note(_lang(ctx)))
+    ):
         return values
     side = _sidecar(ctx.take)
     if side is not None and sidecar_timing(side) == "sidecar":
@@ -298,7 +304,14 @@ def _storyboard_said(ctx: Ctx, engine: str, blocked: bool) -> str | None:
     if record and "said" not in record:
         return None  # made before this was kept: nothing says that the words were others
     if pins.approved_by_somebody(ctx):
-        theirs = hearing.kept_said(ctx, hear_key(ctx, engine, _amode_now(ctx, blocked)))
+        theirs = hearing.kept_said(
+            ctx,
+            [
+                hear_key(one, engine, _amode_now(one, blocked))
+                for path, _, _ in hearing.sources(ctx)
+                if (one := languages.for_file(ctx, path.name))
+            ],
+        )
         if theirs is not None and theirs not in (record.get("said"), record.get("board_said")):
             return theirs
     return record.get("said") if record.get("from") == "storyboard" else None
@@ -388,12 +401,15 @@ def sentences_from_words(words: list[dict], gap: float = 1.6, end_t: float | Non
     hesitation the speaker resumes from (``_resumes``). ``end_t`` (the
     source's duration): a last sentence that runs to it is split at its last long pause (``edges.split_open_tail``), so
     the cut can drop the cut-off part and keep the complete thought before it."""
+    english = languages.base(lang) == "en"
     sents, cur = [], []
     for i, w in enumerate(words):
         cur.append(w)
         nxt = words[i + 1] if i + 1 < len(words) else None
         end = re.search(r"[.?!][\"')]*$", w["w"]) or nxt is None or (nxt["t0"] - w["t1"] > gap and len(cur) >= 4)
-        if end and (nxt is None or not _resumes(words, i, lang)):
+        if not english:
+            end = end or speech_text.STOP.search(w["w"]) or w.get("cue") or (nxt and nxt.get("file") != w.get("file"))
+        if end and (not english or nxt is None or not _resumes(words, i, lang)):
             sents.append(
                 {
                     "id": len(sents),
@@ -401,11 +417,11 @@ def sentences_from_words(words: list[dict], gap: float = 1.6, end_t: float | Non
                     "w1": cur[-1]["i"],
                     "t0": cur[0]["t0"],
                     "t1": cur[-1]["t1"],
-                    "text": " ".join(x["w"] for x in cur),
+                    "text": " ".join(x["w"] for x in cur) if english else speech_text.join(cur, lang),
                 }
             )
             cur = []
-    if end_t is not None:
+    if english and end_t is not None:
         from ..edges import split_open_tail  # noqa: PLC0415
 
         sents = split_open_tail(sents, words, end_t)
@@ -416,7 +432,7 @@ def _sidecar(take: Path) -> Path | None:
     for n in ("transcript.json", "words.json", "transcript.srt", "transcript.vtt"):
         if (take / n).exists():
             return take / n
-    return None
+    return languages.labelled_subtitle(take / "transcript")
 
 
 def _ts(s: str) -> float:
@@ -427,8 +443,10 @@ def _ts(s: str) -> float:
     return parts[0] * 3600 + parts[1] * 60 + parts[2]
 
 
-def sidecar_words(path: Path) -> list[dict]:
-    return join_words(sorted(read_sidecar(path), key=lambda w: w["t0"]))
+def sidecar_words(path: Path, language: str = "en") -> list[dict]:
+    english = languages.base(language) == "en"
+    words = sorted(read_sidecar(path, cue_times=not english), key=lambda w: w["t0"])
+    return join_words(words) if english else speech_text.timed(words, language)
 
 
 def _bad_time(word: dict) -> StageFailed:
@@ -460,12 +478,12 @@ def _repair_word_times(words: list[dict], duration: float | None) -> int:
     return repaired
 
 
-def read_sidecar(p: Path) -> list[dict]:
+def read_sidecar(p: Path, *, cue_times: bool = False) -> list[dict]:
     """transcript.json: [{w,t0,t1}] or {"words": [...]}; .srt/.vtt: cue text spread evenly over the cue."""
     if p.suffix == ".json":
         d = jload(p)
         ws = d.get("words", d) if isinstance(d, dict) else d
-        fields = ("aligned", "placed", "asr_t0", "asr_t1", "gap_t0", "gap_t1")
+        fields = ("sep", "cue", "aligned", "placed", "asr_t0", "asr_t1", "gap_t0", "gap_t1")
         words = []
         for w in ws:
             if not str(w["w"]).strip():
@@ -486,6 +504,12 @@ def read_sidecar(p: Path) -> list[dict]:
         text = " ".join(
             ln for ln in b.splitlines()[b.splitlines().index(next(x for x in b.splitlines() if "-->" in x)) + 1 :]
         ).strip()
+        if cue_times:
+            lines = b.split("-->", 1)[1].splitlines()[1:]
+            text = speech_text.join({"w": re.sub(r"<[^>]+>", "", line).strip()} for line in lines if line.strip())
+            if text:
+                words.append({"w": text, "cue": True, "t0": t0, "t1": t1})
+            continue
         toks = re.sub(r"<[^>]+>", "", text).split()
         if not toks:
             continue
@@ -523,7 +547,7 @@ def whisper_cpp(
     wav16: Path,
     prompt: str | None = None,
     *,
-    language_out: dict[str, str] | None = None,
+    language_out: dict[str, Any] | None = None,
     context: str | None = None,
     dtw: bool = False,
     ran_out: dict[str, Any] | None = None,
@@ -546,8 +570,10 @@ def whisper_cpp(
             detail="Install the speech recognition tool or add a transcript.",
         )
     from ..compute import share  # noqa: PLC0415
+    from ..engines.asr_model import check_language
 
-    lang = ctx.p("transcribe.language", "en")
+    lang = _lang(ctx)
+    check_language(str(model), lang)
     text = context or prompt
     preset = dtw_preset(model) if dtw else None
     if dtw and not preset:
@@ -566,6 +592,8 @@ def whisper_cpp(
     detected = str((d.get("result") or {}).get("language") or d.get("language") or "").split("-")[0].lower()
     if language_out is not None and detected:
         language_out["language"] = detected
+        if (probability := (d.get("result") or {}).get("language_probability")) is not None:
+            language_out["confidence"] = float(probability)
     words: list[dict] = []
     for sg in d["transcription"]:
         for t in sg.get("tokens", []):
@@ -575,6 +603,12 @@ def whisper_cpp(
             t0, t1 = t["offsets"]["from"] / 1000, t["offsets"]["to"] / 1000
             at = t.get("t_dtw", -1) if preset else -1
             at = at / 100 if at is not None and at >= 0 else None  # centiseconds, like the other token times
+            if lang not in ("auto", "en"):
+                word = {"w": tx, "t0": t0, "t1": t1}
+                if words and not tx[0].isspace():
+                    word["_space"] = False
+                words.append(word)
+                continue
             if tx[0].isspace() or not words:
                 if preset:
                     t0 = max(at if at is not None else t0, words[-1]["t0"] + 0.02 if words else 0.0)
@@ -585,6 +619,8 @@ def whisper_cpp(
                 words[-1]["t1"] = max(t1, words[-1]["t1"], words[-1]["t0"] + 0.02, at + 0.02 if at is not None else 0.0)
             if tx.strip().isalpha() and t.get("p") is not None:
                 words[-1]["_probability"] = max(words[-1].get("_probability", 0), float(t["p"]))
+    if lang not in ("auto", "en"):
+        return speech_text.timed(words, lang)
     if preset:  # heuristic ends can run past the next word's DTW start
         for a, b in zip(words, words[1:]):
             a["t1"] = min(a["t1"], b["t0"])
@@ -688,9 +724,10 @@ def faster_whisper(
     wav16: Path,
     prompt: str | None = None,
     *,
-    language_out: dict[str, str] | None = None,
+    language_out: dict[str, Any] | None = None,
     context: str | None = None,
     local: bool = False,
+    detect_only: bool = False,
 ) -> list[dict]:
     """faster-whisper through the ``asr`` engine family (ADR 0020): a remote worker with CUDA first when one is
     configured, then this machine's CUDA, then its CPU, with the busy policy and fallbacks recorded. ``local``: this
@@ -709,11 +746,12 @@ def faster_whisper(
     req = AsrReq(
         wav16,
         faster_whisper_model(ctx),
-        str(ctx.p("transcribe.language", "en")),
+        _lang(ctx),
         prompt,
         context,
         str(ctx.p("transcribe.batched", "auto")),
         all_threads=local,
+        detect_only=detect_only,
     )
     try:
         bound = ctx.engines.select("asr", remote="off") if local else ctx.engines.select("asr")
@@ -736,6 +774,8 @@ def faster_whisper(
         ) from e
     if language_out is not None and result.language:
         language_out["language"] = result.language
+    if language_out is not None and result.confidence is not None:
+        language_out["confidence"] = result.confidence
     if language_out is not None and result.version:
         language_out["version"] = result.version
     if language_out is not None and result.decode:
@@ -888,7 +928,7 @@ def _check_transcript(
     return result, gaps
 
 
-HEAR = 4  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
+HEAR = 5  # raise it when ``hear`` hears differently: what the storyboard kept is then not used again
 
 
 def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
@@ -896,6 +936,10 @@ def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
     model = Path(_whisper_cpp_model(ctx)).name if engine == "whisper.cpp" else faster_whisper_model(ctx)
     context = asr_context(verbatim_prompt(ctx, amode) or style_prompt(ctx), asr_vocabulary(ctx)[0])
     asked = [str(ctx.p("transcribe.language", "en")), str(ctx.p("transcribe.batched", "auto"))]
+    if _lang(ctx) == "auto":
+        from .. import align
+
+        asked.extend([ctx.p("transcribe.align"), ctx.p("transcribe.verbatim"), trims_wanted(ctx), align.readiness() is None])
     return vhash([HEAR, engine, model, amode, context, *asked])[:12]
 
 
@@ -907,8 +951,39 @@ def hear(ctx: Ctx, wav16: Path, engine: str, amode: str, *, local: bool = False)
     from ..engines.asr import kept_loaded  # noqa: PLC0415
 
     spans = voice_activity.speech_spans(wav16) if wav16.is_file() else None
-    with kept_loaded(), _Letters(wav16) if amode == "ctc" and wav16.is_file() else contextlib.nullcontext() as letters:
-        return _hear(ctx, wav16, engine, amode, local, spans, letters)
+    requested = str(ctx.p("transcribe.language", "en"))
+    info = languages.decision(requested)
+    why = "not needed"
+    with kept_loaded(), contextlib.ExitStack() as stack:
+        if requested == "auto":
+            import tempfile
+
+            probe = wav16
+            if wav16.is_file():
+                import soundfile as sf
+
+                # Don't spend the language window listening to the intro or leading silence.
+                first = max(0, int((spans[0][0] - 0.25) * 16000)) if spans else 0
+                if first or sf.info(wav16).duration > 30:
+                    probe = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=wav16.parent))) / "speech.wav"
+                    audio, rate = sf.read(wav16, start=first, frames=30 * 16000, dtype="int16")
+                    sf.write(probe, audio, rate)
+            result: dict[str, Any] = {}
+            if engine == "whisper.cpp":
+                whisper_cpp(ctx, probe, language_out=result, stem="whisper-detect")
+            else:
+                faster_whisper(ctx, probe, language_out=result, local=local, detect_only=True)
+            info = languages.decision(requested, result.get("language", ""), result.get("confidence"))
+            if info["detected"]:
+                ctx = languages.using(ctx, info["detected"])
+            if info["confirmed"]:
+                amode, why = align_mode(ctx, engine)
+        letters = stack.enter_context(_Letters(wav16)) if amode == "ctc" and wav16.is_file() else None
+        got = _hear(ctx, wav16, engine, amode, local, spans, letters, info)
+    if not info["confirmed"]:
+        amode, why = "none", "not needed"
+    got["record"].update(info, amode=amode, align_reason=why)
+    return got
 
 
 def _hear(
@@ -919,12 +994,13 @@ def _hear(
     local: bool,
     spans: list[tuple[float, float]] | None,
     letters: _Letters | None,
+    info: dict,
 ) -> dict:
     """``hear`` in sound where somebody speaks (``spans``)."""
     prompt = verbatim_prompt(ctx, amode)
     vocabulary, _ = asr_vocabulary(ctx)
     context = asr_context(prompt or style_prompt(ctx), vocabulary)
-    record: dict[str, str] = {}
+    record: dict[str, Any] = {}
     ran: dict[str, Any] = {}
     if engine == "whisper.cpp":
         words = whisper_cpp(ctx, wav16, prompt, language_out=record, context=context, dtw=amode != "ctc", ran_out=ran)
@@ -940,7 +1016,15 @@ def _hear(
         words = faster_whisper(ctx, wav16, prompt, language_out=record, context=context, **here)
     words.sort(key=lambda w: w["t0"])  # the recogniser's order; alignment keeps it (never re-sorted after)
     if engine != "whisper.cpp":  # whisper.cpp has already joined its raw tokens, including DTW times
-        words = join_words(words)
+        words = join_words(words) if _lang(ctx) == "en" else speech_text.timed(words, _lang(ctx))
+    if info["requested"] == "auto" and (
+        (record.get("language") and languages.base(record["language"]) != languages.base(info["detected"]))
+        or (languages.base(info["confirmed"]) == "en" and languages.english_conflict(words))
+    ):
+        info["confirmed"] = ""
+    if languages.base(info["confirmed"]) != "en":
+        # No English echo, timing, voice or gap heuristics may delete a token here.
+        return {"words": words, "gaps": [], "left": [], "record": record, "ran": ran}
     if wav16.is_file():
         import soundfile as sf  # noqa: PLC0415
 
@@ -989,6 +1073,8 @@ def _hear_from(ctx: Ctx, wav16: Path, engine: str, amode: str, start: float, end
         clip = Path(tmp) / "voice16.wav"
         x, rate = sf.read(str(wav16), start=round(start * 16000), stop=None if end is None else round(end * 16000), dtype="int16")
         sf.write(clip, x, rate)
+        if holds_nothing(clip):
+            return {"words": [], "left": [], "gaps": [], "ran": {}, "record": {}}
         got = hear(ctx, clip, engine, amode)
     return got | {k: hearing.moved(got[k], start) for k in ("words", "gaps", "left")}
 
@@ -1042,11 +1128,19 @@ def _sign_names(ctx: Ctx, words: list[dict]) -> dict:
     return {"signs": {"camera": role, "reads": data["reads"], "changes": changes}}
 
 
+def _own_sidecar(path: Path) -> Path | None:
+    from ..footage_log import sidecar_of
+
+    return sidecar_of(path)
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
     side = _sidecar(ctx.take)
     paths = [ctx.w("voice.wav")] + ([side] if side else [])
-    if _sign_version(ctx):
-        paths.append(ctx.w("ingest.json"))
+    paths.append(ctx.w("ingest.json"))
+    if ctx.p("transcribe.language") == "auto":
+        paths.append(ctx.take / "_rushes" / "languages.json")
+    paths.extend(side for path, _, _ in hearing.sources(ctx) if (side := _own_sidecar(path)))
     return paths
 
 
@@ -1090,19 +1184,38 @@ def _a_worker() -> bool:
     ],
     inputs=_inputs,
     key_values=_key_values,
-    version=3,  # 2: every window is asked for capitals and punctuation
-    outputs=["work/words.json", "work/sentences.json"],
+    version=4,  # per-recording speech decisions
+    outputs=["work/words.json", "work/sentences.json", "work/transcribe.json"],
     tool="ffmpeg",
     engine="asr",
     uses_engine=lambda ctx: asr_engine(ctx) == "faster-whisper",
     needs=["work/voice.wav", "work/ingest.json"],
-    writes=["work/signs.json", "work/transcribe.json", "work/transcript.txt", "work/voice16.wav", "work/whisper*"],
+    writes=["work/signs.json", "work/transcript.txt", "work/voice16.wav", "work/whisper*"],
     share=True,
 )
 def transcribe(ctx: Ctx) -> None:
     """Word-timed transcript in master-audio time: whisper.cpp, faster-whisper, or a sidecar transcript from the take folder."""
+    sources = hearing.sources(ctx)
+    requested = str(ctx.p("transcribe.language", "en"))
+    name = sources[0][0].name if sources else ""
+    if len(sources) == 1:
+        ctx = languages.for_file(ctx, name)
     eng = asr_engine(ctx)
     side = _sidecar(ctx.take)
+    imports = []
+    if len(sources) > 1 and ctx.p("transcribe.engine", "auto") in ("auto", "sidecar"):
+        imports = [_own_sidecar(path) for path, _, _ in sources]
+        if all(imports) or (eng == "none" and any(imports)):
+            eng = "sidecar"
+        else:
+            imports = []
+    if len(sources) == 1 and ctx.p("transcribe.engine", "auto") in ("auto", "sidecar"):
+        side = _own_sidecar(sources[0][0]) or side
+        if side:
+            eng = "sidecar"
+    choice = str(ctx.p("transcribe.language", "en"))
+    info = languages.sidecar(side, choice) if eng == "sidecar" and side else languages.decision(choice)
+    files = {name: info}
     log(f"transcribe: engine {eng}")
     wav16 = ctx.w("voice16.wav")
     # A recogniser given silence makes words up ("you", "[BLANK_AUDIO]"), and the cut then keeps only those.
@@ -1110,39 +1223,85 @@ def transcribe(ctx: Ctx) -> None:
     if eng in ("whisper.cpp", "faster-whisper") and not nothing:
         run(["ffmpeg", "-v", "error", "-y", "-i", ctx.w("voice.wav"), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav16])
     exact = eng == "sidecar" and side is not None and sidecar_timing(side) == "sidecar"
-    amode, why = align_mode(ctx, eng, exact)  # before the recogniser: the prompt depends on it
+    if not imports and eng == "sidecar" and choice == "auto" and info["confirmed"]:
+        ctx = languages.using(ctx, info["confirmed"])
+    amode, why = align_mode(ctx, eng, exact)
     prompt = verbatim_prompt(ctx, amode)
     vocabulary, vocab_dropped = asr_vocabulary(ctx)
     if vocab_dropped:
         log(f"transcribe: vocabulary has {vocab_dropped} more terms than the {VOCAB_MAX} sent to the recogniser")
-    language_record: dict[str, str] = {}
+    language_record: dict[str, Any] = {}
     ran: dict[str, Any] = {}
     gaps: list[dict] = []
     unheard: list[dict] = []
     from_board: dict[str, Any] = {}
-    if eng == "sidecar":
+    if imports:
+        # A transcript next to each clip is usable even on a machine without an ASR engine.
+        words, files, amode, exact = [], {}, "none", True
+        for (path, start, _), own in zip(sources, imports):
+            requested_tag = languages.for_file(ctx, path.name).p("transcribe.language", "en")
+            if not own:
+                raise StageFailed(f"Missing transcript for {path.name}", detail="Add a transcript for each recording.")
+            files[path.name] = label = languages.sidecar(own, requested_tag)
+            words.extend(hearing.moved(sidecar_words(own, label["confirmed"]), start))
+            exact = exact and sidecar_timing(own) == "sidecar"
+    elif eng == "sidecar":
         if not side:
             raise StageFailed(
                 "engine sidecar: put transcript.json / transcript.srt / transcript.vtt in the take folder",
                 detail="Add a transcript to the project folder.",
             )
-        words = sidecar_words(side)
+        words = sidecar_words(side, info["confirmed"])
     elif nothing:
+        info["silent"] = True
+        if sources:
+            files = {
+                path.name: {
+                    **languages.decision(languages.for_file(ctx, path.name).p("transcribe.language", "en")),
+                    "silent": True,
+                }
+                for path, _, _ in sources
+            }
         words = []
         message = "The recording's sound is silent, so there are no words to read."
         log(f"transcribe: {message}")
         ctx.events.notice("notice", message)
     elif eng in ("whisper.cpp", "faster-whisper"):
-        got = hearing.kept(ctx, wav16, hear_key(ctx, eng, amode), partial(_hear_from, ctx, wav16, eng, amode))
+        contexts = [languages.for_file(ctx, path.name) for path, _, _ in sources]
+        modes = [amode if one is ctx else align_mode(one, eng)[0] for one in contexts]
+        keys = [hear_key(one, eng, mode) for one, mode in zip(contexts, modes)]
+
+        def listen(n: int, start: float, end: float | None) -> dict:
+            path = sources[n][0]
+            if ctx.p("transcribe.engine", "auto") == "auto" and (own := _own_sidecar(path)):
+                label = languages.sidecar(own, contexts[n].p("transcribe.language", "en"))
+                return {
+                    "record": label,
+                    "words": hearing.moved(sidecar_words(own, label["confirmed"]), start),
+                    "left": [],
+                    "gaps": [],
+                    "ran": {},
+                }
+            return _hear_from(contexts[n], wav16, eng, modes[n], start, end)
+
+        got = hearing.kept(ctx, wav16, keys, listen)
         if got is None:
-            got = hear(ctx, wav16, eng, amode)
+            if len(sources) > 1 and (requested == "auto" or any(_own_sidecar(p) for p, _, _ in sources)):
+                got = hearing.joined([None] * len(sources), [at for _, at, _ in sources], listen)
+            else:
+                got = hear(ctx, wav16, eng, amode)
         else:
             log("transcribe: this is the sound the storyboard was made from; its transcript is used")
-            from_board = {"from": "storyboard", "board_said": hearing.kept_said(ctx, hear_key(ctx, eng, amode))}
+            from_board = {"from": "storyboard", "board_said": hearing.kept_said(ctx, keys)}
             if got["again"]:  # clips it kept no transcript of
                 from_board["listened_to"] = names = [hearing.sources(ctx)[n][0].name for n in got["again"]]
                 log(f"transcribe: listened to {', '.join(names)} here")
         words, gaps, language_record, ran = got["words"], got["gaps"], got["record"], got["ran"]
+        records = got.get("records", [language_record])
+        files = {
+            (sources[n][0].name if sources else name): (r or {**languages.decision(choice), "silent": True})
+            for n, r in enumerate(records)
+        }
         from_board["said"] = hearing.said(words)
         if got.get("left"):
             from_board["no_voice"] = got["left"]
@@ -1158,6 +1317,12 @@ def transcribe(ctx: Ctx) -> None:
     else:
         words = []
         log("transcribe: no ASR available; word-based stages fall back to silence detection (install rushes[asr] or whisper.cpp)")
+    language = languages.common(files)
+    if choice == "auto" and language and eng in ("whisper.cpp", "faster-whisper"):
+        ctx = languages.using(ctx, language)
+        amode = "ctc" if all(r.get("amode") == "ctc" or r.get("silent") for r in files.values()) else "none"
+        why = language_record.get("align_reason", "not needed")
+        prompt = verbatim_prompt(ctx, amode)
     duration = _voice_seconds(ctx)
     if repaired := _repair_word_times(words, duration):
         message = f"Repaired {repaired} word {'time' if repaired == 1 else 'times'}."
@@ -1178,19 +1343,20 @@ def transcribe(ctx: Ctx) -> None:
                 f"transcribe: {len(unheard)} possible inserted words left out of captions and description: "
                 + ", ".join(f"'{u['w']}' at {u['t0']:.2f}s" for u in unheard[:8])
             )
-    language = language_record.get("language", "") if _lang(ctx) == "auto" else _lang(ctx)
-    sign_record = _sign_names(ctx, words) if words and language == "en" and eng in ("whisper.cpp", "faster-whisper") else {}
+    info = next(iter(files.values())) if len(files) == 1 else languages.decision(requested)
+    info = {k: info.get(k) for k in ("requested", "detected", "confidence")}
+    sign_record = (
+        _sign_names(ctx, words) if words and languages.base(language) == "en" and eng in ("whisper.cpp", "faster-whisper") else {}
+    )
     for i, w in enumerate(words):
         w.pop("_probability", None)
         w["i"] = i
-    proper = ctx.p("lint.proper") or {}
+    proper = (ctx.p("lint.proper") or {}) if languages.base(language) == "en" else {}
     for w in words:
         b = re.sub(r"[^\w]", "", w["w"]).lower()
         if b in proper:
             w["w"] = w["w"].replace(re.sub(r"[^\w]", "", w["w"]), proper[b])
-    sents = sentences_from_words(
-        words, float(ctx.p("transcribe.sentence_gap", 1.6)), duration, str(ctx.p("transcribe.language", "en"))
-    )
+    sents = sentences_from_words(words, float(ctx.p("transcribe.sentence_gap", 1.6)), duration, languages.base(language))
     write_artifact(ctx.w("words.json"), "words", words)
     write_artifact(ctx.w("sentences.json"), "sentences", sents)
     ctx.w("transcript.txt").write_text(
@@ -1218,6 +1384,9 @@ def transcribe(ctx: Ctx) -> None:
             **_align_record(ctx, why),
             **sign_record,
             **({"ran": ran} if ran else {}),
+            **info,
+            "confirmed": language,
+            "languages": files,
             "language": language,
         },
     )

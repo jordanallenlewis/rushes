@@ -28,7 +28,7 @@ warns (a `notice` event with the fix) and skips the cards with the reason; `rush
 
 ## 2. Turn graphics on
 
-All built-in profiles leave cards and lower thirds off. Enable graphics and choose the items you want.
+All built-in tastes leave cards and lower thirds off. Enable graphics and choose the items you want.
 
 ```toml
 [graphics]
@@ -83,7 +83,7 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   API cannot place end-screen elements, so `out/meta.json` `end_screen` lists each element's position and size (as a
   percentage of the frame) and the start and end time, and `rushes publish` prints them as a checklist for YouTube
   Studio (Editor > End screen). qa's `end_screen_clear` gate checks the length, that the title and subtitle show in full (they wrap to at most two lines each and step down a size to fit the band; nothing is shortened), the text and the face (over a plain surface it measures the rendered
-  clip's opacity under the elements). The example channel profile `examples/profiles/example-tutorials.toml` turns it on.
+  clip's opacity under the elements). The example channel taste `examples/profiles/example-tutorials.toml` turns it on.
 - **Title card**: `title_card = { template = "title-card/clean", title = "...", subtitle = "...", hold = 3.5 }` opens
   the video. With `lower_third.at = "after_title"` the lower third waits for the first sentence after it.
 - **Stat callouts**: a big figure and a label when a number is spoken, at its first mention that can be shown:
@@ -118,7 +118,7 @@ end_card = { template = "end-card/clean", title = "Thanks for watching", subtitl
   that would meet another card waits for the section's next sentence. qa's `phrase_cards` gate checks the words, the
   accent and that the card stays clear of the face, the caption band and the title-safe margins.
 
-Add a card at a specific sentence without touching the profile with `edits.json`:
+Add a card at a specific sentence without touching the taste with `edits.json`:
 
 ```json
 {"overlays": [{"sid": 7, "kind": "link-card", "params": {"label": "Source code", "url": "https://example.org/code"}}]}
@@ -128,7 +128,7 @@ Add a card at a specific sentence without touching the profile with `edits.json`
 
 Put your logos in a folder, each with a note that says why you may show it: `harbour-paint.png` and
 `harbour-paint.licence.txt` ("We make it", "Permission by letter of 3 May"). A `harbour-paint.licence.json` with `licence`, `source` and
-`terms` works too. Then name them in the profile:
+`terms` works too. Then name them in the taste:
 
 ```toml
 [graphics]
@@ -147,7 +147,7 @@ where it is said as a name, with its capital letter: a product called "Lantern" 
 not. At the start of a sentence it does not count when the same word is also said in small letters. A name you write in small
 letters yourself matches them. The logo stays inside the safe edges and clear of the face, captions, credits and other cards.
 A PNG with a transparent ground looks best. A logo without a note is not shown, and the run says so.
-Rushes brings no logos, and a shared style leaves yours out. To take one out of a single video, add
+Rushes brings no logos, and a shared taste leaves yours out. To take one out of a single video, add
 `{"kind": "logo-card", "t": <src from work/graphics.json>, "hide": true}` to `graphics` in `edits.json`.
 
 ## 3. Brand it
@@ -197,7 +197,7 @@ palette = ["#f2c14e", "#ededef", "#8b8b95"]   # the stroke's colours; empty: the
   spoken-phrase cards and source cards are drawn by the built-in renderer. With
   `graphics.engine = "graphics/cinetic"` the run says so once per card kind (a `notice`); it never fails because of it.
 - **Without Cinetic** the built-in renderer draws the cards, and `out/features.json` `tools` says so with the install
-  command. A profile that names `graphics/cinetic` gets a `notice` too. To keep the built-in look, set
+  command. A taste that names `graphics/cinetic` gets a `notice` too. To keep the built-in look, set
   `graphics.engine = "graphics/hyperframes"`.
 
 Credit: Cinetic is MIT licensed, copyright Leonxlnx; see its LICENSE in your install.

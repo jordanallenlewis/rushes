@@ -247,8 +247,8 @@ def test_damaged_master_and_join_pictures(tmp_path):
 
     engine = "whisper.cpp" if os.getenv("RUSHES_WHISPER_MODEL") else "faster-whisper"
     profile = load(
-        "talking-head", hardware="cpu", overrides=[f"transcribe.engine={engine}"]
-    )  # the default model: tiny hears the doubled word once
+        "talking-head", hardware="cpu", overrides=[f"transcribe.engine={engine}", "transcribe.language=en"]
+    )  # the English model: tiny and the multilingual one hear the doubled word once
     ctx = Ctx(take=SAMPLE, outdir=tmp_path, profile=profile, stage="qa")
     if not S.speech_engine(ctx):
         pytest.skip("speech engine unavailable")
@@ -308,3 +308,24 @@ def test_damaged_master_and_join_pictures(tmp_path):
             gray = sheet.convert("L")
             assert (gray.getpixel((240, 135)) > 128) == bool(index)
             assert (gray.getpixel((720, 135)) > 128) != bool(index)
+
+
+def test_the_master_is_read_in_the_language_found_in_the_take(ctx_factory, tmp_path, monkeypatch):
+    """Not guessed again: without the language there is no prompt, and the wrong joiner for words without spaces."""
+    from rushes.stages import transcribe as T
+
+    seen = []
+
+    def hear(ctx, _wav, _prompt=None, *, context=None):
+        seen.append((ctx.p("transcribe.language"), context))
+        return [{"w": w, "t0": i / 2, "t1": i / 2 + 0.4} for i, w in enumerate(words)]
+
+    monkeypatch.setattr(T, "faster_whisper", hear)
+    monkeypatch.setattr("rushes.util.run", lambda *_a, **_k: None)
+    for language, words in [("en", ["Hello", "there."]), ("ja", ["今日", "は"])]:  # noqa: B007 - `hear` reads `words`
+        ctx = ctx_factory(**{"transcribe.language": "auto"})
+        write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "faster-whisper", "confirmed": language})
+        assert [w for *_, w in S.transcribe_master(ctx, tmp_path / "m.mp4", "faster-whisper")] == words
+        assert ctx.p("transcribe.language") == "auto"
+    assert [language for language, _ in seen] == ["en", "ja"]
+    assert seen[0][1] == T.STYLE_PROMPTS["en"]

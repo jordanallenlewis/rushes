@@ -32,7 +32,7 @@ def toml_value(v: Any) -> str:
         return '"' + "".join(_char(c) for c in v) + '"'
     if isinstance(v, (list, tuple)):
         return "[" + ", ".join(toml_value(x) for x in v) + "]"
-    raise RushesError("usage", f"cannot write {v!r} into a profile", fix="set the value by hand")
+    raise RushesError("usage", f"cannot write {v!r} into a taste", fix="set the value by hand")
 
 
 def _char(c: str) -> str:
@@ -49,7 +49,7 @@ def _one_line(text: str) -> bool:
 def one_line(name: str) -> str:
     """The name of a profile, which also stands in a comment of its file: refused when it could end that line."""
     if not _one_line(name):
-        raise RushesError("usage", f"{name!r} cannot be the name of a profile", fix="use letters, digits, - and _")
+        raise RushesError("usage", f"{name!r} cannot be the name of a taste", fix="use letters, digits, - and _")
     return name
 
 
@@ -130,11 +130,11 @@ def edited(
     if ref := hub_ref(path):
         raise RushesError(
             "usage",
-            f"{ref} is a shared style, and its versions never change",
-            fix=f"make your own: rushes profile new my-style --extends hub:{ref}, then change that",
+            f"{ref} is a shared taste, and its versions never change",
+            fix=f"make your own: rushes taste new my-style --extends hub:{ref}, then change that",
         )
     if shared_file(path):
-        raise RushesError("usage", f"{path.name} is a shared style", fix="import it (rushes profile import), then change yours")
+        raise RushesError("usage", f"{path.name} is a shared taste", fix="import it (rushes taste import), then change yours")
     text = read_text_shared(path)
     if remove:
         text = _without(path, text, remove)

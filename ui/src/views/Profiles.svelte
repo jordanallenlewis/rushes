@@ -1,7 +1,7 @@
 <script lang="ts">
   // Profiles: the style of a video as a few sliders. The list on the left, a draft render of one sample piece in the
   // middle, and the sliders in the inspector; each slider stands for exact profile keys, shown on demand. A built-in
-  // profile is never changed: it is duplicated. Nothing is saved until "Save as…".
+  // profile is never changed: it is duplicated. Nothing is saved until "Save taste as…".
   import { onMount, untrack } from 'svelte';
   import { app, styleHref } from '../lib/app.svelte';
   import { SENDS_TEXT, serviceGroups } from '../lib/aiServices';
@@ -45,11 +45,18 @@
     const built: Entry[] = names.map((name) => ({ id: name, kind: 'builtin', label: profileName(name), about: about.get(name) ?? '', editable: false }));
     const own: Entry[] = !builtIn.length ? [] : (rows ?? []).filter((r) => !builtIn.includes(r.name)).map((r) => (
       { id: r.name, kind: 'own', label: String(store.made[r.name]?.answers.name ?? profileName(r.name)), about: about.get(r.name) ?? '', editable: !!store.made[r.name] }));
-    const fresh: Entry[] = Object.keys(store.fresh).map((id) => ({ id, kind: 'draft', label: String(store.edits[id]?.answers.name || 'New profile'), about: '', editable: true }));
+    const fresh: Entry[] = Object.keys(store.fresh).map((id) => ({ id, kind: 'draft', label: String(store.edits[id]?.answers.name || 'New taste'), about: '', editable: true }));
     return { built, own: [...own, ...fresh] };
   });
   const all = $derived([...entries.built, ...entries.own]);
-  const current = $derived(all.find((e) => e.id === app.route.section) ?? all[0] ?? null);
+  // A colon cannot be in a taste's name. Keep old links to tastes named "mine" unchanged.
+  const showMine = $derived(app.route.section === 'mine:');
+  const current = $derived((showMine ? entries.own[0] : all.find((e) => e.id === app.route.section)) ?? all[0] ?? null);
+  $effect(() => {
+    if (!showMine || !list) return;
+    const target = list.querySelector<HTMLElement>('#pl-own');
+    target?.scrollIntoView({ block: 'nearest' });
+  });
   /** What Revert goes back to: the saved choices, or what a never-saved profile started as. */
   const base = $derived(!current?.editable ? null : current.kind === 'draft' ? store.fresh[current.id] ?? null : store.made[current.id] ?? null);
   const work = $derived(current?.editable ? store.edits[current.id] ?? base : null);
@@ -63,7 +70,7 @@
   const styled = $derived(!!app.caps.style && !!current && current.kind !== 'draft');
   const tabs = $derived<Tab[]>([...(work ? (app.caps.profile_preview ? ['preview', 'questions', 'file'] as Tab[] : ['questions', 'file'] as Tab[]) : ['preview'] as Tab[]), ...(styled ? ['style'] as Tab[] : []), ...(ai?.can_choose ? ['ai'] as Tab[] : [])]);
   const shownTab = $derived(tabs.includes(tab) ? tab : tabs[0]);
-  const TAB_WORDS: Record<Tab, string> = { preview: 'Preview', questions: 'Questions', file: 'File', style: 'Style', ai: 'AI' };
+  const TAB_WORDS: Record<Tab, string> = { preview: 'Preview', questions: 'Questions', file: 'File', style: 'How it fits', ai: 'AI' };
   const status = $derived.by(() => {
     if (!current) return '';
     if (current.kind === 'builtin') return builtIn.length ? 'Built in. Duplicate it to change it.' : 'Built in. It cannot be changed here.';
@@ -71,13 +78,13 @@
     if (current.kind === 'draft') return 'Not saved yet';
     return dirty ? 'Changed, not saved' : 'Saved';
   });
-  $effect(() => { document.title = `${current ? `${current.label} · ` : ''}Profiles · Rushes`; });
+  $effect(() => { document.title = `${current ? `${current.label} · ` : ''}Taste Library · Rushes`; });
 
   async function load() {
     try {
       const [q, r] = await Promise.all([app.client.profileQuestions().catch(() => [] as ProfileQuestion[]), app.client.profiles()]);
       questions = q; rows = r; failed = false;
-    } catch (e) { failed = true; app.error(e, 'Could not list the profiles'); }
+    } catch (e) { failed = true; app.error(e, 'Could not list the tastes'); }
   }
   onMount(() => { void load(); });
 
@@ -86,7 +93,7 @@
   const fromSite = $derived(!!hub.state?.enabled && Object.keys(hub.state.profiles).length > 0);
   $effect(() => { if (app.caps.hub) untrack(() => { hub.forTake = null; hub.forProfile = ''; void hub.load(); }); });
   async function checkStyles() {
-    try { await hub.check(); if (!all.some((e) => hub.news(e.id))) app.toast('ok', 'Your styles are up to date.'); } catch (e) { const t = trouble(e); app.toast('error', t.title, t.text); }
+    try { await hub.check(); if (!all.some((e) => hub.news(e.id))) app.toast('ok', 'Your tastes are up to date.'); } catch (e) { const t = trouble(e); app.toast('error', t.title, t.text); }
   }
 
   function select(id: string) {
@@ -111,7 +118,7 @@
       const id = store.add(duplicateOf(source.id, source.label, questions, taken(), values));
       select(id);
       said = values ? `A copy of ${source.label}.` : `This server uses builder defaults on top of ${source.label}.`;
-    } catch (e) { app.error(e, 'Could not copy the profile'); }
+    } catch (e) { app.error(e, 'Could not copy the taste'); }
   }
   function fromQuestions() {
     if (!questions?.length) return;
@@ -121,7 +128,7 @@
     const id = store.add({ answers: { ...start, name }, set: {} });
     select(id);
     tab = 'questions';
-    said = 'A new profile. Answer the questions, then save it.';
+    said = 'A new taste. Answer the questions, then save it.';
   }
   function change(next: ProfileDraft) {
     if (!current?.editable) return;
@@ -184,7 +191,7 @@
     if (!d) { file = null; return; }
     let dead = false;
     const h = setTimeout(() => {
-      app.client.profileDraft(d.answers, d.set).then((f) => { if (!dead) file = f; }).catch((e: unknown) => { if (!dead) file = { toml: null, errors: [e instanceof Error ? e.message : 'The profile could not be checked.'] }; });
+      app.client.profileDraft(d.answers, d.set).then((f) => { if (!dead) file = f; }).catch((e: unknown) => { if (!dead) file = { toml: null, errors: [e instanceof Error ? e.message : 'The taste could not be checked.'] }; });
     }, 200);
     return () => { dead = true; clearTimeout(h); };
   });
@@ -239,15 +246,15 @@
   }
 
   onMount(() => commands.register([
-    { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Profiles', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['style', 'sliders', 'right pane'], run: () => shell.toggleInspector('profiles') },
-    { id: 'profiles.duplicate', title: 'Duplicate this profile to edit', group: 'Profiles', icon: 'copy', aliases: ['copy', 'customise', 'own profile'], when: () => current?.kind === 'builtin' && !!questions?.length, run: duplicate },
-    { id: 'profiles.new', title: 'New profile: build from questions', group: 'Profiles', icon: 'plus', aliases: ['profile builder', 'create', 'channel'], when: () => !!questions?.length, run: fromQuestions },
-    { id: 'profiles.look', title: 'New profile: use the look of a video', group: 'Profiles', icon: 'film', aliases: ['copy a look', 'reference', 'style from video'], when: () => !!app.caps.look, run: () => (looking = true) },
-    { id: 'profiles.save', title: 'Save the profile as…', group: 'Profiles', keys: 'Mod+S', inFields: true, icon: 'check', aliases: ['write', 'keep'], when: () => !!work, run: () => (saving = true) },
-    { id: 'profiles.revert', title: 'Revert the profile’s changes', group: 'Profiles', icon: 'undo', aliases: ['undo', 'reset'], when: () => dirty, run: revert },
-    { id: 'profiles.questions', title: 'Profile: answer the builder’s questions', group: 'Profiles', icon: 'profile', aliases: ['build from questions', 'form'], when: () => !!work, run: () => (tab = 'questions') },
-    { id: 'profiles.style', title: 'Profile: how close a project is to the style', group: 'Profiles', icon: 'gauge', aliases: ['house style', 'style match', 'style notes', 'learn'], when: () => styled, run: () => (tab = 'style') },
-    { id: 'profiles.keys', get title() { return `${store.showKeys ? 'Hide' : 'Show'} the profile keys of each slider`; }, group: 'Profiles', icon: 'sliders', aliases: ['toml', 'exact values', 'advanced'], run: () => { shell.setInspector(true, 'profiles'); store.setShowKeys(!store.showKeys); } },
+    { id: 'panel.inspector', title: 'Show or hide the inspector', group: 'Taste Library', keys: 'Mod+Alt+I / I', icon: 'inspector', menu: 'View', aliases: ['style', 'sliders', 'right pane'], run: () => shell.toggleInspector('profiles') },
+    { id: 'profiles.duplicate', title: 'Duplicate taste', group: 'Taste Library', icon: 'copy', aliases: ['duplicate profile', 'copy', 'customise', 'own profile'], when: () => current?.kind === 'builtin' && !!questions?.length, run: duplicate },
+    { id: 'profiles.new', title: 'New taste from questions', group: 'Taste Library', icon: 'plus', aliases: ['profile builder', 'create', 'channel'], when: () => !!questions?.length, run: fromQuestions },
+    { id: 'profiles.look', title: 'New taste from a video', group: 'Taste Library', icon: 'film', aliases: ['copy a look', 'reference', 'style from video'], when: () => !!app.caps.look, run: () => (looking = true) },
+    { id: 'profiles.save', title: 'Save taste as…', group: 'Taste Library', keys: 'Mod+S', inFields: true, icon: 'check', aliases: ['write', 'keep', 'save profile'], when: () => !!work, run: () => (saving = true) },
+    { id: 'profiles.revert', title: 'Revert the taste’s changes', group: 'Taste Library', icon: 'undo', aliases: ['undo', 'reset', 'revert profile'], when: () => dirty, run: revert },
+    { id: 'profiles.questions', title: 'Answer the taste builder’s questions', group: 'Taste Library', icon: 'profile', aliases: ['build from questions', 'form'], when: () => !!work, run: () => (tab = 'questions') },
+    { id: 'profiles.style', title: 'How it fits', group: 'Taste Library', icon: 'gauge', aliases: ['house style', 'style match', 'style notes', 'learn'], when: () => styled, run: () => (tab = 'style') },
+    { id: 'profiles.keys', get title() { return `${store.showKeys ? 'Hide' : 'Show'} the profile keys of each slider`; }, group: 'Taste Library', icon: 'sliders', aliases: ['toml', 'exact values', 'advanced'], run: () => { shell.setInspector(true, 'profiles'); store.setShowKeys(!store.showKeys); } },
   ]));
 </script>
 
@@ -303,7 +310,7 @@
         <div class="mhead">
           <label for="pm-{m.id}">{m.label}</label>
           {#if work && !locked && (word === 'Custom' || (m.through === 'set' && at !== null))}
-            <button class="btn sm ghost reset" aria-label="Reset {m.label}" title={m.through === 'set' ? 'Leave it to the base profile' : 'Back to the slider’s own values'} onclick={() => work && change(moveTo(m, work, m.through === 'set' ? null : at))}>Reset</button>
+            <button class="btn sm ghost reset" aria-label="Reset {m.label}" title={m.through === 'set' ? 'Leave it to the base taste' : 'Back to the slider’s own values'} onclick={() => work && change(moveTo(m, work, m.through === 'set' ? null : at))}>Reset</button>
           {/if}
           <output class="word" for="pm-{m.id}" data-testid="macro-word">{word}</output>
         </div>
@@ -311,7 +318,7 @@
           oninput={(e) => slide(m, e.currentTarget.value)} onclick={(e) => { if (at === null) slide(m, e.currentTarget.value); }} onkeydown={(e) => { if (at === null && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); slide(m, e.currentTarget.value); } }} />
         <div class="ends" aria-hidden="true"><span>{m.ends[0]}</span><span>{m.ends[1]}</span></div>
         {#if says}<p class="note" id="pm-{m.id}-says" data-testid="macro-says">{says}</p>{/if}
-        {#if work && m.through === 'set' && !canSet}<p class="note">This version of Rushes takes this from the profile’s file. Show keys names what to write there.</p>{/if}
+        {#if work && m.through === 'set' && !canSet}<p class="note">This version of Rushes takes this from the taste’s file. Show keys names what to write there.</p>{/if}
         {#if store.showKeys}
           <div class="keys" class:bare={!store.keyNames} data-testid="macro-keys" role="group" aria-label="Keys of {m.label}">
             {#each (work ? keysOf(m, work) : keysOf(m, { answers: {}, set: {} })) as k (k.key)}{@render keyField(m, k)}{/each}
@@ -324,44 +331,49 @@
       <section class="aisec" aria-labelledby="pf-ai">
         <h3 class="label" id="pf-ai">AI service</h3>
         <p class="now" data-testid="profile-ai">{svc.name}<span class="dim">{' · '}{SENDS_TEXT[svc.sends]}</span></p>
-        <p class="note">{ai.here ? 'Chosen in this profile.' : ai.own ? 'It comes from the profile this one builds on.' : 'It follows the choice in the settings, which is for every profile that does not name its own service.'}{ai.can_choose || !builtIn.length ? '' : ' To choose for one profile only, duplicate this one and save the copy.'}</p>
-        <button class="btn" onclick={openAi}>{ai.can_choose ? 'AI services for this profile' : 'AI services for all profiles'}</button>
+        <p class="note">{ai.here ? 'Chosen in this taste.' : ai.own ? 'It comes from the taste this one builds on.' : 'It follows the choice in the settings, which is for every taste that does not name its own service.'}{ai.can_choose || !builtIn.length ? '' : ' To choose for one taste only, duplicate this one and save the copy.'}</p>
+        <button class="btn" onclick={openAi}>{ai.can_choose ? 'AI services for this taste' : 'AI services for all tastes'}</button>
       </section>
     {/if}
   </div>
 {/snippet}
 
-<Toolbar crumbs={current ? [{ label: 'Profiles' }, { label: current.label, testid: 'profile-crumb' }] : [{ label: 'Profiles' }]}>
+<Toolbar crumbs={current ? [{ label: 'Taste Library' }, { label: current.label, testid: 'profile-crumb' }] : [{ label: 'Taste Library' }]}>
   {#snippet trailing()}
     {#if app.caps.look}<button class="btn wide-only" data-command="profiles.look" onclick={() => (looking = true)}><Icon name="film" size={14} />Use the look of a video</button>{/if}
-    {#if questions?.length}<button class="btn" data-command="profiles.new" onclick={fromQuestions}><Icon name="plus" size={14} />Build from questions</button>{/if}
+    {#if questions?.length}<button class="btn" data-command="profiles.new" onclick={fromQuestions}><Icon name="plus" size={14} />New taste</button>{/if}
     <button class="btn icon ghost insp-toggle" data-command="panel.inspector" aria-label="{open ? 'Hide' : 'Show'} the inspector" aria-pressed={open} title="{open ? 'Hide' : 'Show'} the inspector ({inspectorKeys})" onclick={() => shell.toggleInspector('profiles')}><Icon name="inspector" /></button>
   {/snippet}
 </Toolbar>
 {#snippet styleLinks()}
-  {#if app.caps.hub}<a class="find" href="#/styles"><Icon name="search" size={14} />Find more styles</a>
+  {#if app.caps.hub}{#if !hub.elsewhere}<a class="find" href="#/styles/saved"><Icon name="bookmark" size={14} />Saved</a>{/if}
+    <a class="find" href="#/styles"><Icon name="search" size={14} />Browse tastes</a>
     {#if fromSite}<button class="find" onclick={checkStyles} disabled={hub.checking}><Icon name="rerun" size={14} />{hub.checking ? 'Checking…' : 'Check for updates'}</button>{/if}{/if}
 {/snippet}
 <div class="profiles">
   {#if rows && current}
     <!-- a phone: one picker with every profile in it, instead of a list that is cut -->
     <div class="picker">
-      <label for="pf-pick">Profile</label>
+      <label for="pf-pick">Taste</label>
       <Select id="pf-pick" value={current.id} onchange={(e) => select((e.currentTarget as HTMLSelectElement).value)}>
         <optgroup label="Built in">{#each entries.built as e (e.id)}<option value={e.id}>{e.label}</option>{/each}</optgroup>
-        {#if entries.own.length}<optgroup label="Yours">{#each entries.own as e (e.id)}<option value={e.id}>{e.label}{changed(e) ? ` (${e.kind === 'draft' ? 'not saved' : 'changed'})` : ''}</option>{/each}</optgroup>{/if}
+        {#if entries.own.length}<optgroup label="Mine">{#each entries.own as e (e.id)}<option value={e.id}>{e.label}{changed(e) ? ` (${e.kind === 'draft' ? 'not saved' : 'changed'})` : ''}</option>{/each}</optgroup>{/if}
       </Select>
-      {@render styleLinks()}
-      {#if app.caps.look}<button class="find" onclick={() => (looking = true)}><Icon name="film" size={14} />Use the look of a video</button>{/if}
-      {#if builtIn.length && !entries.own.length}<p class="none">None of your own yet. Duplicate a built-in profile to make it yours.</p>{/if}
+      <div class="choices">
+        {#if hub.signedIn && hub.handle}<a class="find" href="#/styles/published">Published</a>{/if}
+        {@render styleLinks()}
+        {#if app.caps.look}<button class="find" onclick={() => (looking = true)}><Icon name="film" size={14} />Use the look of a video</button>{/if}
+      </div>
+      {#if builtIn.length && !entries.own.length}<p class="none">None of your own yet. Duplicate a built-in taste to make it yours.</p>{/if}
     </div>
-    <nav class="plist" bind:this={list} aria-label="Profiles">
+    <nav class="plist" bind:this={list} aria-label="Tastes">
       <h2 class="label" id="pl-built">Built in</h2>
       <ul aria-labelledby="pl-built">{#each entries.built as e (e.id)}{@render pick(e)}{/each}</ul>
       {#if builtIn.length}
-        <h2 class="label" id="pl-own">Yours</h2>
+        <h2 class="label" id="pl-own">Mine</h2>
+        {#if hub.signedIn && hub.handle}<a class="find" href="#/styles/published"><Icon name="cloud" size={14} />Published</a>{/if}
         {#if entries.own.length}<ul aria-labelledby="pl-own">{#each entries.own as e (e.id)}{@render pick(e)}{/each}</ul>
-        {:else}<p class="none">None yet. Duplicate a built-in profile to make it yours.</p>{/if}
+        {:else}<p class="none">None yet. Duplicate a built-in taste to make it yours.</p>{/if}
       {/if}
       {@render styleLinks()}
     </nav>
@@ -369,9 +381,9 @@
       <header class="head">
         <div class="what">
           <h1>{current.label}</h1>
-          <p class="about">{current.kind === 'draft' ? `Based on ${profileName(String(work?.answers.base_profile ?? ''))}` : current.about || (current.kind === 'own' ? 'Your profile' : '')}</p>
+          <p class="about">{current.kind === 'draft' ? `Based on ${profileName(String(work?.answers.base_profile ?? ''))}` : current.about || (current.kind === 'own' ? 'Your taste' : '')}</p>
         </div>
-        {#if current.kind !== 'draft'}<p class="cli" data-testid="profile-cli" title="--profile {current.id}">On the command line <code class="mono">{current.id}</code></p>{/if}
+        {#if current.kind !== 'draft'}<p class="cli" data-testid="profile-cli" title="--taste {current.id}">On the command line <code class="mono">{current.id}</code></p>{/if}
         {#if tabs.length > 1}
           <div class="seg" role="tablist" aria-label="What the pane shows">
             {#each tabs as t (t)}<button role="tab" id="pf-tab-{t}" aria-selected={shownTab === t} aria-controls="pf-stage" tabindex={shownTab === t ? 0 : -1} onclick={() => (tab = t)}
@@ -385,7 +397,7 @@
         {/if}
         {#if shownTab === 'preview'}
           {#if !app.caps.profile_preview && app.capsLoaded}
-            <EmptyState icon="profile" title="No sample from here yet"><p>This version of Rushes renders a profile when a project runs with it. Start a project with {current.label} to see it.</p></EmptyState>
+            <EmptyState icon="profile" title="No sample from here yet"><p>This version of Rushes renders a taste when a project runs with it. Start a project with {current.label} to see it.</p></EmptyState>
           {:else}
             <div class="sample">
               <div class="frame" data-testid="profile-sample" data-preview={pv.id}>
@@ -396,7 +408,7 @@
             </div>
           {/if}
         {:else if shownTab === 'questions' && work && questions}
-          <form class="form set-rows" aria-label="The profile builder’s questions" onsubmit={(e) => e.preventDefault()}>
+          <form class="form set-rows" aria-label="The taste builder’s questions" onsubmit={(e) => e.preventDefault()}>
             {#each questions as q (q.id)}
               {@const v = work.answers[q.id]}
               <div class="set-row" data-question={q.id}>
@@ -428,7 +440,7 @@
           <div class="filed">
             {#if file?.toml}<pre class="mono toml" data-testid="profile-file">{file.toml}</pre>
             {:else if !file}<div class="skeleton blank"></div>{/if}
-            <p class="note">What “Save as…” writes: the same file <span class="mono">rushes profile new</span> writes for these answers. Only settings that differ from the base are in it.</p>
+            <p class="note">What “Save taste as…” writes: the same file <span class="mono">rushes taste new</span> writes for these answers. Only settings that differ from the base are in it.</p>
           </div>
         {/if}
       </div>
@@ -444,23 +456,23 @@
             {/if}
           {/if}
         </p>
-        {#if shared}<a class="btn" href={styleHref(shared.split('@')[0])} onclick={() => { if (hub.news(current.id) === 'Update') hub.showUpdate = current.id; }}>{hub.news(current.id) === 'Update' ? 'See the update' : 'Its shared style'}</a>
+        {#if shared}<a class="btn" href={styleHref(shared.split('@')[0])} onclick={() => { if (hub.news(current.id) === 'Update') hub.showUpdate = current.id; }}>{hub.news(current.id) === 'Update' ? 'See the update' : 'Its shared taste'}</a>
         {:else if hub.state?.shared?.[current.id]}<a class="btn" href={styleHref(hub.state.shared[current.id].style)}>Its public page</a>
-        {:else if app.caps.hub && current.kind === 'own' && !dirty}<a class="btn" href="#/profiles/{encodeURIComponent(current.id)}/share">Share this style</a>{/if}
+        {:else if app.caps.hub && current.kind === 'own' && !dirty}<a class="btn" href="#/profiles/{encodeURIComponent(current.id)}/share">Share taste</a>{/if}
         {#if work}
           {#if current.kind === 'draft'}<button class="btn ghost" onclick={discard}>Discard</button>{/if}
           <button class="btn" data-command="profiles.revert" disabled={!dirty} onclick={revert}>Revert</button>
-          <button class="btn" class:primary={!saving} data-command="profiles.save" title="Save as… ({saveKeys})" onclick={() => (saving = true)}>Save as…</button>
+          <button class="btn" class:primary={!saving} data-command="profiles.save" title="Save taste as… ({saveKeys})" onclick={() => (saving = true)}>Save taste as…</button>
         {:else if current.kind === 'builtin' && questions?.length}
-          <button class="btn primary" data-command="profiles.duplicate" onclick={duplicate}><Icon name="copy" size={14} />Duplicate to edit</button>
+          <button class="btn primary" data-command="profiles.duplicate" onclick={duplicate}><Icon name="copy" size={14} />Duplicate taste</button>
         {/if}
       </footer>
     </main>
-    {#if open}<div class="side"><Inspector label="Style" agent={style} /></div>{/if}
+    {#if open}<div class="side"><Inspector label="Taste settings" agent={style} /></div>{/if}
   {:else if failed}
-    <main class="pane"><EmptyState icon="warn" title="Could not list the profiles"><button class="btn" onclick={load}>Try again</button></EmptyState></main>
+    <main class="pane"><EmptyState icon="warn" title="Could not list the tastes"><button class="btn" onclick={load}>Try again</button></EmptyState></main>
   {:else if rows}
-    <main class="pane"><EmptyState icon="profile" title="No profiles"><p>This Rushes server lists no profile.</p></EmptyState></main>
+    <main class="pane"><EmptyState icon="profile" title="No tastes"><p>This Rushes server lists no taste.</p></EmptyState></main>
   {:else}
     <main class="pane"><div class="skeleton tall" aria-busy="true"></div></main>
   {/if}
@@ -568,13 +580,13 @@
   @media (max-width: 719px) {
     .profiles { align-content: flex-start; }
     .plist { display: none; }
-    .picker { display: grid; gap: var(--s-2); width: 100%; padding: var(--s-4) var(--s-6); border-bottom: 1px solid var(--c-line); }
-    .picker label { color: var(--c-muted); font-size: var(--fs-sm); }
+    .picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-2); width: 100%; padding: var(--s-3) var(--s-6); border-bottom: 1px solid var(--c-line); }
+    .picker label { position: absolute; clip-path: inset(50%); }
     .picker :global(select) { width: 100%; min-height: var(--h-touch); font-size: var(--fs-md); }
     .picker .none { padding: 0; }
-    .picker:has(.find) { grid-template-columns: minmax(0, 1fr) auto; }
-    .picker label, .picker .none, .picker button.find { grid-column: 1 / -1; }
-    .picker .find { position: static; margin-top: 0; padding: 0; background: none; }
+    .choices { display: flex; gap: var(--s-6); overflow-x: auto; }
+    .choices:not(:has(.find)) { display: none; }
+    .picker .find { flex: none; min-height: var(--h-touch); margin-top: 0; padding: 0; background: none; }
     .what { flex-basis: 100%; }
     .about { overflow: visible; white-space: normal; }
     .cli { white-space: normal; overflow-wrap: anywhere; }

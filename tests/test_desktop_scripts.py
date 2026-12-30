@@ -1,4 +1,4 @@
-"""scripts/app_version.py, desktop_stage.py and desktop_manifest.py: what a desktop release is made of."""
+"""Desktop release scripts and the first start of the installed app."""
 
 import base64
 import json
@@ -13,11 +13,14 @@ from pathlib import Path
 
 import pytest
 
+from .clock import sleep_in
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import app_version  # noqa: E402
 import desktop_manifest as dm  # noqa: E402
+import desktop_smoke  # noqa: E402
 import desktop_stage  # noqa: E402
 
 # ---------------------------------------------------------------------------------------------------- app_version
@@ -328,3 +331,34 @@ def test_a_beta_package_counts_as_older_than_the_finished_one(tmp_path, version,
     assert field.stdout.strip() == want
     listing = subprocess.run(["dpkg-deb", "-c", deb], check=True, capture_output=True, text=True)
     assert "./file" in listing.stdout
+
+
+def test_desktop_smoke_waits_for_and_runs_the_installed_probe(tmp_path, monkeypatch):
+    probe = tmp_path / "ffmpeg" / ("ffprobe.exe" if sys.platform == "win32" else "ffprobe")
+    probe.parent.mkdir()
+    monkeypatch.setattr(shutil, "which", lambda name, path: None)
+    assert desktop_smoke.check_ffmpeg(tmp_path, seconds=0) == "no ffprobe after 0 s"
+    sleep_in(monkeypatch, desktop_smoke, lambda _: probe.touch())
+    seen = []
+
+    def run(cmd, **kwargs):
+        assert probe.is_file()
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert desktop_smoke.check_ffmpeg(tmp_path, seconds=1) is None
+    assert seen == [[probe, "-version"]]
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1))
+    assert desktop_smoke.check_ffmpeg(tmp_path) == "the installed ffprobe failed to run"
+
+
+def test_desktop_smoke_accepts_only_a_working_pair(tmp_path, monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda name, path: name.removesuffix(".exe"))
+    monkeypatch.setattr(desktop_smoke, "runs", lambda program: program == "ffmpeg")
+    assert desktop_smoke.check_ffmpeg(tmp_path, seconds=0) == "no ffprobe after 0 s"
+    monkeypatch.setattr(desktop_smoke, "runs", lambda program: True)
+    assert desktop_smoke.check_ffmpeg(tmp_path, seconds=0) is None
+    (tmp_path / "ffmpeg").mkdir()
+    (tmp_path / "ffmpeg" / "copy").touch()
+    assert "despite a working copy" in desktop_smoke.check_ffmpeg(tmp_path)

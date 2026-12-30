@@ -7,6 +7,52 @@ writes them in below.
 
 <!-- changelog fragments go below this line at release -->
 
+## [0.4.4] - 2026-12-29
+
+Rushes 0.4.4 installs FFmpeg and NVIDIA support inside the studio, signs in from the app and hears 13 more languages.
+
+    pip install -U rushes
+
+### Added
+
+- Captions keep the speaker’s letters, spacing and punctuation. SRT and WebVTT files, Final Cut captions and YouTube uploads carry the confirmed speech language. You can choose a different language for the title and description.
+- Download Noto fonts for Arabic, Hindi, Japanese, Korean and both Chinese scripts. When a font is unavailable, Rushes keeps separate subtitles and leaves the picture clear.
+- Rushes can hear a different language in each recording and lets you correct it before the edit.
+- Sign in once in your browser, find website saves and published tastes in the Taste Library, and manage this computer in Settings > Account. Editing and exporting still need no account.
+- The storyboard shows which language Rushes heard in each recording. Choose another language and read again without changing your style.
+- Use `rushes taste`, `--taste`, `--taste-path` and `mcp --shared-tastes`. Existing commands, saved files and JSON names still work.
+
+### Changed
+
+- Rushes opens the studio before optional downloads, shows installation progress and processor choices in Hardware, and checks for the newest update before restarting. Device mesh names the Windows processor and identifies which computer needs an update. ([#1310](https://github.com/jordanallenlewis/rushes/pull/1310))
+
+### Fixed
+
+- Rushes explains once per run why it keeps fillers and repeats when word alignment is unavailable for the speech language. `rushes publish` again tells you how to repair damaged run details.
+- Rushes keeps all speech outside confirmed English, including hesitations, repeated words and retakes. Manual cuts and privacy blocks still apply.
+- The check of the finished video listens in the language found in the recording, so it notices a word that is said twice at a join. English is read by the English speech model when it is already on your computer.
+
+### Security
+
+- Rushes moves existing sign-ins into your system credential store. If it is unavailable, you can sign in for this session only.
+
+
+## [0.4.3] - 2026-12-29
+
+Rushes 0.4.3 starts again after an update on Windows, and the example is now a real interview.
+
+    pip install -U rushes
+
+### Changed
+
+- The example project now opens a real NASA interview and uses the built-in recording if the download fails. ([#1300](https://github.com/jordanallenlewis/rushes/pull/1300))
+
+### Fixed
+
+- An edit that holds a screen recording past its end now always shows its last picture. ([#1303](https://github.com/jordanallenlewis/rushes/pull/1303))
+- Rushes starts again after an update on Windows. It could stop with "untrusted mount point" (os error 448) when the version before it had been opened by the installer. ([#1308](https://github.com/jordanallenlewis/rushes/pull/1308))
+
+
 ## [0.4.2] - 2026-12-28
 
 Rushes 0.4.2 now plays the storyboard in the Linux app and repairs ten more faults.

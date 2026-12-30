@@ -130,7 +130,7 @@ def test_named_versions_compare_and_restore(tmp_path):
     assert [v["name"] for v in eh.view(history)["versions"]] == ["The calm one", "Loud"]
     assert [c["say"] for c in eh.compare(history, calm, loud)] == [
         "A caption: only in the first",
-        "A style setting: only in the second",
+        "A taste setting: only in the second",
     ]
     assert eh.act(tmp_path, "back", op=calm, by="person")["say"] == "Went back to “The calm one”."
     assert read(tmp_path) == held

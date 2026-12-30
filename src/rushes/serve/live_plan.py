@@ -32,7 +32,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from .. import exposure_match, holds, overlays
+from .. import caption_fonts, exposure_match, holds, overlays
 from ..artifacts import read_artifact, stale_reason
 from ..bigtype.saved import is_on
 from ..compute import affinity_cpus
@@ -256,6 +256,8 @@ def captions(path: Path, fonts: Callable[[str, bool], str], metrics: Callable[[s
             "fill": hexed(st.primarycolor), "fill_a": round(1 - st.primarycolor.a / 255, 4),
             "line": hexed(st.outlinecolor), "line_a": round(1 - st.outlinecolor.a / 255, 4),
             "bord": st.outline, "an": int(st.alignment), "spacing": st.spacing,
+            **({"rtl": True} if subs.info.get("RushesFont") == "noto-ar" else {}),
+            **({"packed": True} if subs.info.get("RushesFont") else {}),
         }  # fmt: skip
     events = []
     for e in subs.events:
@@ -493,8 +495,19 @@ class Plans:
                     stand_ins.append({"id": "captions", "say": "The captions come in a moment.", "ready": False})
         letters = None
         if burn and ass is not None and ass.is_file():
-            brand = str(ctx.p("brand_values.font_dir") or "")
-            letters = captions(ass, lambda family, bold: self.font(family, bold, brand), self.metrics)
+            pack, external = caption_fonts.header(ass)
+            faces = caption_fonts.installed(pack)
+            if external or (pack and not faces):
+                stand_ins.append(
+                    {
+                        "id": "captions",
+                        "say": "Use the separate subtitle files until the caption font is available.",
+                        "ready": True,
+                    }
+                )
+            else:
+                brand = str(faces or ctx.p("brand_values.font_dir") or "")
+                letters = captions(ass, lambda family, bold: self.font(family, bold, brand), self.metrics)
 
         # -- everything laid over the picture
         layers = []

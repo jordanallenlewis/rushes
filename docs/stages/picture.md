@@ -81,10 +81,10 @@ CPU: everything here is an ffmpeg software filter. The models that use a GPU run
 ## How to drive it
 
 ```
-rushes run <take> --profile screen-tutorial --only picture
-rushes run <take> --profile talking-head --set picture.denoise=light --set picture.eq=contrast=1.03 --only picture render
-rushes run <take> --profile vlog --set picture.lut=./looks/warm.cube --only picture render
-rushes run <take> --profile gameplay --set picture.pip_corner=top-left --set picture.pip_size=0.18
+rushes run <take> --taste screen-tutorial --only picture
+rushes run <take> --taste talking-head --set picture.denoise=light --set picture.eq=contrast=1.03 --only picture render
+rushes run <take> --taste vlog --set picture.lut=./looks/warm.cube --only picture render
+rushes run <take> --taste gameplay --set picture.pip_corner=top-left --set picture.pip_size=0.18
 ```
 
 ## How to update the tool

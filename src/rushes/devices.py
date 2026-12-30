@@ -125,6 +125,8 @@ def _no_runtime(kind: str, os_name: str) -> str:
         install = "rushes[directml]"
     elif kind == "amd" and os_name == "Linux":
         install = "rushes[rocm]"
+    if kind == "nvidia" and hardware.nvidia_download_mb():
+        return "Models run on the processor. NVIDIA support is available in Hardware."
     if os.getenv("RUSHES_DESKTOP"):
         return "This engine cannot run models on this graphics card. Models run on the processor."
     if install:
@@ -190,6 +192,8 @@ def _gpu_rows(caps: dict, usable: str | None, *, models: bool = True, export: st
             why = "Turned off: models run on the processor."
         elif models and by_models:
             why = f"Rushes runs models on one GPU at a time and uses {by_models}."
+        elif r["id"].startswith("nvidia-") and caps["gpus"]["nvidia"].get("driver_missing"):
+            why = hardware.NO_NVIDIA_DRIVER
         else:
             why = _no_runtime(r["id"].split("-")[0], str(caps.get("os") or ""))
         if r["does"] == "none":
@@ -509,9 +513,10 @@ def report() -> dict[str, Any]:
     studio = lease.studio_held() or lease.reserved_by_studio()
     run = lease.busy(lease.LEASE) and not lease.reserved_by_studio()
     desc = describe(caps, accel=str(accel), encode=str(chosen.get("hardware.encode") or "auto"), usable=usable)
-    download = os.getenv("RUSHES_GRAPHICS_MB", "")
+    nvidia = caps.get("gpus", {}).get("nvidia")
+    download = hardware.nvidia_download_mb() if nvidia is not None and not nvidia.get("driver_missing") else 0
     return {
-        **({"graphics_mb": int(download)} if os.getenv("RUSHES_DESKTOP") == "cpu" and download.isdecimal() else {}),
+        **({"graphics_mb": download} if download else {}),
         "name": workers.local_name(next((g["name"] for g in desc["gpus"]), "")),
         "address": lan.lan_address(),
         "gpus": desc["gpus"],

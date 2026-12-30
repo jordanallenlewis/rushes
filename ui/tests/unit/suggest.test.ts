@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { devicesSince, endedSince, needsAnswer, runNotice } from '../../src/lib/happenings';
-import { BEFORE_AN_EDIT, hush, HUSH_S, suggestion } from '../../src/lib/suggest';
+import { BEFORE_AN_EDIT, captionPacks, hush, HUSH_S, suggestion } from '../../src/lib/suggest';
 import type { Readiness, Run } from '../../src/lib/types';
 
 const part = (id: string, download = true) => ({ id, name: id, licence: 'MIT', size: 100e6, download });
@@ -67,4 +67,15 @@ it('remembers Not now for this project across reloads, without hiding the offer 
   expect(await open('one')).toBeUndefined();
   expect(await open('two')).toBeDefined();
   vi.restoreAllMocks();
+});
+
+it('offers only the missing caption pack for the chosen script', () => {
+  expect(captionPacks(['zh-Hant', 'zh-TW', 'zh-Hans-TW', 'ja', 'hi-IN', 'es', 'ko', 'ar'])).toEqual(
+    ['noto-zh-hant', 'noto-zh-hans', 'noto-ja', 'noto-hi', 'noto-ko', 'noto-ar'],
+  );
+  const parts = [{ ...part('noto-hi'), licence: 'OFL-1.1', name: 'Hindi captions' }];
+  const s = suggestion({ tasks: [], parts }, captionPacks(['hi']), {}, 0);
+  expect(s?.title).toBe('Hindi captions');
+  expect(s?.detail).toContain('OFL-1.1');
+  expect(suggestion({ tasks: [], parts }, captionPacks(['ja']), {}, 0)).toBeNull();
 });

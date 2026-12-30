@@ -183,11 +183,17 @@ def sent(monkeypatch, capsys):
         return said
 
     def real(run, *more):
-        rc, _doc = publish(run, *more)
+        rc, doc = publish(run, *more)
         if rc:  # it is asked, and nothing left the computer
             assert rc == 4 and not bodies
+            assert doc["error"]["fix"] == M.SAY_IT, doc["error"]
             return NOT_KNOWN
-        return named[bodies[0]["status"]["containsSyntheticMedia"]]
+        said = named[bodies[0]["status"]["containsSyntheticMedia"]]
+        generated = doc["data"]["generated"]
+        assert generated["answer"] == said
+        if said == YES:
+            assert generated["text"].startswith("Marked as containing generated media")
+        return said
 
     def by_hand(run, *_):  # out/meta.json and the page of the Studio, which shows its sentence
         meta = run.meta()
@@ -1283,7 +1289,7 @@ def _voiced(folder: Path) -> Path:
 
 @pytest.mark.e2e
 @ffmpeg_only
-def test_a_real_run_notes_it_in_the_finished_files(tmp_path, sent, monkeypatch):
+def test_a_real_run_notes_it_in_the_finished_files(tmp_path, sent, monkeypatch, capsys):
     """The real steps, from a clip put in by hand to the upload: rendered, a Short, a thumbnail, then B-roll switched off."""
     from tests.test_broll_generated_still import _profile
     from tests.test_generate_wangp import _ff, _gen_take
@@ -1292,7 +1298,10 @@ def test_a_real_run_notes_it_in_the_finished_files(tmp_path, sent, monkeypatch):
     _ff("-f", "lavfi", "-i", "color=c=red:s=320x176:r=30:d=3", "-pix_fmt", "yuv420p", take / "sky.mp4")
     _record(take / "sky.mp4", "video_clip")
     said = take / "transcript.json"
-    said.write_text(said.read_text().replace('"w23"', '"w23."'))  # a Short is made of whole sentences
+    transcript = json.loads(said.read_text())
+    transcript["language"] = "en"
+    transcript["words"][-1]["w"] += "."  # a Short is made of whole sentences
+    said.write_text(json.dumps(transcript))
     profile = _profile(tmp_path)
     text = profile.read_text()
     profile.write_text(text.replace('generate_as = "still"', 'file = "sky*"\nkind = "footage"'))
@@ -1312,6 +1321,8 @@ def test_a_real_run_notes_it_in_the_finished_files(tmp_path, sent, monkeypatch):
     meta = run.meta()
     assert meta["generated"]["answer"] == YES and "a generated clip" in meta["generated"]["text"]
     assert sent(run, "publish") == YES
+    assert main(["publish", str(take), "--profile", "talking-head", "--out", str(out)]) == 0
+    assert meta["generated"]["text"] in capsys.readouterr().out
     assert sent(run, "short") == YES
     stages = lambda: json.loads((out / "state.json").read_text())["stages"]  # noqa: E731
     made_at = {k: stages()[k]["at"] for k in ("render", "package", "thumbnails")}

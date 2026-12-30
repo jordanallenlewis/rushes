@@ -15,7 +15,7 @@ it('shows inherited custom values and releases their overrides when a preset is 
   vi.spyOn(app.client, 'profileExplain').mockResolvedValue(profileExplain('short-vertical'));
   const draft = vi.spyOn(app.client, 'profileDraft').mockResolvedValue({ toml: '', errors: [] });
   render(Profiles);
-  await fireEvent.click(await screen.findByRole('button', { name: 'Duplicate to edit' }));
+  await fireEvent.click(await screen.findByRole('button', { name: 'Duplicate taste' }));
   await waitFor(() => expect(draft).toHaveBeenCalledWith(
     expect.objectContaining({ caption_style: 'highlight', render_height: 1920 }),
     expect.objectContaining({ 'captions.position': 0.708, 'cut.max_pause': 0.45 }),

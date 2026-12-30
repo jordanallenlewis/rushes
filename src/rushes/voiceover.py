@@ -33,7 +33,7 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
-from . import sdr
+from . import languages, sdr
 from .made_facts import KINDS, look, mark, safely, sha256_of
 from .util import run
 
@@ -220,6 +220,10 @@ def build(
         )
     sf.write(str(out / "narration.wav"), np.clip(track, -1.0, 1.0), SR, subtype="PCM_24")
     (out / "transcript.srt").write_text("\n".join(srt), encoding="utf-8")
+    language, chosen = languages.of_script(" ".join(c["text"] for c in flat)), out / "_rushes" / "languages.json"
+    if language and not chosen.exists():  # the studio shows it and can change it
+        chosen.parent.mkdir(exist_ok=True)
+        chosen.write_text(json.dumps({TAKE_VIDEO: language}), encoding="utf-8")
 
     under = safely(lambda: look(recording, filmed=True))  # its own sound is not used
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(recording), "-i", str(out / "narration.wav")]

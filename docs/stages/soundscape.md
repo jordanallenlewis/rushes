@@ -69,7 +69,7 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
   between the pre-effects and effects mixes during words within 300 ms of a sound. In the 300–3400 Hz band,
   changes above −60 dBFS must be at least 12 dB below the pre-effects audio for that word. With a family,
   the reference is the voice alone.
-  - **Limits.** The shipped profiles allow at most one sound in any 60 s, and never two within 1.5 s. Priority is
+  - **Limits.** The shipped tastes allow at most one sound in any 60 s, and never two within 1.5 s. Priority is
     graphic, then transition or content, then punch-in, then move. A plain cut never gets a sound.
     `sound.sfx_density` raises the limits for energetic formats: `lively` 6 a minute and 1 s apart, `energetic` 12
     a minute and 0.6 s apart. `sparse` (the default) keeps the limits above and the same output. Without a family,
@@ -111,7 +111,7 @@ reserved for a rare, meaningful graphic beat—not routine camera motion.
     which the render muxes. With nothing placed, the render keeps `work/mix.wav` itself.
   - **Generated sounds (optional).** With a sound-effect provider installed, such as the optional earshot provider
     ([generate.md](../generate.md#sound-effects)), `sound.sfx_source = "auto"` generates each placed sound from a
-    plain-words prompt in the profile's `sound.sfx_character`. It is as long as the pack sound, or shorter to fit the
+    plain-words prompt in the taste's `sound.sfx_character`. It is as long as the pack sound, or shorter to fit the
     pause around its event, and it is placed inside that pause. The event and `assets` in `work/sfx.json` record the
     provider, its version, prompt, seed and length. Without a provider, or with `sound.sfx_source = "pack"`, the pack
     sounds are used exactly as before.
@@ -221,21 +221,21 @@ Rejecting `music:` sets `sound.music = "none"` and rejecting `ambience:` sets `s
 take's `edits.json`, which every stage from `plan` on reads, so a feedback veto re-runs more than a `--set` does.
 
 ```sh
-rushes run <take> --profile talking-head --set sound.music=warm-keys        # one track for the whole video
-rushes run <take> --profile talking-head --set sound.music=none             # no music
-rushes run <take> --profile talking-head --set sound.sfx=off                # no SFX
-rushes run <take> --profile talking-head --set 'sound.sfx_mute=["sfx:0123456789"]'   # drop one sound
+rushes run <take> --taste talking-head --set sound.music=warm-keys        # one track for the whole video
+rushes run <take> --taste talking-head --set sound.music=none             # no music
+rushes run <take> --taste talking-head --set sound.sfx=off                # no SFX
+rushes run <take> --taste talking-head --set 'sound.sfx_mute=["sfx:0123456789"]'   # drop one sound
 ```
 
 ## The sound of one video
 
 A storyboard can decide the sound of its video (`sound` in the approved storyboard): `music` is `none` or a mood, and
-`place` is `up` or `down`. It goes over the profile's `[audio]` and `[sound]` for that video only.
+`place` is `up` or `down`. It goes over the taste's `[audio]` and `[sound]` for that video only.
 
-- A mood picks a track as `sound.music_mood` does, and replaces a track the profile names. When no track fits it, the
+- A mood picks a track as `sound.music_mood` does, and replaces a track the taste names. When no track fits it, the
   nearest one plays and the record says `adjusted`.
 - `place: up` plays the take's own room tone 10 dB louder in the gaps, between -48 and -40 dBFS. It needs a second of it and at
-  least 3 dB more than the profile's bed; otherwise the usual bed plays and the record says why. `down` plays none.
+  least 3 dB more than the taste's bed; otherwise the usual bed plays and the record says why. `down` plays none.
 - Where nobody speaks, `place` moves the music instead: 6 dB down to hear the place, 18 dB up to cover it.
 
 The stage writes what it did to `work/followed/audio.json`, and the comparison with the storyboard reads it.
@@ -248,9 +248,11 @@ loudness down, so the gain solve would push the limiter hard to win it back. Wit
 at what the voice alone needs plus 1 dB (`capped_at_db` in audio.json's master stage when the bound holds): the
 master can end a few tenths of a LU under the target, never with the limiter pumping.
 
-## Profiles
+<a id="profiles"></a>
 
-| Profile | Music | Ambience | SFX |
+## Tastes
+
+| Taste | Music | Ambience | SFX |
 |---|---|---|---|
 | base | none | none | off |
 | talking-head | auto (light bed, 24 dB under speech) | auto at -58 dBFS, ducked under speech | subtle, graphics only, max 1/min |
@@ -276,7 +278,7 @@ master can end a few tenths of a LU under the target, never with the limiter pum
 | `sound.beat_align` | `false` | Section changes on a beat of the incoming track. |
 | `sound.ambience` | `"none"` | auto, roomtone, pack, none. |
 | `sound.ambience_db` | `-58.0` | Ambience level in gaps, dBFS RMS per channel; ducked another 24 dB under speech. |
-| `sound.peak_dip_db` | `0.0` | Dip the music bed this many dB over the 1.5 s before the top-salience moment; 0 off, 3-15 on. Music profiles set 8. |
+| `sound.peak_dip_db` | `0.0` | Dip the music bed this many dB over the 1.5 s before the top-salience moment; 0 off, 3-15 on. Music tastes set 8. |
 | `sound.sfx` | `"off"` | subtle, energetic, off. |
 | `sound.sfx_on` | `["graphics"]` | Event groups allowed to carry sound: graphics, transitions, moves, jokes, moments. |
 | `sound.sfx_density` | `"sparse"` | sparse, lively, energetic: the cap per 60 s and the minimum gap. |

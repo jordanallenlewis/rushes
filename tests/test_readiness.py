@@ -25,7 +25,7 @@ MODEL = "birefnet-general-lite"
 def parts(tmp_path, monkeypatch):
     monkeypatch.setenv("RUSHES_MODELS", str(tmp_path / "models"))
     monkeypatch.setattr(readiness, "installed", lambda module: False)
-    monkeypatch.setattr(readiness, "probe", lambda: ({"matte/birefnet": ["cuda"]}, {"nvidia"}, {}))
+    monkeypatch.setattr(readiness, "probe", lambda: ({"matte/birefnet": ["cuda"]}, {"nvidia": {}}, {}))
     monkeypatch.setattr(readiness, "available", lambda: 10**10)
     return readiness.Preparation()
 
@@ -246,11 +246,11 @@ def test_pinned_request_and_versions(parts, monkeypatch):
 
 
 def test_processor_and_memory(parts, monkeypatch):
-    monkeypatch.setattr(readiness, "probe", lambda: ({"matte_finish/tiles": ["cpu"]}, set(), {}))
+    monkeypatch.setattr(readiness, "probe", lambda: ({"matte_finish/tiles": ["cpu"]}, {}, {}))
     report = readiness.inventory(False)
     assert [t["id"] for t in report["tasks"] if t["state"] == "ready"] == ["matte_finish/tiles"]
     assert report["parts"] == []
-    monkeypatch.setattr(readiness, "probe", lambda: ({"matte/birefnet": ["cuda"]}, {"nvidia"}, {"cuda": 16}))
+    monkeypatch.setattr(readiness, "probe", lambda: ({"matte/birefnet": ["cuda"]}, {"nvidia": {}}, {"cuda": 16}))
     assert readiness.inventory(False)["tasks"][0]["missing"] == ["onnxruntime", "birefnet-portrait"]
 
 
@@ -286,6 +286,7 @@ def test_expiry_and_poll_limit(parts):
 def test_probe_and_nvidia_instructions(tmp_path, monkeypatch):
     monkeypatch.setenv("RUSHES_MODELS", str(tmp_path))
     monkeypatch.setenv("RUSHES_DESKTOP", "cpu")
+    monkeypatch.setenv("RUSHES_MANAGED", "1")
     monkeypatch.setenv("RUSHES_GRAPHICS_MB", "2000")
     monkeypatch.setattr(readiness.hardware, "detect", lambda: {"gpus": {"nvidia": {}}, "ffmpeg": {"present": True}})
     original = worker.worker_engines
@@ -362,6 +363,7 @@ def test_a_retry_only_names_parts_offered_on_that_computer(parts, peer, ids):
         ("0.4.0", "0.4.0b2", "this computer"),
         ("0.4.0b2", "0.4.0", "the other device"),
         ("0.4.0-beta.2", "0.4.0b10", "the other device"),
+        ("0.4.0-beta.2", "0.4.0b2", None),
         ("0.5.0a1", "0.4.9", "this computer"),
         ("0.4.0", "0.4.0", None),
         ("nonsense", "0.4.0", "the other device"),
@@ -985,3 +987,57 @@ def test_face_model_download_with_runtime(parts, monkeypatch):
     report = parts.report()
     assert any(p["id"] == "yunet" and p["download"] for p in report["parts"])
     assert any(t["missing"] == ["yunet"] for t in report["tasks"])
+
+
+def test_caption_fonts_are_optional_local_parts(parts):
+    here = {p["id"]: p for p in readiness.inventory(True)["parts"]}
+    assert here["noto-hi"]["licence"] == "OFL-1.1" and here["noto-hi"]["download"]
+    assert "Devanagari" in here["noto-hi"]["name"]
+    assert not any(p["id"].startswith("noto-") for p in readiness.inventory(False)["parts"])
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_studio_pause(parts, tmp_path, monkeypatch, cancel):
+    from .test_serve_api import AUTH, make_client
+
+    client = make_client(tmp_path)
+    path = "/api/workers/local/readiness"
+    sent, more, released = threading.Event(), threading.Event(), threading.Event()
+    calls = []
+
+    def fetch(mid, progress):
+        calls.append(mid)
+        if len(calls) == 1:
+            progress(mid, "file", 7, 20)
+            sent.set()
+            assert more.wait(4)
+            try:
+                progress(mid, "file", 10, 20)
+            finally:
+                released.set()
+        else:
+            progress(mid, "file", 20, 20)
+
+    def change(body):
+        response = client.post(path, json=body, headers=AUTH)
+        assert response.status_code == 200
+        return response.json()["data"]["job"]
+
+    monkeypatch.setattr(models, "fetch", fetch)
+    assert client.post(path, json={"pause": "false"}, headers=AUTH).status_code == 400
+    assert client.post("/api/workers/other/readiness", json={"pause": True}, headers=AUTH).status_code == 400
+    assert change({"ids": [MODEL]})["state"] == "downloading"
+    assert sent.wait(3)
+    job = change({"pause": True})
+    assert job["manual"] and job["state"] == "paused" and job["done"] == 7
+    more.set()
+    assert released.wait(3)
+    assert client.get(path, headers=AUTH).json()["data"]["job"]["manual"]
+    change({"stop": True} if cancel else {"pause": False})
+    for _ in range(80):
+        job = client.get(path, headers=AUTH).json()["data"]["job"]
+        if job["state"] in {"done", "cancelled"}:
+            break
+        time.sleep(0.02)
+    assert job["state"] == ("cancelled" if cancel else "done")
+    assert calls == [MODEL] * (1 if cancel else 2)

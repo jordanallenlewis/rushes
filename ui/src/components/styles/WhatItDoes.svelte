@@ -17,7 +17,7 @@
   {#if found.length}<p data-testid="measured"><span class="quiet">Measured on the sample:</span> {found.join(', ')}</p>{/if}
   <dl class="rows">{#each rows as r (r.key)}<div><dt>{r.what}</dt><dd>{r.value}</dd></div>{/each}</dl>
   {#if n}
-    <details data-testid="all-settings"><summary>All {n} settings of this style</summary>
+    <details data-testid="all-settings"><summary>All {n} settings of this taste</summary>
       <p class="quiet">This is all that you would get with it. Everything else is as Rushes does it usually.</p>
       {#each all.groups as g (g.name)}
         <h3>{g.name}</h3>

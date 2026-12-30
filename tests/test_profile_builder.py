@@ -212,7 +212,7 @@ def test_existing_profile_new_is_unchanged(tmp_path):
     from rushes.cli import main
 
     assert main(["profile", "new", "mine", "--extends", "screen-tutorial", "--dir", str(tmp_path)]) == 0
-    assert (tmp_path / "mine.toml").read_text(encoding="utf-8").startswith("# mine: your profile.")
+    assert (tmp_path / "mine.toml").read_text(encoding="utf-8").startswith("# mine: your taste.")
 
 
 def test_camoverlay_corner_is_a_profile_key_and_safe_override():
@@ -316,7 +316,7 @@ def test_save_profile_failed_locked_rename_leaves_no_destination(tmp_path, monke
     monkeypatch.setattr(builder, "_rename_noreplace", lambda *_args, **_kwargs: False)
     monkeypatch.setattr(os, "rename", lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError(errno.EIO, "write error")))
 
-    with pytest.raises(builder.ProfileBuilderError, match="Could not save profile"):
+    with pytest.raises(builder.ProfileBuilderError, match="Could not save taste"):
         builder.save_profile(answers(), directory=profiles_dir)
 
     assert not (profiles_dir / "my-channel.toml").exists()

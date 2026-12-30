@@ -14,6 +14,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from ..languages import tag
+
 PRIVACY = ("private", "unlisted", "public")
 THUMB_MAX_BYTES = 2 * 1024 * 1024  # YouTube refuses a custom thumbnail over 2 MB
 THUMB_UPLOAD_SIZE = (1280, 720)  # YouTube's recommended size; a 4K thumbnail is shrunk to this for the upload
@@ -55,6 +57,11 @@ def build_body(meta: dict, privacy: str | None = None, confirm_public: bool = Fa
     status["privacyStatus"] = want
     status.setdefault("selfDeclaredMadeForKids", False)
     sn = meta.get("snippet") or {}
+    if "captionLanguage" in meta and any(
+        not tag(value) or value in ("und", "mul", "zxx")
+        for value in (meta["captionLanguage"], sn.get("defaultLanguage"), sn.get("defaultAudioLanguage"))
+    ):
+        raise PublishError("Choose the speech language and regenerate the upload details before publishing.")
     for k in ("title", "description"):
         if "<" in sn.get(k, "") or ">" in sn.get(k, ""):
             raise PublishError(f"snippet.{k} contains < or >")
@@ -130,7 +137,15 @@ def upload(meta: dict, privacy: str | None = None, confirm_public: bool = False,
     if cap and Path(cap).exists():
         yt.captions().insert(
             part="snippet",
-            body={"snippet": {"videoId": vid, "language": meta["snippet"].get("defaultLanguage", "en"), "name": ""}},
+            body={
+                "snippet": {
+                    "videoId": vid,
+                    "language": meta.get("captionLanguage")
+                    or body["snippet"].get("defaultAudioLanguage")
+                    or body["snippet"].get("defaultLanguage", "en"),
+                    "name": "",
+                }
+            },
             media_body=MediaFileUpload(cap),
         ).execute()
     if meta.get("playlist"):

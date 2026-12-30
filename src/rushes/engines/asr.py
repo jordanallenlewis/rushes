@@ -55,6 +55,7 @@ class AsrReq:
     # "on": decode in batches (BatchedInferencePipeline); "auto": only on CUDA; "off": one window after another
     batched: str = field(default="off", metadata={"wire_optional": True})
     # on every thread of the caller's share: the storyboard, which somebody waits for. It never changes what is heard.
+    detect_only: bool = field(default=False, metadata={"wire_optional": True})
     all_threads: bool = field(default=False, metadata={"wire_optional": True})
 
 
@@ -69,6 +70,7 @@ class AsrRes:
     language: str = ""
     decode: str = field(default="", metadata={"wire_optional": True})  # "sequential" or "batched: N clips"
     version: str = field(default="", metadata={"wire_optional": True})
+    confidence: float | None = field(default=None, metadata={"wire_optional": True})
 
 
 BATCH_SIZE = 8  # upstream's default batch
@@ -272,6 +274,11 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
         # initial_prompt reaches only the first 30 s; hotwords go into every window's prompt (WhisperModel.get_prompt).
         # vad_filter stays off: VAD drops the short sounds (uh, um) the trims need.
         samples = audio.mean(axis=1)
+        if req.language != "en" and getattr(getattr(model, "model", None), "is_multilingual", True) is False:
+            raise EngineError("unavailable", "Choose a multilingual speech model for this recording.")
+        if req.detect_only and hasattr(model, "detect_language"):
+            language, probability, _ = model.detect_language(audio=samples)
+            return AsrRes([], language, confidence=float(probability))
         opts = {  # the invocation contract (components/registry.yaml, tests/contracts/test_faster_whisper.py)
             "language": None if req.language == "auto" else req.language,
             "word_timestamps": True,
@@ -309,12 +316,16 @@ def faster_whisper(req: AsrReq, ctx: EngineCtx) -> AsrRes:
                 if getattr(w, "probability", None) is not None:
                     word["_probability"] = float(w.probability)
                 # Carry the tokenizer's boundary through the worker. A new segment starts afresh.
-                if marked and words:
+                if req.language not in ("en", "auto") and words:
+                    prefix = w.word[: len(w.word) - len(w.word.lstrip())]
+                    if prefix or marked and i:
+                        word["sep"] = prefix
+                elif marked and words:
                     word["_space"] = i == 0 or w.word[0].isspace()
                 words.append(word)
         language = str(getattr(info, "language", "") or "").split("-")[0].lower()
         version = getattr(sys.modules["faster_whisper"], "__version__", "")
-        return AsrRes(words, language, decode, version=version)
+        return AsrRes(words, language, decode, version=version, confidence=getattr(info, "language_probability", None))
     finally:
         if loaded is None:
             release_model(model)

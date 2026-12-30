@@ -92,16 +92,17 @@ export function palette(mode: Mode, contrast: Contrast = 'normal'): Palette {
     n.faint = n.muted;
   }
   const you = mode === 'dark' ? YOU : YOU_ON_LIGHT;
-  const s = { success: n.text, warning: n.text, danger: DANGER[mode] };
+  const bg = mode === 'dark' ? '#0b0b0c' : oklch(...n.bg);
+  const text = mode === 'dark' ? '#ededef' : oklch(...n.text);
   const hex = (x: Lch) => oklch(x[0], x[1], x[2]);
   const tint = (x: Lch) => hex(mix(n.surface, x, TINT));
   return {
-    bg: hex(n.bg), surface: hex(n.surface), raised: hex(n.raised), hover: hex(n.hover), line: hex(n.line), lineStrong: hex(n.lineStrong),
-    faint: hex(n.faint), muted: hex(n.muted), text: hex(n.text),
-    accent: hex(n.text), accentText: hex(mode === 'dark' ? n.bg : n.surface), accentSoft: hex(n.hover),
+    bg, surface: hex(n.surface), raised: hex(n.raised), hover: hex(n.hover), line: hex(n.line), lineStrong: hex(n.lineStrong),
+    faint: hex(n.faint), muted: hex(n.muted), text,
+    accent: text, accentText: mode === 'dark' ? bg : hex(n.surface), accentSoft: hex(n.hover),
     here: mode === 'dark' ? HERE : HERE_ON_LIGHT, you, youText: you,
-    success: hex(s.success), warning: hex(s.warning), danger: hex(s.danger), dangerFill: hex(DANGER_FILL),
-    successTint: hex(n.hover), warningTint: hex(n.hover), dangerTint: tint(s.danger),
+    success: text, warning: text, danger: hex(DANGER[mode]), dangerFill: hex(DANGER_FILL),
+    successTint: hex(n.hover), warningTint: hex(n.hover), dangerTint: tint(DANGER[mode]),
   };
 }
 
@@ -147,6 +148,7 @@ export function colourVars(mode: Mode, contrast: Contrast = 'normal'): Record<st
   for (const [k, val] of Object.entries(palette(mode, contrast))) v[`--c-${kebab(k)}`] = val;
   v['--c-playhead'] = 'var(--c-here)';
   v['--c-focus'] = 'var(--c-you)';
+  v['--c-install-warning'] = mode === 'dark' ? '#ffaa00' : HERE_ON_LIGHT;
   v['--c-smoke'] = `rgb(0 0 0 / ${SHADOW[mode].smoke})`;
   // labels drawn over the picture: the picture does not change with the theme, so neither do these
   v['--c-media-scrim'] = 'rgb(0 0 0 / 0.72)';

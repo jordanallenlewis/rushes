@@ -151,7 +151,7 @@ def test_a_shared_style_stays_untrusted_in_an_agent_session(tmp_path, monkeypatc
      "hub:ex/x@4", "hub:example\\x@4", "hub:example/x@4\n"],
 )  # fmt: skip
 def test_only_a_full_plain_name_is_taken(tmp_path, name):
-    with pytest.raises(P.ProfileError, match="is not a shared style"):
+    with pytest.raises(P.ProfileError, match="is not a shared taste"):
         P.load(name)
 
 
@@ -208,7 +208,7 @@ def test_only_the_style_that_was_asked_for_is_stored(tmp_path):
     f = _put(tmp_path)
     raw, lock = f.read_bytes(), f.with_suffix(".lock.json").read_bytes()
     for other in ("hub:example/quick-cuts@5", "hub:another/quick-cuts@4"):
-        with pytest.raises(share.ShareError, match="is another style than"):
+        with pytest.raises(share.ShareError, match="is another taste than"):
             share.store(raw, other, lock)
     with pytest.raises(share.ShareError, match="another version"):
         share.store(raw, "hub:example/quick-cuts@4", lock.replace(b'"captions.size": 0.05', b'"captions.size": 0.06'))

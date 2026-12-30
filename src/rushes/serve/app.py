@@ -36,7 +36,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from .. import firstaid, projects, speech_model
+from .. import firstaid, languages, projects, speech_model
 from .. import hidden as hidden_mod
 from ..bigtype import draw as type_draw
 from ..cache import LINKED, leads_out, remove_links_out
@@ -190,6 +190,7 @@ class Config:
     share_again: bool = False  # switch sharing on again when the owner left it on (`rushes serve` and the app)
     once: list[str] = field(default_factory=list)  # a code that opens the studio one time (`rushes serve --open`)
     account: bool = True  # the account of shared styles may be used from this computer (False: `--no-account`)
+    supervised: bool = False  # the desktop app waits for the first drawn studio before warming up
 
 
 def _desktop_help(value: Any, key: str = "") -> Any:
@@ -394,7 +395,7 @@ def build_app(cfg: Config) -> Starlette:
             raise _NotFound(rel, fix or "list takes with GET /api/takes") from None
 
     def rerun_cmd(take: str, prof: str) -> str:
-        return f"rushes run {take} --profile {prof}"
+        return f"rushes run {take} --taste {prof}"
 
     async def cli(argv: list[str], warnings: list[str] | None = None) -> Response:
         from ..cli import call  # noqa: PLC0415
@@ -469,12 +470,12 @@ def build_app(cfg: Config) -> Starlette:
         if set(body) == {"profile"} and body["profile"]:
             profile_of(_text(body["profile"], "profile"))
         elif "answers" not in body or set(body) - {"answers", "set"}:
-            raise RushesError("usage", "invalid profile preview", fix="send a profile name or answers with optional set")
+            raise RushesError("usage", "invalid taste preview", fix="send a taste name or answers with optional set")
         try:
             async with heavy:
                 seconds, frames = await anyio.to_thread.run_sync(preview.render, body, profile_dirs())
         except ProfileNotFound as e:
-            raise _NotFound(str(e), "choose a profile from GET /api/profiles", plain=True) from e
+            raise _NotFound(str(e), "choose a taste from GET /api/profiles", plain=True) from e
         key = secrets.token_hex(12)
         picture = {"take": spec.PREVIEW_TAKE, "profile": key, "stage": "render", "at": 0}
         status = {
@@ -522,7 +523,7 @@ def build_app(cfg: Config) -> Starlette:
         except ProfileExistsError as e:
             raise RushesError("locked", str(e), fix='send "overwrite": true to replace it') from e
         except ProfileBuilderError as e:
-            raise RushesError("usage", str(e), fix="fix the profile answers and preview them again") from e
+            raise RushesError("usage", str(e), fix="fix the taste answers and preview them again") from e
         return _ok("profile save", {"path": str(path), "name": path.stem})
 
     @handle("serve open")
@@ -1620,7 +1621,7 @@ def build_app(cfg: Config) -> Starlette:
         if rev and not story_mod.REV.fullmatch(rev):
             raise RushesError("usage", "rev is not a version of the storyboard", fix="take it from GET /storyboard")
         making = makers.view(take, prof)
-        got = await anyio.to_thread.run_sync(story_mod.view, boards, t, run, prof, profile_dirs(), making, rev, stamp)
+        got = await anyio.to_thread.run_sync(story_mod.view, boards, t, run, prof, profile_dirs(), making, rev, stamp, plans.font)
         if "strategy" in got:
             got["strategy"]["offer"] = await anyio.to_thread.run_sync(asked_mod.offer, prof, profile_dirs(), t)
         return _ok("storyboard show", got)
@@ -1683,22 +1684,31 @@ def build_app(cfg: Config) -> Starlette:
         take = request.path_params["take"]
         body = await _small_body(request)
         prof = profile_of(body.get("profile"))
-        run_dir(take, prof)
         if body.get("stop") is True:
+            run_dir(take, prof)
             return _ok("storyboard make", {"making": makers.stop(take, prof)})
         silent = body.get("silent") is True
-        return _ok("storyboard make", {"making": await anyio.to_thread.run_sync(make_board, take, prof, silent)}, 202)
+        language = body.get("language")
+        if language is not None and silent:
+            raise RushesError("usage", "A silent recording has no speech language.", fix="Choose a recording with speech.")
+        return _ok("storyboard make", {"making": await anyio.to_thread.run_sync(make_board, take, prof, silent, language)}, 202)
 
-    def make_board(take: str, prof: str, silent: bool) -> dict:
+    def make_board(take: str, prof: str, silent: bool, language: Any = None) -> dict:
         """``silent``: the person says that nobody speaks, so no speech model is fetched. Where somebody does, the
         storyboard still says that it needs the model."""
-        t, loaded = take_dir(take), _load_profile(prof)
+        t, run = run_dir(take, prof)
+        loaded = _load_profile(prof)
         start_mod.apply(t, loaded)
+        loaded = story_mod.speech_profile(t, loaded)
+        if language is None:
+            loaded = languages.saved(loaded, t, run)
         first = (
             None if silent or speech.view(loaded, t)["state"] in ("ready", "none") else lambda made: await_speech(made, loaded, t)
         )
         # the download serves every storyboard that waits: it ends with the last one
-        return makers.start(take, prof, profile_flags(), first, lambda: makers.waiting() or speech.stop(), silent)
+        prepare = None if language is None else lambda: story_mod.choose_language(t, run, loaded, language)
+        with runs.hold(take) if prepare else contextlib.nullcontext():
+            return makers.start(take, prof, profile_flags(), first, lambda: makers.waiting() or speech.stop(), silent, prepare)
 
     def _load_profile(prof: str) -> Any:
         from ..profiles import load  # noqa: PLC0415
@@ -1752,16 +1762,21 @@ def build_app(cfg: Config) -> Starlette:
     async def speech_ep(request: Request) -> Response:
         """The speech model: whether it is here, how large it is, how far its download is; POST fetches or stops it."""
         body = await _small_body(request) if request.method == "POST" else {}
-        if set(body) - {"profile", "stop"} or not isinstance(body.get("stop", False), bool):
-            raise RushesError("usage", "speech takes a profile, or stop", fix='send {"profile": "talking-head"}')
+        actions = set(body) - {"profile"}
+        if len(actions) > 1 or actions - {"stop", "pause"} or any(not isinstance(body[key], bool) for key in actions):
+            raise RushesError("usage", "Choose one speech download action.", fix="Send a profile with stop or pause.")
         prof = profile_of(body.get("profile") or request.query_params.get("profile"))
         take = request.query_params.get("take")
-        t = take_dir(take) if take else None
+        t, run = run_dir(take, prof) if take else (None, None)
 
         def answer() -> dict:
             loaded = _load_profile(prof)
+            if t is not None and run is not None:
+                loaded = languages.saved(story_mod.speech_profile(t, loaded), t, run)
             if body.get("stop") is True:
                 speech.stop()
+            elif "pause" in body:
+                speech.pause(loaded, body["pause"])
             elif request.method == "POST":
                 speech.start(loaded)
             result = speech.view(loaded, t) | {"tools": _tools_missing(), "transcript": ""}
@@ -2514,7 +2529,12 @@ def build_app(cfg: Config) -> Starlette:
         if request.method == "POST":
             if body := await _small_body(request):
                 raise RushesError("usage", f"unknown field {sorted(body)[0]!r}", fix="send {}")
-            shown.set()
+            if not shown.is_set():
+                shown.set()
+                if cfg.supervised:
+                    from . import warm  # noqa: PLC0415
+
+                    warm.first_start()
         return _ok("serve studio shown", {"shown": shown.is_set()})
 
     @handle("serve studio choices")
@@ -2538,6 +2558,11 @@ def build_app(cfg: Config) -> Starlette:
     async def setup_tools_ep(request: Request) -> Response:
         from .. import tools  # noqa: PLC0415
 
+        if os.getenv("RUSHES_DESKTOP") and os.getenv("RUSHES_MANAGED") != "1":
+            why = "The app can add these tools only to its current engine. A different engine is running."
+            if request.method == "POST":
+                raise RushesError("usage", why, fix="You can continue editing with the installed tools.")
+            return _ok("serve setup", {"items": [], "guides": [why]})
         if request.method != "POST":
             return _ok("serve setup", await anyio.to_thread.run_sync(tools.best_plan))
         if await _small_body(request):
@@ -2638,7 +2663,7 @@ def build_app(cfg: Config) -> Starlette:
 
     from .. import readiness  # noqa: PLC0415
 
-    local_parts = readiness.Preparation()
+    local_parts = readiness.Preparation(activate_if_idle=going.activate_if_idle)
 
     @handle("serve readiness")
     async def readiness_ep(request: Request) -> Response:
@@ -2648,13 +2673,17 @@ def build_app(cfg: Config) -> Starlette:
             if not _loopback(request):
                 raise _Answer(403, "usage", "Approve downloads on this computer.", "Open Hardware there.")
             body = await _small_body(request)
-            if body in ({"stop": True}, {"remove": readiness.filters.ID}):
+            pause = set(body) == {"pause"} and isinstance(body["pause"], bool)
+            if pause or body in ({"stop": True}, {"remove": readiness.filters.ID}):
                 if wid != "local":
                     raise RushesError("usage", "Do this on that computer.", fix="Open Hardware there.")
                 if "remove" in body and any(w["kind"] != "other" for w in going.view()["work"]):
                     raise RushesError("usage", "Rushes is working now and may use them.", fix="Try again when it is done.")
                 try:
-                    await anyio.to_thread.run_sync(local_parts.cancel if "stop" in body else local_parts.remove)
+                    if pause:
+                        local_parts.pause(body["pause"])
+                    else:
+                        await anyio.to_thread.run_sync(local_parts.cancel if "stop" in body else local_parts.remove)
                 except ValueError as e:
                     raise RushesError("usage", str(e), fix="Stop the download, then try again.") from e
                 return _ok("serve readiness", await anyio.to_thread.run_sync(readiness.check, wid, local_parts, None))
@@ -3331,17 +3360,21 @@ def build_app(cfg: Config) -> Starlette:
         Route("/media/{take}/{profile}/keep/{view}", keep_picture_ep),
     ]
     from .looks import Looks  # noqa: PLC0415
-    from .shared import routes as hub_routes  # noqa: PLC0415 - the hub's client only where the studio is
+    from .shared import SignIn  # noqa: PLC0415 - the hub's client only where the studio is
+    from .shared import routes as hub_routes
 
     looks = Looks(runs)
-    routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs, cfg.account, going, looks, _file)
+    signing = SignIn()
+    routes += hub_routes(handle, _small_body, _ok, _json, take_dir, runs, profile_dirs, cfg.account, going, looks, _file, signing)
     from .updates import routes as update_routes  # noqa: PLC0415
 
     routes += update_routes(handle, _small_body, _ok, _loopback, _Answer, take_dir, cfg.ui_dir, going)
 
     def downloads() -> int:
         there = [local_parts, *([s.worker.preparation] if (s := shared.get("on")) else [])]
-        return sum(p.snapshot().get("state") == "downloading" for p in there)
+        # A storyboard waiting for speech already counts as work.
+        speech_only = speech.downloading() and not makers.waiting()
+        return int(speech_only) + sum(p.downloading() for p in there)
 
     going.sources += [
         ("feedback", pickup.count_going),  # before edits so a handoff cannot fall between the two counts
@@ -3400,7 +3433,7 @@ def build_app(cfg: Config) -> Starlette:
         async with anyio.create_task_group() as tg:
             tg.start_soon(periodic_cleanup)
             yield
-            end = runs.shutdown(stop_services, makers.shutdown, speech.stop, finder.shutdown, looks.shutdown)
+            end = runs.shutdown(stop_services, makers.shutdown, speech.stop, finder.shutdown, looks.shutdown, signing.shutdown)
             tg.cancel_scope.cancel()
         while pickup.count_going() and (left := end - time.monotonic()) > 0:
             await anyio.sleep(min(left, pickup_mod.LOOK_S))

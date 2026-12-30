@@ -282,7 +282,7 @@ def test_a_loud_moment_cannot_restore_a_removed_sentence(tmp_path, monkeypatch, 
     ctx = _cut_ctx(tmp_path, spec, [], 20, edits={"schema": "rushes.edits/2", "cut": [1]}, aligned=False)
     _sound(ctx.w("voice.wav"), _swell([(1, 3, 0.02), (4, 10, 0.1), (10, 15, 0.3), (16, 18, 0.02)], 20))
     if supplied:
-        (ctx.take / "transcript.json").write_text(json.dumps({"words": _rows(spec)}), encoding="utf-8")
+        (ctx.take / "transcript.json").write_text(json.dumps({"language": "en", "words": _rows(spec)}), encoding="utf-8")
         T.transcribe(ctx.for_stage("transcribe"))
     record = read_artifact(ctx.w("transcribe.json"), "transcribe")
     assert (record["engine"] == "sidecar") == supplied and "voice_checked" not in record
@@ -315,10 +315,15 @@ def launch(tmp_path, monkeypatch):
     said = [("Get", 0.5, 1.3), ("ready.", 1.4, 2.3), ("All", 11, 11.9), ("done.", 12, 13)]
     invented = [("look", 3.6, 4.55), ("here", 5.25, 6.15)]
     heard = [(0.5, 2.3), (11, 13)]
+
+    def listen(*args, language_out, detect_only=False, **kw):
+        language_out.update(language="en", confidence=0.99)
+        return [] if detect_only else _rows([*said[:2], *invented, *said[2:]])
+
     monkeypatch.setattr(T, "asr_engine", lambda ctx, sidecar=True: "faster-whisper")
     monkeypatch.setattr(T, "align_mode", lambda *args: ("none", "no aligner"))
     monkeypatch.setattr(read, "_aligned", lambda words, wav, threads: (words, "asr"))
-    monkeypatch.setattr(T, "faster_whisper", lambda *a, **kw: _rows([*said[:2], *invented, *said[2:]]))
+    monkeypatch.setattr(T, "faster_whisper", listen)
     monkeypatch.setattr(voice_activity, "has_detector", lambda: True)
     monkeypatch.setattr(Ear, "heard", lambda self, a, b: 0.0)
     for name in ("rushes.voice_activity", "rushes.stages.cut", "rushes.transcript_fit"):

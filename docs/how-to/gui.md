@@ -5,14 +5,14 @@ shape the cut, captions and look, then sign off.
 
 The studio runs on your machine, and your recordings stay there unless you set up or start something that sends them on:
 
-- a hosted AI service, switched on in **Settings, AI services** or in a profile, gets the transcript and other text about
+- a hosted AI service, switched on in **Settings, AI services** or in a taste, gets the transcript and other text about
   the video: captions, cuts, measurements of sound and picture, the names of your clips, your notes, messages, decisions
   and settings, and what Rushes chose and why. With `scan.ocr` on the co-pilot sends text read from the
   screen, and with pictures allowed the storyboard sends what a local model saw in the stills
   ([which job sends what](../models.md#choosing-services-by-job)). Pictures go only when you allow them;
 - an AI agent you connect gets what the Rushes tools tell it;
 - a computer you paired or named as a worker gets the recordings it works on;
-- publishing uploads the finished video with its texts and thumbnail, a Short with its text, or a style you share.
+- publishing uploads the finished video with its texts and thumbnail, a Short with its text, or a taste you share.
 
 The [full list](../../SECURITY.md#what-can-use-the-network) also names what Rushes downloads and when.
 
@@ -33,6 +33,18 @@ per served root, so restarting the server does not sign the browser out. Use `ru
 all running servers for that root notice the rotation and reject the old token. Anyone who learns a bearer token keeps
 access until you rotate it, so treat the printed URL as a credential.
 
+## Taste Library
+
+A taste keeps editing choices for your next video. Open **Taste Library** in the sidebar.
+Under **Built in**, pick one to preview. Choose **Duplicate taste** to change it, or **New taste**
+to answer a few questions. Your own tastes appear under **Mine**. You can do all of this offline.
+
+Choose **Browse tastes** to [try one that someone shared](../reference/shared-styles.md#in-the-studio).
+
+In **Saved**, bookmarks on this computer stay separate from website saves.
+You can make a taste, edit and export without an account. To see website saves or recover a published taste,
+[sign in](account.md) from the sidebar and confirm once in your browser.
+
 ## Start a new project
 
 Without a project the home page is a place for a video: drop one on it, or press **Choose a video**. Nothing has to be set
@@ -47,7 +59,7 @@ the first free number. The same page shows your choices.
   to the storyboard and stays readable there. “9:16 and 30 seconds long” chooses Upright and 30 seconds. Write
   “1:30 long” for a minute and a half. Your picks take priority. Rushes leaves out sentences about subjects you
   ask it to skip before fitting the rest to the length. If nothing would be left, it keeps the sentences and says why.
-- **Shape** (wide or upright), **Length** and **Style**. They count for this video only, not for the style.
+- **Shape** (wide or upright), **Length** and **Taste**. They count for this video only, not for the taste.
 - **More** has how often to ask, the co-pilot and the project's folder, for files you would rather copy in by hand.
 
 Press **Make storyboard**, also while the file is still on its way: it starts when the file is here, wherever
@@ -55,11 +67,14 @@ you are in the studio by then. Choices are saved as
 you make them, and **Finish later** keeps the project in the list, with or without footage. You can leave the page during
 an upload; **Tasks** and the project's card show how far it is, and after a lost connection it goes on by itself.
 
-The first storyboard needs a speech model once, a download of about 460 MB for English. The page offers it beforehand;
-otherwise **Make storyboard** fetches it first and goes on by itself. Without a network, **Use my own transcript** takes
+The first storyboard needs a speech model once, about 486 MB for multilingual `small` on a CPU. The page offers it beforehand.
+Otherwise **Make storyboard** fetches it first and goes on by itself. Without a network, **Use my own transcript** takes
 an `.srt` or `.vtt` file when just one recording has a sound track. You can include silent clips alongside it.
 **Nobody speaks in it** goes on without words. **Change** beside your words on the
 storyboard leads back to the page.
+
+Check the [language of each recording](languages.md) at the first preview. Beside **Spanish, heard automatically**,
+for example, select **Change language**, choose the right one and press **Read again**.
 
 The storyboard player and the small pictures beneath it use the same HDR conversion as the finished video.
 Once the picture step has run, both show the recording with the same overall exposure and colour as **Live**.
@@ -92,9 +107,9 @@ A partial re-run counts only the work in that run.
 The conversation shows choices that affect the edit. Use a linked time to see the moment and **Change** to
 request a different edit. When the run finishes, play the finished video in place or go to **Review**.
 
-A new project starts **guided**, at the level you chose last, or at the one [your profile names](agent-panel.md#how-often-to-ask).
+A new project starts **guided**, at the level you chose last, or at the one [your taste names](agent-panel.md#how-often-to-ask).
 **Hands-off** runs straight through. **Guided** waits for your approval of the storyboard, and after that stops only when
-the profile sets `review.signoff`. **Hands-on** stops after the cut, then waits for look and package approval before rendering.
+the taste sets `review.signoff`. **Hands-on** stops after the cut, then waits for look and package approval before rendering.
 When you continue a run that stopped for [sign-off](sign-off.md), only **Hands-off** skips the remaining approvals.
 
 ## Finish in another editor
@@ -111,7 +126,7 @@ it finishes. [Unzip and open the timeline](nle-export.md#per-editor) with its me
 A project is named after the title Rushes chose for the finished video. Until a run has a title, the take's folder
 name stands in, marked *Untitled*. To name it yourself, open the project's menu (**...** on its card, or **More** in
 the studio) and choose **Rename**; your name stays even when a later run picks a new title, and **Use the video's
-title** in the same dialog goes back. The take folder and profile stay visible under the name, for debugging.
+title** in the same dialog goes back. The take folder and taste stay visible under the name, for debugging.
 
 To delete a project, choose **Delete** in the same menu, or press **Select** on the project list, tick several and
 press **Delete**. The dialog names every project and the disk space its renders and working files take. Only the run
@@ -273,14 +288,14 @@ between pictures, Rushes fills that gap and shows the length that actually plays
 clip to the words. **Earlier part** and **Later part** let you choose a different start that stays in place. If you add
 a clip before Rushes has read its years, it starts at the beginning and stays there when the years are known.
 If the years it shows do not fit, remove it and add it again, or choose **Later part**.
-When your style keeps the speaker over clips, **In front** and **Hidden** say whether they stay over this one.
+When your taste keeps the speaker over clips, **In front** and **Hidden** say whether they stay over this one.
 
-When you add or change pictures in your style after the storyboard was made, a line under the title says how many are not
+When you add or change pictures in your taste after the storyboard was made, a line under the title says how many are not
 in it yet. Go to the part where each belongs and choose **Show it** or **Leave it out**. If the clip is already there,
 **Show it** updates that clip. A new file in the footage folder is offered too, on the part that says its
 name, or on any part you choose. Nothing changes until you decide, and an approved
 storyboard stays as it is until you approve the change. If you render without them, Review names the pictures of your
-style that were left out.
+taste that were left out.
 
 ## Show the page you talk about
 
@@ -296,8 +311,8 @@ space clear of the captions. The page's background colour fills any gaps. **Chan
 same start and length unless you choose a different word.
 **Remove** and Undo work as for every picture. The picture, its address and the day are kept in the project's folder `pages`.
 
-**Pages you name** suggests a page where you say a name whose address your style or the project knows: from
-`cards.sources` or `graphics.links` in the style, from what you wrote about the video, or from a page you showed before. For the last
+**Pages you name** suggests a page where you say a name whose address your taste or the project knows: from
+`cards.sources` or `graphics.links` in the taste, from what you wrote about the video, or from a page you showed before. For the last
 two Rushes knows only the name in the address, and says so. It suggests nothing for an address that looks like
 one person's place on a shared site: `ann.example.org`, `example.org/@ann`, or a page further in, such as `example.org/ann/boats`. An address you say aloud is suggested
 too, with a note that it was only heard. Nothing is opened until you ask for it.
@@ -390,7 +405,7 @@ question stays until you answer it. Hold the pointer over one to keep it, swipe 
 `Ctrl+8` (`Cmd+8` on a Mac) goes to the newest one. The **bell** at the end of the toolbar keeps the last thirty until you
 close the page, with what you can still do about them. What is going on right now is in **Tasks**.
 
-**Settings, Notices** switches kinds off: edits, updates, downloads that help, devices, storage and shared styles. What went
+**Settings, Notices** switches kinds off: edits, updates, downloads that help, devices, storage and shared tastes. What went
 wrong always shows.
 
 The version is at the foot of the sidebar. Click it for **Settings, Updates**, where you can check for a newer one.

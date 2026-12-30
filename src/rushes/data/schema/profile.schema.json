@@ -21,15 +21,15 @@
  "properties": {
   "name": {
    "type": "string",
-   "description": "Profile name (defaults to the file name)."
+   "description": "Taste name (defaults to the file name)."
   },
   "description": {
    "type": "string",
-   "description": "One line: what kind of video this profile is for."
+   "description": "One line: what kind of video this taste is for."
   },
   "extends": {
    "type": "string",
-   "description": "Profile this one builds on; only differences need to be written. Tables keyed by entry name (broll.inserts, graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's entry of that name, an empty entry removes it (docs/profiles.md)."
+   "description": "Taste this one builds on. Write only the differences. Tables keyed by entry name (broll.inserts, graphics.callouts, graphics.links, lint.proper, style.targets) merge by entry: an entry replaces the parent's entry of that name, an empty entry removes it (docs/profiles.md)."
   },
   "brand": {
    "type": "string",
@@ -51,21 +51,21 @@
   },
   "locks": {
    "type": "array",
-   "description": "Keys the creator settled for every video (an \"always\" note writes one); profile explain marks them [locked].",
+   "description": "Keys the creator settled for every video (an \"always\" note writes one); taste explain marks them [locked].",
    "items": {
     "type": "string"
    }
   },
   "provenance": {
    "type": "object",
-   "description": "Where imported values came from: dotted key -> source (written by rushes style import; profile explain shows it).",
+   "description": "Where imported values came from: dotted key -> source (written by rushes style import; taste explain shows it).",
    "additionalProperties": {
     "type": "string"
    }
   },
   "share": {
    "type": "object",
-   "description": "Written by rushes profile export: what a shared style is and where it came from (docs/reference/shared-styles.md). No stage reads it.",
+   "description": "Written by rushes taste export: what a shared taste is and where it came from (docs/reference/shared-styles.md). No stage reads it.",
    "additionalProperties": false,
    "properties": {
     "format": {
@@ -78,7 +78,7 @@
     },
     "version": {
      "type": "integer",
-     "description": "Version of the style: whole numbers, counted by the hub."
+     "description": "Version of the taste: whole numbers, counted by the hub."
     },
     "schema": {
      "type": "integer",
@@ -584,7 +584,7 @@
     },
     "cam_as_main_when_alone": {
      "type": "boolean",
-     "description": "Use a file matched by ingest.cam as the main video when it is the take's only non-B-roll video. Off by default so profiles that require gameplay or screen footage still fail when only a camera file exists."
+     "description": "Use a file matched by ingest.cam as the main video when it is the take's only non-B-roll video. Off by default so tastes that require gameplay or screen footage still fail when only a camera file exists."
     },
     "audio": {
      "type": "string",
@@ -696,7 +696,7 @@
     },
     "language": {
      "type": "string",
-     "description": "Spoken language code, or auto."
+     "description": "Spoken language tag, or auto to detect speech in each recording. Unknown or mixed speech keeps all takes."
     },
     "sign_names": {
      "type": "boolean",
@@ -1626,7 +1626,7 @@
     },
     "peak_dip_db": {
      "type": "number",
-     "description": "Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music profiles use 8).",
+     "description": "Dip the music bed (audio.music or the soundscape's) this many dB over the 1.5 s before the top-salience moment (the kept sentence with the highest work/salience.json score, at least 0.5), back over 0.5 s once it lands; qa reports the measured dip as bed_dip_before_peak_db. 0 = off; 3-15 = on (music tastes use 8).",
      "anyOf": [
       {
        "const": 0
@@ -3767,7 +3767,7 @@
     },
     "language": {
      "type": "string",
-     "description": "Default language of the metadata."
+     "description": "Language of upload metadata. auto follows confirmed speech. Does not change audio or subtitle tags."
     },
     "title_max": {
      "type": "integer",
@@ -4254,7 +4254,7 @@
     },
     "storyboard": {
      "type": "string",
-     "description": "Whether the storyboard is approved before the edit is made. ask: only the light steps (reading the recordings and the words) run until a person approved it. auto: the profile approves it once the full words are there. off: nobody is asked. An approved storyboard is followed in each case, and the finished video is checked against it. An agent can neither approve nor change this.",
+     "description": "Whether the storyboard is approved before the edit is made. ask: only the light steps (reading the recordings and the words) run until a person approved it. auto: the taste approves it once the full words are there. off: nobody is asked. An approved storyboard is followed in each case, and the finished video is checked against it. An agent can neither approve nor change this.",
      "enum": [
       "ask",
       "auto",
@@ -4263,7 +4263,7 @@
     },
     "level": {
      "type": "string",
-     "description": "How much the studio asks when a video of this profile is started: hands-off (it decides and writes down why), guided (at most two questions) or hands-on (one thing at a time). What you choose in the studio wins. Empty = the level you chose last. It is yours alone: a shared style never holds it, and the command line does not read it.",
+     "description": "How often the studio asks for decisions with this taste: hands-off (it decides and writes down why), guided (at most two questions) or hands-on (one thing at a time). What you choose in the studio wins. Empty = the level you chose last. It is yours alone: a shared taste never holds it, and the command line does not read it.",
      "enum": [
       "",
       "hands-off",
@@ -4279,19 +4279,19 @@
    "properties": {
     "notes": {
      "type": "string",
-     "description": "Your house style in plain words (\"tight cuts, big bold captions, no music\"). `rushes profile notes <profile>` maps it onto profile values and shows each mapping (docs/how-to/house-style.md); kept with the profile so it can be mapped again after an upgrade. Read by no stage. Empty = none.",
+     "description": "Your taste in plain words (\"tight cuts, big bold captions, no music\"). `rushes taste notes <name>` shows how the words map to settings (docs/how-to/house-style.md). The profile file keeps the words so you can use them again after an upgrade. Read by no stage. Empty = none.",
      "maxLength": 8000
     },
     "choose": {
      "type": "array",
-     "description": "Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; every other key stays as the profile sets it. Keys in locks never. Empty = every key a take may set (rushes.setkeys.SAFE_SET_KEYS).",
+     "description": "Profile keys a model may set per take (`rushes feedback apply --propose`), within the schema's bounds; every other key stays as the taste sets it. Keys in locks never. Empty = every key a take may set (rushes.setkeys.SAFE_SET_KEYS).",
      "items": {
       "type": "string"
      }
     },
     "targets": {
      "type": "object",
-     "description": "Measurable targets of the house style, scored per run by `rushes style-match` (docs/how-to/house-style.md). Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, caption_words_per_cue, median_piece_s, lower_thirds_per_min, chapters_per_10min, face_share, trim_share, caption_chars_per_line. Read by no stage: it never changes an edit, only how a run is scored. Empty = no targets.",
+     "description": "Targets for this taste, scored per run by `rushes style-match` (docs/how-to/house-style.md). Metric -> { value, tolerance, weight }, e.g. cuts_per_min = { value = 9, tolerance = 1.5 }. value: the target; tolerance: how far off still scores full marks (default 15 % of value), the score falls to 0 at three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, caption_words_per_cue, median_piece_s, lower_thirds_per_min, chapters_per_10min, face_share, trim_share, caption_chars_per_line. Read by no stage: it never changes an edit, only how a run is scored. Empty = no targets.",
      "propertyNames": {
       "enum": [
        "runtime_s",

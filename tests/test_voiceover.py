@@ -189,6 +189,7 @@ def test_the_command_writes_a_take_that_rushes_run_edits(tmp_path, fake_voice, c
     assert ing["main"].endswith("screen.mkv") and ing["duration"] == pytest.approx(env["data"]["duration_s"], abs=0.05)
     words = [w["w"].strip(".,!?").lower() for w in json.loads((out / "work" / "words.json").read_text())["words"]]
     assert words[:5] == ["welcome", "back", "to", "the", "dashboard"] and words[-1] == "done"
+    assert json.loads((take / "_rushes" / "languages.json").read_text()) == {"screen.mkv": "en"}  # the studio can change it
 
 
 def test_the_command_reports_a_bad_script(tmp_path, capsys):

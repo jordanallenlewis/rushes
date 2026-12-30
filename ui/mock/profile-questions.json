@@ -1,7 +1,7 @@
 [
  {
   "id": "name",
-  "label": "Profile name",
+  "label": "Taste name",
   "kind": "text",
   "choices": [],
   "default": "My Channel",
@@ -9,7 +9,7 @@
  },
  {
   "id": "base_profile",
-  "label": "Base profile",
+  "label": "Base taste",
   "kind": "choice",
   "choices": [
    "talking-head",
@@ -28,7 +28,7 @@
   "kind": "text",
   "choices": [],
   "default": "",
-  "help": "Optional one-line description of this profile."
+  "help": "Optional one-line description of this taste."
  },
  {
   "id": "brand_font_family",
@@ -101,7 +101,7 @@
    "cutout"
   ],
   "default": "rounded",
-  "help": "Shape of the camera overlay when the base profile uses one."
+  "help": "Shape of the camera overlay when the base taste uses one."
  },
  {
   "id": "camoverlay_corner",
@@ -168,7 +168,7 @@
   "kind": "number",
   "choices": [],
   "default": null,
-  "help": "Optional output frame rate; blank follows the base profile."
+  "help": "Optional output frame rate; blank follows the base taste."
  },
  {
   "id": "render_width",

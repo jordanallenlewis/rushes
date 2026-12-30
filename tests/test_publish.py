@@ -211,3 +211,18 @@ def test_old_caption_words_cannot_vouch_for_a_short(tmp_path, missing):
     else:
         (tmp_path / missing).unlink()
     assert not verified(item, tmp_path)
+
+
+def test_caption_language_follows_audio_on_private_upload(tmp_path):
+    pytest.importorskip("googleapiclient")
+    track = tmp_path / "captions.srt"
+    track.write_text("1\n00:00:00,000 --> 00:00:01,000\nHola\n", encoding="utf-8")
+    yt, captions = FakeYT("private"), FakeYT("private")
+    yt.captions = lambda: captions
+    meta = dict(_meta(tmp_path), captions=str(track), captionLanguage="es-MX")
+    meta["snippet"] = dict(META["snippet"], defaultLanguage="de", defaultAudioLanguage="es-MX")
+    assert upload(meta, service=yt)["read_back"] == "private"
+    assert captions.body["snippet"]["language"] == yt.body["snippet"]["defaultAudioLanguage"] == "es-MX"
+    assert yt.body["snippet"]["defaultLanguage"] == "de"
+    with pytest.raises(PublishError, match="speech language"):
+        upload(dict(meta, captionLanguage=""), service=yt)

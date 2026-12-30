@@ -129,3 +129,11 @@ def test_the_plan_names_the_model_the_transcription_loads(ctx_factory, monkeypat
         manifest=types.SimpleNamespace(id="asr/faster-whisper"), engine=None, params=lambda ctx, backend, record=True: {}
     )
     assert _plan_model(ctx, bound, "cpu")[0] == "small.en"
+
+
+@pytest.mark.parametrize("model", ["small.en", "ggml-small.en-q5_1.bin"])
+def test_english_only_model_cannot_detect(model):
+    from rushes.pipeline import StageFailed
+
+    with pytest.raises(StageFailed, match="only understands English"):
+        model_for(model, "auto")

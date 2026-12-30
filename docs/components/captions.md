@@ -2,6 +2,18 @@
 
 Generated from `components/registry.yaml`. Licence tiers: **core** (may be a hard dependency or a called program), **plugin** (opt-in, user-installed, out of process), **reference** (ideas only), **exclude** (not used).
 
+## uniseg
+
+- **Tier:** core
+- **Licence:** MIT
+- **Pinned:** `0.10.1`  **Update source:** `pypi:uniseg`
+- **Repo:** https://bitbucket.org/emptypage/uniseg-py  **Home:** https://uniseg-py.readthedocs.io/
+- **Install:** `pip install uniseg`
+- **Used by:** captions  **Formats:** all  **Hardware:** cpu
+- **Fallback:** Keep the cue together.
+
+Unicode grapheme clusters and line breaking for multilingual captions.
+
 ## pysubs2 + libass
 
 - **Tier:** core
