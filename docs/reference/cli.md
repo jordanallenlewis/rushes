@@ -85,7 +85,7 @@ as `waits`: it goes on, with the video as it was before them.
 |---|---|---|
 | `bad_input` | 2 | an input file, manifest or downloaded file failed validation |
 | `engine_unavailable` | 1 | no backend of the chosen engine can run here |
-| `gate_failed` | 1 | a quality gate failed; nothing is derived from the master. With `waits_for` in `data` nothing failed: a person signs off, or approves the storyboard |
+| `gate_failed` | 1 | a quality gate failed or the run waits for a person (`waits_for`). With `storyboard_missing` in `data`, retry or edit the storyboard |
 | `internal` | 1 | a bug: please report it |
 | `interrupted` | 130 | stopped by Ctrl-C |
 | `licence_blocked` | 1 | an engine's licence needs `plugins.allow` |
@@ -114,8 +114,8 @@ With `--events -` stdout holds the events, then the envelope as the last line, o
 | `considering` | agent mind: options a stage weighs: `message`, `candidates`, `criteria`, `scores` |
 | `decided` | agent mind: the choice: `message`, `reason`, `candidates` (script takes include source, start, duration), `chosen`, `rejected`, `confidence`, `decision_id` (R2 id) |
 | `done` | terminal: `secs`, optional `nothing_to_do` (stage to reason), `cache` (`hit`, `miss` or `skip`) |
-| `error` | terminal: `kind` (an error kind above), `message`, `fix`, `secs`, optional `failed_checks` |
-| `held` | terminal: the stage waits for a person and nothing failed: `waits_for` (`signoff` or `storyboard`), `group` (cut, look or package), `message`, `fix`, `secs` |
+| `error` | terminal: `kind` (an error kind above), `message`, `fix`, `secs`, optional `failed_checks` or `storyboard_missing` |
+| `held` | the stage waits for a person. Fields include `waits_for` (`signoff` or `storyboard`), optional `group` or `storyboard_missing`, `message`, `fix` and `secs` |
 | `frame` | a live frame: `path` (work/live/<stage>.jpg), `kind` (frame / matte / overlay), `t_out`, `piece` |
 | `device` | where the stage's engine runs: `backend` (cpu, gpu:<backend>, remote:<machine>), `engine` |
 | `notice` | the stage goes on degraded: `kind` (warning / notice), `message`, `fix` (one command), `models`, optional output seconds `video_t` |

@@ -184,7 +184,7 @@ def test_approval_and_pins(tmp_path, monkeypatch, inventory):
         edits.check(doc, said, op)
         plugins.stamp(doc, {}, op, tmp_path)
     entries = edit_log.add_up({}, ops)["entries"]
-    monkeypatch.setattr(approve, "current", lambda *_: (doc, "aabbccdd", entries, said, heard))
+    monkeypatch.setattr(approve, "current", lambda *_, **__: (doc, "aabbccdd", entries, said, heard))
     run = tmp_path / "run"
     with origin.acting(origin.PERSON):
         inventory[CINETIC]["files_sha256"] = "b" * 64
@@ -304,7 +304,7 @@ def test_three_layers(tmp_path, monkeypatch, inventory):
     edits.check(doc, said, op)
     plugins.stamp(doc, {}, op, tmp_path)
     entries = edit_log.add_up({}, [op])["entries"]
-    monkeypatch.setattr(approve, "current", lambda *_: (doc, "aabbccdd", entries, said, heard))
+    monkeypatch.setattr(approve, "current", lambda *_, **__: (doc, "aabbccdd", entries, said, heard))
     run = tmp_path / "run"
     with origin.acting(origin.PERSON):
         approve.approve(tmp_path, run, "talking-head")

@@ -5,44 +5,47 @@ The asks are worked out again from the approval and the full words, the finished
 captions are compared with them, and the finished file is looked at and listened to: the sound of every part against the
 recording, a frame inside every picture against the file that was approved, every card against its own drawing.
 
-A difference with a reason is a note. One without is a fault, and so is a step that says nothing. What the finished file
-does not show clearly enough (short, silent, plain or much alike) is "could not tell": it is shown and never stops a video,
-because a good video that is stopped is worse than a doubt that is shown.
+Only an agreed replacement, an explicit edit in Review, or a yes to the step's own question (``approve.Gate``) can excuse a
+difference. A camera move, a dissolve, a chapter and the sound of the place that a step cannot make are noted (``NOTED``).
+An unreadable result is a fault.
+A short, quiet or plain stretch may still give too little detail to identify it. Report that separately.
 
 Invariants:
+- A reason alone cannot excuse a missing result. Test: tests/test_storyboard_enforcement.py::test_reason_is_not_consent
 - A part the finished video ignores is found, whatever the step says. Test: tests/test_storyboard_check.py::test_an_ignored_part_is_found
 - Another file, a missing card and a swapped order are found in the finished file. Test: tests/test_storyboard_check.py::test_the_finished_file_is_looked_at
 """
 
 from __future__ import annotations
 
+import math
 import subprocess
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from .. import holds, plugin_proof, sdr
-from ..broll import FLASH_S
+from .. import holds, overlays, plugin_proof, sdr
+from ..artifacts import read_artifact
+from ..contract import RushesError
 from ..timeline import video_offset_s
 from ..trims import envelope
-from . import bind, follow
+from . import bind, follow, follow_cut, pins
+
+if TYPE_CHECKING:
+    from ..pipeline import Ctx
 
 OWNERS = {"cut": "The cut", "broll": "The extra pictures", "graphics": "The cards", "moves": "The camera", "captions": "The captions",
-          "audio": "The sound", "spokentype": "The large words"}  # fmt: skip
-STAGE = {"cut": "scan"}  # the step that writes the record of an owner, where it has another name
-WHOLE = {"chapters": "Chapters", "end": "The room for the end card", "only": "What else is shown", "spelling": "Names",
-         "music": "Music", "sound": "Music and the sound of the place"}  # fmt: skip
-WHAT = {
-    "words": "What is said",
-    "picture": "The picture",
-    "join": "The dissolve",
-    "camera": "The camera",
-    "still": "The camera",
-    "card": "The card",
-    "plugin": "The plugin",
-}
+          "audio": "The sound", "spokentype": "The large words", "scenes":"The data pictures"}  # fmt: skip
+PUBLISHING = {"package": "The title", "thumbnails": "The thumbnail idea"}  # made after the video was checked
+WHOLE = {"end": "The room for the end card", "only": "What else is shown",
+         "music": "Music", "sound": "The sound of the place", "title": "The title", "thumbnail": "The thumbnail idea"}  # fmt: skip
+WHAT = {"words": "What is said", "picture": "The picture", "join": "The dissolve", "camera": "The camera", "still": "The camera",
+        "card": "The card", "plugin": "The plugin", "numbers": "The data picture", "type": "The large words", "chapter": "The chapter",
+        "spelling": "Names"}  # fmt: skip
+NOTED = ("camera", "join", "chapter", "sound")  # nothing anybody was promised to see or read is gone without these
 START_S, LONG_S = 0.3, 0.5
 RATE, VOICE_HZ, LAG_S = 16000, (200, 3400), 0.08
 # The sound of a part and its recording are compared as waves in the range of a voice: music, noise removal and a voice
@@ -86,6 +89,8 @@ class Film:
             if path is not None and Path(path).is_file():
                 cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", "0:a:0", "-ac", "1", "-ar", str(RATE)]
                 raw = subprocess.run([*cmd, "-f", "s16le", "-"], capture_output=True, check=False).stdout
+            if path is not None and not raw:
+                raise OSError("the sound could not be read")
             self._waves[which] = np.frombuffer(raw, np.int16)
         return self._waves[which]
 
@@ -114,36 +119,13 @@ def _voice_band(x: np.ndarray) -> np.ndarray:
     return np.fft.irfft(wave, len(x))
 
 
-def _starts(span: dict, want: dict, fps: float) -> float:
-    """The second of its file a picture has to play from: as approved, or a moment earlier where it ends with its file and
-    its part plays a little longer than was thought (``follow.pictures``)."""
-    got = int(span.get("clip_f0") or 0)
-    ends = got + int(span["f1"]) - int(span["f0"]) >= int(span.get("clip_f1") or 1e9) - 1
-    return got / fps if ends and 0 < want["from"] - got / fps <= follow.HOLD_SLACK_S + FLASH_S + 1 / fps else want["from"]
-
-
-def _still(path: Path, t: float | None, size: tuple[int, int] | None) -> np.ndarray | None:
-    """The picture of ``path`` at ``t`` (None: a still image) as RGB."""
+def _still(path: Path, t: float | None, size: tuple[int, int] | None, colours: str = "RGB") -> np.ndarray | None:
+    """The picture of ``path`` at ``t`` (None: a still image)."""
     seek = [] if t is None else ["-ss", f"{max(0.0, t - EARLY_S):.6f}"]
-    vf = ([f"scale={size[0]}:{size[1]}"] if size else []) + ([plain] if (plain := sdr.filters(path)) else [])
+    vf = ([f"scale={size[0]}:{size[1]}"] if size else []) + ([plain] if colours == "RGB" and (plain := sdr.filters(path)) else [])
     scale = ["-vf", ",".join(vf)] if vf else []
-    cmd = [
-        "ffmpeg",
-        "-v",
-        "error",
-        "-nostdin",
-        *seek,
-        "-i",
-        str(path),
-        "-frames:v",
-        "1",
-        *scale,
-        "-f",
-        "image2pipe",
-        "-vcodec",
-        "png",
-        "-",
-    ]
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", *seek, "-i", str(path), "-frames:v", "1", *scale]
+    cmd += ["-f", "image2pipe", "-vcodec", "png", "-"]
     raw = subprocess.run(cmd, capture_output=True, check=False).stdout
     if not raw:
         return None
@@ -151,7 +133,7 @@ def _still(path: Path, t: float | None, size: tuple[int, int] | None) -> np.ndar
 
     from PIL import Image  # noqa: PLC0415
 
-    return np.asarray(Image.open(io.BytesIO(raw)).convert("RGB")).astype(np.float32)
+    return np.asarray(Image.open(io.BytesIO(raw)).convert(colours)).astype(np.float32)
 
 
 def details(rgb: np.ndarray) -> tuple:
@@ -207,12 +189,142 @@ def growth(film: Film, main: Path, pieces: list[dict], over: list[dict], add: fl
     for f in ends:
         seen, own = film.frame(f), _still(main, source_s(piece, f, film.fps) + add, None)
         if seen is None or own is None:
-            return None
+            raise OSError("the picture of the camera move could not be read")
         n, k = spots(details(seen), details(own))
         if n < 4 * SPOTS:
             return None
         size.append(k)
     return size[1] / size[0]
+
+
+def _compare(look: _Look, owner: str, a: dict, rows: list[dict], off: bool) -> tuple[str, str]:
+    """What became of one approved item: ``followed``, ``adjusted`` by a person or as agreed, or ``fault``, and why. Judged
+    from what was made, now and again in the finished film; the step's own words only say why it is not there."""
+    if off and a["key"] != "only":
+        return look.left_out(a, f"{owner} is switched off")
+    mine = [r for r in rows if r["key"] == a["key"]]
+    if a["key"] != "only" and not mine:
+        return "fault", f"{OWNERS[owner]} says nothing about it, so the storyboard was not followed here"
+    if len(mine) > 1 or (mine and mine[0]["id"] != a["id"]):
+        return "fault", "the result is repeated or belongs to another part"
+    row = mine[0] if mine else {}
+    try:
+        wrong = "" if off or (a["key"] == "only" and owner not in ("graphics", "broll")) else look.wrong(owner, a)
+    except OSError as e:  # the finished video, the recording or a drawing
+        wrong = str(e)
+    if wrong and owner != "cut" and look.clock.out(a):
+        look.off.add(a["key"])
+        return "adjusted", "its part is not in the video"
+    if wrong and row.get("why") and row["why"] != pins.WAITED and not row.get("broken"):  # the step's own rule
+        return look.left_out(a, row["why"])
+    if wrong:
+        return "fault", row.get("why") or wrong
+    said = row.get("note") or look.note.get(a["key"]) or row.get("why")
+    return ("adjusted", said) if said else ("followed", "")
+
+
+def _finished(run: Path, approved: dict) -> set[str]:
+    """The steps for publishing that are done with what is approved now."""
+    from ..pipeline import run_file_fp
+    from . import approve
+
+    if not (run / "state.json").is_file():
+        return set(PUBLISHING)
+    stamp, stages = run / "work" / pins.DIR / ".approval", read_artifact(run / "state.json", "state")["stages"]
+    if not stamp.is_file() or stamp.read_text(encoding="utf-8") != approve.said_rev(approved):
+        return set()
+    out = set()
+    for owner in PUBLISHING:
+        record, path = stages.get(owner, {}), pins.path(run / "work", owner)
+        saved = (record.get("inputs") or {}).get(path.relative_to(run).as_posix())
+        ended = record.get("status") in ("done", "skipped") or record.get("storyboard_missing")
+        if ended and path.is_file() and saved == run_file_fp(run, {}, path, owner):
+            out.add(owner)
+    return out
+
+
+def missing(
+    ctx: Ctx, owner: str, approved: dict, expected: dict[str, str] | None = None, *, pending: bool = False,
+    open_: list[dict] | None = None,
+) -> list[str]:  # fmt: skip
+    """Check one producer's files before releasing its consumers. Also used by the live view. ``pending``: a scan still has
+    to say whether what an earlier one took out stays out. ``open_`` receives what the step cannot make by its own rule and
+    nobody answered yet (``{id, key, why}``), which is otherwise missing like the rest."""
+    if expected is None:
+        expected = bind.items(approved)[owner]
+    if not expected:
+        return []
+    label = next(iter(expected.values()))
+    try:
+        wanted = pins.asks(ctx, owner)
+        bind.require({owner: expected}, {owner: wanted})
+        off = owner in (ctx.p("stages.skip") or [])
+        if off and owner == "cut":
+            return [f"{label} is missing because {owner} is switched off."]
+        path = ctx.work / pins.DONE / f"{owner}.json"
+        rows = read_artifact(path, "followed")["rows"] if path.is_file() else []
+        name = {"cut": "edl", "captions": "words_out", "spokentype": "type", "package": "meta"}.get(owner, owner)
+        path = ctx.o(f"{name}.json") if owner in PUBLISHING else ctx.w(f"{name}.json")
+        docs = {name: {} if off else read_artifact(path, name), "edits": dict(ctx.edits()), "run": ctx.outdir}
+        if owner == "cut":
+            docs["sentences"] = read_artifact(ctx.w("sentences.json"), "sentences")
+        if owner == "captions" or docs["edits"].get("cut_words"):
+            docs["trims"] = read_artifact(ctx.w("trims.json"), "trims") if ctx.w("trims.json").is_file() else {}
+        if owner in ("graphics", "broll", "moves", "captions", "scenes", "spokentype"):
+            docs["edl"] = read_artifact(ctx.w("edl.json"), "edl")
+        edl = docs.get("edl", {"pieces": [], "fps": 1})
+        words = read_artifact(ctx.w("words.json"), "words") if "edl" in docs else []
+        clock = follow.Clock(edl["pieces"], words, float(edl.get("out_fps") or edl["fps"]))
+        look = _Look(clock, docs, None, {}, approved, {"cut": [], owner: wanted}, Path(str(ctx.p("audio.music") or "")).name)
+        look.asks_first = open_ is not None
+        out, waited = [], []
+        for a in wanted:
+            if a["key"] not in expected:
+                continue
+            label = expected[a["key"]]
+            state, why = _compare(look, owner, a, rows, off)
+            if pending and why == follow_cut.PRIVATE:
+                continue
+            if state == "open":
+                open_.append({"id": a["id"], "key": a["key"], "why": why})
+                continue
+            if why == pins.WAITED:
+                waited.append(f"{label} {'are' if owner == 'spokentype' else 'is'} missing: {why}.")
+                continue
+            if state == "fault":
+                tool = OWNERS.get(owner, "Rushes")
+                if owner == "graphics":
+                    tool = "HyperFrames" if "Node" in why or "HyperFrames" in why else "The drawing tool"
+                    tool = a.get("plugin", {}).get("name") or docs[name].get("engine") or tool
+                    tool = {"graphics/hyperframes": "HyperFrames", "graphics/cinetic": "Cinetic"}.get(tool, tool)
+                are, it = ("are", "them") if owner == "spokentype" else ("is", "it")
+                there = any(r["key"] == a["key"] and not r["why"] for r in rows)
+                said = f"not as you approved {it}:" if there else f"missing. {tool} reported"
+                out.append(f"{label} {are} {said} {why.rstrip('.')}.")
+        if owner == "cut" and not out and not open_ and not pending:
+            errors = look.order(look.words, rows)
+            name = lambda e: f"Part {e['part']}" if e["part"] else "The cut"  # noqa: E731
+            out = [f"{name(e)} is not as you approved it: {e['why']}." for e in errors]
+        return out or waited
+    except RushesError as e:
+        if e.kind == "gate_failed":
+            return [e.message]
+    except (OSError, KeyError, ValueError, TypeError, IndexError):
+        pass
+    return [f"{label} is missing. The result from {owner} could not be read."]
+
+
+def _found(what: str, why: str, part: dict | None = None, *, state: str = "fault", title: str = "", **key: str) -> dict:
+    """One row of ``differences``."""
+    own = {"part": part["n"], "id": part["id"]} if part else {"part": None, "id": ""}
+    return {**own, **key, "title": title, "what": what, "state": state, "why": why}
+
+
+def failed(approved: dict, why: str) -> dict:
+    """A comparison that could not be made is never a pass."""
+    problem = _found("Storyboard", why)
+    return {"parts": len(approved["parts"]), "as_approved": 0, "faults": 1, "differences": [problem], "unsure": [],
+            "looked_at": {}, "nearest": {}, "how": [], "text": why}  # fmt: skip
 
 
 def match(
@@ -221,146 +333,209 @@ def match(
 ) -> dict:  # fmt: skip
     """The result for ``out/qa.json``. ``docs``: artifacts by name; ``said``: each owner's record, None when there is none;
     ``files``: name -> file of what the storyboard shows; ``inks``: the colours of burned captions, none without them."""
+    from . import approve  # noqa: PLC0415
+
     words = docs.get("words") or []
-    asks = bind.pins_of(approved, bind.fit(approved, words, docs["ingest"]), docs["ingest"])
-    asks = {k: v for k, v in asks.items() if k in OWNERS}  # the title and the thumbnail are made after this check: ``named``
-    parts = {p["id"]: p for p in approved["parts"]}
+    try:
+        expected = bind.items(approved)
+        asks = bind.pins_of(approved, bind.fit(approved, words, docs["ingest"]), docs["ingest"])
+    except RushesError as e:
+        return failed(approved, e.message)
+    errors = bind.assignment_errors(expected, docs.get("pins", asks))
     edl = docs["edl"]
     clock = follow.Clock(edl["pieces"], words, float(edl.get("out_fps") or edl["fps"]))
-    look = _Look(clock, docs, film, files, parts, asks, own_music)
+    look = _Look(clock, docs, film, files, approved, asks, own_music)
     found: list[dict] = []
-    for owner, wanted in asks.items():
-        rows = {r["key"]: r for r in said.get(owner) or []}
-        off = STAGE.get(owner, owner) in skipped or owner in skipped
-        for a in wanted:
-            row = rows.get(a["key"])
-            if off and a.get("plugin"):
-                state, why = "fault", "graphics was switched off after the plugin was approved"
-            elif off:
-                state, why = "not_possible", "this step is switched off in the taste (stages.skip)"
-            elif row is None:
-                state, why = "fault", f"{OWNERS[owner]} says nothing about it, so the storyboard was not followed here"
+    states = {key: "pending" for owner in expected.values() for key in owner}
+    for owner in expected:
+        off = owner in skipped
+        by_key = {a["key"]: a for a in asks.get(owner, [])}
+        keys = list(expected[owner])
+        if "only" in by_key:
+            keys.append("only")
+        for key in keys:
+            if key not in by_key:
+                return failed(approved, f"{expected[owner][key]} has no assignment.")
+            a = by_key[key]
+            if key in errors:
+                state, why = "fault", errors[key]
+            elif owner not in OWNERS:
+                continue  # publishing comes after QA (add_named)
             else:
-                state, why = row["state"], row["why"]
-                wrong = look.wrong(owner, a, state)
-                if wrong:
-                    state, why = "fault", wrong
-                elif state != "followed" and not why:
-                    state, why = "fault", "it is not as approved and no reason was given"
+                state, why = _compare(look, owner, a, said.get(owner) or [], off)
+            if key in states:
+                states[key] = "missing" if state == "fault" else "off" if key in look.off else "done"
             if state != "followed":
-                part = parts.get(a["id"])
-                kind = a["key"].split("/")[-1].rstrip("0123456789")
-                found.append(
-                    {"part": part["n"] if part else None, "id": a["id"], "title": part["title"] if part else "",
-                     "what": WHAT.get(kind) or WHOLE.get(kind, kind), "state": state, "why": why}
-                )  # fmt: skip
-    found += look.order([a for a in asks["cut"] if a["key"].endswith("/words")], said.get("cut") or [])
-    look.captioned(inks)
+                part, kind = look.parts.get(a["id"]), a["key"].split("/")[-1].split(":")[0]
+                title = part["title"] if part and owner != "cut" else ""
+                found.append(_found(WHAT.get(kind) or WHOLE.get(kind, kind), why, part, state=state, title=title, key=a["key"]))
+    for error in look.order(look.words, said.get("cut") or []):
+        if "key" in error:
+            states[error["key"]] = "missing"
+        found.append(error)
+    if fault := look.captioned(inks):
+        return failed(approved, fault)
     found.sort(key=lambda d: (d["part"] is None, d["part"] or 0))
-    n, good = len(parts), len(parts) - len({d["id"] for d in found if d["id"]})
-    lines = [(f"Part {d['part']}" if d["part"] else d["what"]) + f": {d['why'].rstrip('.')}." for d in found]
-    unsure = [u for u in look.unsure if u["id"] not in {d["id"] for d in found}]
+    n, good = len(look.parts), len(look.parts) - len({d["id"] for d in found if d["id"]})
+    names = {key: name for own in expected.values() for key, name in own.items()}
+
+    def line(d: dict) -> str:
+        name = names.get(d.get("key"), "")
+        if d["part"] and name.split(", ", 1)[-1] not in d["why"]:  # the reason does not say which thing it is about
+            return approve._sentence(name, d["why"])
+        return (f"Part {d['part']}" if d["part"] else d["what"]) + f": {d['why'].rstrip('.')}."
+
+    lines = [line(d) for d in found]
+    unsure = [u for u in look.unsure if u["key"] not in {d.get("key") for d in found}]
     text = f"Storyboard: {good} of {n} parts as approved." + "".join(f" {x}" for x in lines)
     if unsure:
         text += f" {len(unsure)} could not be told in the finished video."
-    return {"parts": n, "as_approved": good, "faults": sum(d["state"] == "fault" for d in found), "differences": found, "unsure": unsure,
+    return {"parts": n, "as_approved": good, "items": len(states), "states": states, "faults": sum(d["state"] == "fault" for d in found), "differences": found, "unsure": unsure,
             **({"plugins": look.plugins} if look.plugins else {}),
             "looked_at": look.count, "nearest": look.nearest, "how": look.how(asks), "text": text}  # fmt: skip
 
 
-def named(approved: dict, meta: dict | None, thumbs: list[dict] | None, said: dict[str, list[dict] | None]) -> dict:
-    """The approved title and thumbnail idea against ``out/meta.json`` and ``out/thumbnails.json``, which are written after
-    the video is checked: ``{differences, how}`` in the words of ``match``. Nothing is said of a file not made yet."""
-    out: dict[str, list[dict]] = {"differences": [], "how": []}
-
-    def add(what: str, owner: str, wrong: str) -> None:
-        row = next(iter(said.get(owner) or []), None)
-        state, why = (row["state"], row["why"]) if row else ("fault", "nothing was recorded about it")
-        if state == "followed" and wrong:
-            state, why = "fault", wrong
-        if state == "followed":
-            out["how"].append({"what": what, "how": "compared in the files for publishing", "seen": True})
-        else:
-            out["differences"].append({"part": None, "id": "", "title": "", "what": what, "state": state, "why": why})
-
-    if approved["title"] and meta:
-        got = str((meta.get("snippet") or {}).get("title") or "")
-        same = got.casefold() == approved["title"].casefold()
-        add("The title", "package", "" if same else f'it is "{got}", not "{approved["title"]}"')
-    if approved.get("thumbnail") and thumbs is not None:
-        row = next(iter(said.get("thumbnails") or []), {})
-        if not thumbs:
-            why = row.get("why") or "Rushes made no thumbnail"
-            out["how"].append({"what": "The thumbnail idea", "how": why.rstrip(".") + ".", "seen": False})
-            return out
-        shown = [i.get("source_t") for i in thumbs]
-        there = row.get("source_t") is not None and any(t is not None and abs(t - row["source_t"]) < 0.1 for t in shown)
-        add("The thumbnail idea", "thumbnails", "" if there else "no thumbnail shows that moment")
-    return out
-
-
-def add_named(match: dict, run: Path) -> None:
-    """Add what ``named`` finds in the finished run folder to a ``storyboard_match`` that is shown, in place."""
-    from ..artifacts import read_artifact  # noqa: PLC0415
-    from . import approve, pins  # noqa: PLC0415
+def add_named(match: dict, run: Path, edits: dict, *, waits: bool = False) -> None:
+    """Bring a ``storyboard_match`` that is shown up to date, in place: the title and the thumbnail of the finished run
+    folder, and what was approved since, which nobody has checked yet. ``waits``: what was changed in Review since the
+    thumbnails were made is still to be made."""
+    from . import approve  # noqa: PLC0415
 
     approved = approve.load(run)
     if approved is None:
         return
     read = lambda rel, kind: read_artifact(run / rel, kind) if (run / rel).is_file() else None  # noqa: E731
-    said = {n: (read(f"work/{pins.DONE}/{n}.json", "followed") or {}).get("rows") for n in ("package", "thumbnails")}
-    more = named(approved, read("out/meta.json", "meta"), read("out/thumbnails.json", "thumbnails"), said)
-    match["differences"] = [*match["differences"], *more["differences"]]
-    match["how"] = [*match.get("how", []), *more["how"]]
-    match["faults"] += sum(d["state"] == "fault" for d in more["differences"])
+    items = bind.items(approved)
+    done = _finished(run, approved)
+    docs = {"meta": read("out/meta.json", "meta"), "thumbnails": read("out/thumbnails.json", "thumbnails"), "edits": edits}
+    look = _Look(follow.Clock([], [], 1), docs | {"run": run}, None, {}, approved, {"cut": []}, "")
+    before, found, how = match.get("states", {}), [], []
+    match["states"] = {key: before.get(key, "pending") for owner in items.values() for key in owner}
+    for owner in PUBLISHING:
+        if owner not in done or (waits and owner == "thumbnails"):
+            continue
+        rows = (read(f"work/{pins.DONE}/{owner}.json", "followed") or {}).get("rows") or []
+        for a in (read(f"work/{pins.DIR}/{owner}.json", "pins") or {}).get("asks", []):
+            verdict, why = _compare(look, owner, a, rows, False)
+            match["states"][a["key"]] = "missing" if verdict == "fault" else "off" if a["key"] in look.off else "done"
+            if verdict == "followed":
+                how.append({"what": PUBLISHING[owner], "how": "compared in the files for publishing", "seen": True})
+            else:
+                found.append(_found(PUBLISHING[owner], why, state=verdict, key=a["key"]))
+    match["items"] = len(match["states"])
+    still = [d for d in match["differences"] if "/" not in d.get("key", "") or d["key"] in match["states"]]
+    match["differences"] = [*still, *found]
+    match["how"] = [*match.get("how", []), *how]
+    match["faults"] = sum(d["state"] == "fault" for d in match["differences"])
 
 
 class _Look:
     def __init__(  # noqa: PLR0913
-        self, clock: follow.Clock, docs: dict, film: Film | None, files: dict, parts: dict, asks: dict, own: str
+        self, clock: follow.Clock, docs: dict, film: Film | None, files: dict, approved: dict, asks: dict, own: str
     ):  # fmt: skip
         self.clock, self.docs, self.film, self.files, self.own = clock, docs, film, files, own
-        self.parts = parts
+        self.parts, self.asks = {p["id"]: p for p in approved["parts"]}, asks
         self.words = [a for a in asks["cut"] if a["key"].endswith("/words")]
         others = {i for a in self.words if not a.get("again") for i in a["words"]}
         self.front = next((a["id"] for a in self.words[:1] if a.get("again") and a["words"] and set(a["words"]) <= others), None)
-        gone = set(docs["edl"].get("trimmed_words") or [])
-        body = [p for p in clock.pieces if not p.get("cold_open")]
-        self.plays = {w["i"] for w in clock.words if w["i"] not in gone and _inside(body, (w["t0"] + w["t1"]) / 2)}
+        gone = set(docs.get("edl", {}).get("trimmed_words") or [])
+        self.plays = clock.kept[False] - gone
+        self.off: set[str] = set()
+        # what a person said yes to, each with its reason: another reason is another question
+        self.yes = {(u.get("key"), u["why"]) for u in approved.get("unsupported") or [] if u["accepted"]}
+        self.asks_first = False  # whether somebody can still be asked; after the video is made it is a fault
+        self.note: dict[str, str] = {}  # what a person changed in Review, or what was agreed
         self.count = {"sounds": 0, "pictures": 0, "cards": 0, "cameras": 0, "captions": 0}
         self.nearest: dict[str, dict] = {}
         self.unsure: list[dict] = []
         self.plugins: list[dict] = []
         self._points: dict[int, tuple] = {}
+        self._drawn_by: dict[str, set[str]] = {}
+
+    @cached_property
+    def removed(self) -> set[int]:
+        return follow_cut.removed_words(self.docs, self.clock.words)
+
+    @cached_property
+    def _chapters(self) -> dict[str, str]:
+        asks = [a for a in self.asks["cut"] if "/chapter:" in a["key"]]
+        of_word = {i: s["id"] for s in self.docs.get("sentences") or [] for i in range(s["w0"], s["w1"] + 1)}
+        edits = self.docs.get("edits") or {}
+        return follow_cut.chapters(asks, self.words, self.clock.words, self.plays, of_word, self.docs["edl"], edits)
+
+    @cached_property
+    def type_edits(self) -> dict[str, dict]:
+        from ..stages import spokentype  # noqa: PLC0415
+
+        return spokentype.changes(self.asks["spokentype"], self.docs.get("edits") or {})
 
     def at(self, ask: dict) -> list[tuple[float, float, int, int]]:
-        return self.clock.stretches({**ask, "front": ask["id"] == self.front})
+        return self.clock.stretches({**ask, "front": ask.get("front") or ask["id"] == self.front})
 
-    def wrong(self, owner: str, ask: dict, state: str) -> str:
-        """What the finished video shows that differs from the ask, where the step says it followed it."""
-        fn = getattr(self, f"_{owner}")
-        return fn(ask, state)
+    def wrong(self, owner: str, ask: dict) -> str:
+        """What was made that differs from the ask and from what a person changed since."""
+        return getattr(self, f"_{owner}")(ask)
+
+    def left_out(self, ask: dict, why: str) -> tuple[str, str]:
+        """What its step cannot make by its own rule: noted, answered, or still to be asked (``open``)."""
+        key = ask["key"]
+        if key.split("/")[-1].split(":")[0] not in NOTED and (key, why) not in self.yes:
+            return "open" if self.asks_first else "fault", why
+        self.off.add(key)
+        return "adjusted", why
+
+    def _by_person(self, key: str, *, off: bool = False, why: str = "changed by you in Review") -> str:
+        self.note[key] = why
+        self.off.update([key] if off else [])
+        return ""
+
+    def _placed(self, owner: str, oid: str | None, clip: str | None) -> str:
+        """Look at the drawing of one approved item: its file is there and has something in it, it is laid over the video, and
+        the finished video was made with it. The same look for pictures, cards, data pictures and large words."""
+        path = Path(self.docs.get("run", "")) / (clip or "")
+        if not clip or not path.is_file() or not path.stat().st_size:
+            return "its drawing could not be read"
+        if oid not in self._laid(owner):
+            return "its drawing was not laid over the video"
+        if "master" in self.docs and oid not in (self.docs["master"].get("overlay_ids") or []):
+            return "its drawing is missing from the finished video"
+        return ""
+
+    def _laid(self, owner: str) -> set[str]:
+        if owner in self._drawn_by:
+            return self._drawn_by[owner]
+        path = Path(self.docs.get("run", "")) / "work" / overlays.DIR / f"{owner}.json"
+        rows = read_artifact(path, "overlays")["overlays"] if path.is_file() else []
+        self._drawn_by[owner] = {o["id"] for o in rows if o.get("clip")}
+        return self._drawn_by[owner]
 
     # ------------------------------------------------------------------------------------------------- what is said
-    def _cut(self, a: dict, state: str) -> str:
+    def _cut(self, a: dict) -> str:
         edl = self.docs["edl"]
-        if a["key"] == "chapters":
-            want = [c["title"] for c in a["chapters"]]
-            got = [c["title"] for c in edl.get("chapters") or []]
-            return (
-                ""
-                if state != "followed" or got == want
-                else f"the chapters are {', '.join(got) or 'missing'}, not {', '.join(want)}"
-            )
+        edits = self.docs.get("edits") or {}
+        if a["key"] in self._chapters:
+            return self._by_person(a["key"], off=True, why=said) if (said := self._chapters[a["key"]]) else ""
         if a["key"] == "end":
             return ""
+        front = a["id"] == self.front
+        if front and (opening := edits.get("cold_open")) is not None:
+            if opening == "off":
+                return "the opening still plays" if self.clock.kept[True] else self._by_person(a["key"], off=True)
+            if (edl.get("cold_open") or {}).get("sids") != [opening]:
+                return "the opening does not match the edit"
+            a = a | {"words": sorted(self.clock.kept[True])}
+        elif set(a["sure"]) - (self.clock.kept[True] if front else self.plays) - self.removed:
+            return "some of the approved words are missing"
+        if not a["words"] and (why := follow_cut.missing_footage(a, edl, edits)):
+            return why
+        earlier = self.words[: self.words.index(a)] if a in self.words else []
+        before = {i for b in earlier if b["id"] != self.front for i in b["words"]}
+        if not front and before & set(a["sure"]):
+            return "its words already play in another part"
         rows = self.at(a)
-        if state == "followed":
-            if not rows:
-                return "the part is not in the video"
-            lost = [i for i in a["sure"] if i not in self.plays] if a["id"] != self.front else []
-            if lost:
-                return f'"{" ".join(self.clock.words[i]["w"] for i in lost[:6])}" is missing'
+        if not rows:
+            gone = not a["words"] or set(a["words"]) <= self.removed  # a person took out all of it
+            return self._by_person(a["key"], off=True) if gone else "the part is not in the video"
         return self._heard(a, rows) if a["words"] else self._filmed(a, rows)
 
     def _heard(self, a: dict, rows: list) -> str:
@@ -396,7 +571,7 @@ class _Look:
     def doubt(self, a: dict, what: str, why: str) -> None:
         """The finished file does not tell whether this is as approved."""
         p = self.parts[a["id"]]
-        self.unsure.append({"part": p["n"], "id": a["id"], "title": p["title"], "what": what, "why": why})
+        self.unsure.append({"part": p["n"], "id": a["id"], "key": a["key"], "title": p["title"], "what": what, "why": why})
 
     def _spoken(self, t0: float, t1: float) -> float:
         return sum(max(0.0, min(t1, w["t1"]) - max(t0, w["t0"])) for w in self.clock.words)
@@ -410,9 +585,11 @@ class _Look:
     def _filmed(self, a: dict, rows: list, *, recording: bool = False) -> str:
         """A part without words, by its picture: another part's picture there is a fault, one that was reframed is not. Two
         parts of one place are alike, so the part is known by which picture fits best, not by one that fits."""
-        main = Path(str(self.docs["ingest"].get("main") or ""))
-        if self.film is None or not rows or not main.is_file():
+        main = Path(str(self.docs.get("ingest", {}).get("main") or ""))
+        if self.film is None or not rows:
             return ""
+        if not main.is_file():
+            return "the recording could not be read"
         _, _, f0, f1 = max(rows, key=lambda r: r[3] - r[2])
         f, over = (f0 + f1) // 2, self._over()
         if any(s["f0"] <= f < s["f1"] for s in over):
@@ -420,8 +597,7 @@ class _Look:
             return ""
         seen, own = self.film.frame(f), self._recorded(f)
         if seen is None or own is None:
-            self.doubt(a, "The picture", "its picture could not be read")
-            return ""
+            return "its picture could not be read"
         shown, there = details(seen), details(own)
         fits = spots(shown, there)[0]
         if recording and fits < SPOTS and len(there[0]) >= DETAIL:
@@ -437,15 +613,11 @@ class _Look:
                 if n > best:
                     best, who = n, f"part {self.parts[b['id']]['n']}"
         if fits >= KNOWN and fits >= best:
-            self._near("picture", fits, a)
-        elif best >= SPOTS and best > CLEARLY * fits:
+            return self._near("picture", fits, a) or ""
+        if best >= SPOTS and best > CLEARLY * fits:
             return f"{who} is seen there instead"
-        else:
-            self.doubt(
-                a,
-                "The picture",
-                f"it looks too much like {who}" if fits >= SPOTS else "its picture was changed too much to be recognised",
-            )
+        why = f"it looks too much like {who}" if fits >= SPOTS else "its picture was changed too much to be recognised"
+        self.doubt(a, "The picture", why)
         return ""
 
     def _over(self) -> list[dict]:
@@ -465,9 +637,9 @@ class _Look:
             self._points[f] = ([], None) if got is None else details(got)
         return self._points[f]
 
-    def captioned(self, inks: list) -> None:
+    def captioned(self, inks: list) -> str:
         """Parts whose captions are not to be seen in the finished picture: one frame of the longest caption of each part.
-        Never a fault: words in a light colour cannot be told from a bright picture, nor thin ones from none."""
+        Only a failed read is a fault: light words cannot be told from a bright picture, nor thin ones from none."""
         cues = [c for c in ((self.docs.get("captions") or {}).get("placement") or {}).get("cues") or [] if c.get("box")]
         for a in self.words if self.film is not None and inks else []:
             rows, fps = self.at(a), self.clock.fps
@@ -478,21 +650,24 @@ class _Look:
                 continue
             c = max(mine, key=lambda c: c["t1"] - c["t0"])
             seen = self.film.frame(int((c["t0"] + c["t1"]) / 2 * fps))
-            share = None if seen is None else _ink(seen, c["box"], inks)
+            if seen is None:
+                return "The picture under the captions could not be read."
+            share = _ink(seen, c["box"], inks)
             if share is None:
                 continue
             self.count["captions"] += 1
             self._near("caption", share, a)
             if share < INK:
                 self.doubt(a, "The captions", "its captions could not be seen in the picture")
+        return ""
 
     def how(self, asks: dict[str, list[dict]]) -> list[dict]:
         """What was compared and in what, in plain words: ``{what, how, seen}``; ``seen``: in the finished file itself."""
-        n, keys = self.count, {a["key"].split("/")[-1].rstrip("0123456789") for rows in asks.values() for a in rows}
+        n, keys = self.count, {a["key"].split("/")[-1].split(":")[0] for rows in asks.values() for a in rows}
         plan = "compared in the plan of the edit, not in the finished video"
         plain = "too little to compare in the finished video, so only the plan of the edit was compared"
         rows = [("What is said", "sounds", "heard in the finished video", bool(self.words), plain)]
-        rows += [("Extra pictures", "pictures", "seen in the finished video", "picture" in keys, plain)]
+        rows += [("Extra pictures", "pictures", "seen in the finished video", bool({"picture", "numbers"} & keys), plain)]
         rows += [("Cards", "cards", "seen in the finished video", "card" in keys, plain)]
         rows += [("Camera moves", "cameras", "measured in the finished video", "camera" in keys, plain)]
         rows += [("Captions", "captions", "seen in the finished video", n["captions"] > 0, "")]
@@ -501,151 +676,212 @@ class _Look:
             for w, k, good, there, bad in rows if there
         ]  # fmt: skip
         out += [{"what": w, "how": plan, "seen": False} for k, w in
-                (("join", "Dissolves"), ("spelling", "How names are written"), ("music", "Music"), ("sound", "Music and the sound of the place")) if k in keys]  # fmt: skip
+                (("chapter", "Chapters"), ("type", "Large words"), ("join", "Dissolves"), ("spelling", "How names are written"), ("music", "Music"), ("sound", "The sound of the place")) if k in keys]  # fmt: skip
         return out
 
     def order(self, asks: list[dict], rows: list[dict]) -> list[dict]:
         """Parts that play before one they should follow, and words that are on no part."""
-        ok = {r["key"] for r in rows if r["state"] == "followed"}
+        ok = {r["key"] for r in rows if not r["why"]}
         out, last, before = [], -1, None
         for a in asks:
             place = self.at(a) if a["key"] in ok and a["id"] != self.front else []
             if not place:
                 continue
-            if place[0][2] < last:
-                p = self.parts[a["id"]]
+            # the part before may run a moment into a stretch without words: that is not where it begins
+            start = place[0][2] if a["words"] else max(place, key=lambda r: r[3] - r[2])[2]
+            if start < last:
                 why = f"it plays before part {before}, and it was approved after it"
-                out.append(
-                    {"part": p["n"], "id": a["id"], "title": p["title"], "what": "The order", "state": "fault", "why": why}
-                )
-            elif place[0][2] >= last:
-                last, before = place[0][2], self.parts[a["id"]]["n"]
+                out.append(_found("The order", why, self.parts[a["id"]], key=a["key"]))
+            else:
+                last, before = start, self.parts[a["id"]]["n"]
         back = {i for r in rows for i in r.get("back", [])}  # words the person put back in Review
         extra = sorted(self.plays - back - {i for a in asks for i in a["words"]})
-        extra = [
-            i
-            for i in extra
-            if not any(
-                s0 <= (self.clock.words[i]["t0"] + self.clock.words[i]["t1"]) / 2 < s1 for a in asks for s0, s1 in a["spans"]
-            )
-        ]
-        if extra:
-            said = " ".join(self.clock.words[i]["w"] for i in extra[:6])
-            why = f'"{said}" is said in the video and is on no part of the storyboard'
-            out.append({"part": None, "id": "", "title": "", "what": "What is said", "state": "fault", "why": why})
+        middle = lambda w: (w["t0"] + w["t1"]) / 2  # noqa: E731
+        spans = [s for a in asks for s in a["spans"]]
+        if any(not any(s0 <= middle(self.clock.words[i]) < s1 for s0, s1 in spans) for i in extra):
+            out.append(_found("What is said", "the video contains speech that is on no part of the storyboard"))
         return out
 
     # --------------------------------------------------------------------------------------------- what is laid over it
-    def _broll(self, a: dict, state: str) -> str:
-        spans = (self.docs.get("broll") or {}).get("spans") or []
-        if a["key"] == "only":
-            more = [s["insert"] for s in spans if not s.get("ask")]
-            return f"{more[0]} is shown and is not on the storyboard" if more else ""
-        mine = sorted((s for s in spans if s.get("ask") == a["key"]), key=lambda s: s["f0"])
-        fps, rows = self.clock.fps, self.at(a)
-        names = [s["file"] for s in a["shows"]]
-        if state == "followed":
-            if [s["insert"] for s in mine] != names:
-                return f"{', '.join(s['insert'] for s in mine) or 'no extra picture'} is shown, not {', '.join(names)}"
-            for s, want in zip(mine, a["shows"]):
-                if not want["still"] and abs(int(s.get("clip_f0") or 0) / fps - _starts(s, want, fps)) > START_S:
-                    return f"{want['file']} plays from {int(s.get('clip_f0') or 0) / fps:.1f} s, not from {want['from']:.1f} s"
-                f0 = rows[0][2] if want["at"] is None else self.clock.frame(rows, want["at"])
-                if abs(int(s["f0"]) - f0) / fps > max(START_S, follow.EDGE_S) + 1 / fps:
-                    return f"{want['file']} starts {(int(s['f0']) - f0) / fps:+.1f} s from where it was approved"
-                if want.get("layout") and s.get("layout") != want["layout"]:
-                    stays = "is not" if want["layout"] == "screen+cam" else "is"
-                    return f"the speaker {stays} over {want['file']}, which was approved the other way"
-            for side, s in (("in", mine[0]), ("out", mine[-1])):
-                want, got = a[side], (s.get("joins") or {}).get(side)
-                near = s.get(f"join_{side}") or int(s["f0"]) == 0 or int(s["f1"]) >= int(self.clock.pieces[-1]["f1"])
-                near = near or s.get("transition_s") == 0  # the profile cuts to and from this clip
-                if want is not None and got is not None and not near and got != ("cut" if want in follow.HARD else want):
-                    return f"the picture {'comes in' if side == 'in' else 'goes out'} with a {got}, not a {want}"
-        return self._shown(a, mine)
+    @cached_property
+    def _expected_pictures(self) -> tuple[dict[str, dict], dict[str, str], dict[str, str]]:
+        """Rebuild every window together. A short gap can change either neighbour's timing."""
+        asked = [a for a in self.asks["broll"] if a["key"] != "only"]
+        frames = {n: x["frames"] for n, x in ((self.docs.get("broll") or {}).get("inserts") or {}).items()}
+        edits = (self.docs.get("edits") or {}).get("broll") or []
+        spans, wrong, by_person = follow.pictures(asked, self.clock, frames, edits, self.clock.gaps(), layout="", floor_s=0)
+        return {s["ask"]: s for s in spans}, wrong, by_person
 
-    def _shown(self, a: dict, spans: list[dict]) -> str:
-        """Frames inside every picture, against the approved file at that moment."""
+    def _broll(self, a: dict) -> str:
+        spans = (self.docs.get("broll") or {}).get("spans") or []
+        key = a["key"]
+        if key == "only":
+            known = {ask["key"] for ask in self.asks["broll"] if ask["key"] != "only"}
+            more = [s["insert"] for s in spans if s.get("ask") not in known]
+            return f"{more[0]} is shown and is not on the storyboard" if more else ""
+        shown, wrong, by_person = self._expected_pictures
+        want, name = shown.get(key), a["show"]["file"]
+        mine = [s for s in spans if s.get("ask") == key]
+        if key in wrong:
+            return wrong[key]
+        if key in by_person:
+            self._by_person(key, off=not want, why=by_person[key])
+        if not want:
+            return f"{name} is still shown after you switched it off" if mine else ""
+        if len(mine) != 1:
+            return f"{name} is missing or repeated"
+        s = mine[0]
+        if s["insert"] != name or s.get("part") != a["id"]:
+            return f"{name} is not shown here"
+        if lost := self._placed("broll", s.get("overlay"), s.get("clip")):
+            return lost
+        if any(s.get(k) != want[k] for k in ("clip_f0", "clip_f1", "f0", "f1", "out0", "out1")):
+            return f"{name} does not play at the approved time, for the approved length or from the approved place in the file"
+        if want["layout"] and s.get("layout") != want["layout"]:
+            stays = "is not" if want["layout"] == "screen+cam" else "is"
+            return f"the speaker {stays} over {name}, which was approved the other way"
+        for side, style in want["joins"].items():
+            got = (s.get("joins") or {}).get(side)
+            if style is not None and not want.get(f"join_{side}") and s.get("transition_s") != 0:
+                if got != ("cut" if style in follow.HARD else style):
+                    return f"the picture {'comes in' if side == 'in' else 'goes out'} with a {got}, not a {style}"
+        return self._shown(a, s, name, self.files.get(name), still=a["show"]["still"])
+
+    def _shown(self, a: dict, s: dict, name: str, path: Path | None, *, still: bool = False) -> str:
+        """Compare the approved file inside this showing, at this showing's source offset."""
         if self.film is None:
             return ""
-        fps, wanted = self.clock.fps, {s["file"]: s for s in a["shows"]}
-        for s in spans:
-            want, path = wanted.get(s["insert"]), self.files.get(s["insert"])
-            if want is None:
-                return f"{s['insert']} is shown, which was not approved here"
-            if path is None or not Path(path).is_file():
+        fps = self.clock.fps
+        if path is None or not Path(path).is_file():
+            return f"{name} could not be read"
+        most, clear = None, False  # clear: what was approved has enough detail to say no
+        f0, n = int(s["f0"]), int(s["f1"]) - int(s["f0"])
+        for share in (0.5, 0.25, 0.75):  # one clear look is enough: a flash or a fast move may spoil a frame
+            seen = self.film.frame(f0 + round(n * share))
+            there = _still(path, None if still else (s.get("clip_f0", 0) + round(n * share)) / fps, None)
+            page = (s.get("picture") or {}).get("page")
+            if there is not None and page and round(n * share) >= page["still"]:  # it went to the part that was chosen
+                x, y, w, h = (round(v) for v in page["end"])
+                there = there[max(0, y) : y + h, max(0, x) : x + w]
+            if seen is None or there is None:
                 continue
-            most, clear = None, False  # clear: what was approved has enough detail to say no
-            f0, n = int(s["f0"]), int(s["f1"]) - int(s["f0"])
-            for share in (0.5, 0.25, 0.75):  # one clear look is enough: a flash or a fast move may spoil a frame
-                seen = self.film.frame(f0 + round(n * share))
-                still = _still(path, None if want["still"] else _starts(s, want, fps) + round(n * share) / fps, None)
-                page = (s.get("picture") or {}).get("page")
-                if still is not None and page and round(n * share) >= page["still"]:  # it went to the part that was chosen
-                    x, y, w, h = (round(v) for v in page["end"])
-                    still = still[max(0, y) : y + h, max(0, x) : x + w]
-                if seen is None or still is None:
-                    continue
-                own = details(still)
-                most, clear = max(most or 0, spots(details(seen), own)[0]), clear or len(own[0]) >= DETAIL
-                if most >= KNOWN:
-                    break
-            self.count["pictures"] += most is not None
-            if most is not None and most >= KNOWN:
-                self._near("picture", most, a)
-            elif most is not None and most < SPOTS and clear:
-                return f"the finished video does not show {s['insert']} there"
-            else:
-                self.doubt(
-                    a, "The picture", f"{s['insert']} could not be recognised: it has too little detail or was changed too much"
-                )
+            own = details(there)
+            most, clear = max(most or 0, spots(details(seen), own)[0]), clear or len(own[0]) >= DETAIL
+            if most >= KNOWN:
+                break
+        self.count["pictures"] += most is not None
+        if most is None:
+            return f"the picture of {name} could not be read"
+        if most < SPOTS and clear:
+            return f"the finished video does not show {name} there"
+        if most >= KNOWN:
+            self._near("picture", most, a)
+        else:
+            self.doubt(a, "The picture", f"{name} could not be recognised: it has too little detail or was changed too much")
         return ""
 
-    def _graphics(self, a: dict, state: str) -> str:
+    def _scenes(self, a: dict) -> str:
+        request = a["request"]
+        data = request["scene"]["data"]
+        mine = [s for s in (self.docs.get("scenes") or {}).get("scenes", []) if s.get("ask") == a["key"]]
+        if len(mine) != 1:
+            return f"the drawing of {data['file']} is missing or repeated"
+        scene = mine[0]
+        table = scene.get("table") or {}
+        same = table.get("sha256") and table["sha256"] == data.get("sha256", table["sha256"])
+        if not same or scene["scene"] != request["scene"] or Path(table.get("file", "")).name != data["file"]:
+            return "the drawing or its table changed"
+        rows = self.at(a)
+        there = request["t"] - 0.03 <= scene["t"] <= request.get("until", request["t"]) + 0.03
+        if not rows or not there or abs(scene["f0"] - self.clock.frame(rows, scene["t"])) > 1:
+            return "the data picture does not play on the approved words"
+        clip = Path(self.docs["run"]) / scene["clip"]
+        return self._placed("scenes", scene["id"], scene["clip"]) or self._shown(a, scene, f"the {data['kind']}", clip)
+
+    def _spokentype(self, a: dict) -> str:
+        """The large words say what was approved, or what Review made of it, at their word, in a drawing that is there."""
+        doc, edit = self.docs.get("type") or {}, self.type_edits.get(a["key"], {})
+        shown = [g for g in doc.get("groups") or [] if g["id"] == a["key"]]
+        if edit:
+            self._by_person(a["key"], off=bool(edit.get("off")))
+        if edit.get("off"):
+            return "the large words you turned off are still shown" if shown else ""
+        if len(shown) != 1:
+            return "the large words are missing or repeated"
+        g = shown[0]
+        said = " ".join(w["text"] for w in g["words"])
+        if text := edit.get("text") or a["edit"].get("text"):
+            same = _letters(said) == _letters(text)
+        else:  # the full transcript may write a word in its own way
+            wanted = " ".join(w["text"] for w in a["shown"]["words"])
+            heard = " ".join(w["w"] for w in self.clock.words[g["w0"] : g["w1"] + 1])
+            known = {bind.norm(w) for w in f"{wanted} {heard}".split()}
+            same = {bind.norm(w) for w in said.split()} <= known | {""} and ("words" in edit or bind.alike(said, wanted))
+        if not same:
+            return f'the large words say "{said}"'
+        fps, rows = self.clock.fps, self.at(a)
+        late = g["f0"] / fps - self.clock.frame(rows, a["at"]) / fps if rows else math.inf
+        shift = edit.get("shift", a["edit"].get("shift", 0.0))  # as far as the words beside it leave room
+        if not min(shift, 0) - START_S - 1 / fps <= late <= max(shift, 0) + START_S + 1 / fps:
+            return "the large words do not come at their word"
+        holds = lambda s: s["id"] == g["scene"] and s["f0"] <= g["f0"] < g["f1"] <= s["f1"]  # noqa: E731
+        scene = next(filter(holds, doc.get("scenes") or []), {})
+        return self._placed("spokentype", scene.get("id"), scene.get("clip"))
+
+    @cached_property
+    def cards(self) -> dict[str, dict]:
+        from ..stages.graphics import board_cards
+
+        edits = (self.docs.get("edits") or {}).get("graphics") or []
+        plan = board_cards(self.asks["graphics"], self.clock, self.docs["edl"], edits)
+        return {card["key"]: card for group in plan.values() for card in group}
+
+    def _graphics(self, a: dict) -> str:
         cues = (self.docs.get("graphics") or {}).get("cues") or []
         if a.get("plugin"):
-            return self._plugin(a, state)
+            return self._plugin(a)
         if a["key"] == "only":
-            more = [c for c in cues if not c.get("ask") and _profiles_own(c)]
-            return (
-                f'the card "{(more[0].get("params") or {}).get("title", "")}" is shown and is not on the storyboard'
-                if more
-                else ""
-            )
-        if state != "followed":
-            return ""
-        cue = next((c for c in cues if c.get("ask") == a["key"]), None)
-        if cue is None:
-            return f'the card "{a["text"]}" is missing'
-        got = str((cue.get("params") or {}).get("title") or "")
-        if got != a["text"]:
-            return f'the card says "{got}", not "{a["text"]}"'
-        rows = self.at(a)
-        if a["kind"] == "callout" and a["at"] is not None and rows:
-            off = float(cue["out0"]) - self.clock.frame(rows, a["at"]) / self.clock.fps
-            if abs(off) > START_S + 1 / self.clock.fps:
-                return f'the card "{a["text"]}" comes {off:+.1f} s from its word'
+            more = [(c.get("params") or {}).get("title", "") for c in cues if not c.get("ask") and _profiles_own(c)]
+            return f'the card "{more[0]}" is shown and is not on the storyboard' if more else ""
+        mine = [c for c in cues if c.get("ask") == a["key"]]
+        edit = (card := self.cards[a["key"]])["edit"]
+        hidden = bool(edit.get("hide"))
+        if edit:
+            self._by_person(a["key"], off=hidden, why=f"you {'hid' if hidden else 'changed'} the card in Review")
+        if hidden:
+            return "the hidden card is still shown" if mine else ""
+        if len(mine) != 1:
+            return f'the card "{a["text"]}" is missing or repeated'
+        cue = mine[0]
+        params = {"title": a["text"], "subtitle": a["sub"], **(edit.get("params") or {})}
+        for name in ("title", "subtitle"):
+            got = (cue.get("params") or {}).get(name) or ""
+            if got != params[name]:
+                return f'the card says "{got}", not "{params[name]}"'
+        fps = self.clock.fps
+        if wrong := self._timed(cue):
+            return wrong
+        if a["kind"] != "end-card":
+            at = edit.get("time", card["t"])
+            if at is None:
+                return "the part for the card is missing"
+            off = (cue["f0"] - (cue.get("auto_trim") or {}).get("head_frames", 0)) / fps - at
+            aside = cue.get("text_trimmed") and off > 0  # it waits until the text under it is gone, as the taste has it
+            if abs(off) > (0 if "time" in edit else START_S) + 1 / fps and not aside:
+                return f'the card "{params["title"]}" comes {off:+.1f} s from its word'
         return self._drawn(a, cue)
 
-    def _plugin(self, a: dict, state: str) -> str:
+    def _timed(self, cue: dict) -> str:
+        apart = any(f"out{i}" in cue and abs(cue[f"out{i}"] * self.clock.fps - cue[f"f{i}"]) > 0.5 for i in (0, 1))
+        return "the drawing and the compositor disagree about when it plays" if apart else ""
+
+    def _plugin(self, a: dict) -> str:
         """Check the agreed recording or the drawing that actually made it into the master."""
-        choice, doc = a["plugin"], self.docs.get("graphics") or {}
+        choice, doc, part = a["plugin"], self.docs.get("graphics") or {}, self.parts[a["id"]]
         mine = lambda name: [r for r in doc.get(name) or [] if r.get("ask") == a["key"]]  # noqa: E731
         entries, cues, skips = mine("plugins"), mine("cues"), mine("skipped")
-        row = {
-            "ask": a["key"],
-            "part": self.parts[a["id"]]["n"],
-            "title": self.parts[a["id"]]["title"],
-            "licence": "",
-            "suggested": choice["id"],
-            "reason": choice["reason"],
-            "references": choice["references"],
-            "reference_state": choice["reference_state"],
-            "used": "",
-            "why": "",
-            "comparison": "Could not tell",
-            "similarity": None,
-        }
+        row = {"ask": a["key"], "part": part["n"], "title": part["title"], "suggested": choice["id"], "licence": "", "used": "", "why": "",
+               **{k: choice[k] for k in ("reason", "references", "reference_state")}, "comparison": "Could not tell", "similarity": None}  # fmt: skip
         self.plugins.append(row)
         if self.docs.get("plugin_intact") is False:
             row["why"] = "The original plugin receipt or drawing is missing or changed."
@@ -660,16 +896,10 @@ class _Look:
         requested = self.clock.frame(rows, a["at"]) if a["at"] is not None else rows[0][2]
         end = min(self.clock.pieces[-1]["f1"], requested + round(choice["duration"] * fps))
         if row["used"] == "recording":
-            if (
-                choice["fallback"] != "recording"
-                or state != "adjusted"
-                or cues
-                or not row["why"]
-                or len(skips) != 1
-                or skips[0].get("fallback") != "recording"
-                or skips[0].get("reason") != row["why"]
-            ):
+            said = [(s.get("fallback"), s.get("reason")) for s in skips]
+            if choice["fallback"] != "recording" or cues or not row["why"] or said != [("recording", row["why"])]:
                 return "the recording replaced the approved drawing without agreement or a reason"
+            self.note[a["key"]] = f"{row['why']} Kept the recording as agreed."
             # Look at the approved interval even if the scene has another, longer stretch of speech.
             if end <= requested:
                 return "the recording you chose is missing from the finished picture"
@@ -679,35 +909,30 @@ class _Look:
                 if oid not in known and read["out0"] * fps < end and requested < read["out1"] * fps:
                     return "the finished video shows an unexplained drawing over the recording"
             before = self.count["pictures"], len(self.unsure)
-            wrong = self._filmed(a, [(0.0, 0.0, requested, end)], recording=True)
-            if wrong:
+            if wrong := self._filmed(a, [(0.0, 0.0, requested, end)], recording=True):
                 row["comparison"] = "Different"
             elif self.count["pictures"] > before[0] and len(self.unsure) == before[1]:
                 row["comparison"] = "Recording"
             return wrong
-        if len(cues) != 1 or skips or state != "followed":
+        if len(cues) != 1 or skips:
             return "the approved drawing is missing or was replaced without agreement"
         cue = cues[0]
-        problem = plugin_proof.choice_problem(choice, row, cue, self.docs.get("master") or {})
-        if problem:
+        master = self.docs.get("master", {}) if self.film is not None else self.docs.get("master")
+        if problem := plugin_proof.choice_problem(choice, row, cue, master):
             return problem
-        start, n = cue["f0"], cue["frames"]
-        trim = cue.get("auto_trim") or {}
+        start, n, trim = cue["f0"], cue["frames"], cue.get("auto_trim") or {}
         if abs(start - trim.get("head_frames", 0) - requested) > START_S * fps + 1:
             return "the drawing does not start at its approved words"
         if abs(cue["receipt"]["frames"] - (end - requested)) > 1:
             return "the drawing has a different duration from the approved one"
-        if any(abs(cue[f"out{i}"] * fps - cue[f"f{i}"]) > 0.5 for i in (0, 1)):
-            return "the drawing and the compositor disagree about when it plays"
+        if wrong := self._timed(cue):
+            return wrong
         row.update({"version": cue["version"], "f0": start, "f1": cue["f1"]})
-        errors = []
-        if self.film is not None:
-            for f in sorted({n // 2, (3 * n) // 4}):
-                if (error := self.unlike(self.film.frame(start + f), cue, f / fps)) is not None:
-                    errors.append(error)
-        if not errors:
-            self.doubt(a, "The plugin", "Could not tell whether the drawing is visible in the finished video")
+        if self.film is None:
             return ""
+        errors = [self.unlike(self.film.frame(start + f), cue, f / fps) for f in sorted({n // 2, (3 * n) // 4})]
+        if None in errors:
+            return "the approved drawing could not be read in the finished video"
         self.count["cards"] += 1
         row["similarity"] = round(1 - max(errors) / 255, 3)
         if max(errors) > 2 * FAR:
@@ -718,20 +943,19 @@ class _Look:
 
     def _drawn(self, a: dict, cue: dict) -> str:
         """The card's own drawing against the finished frame, where it covers the picture."""
-        clip = Path(str(cue.get("clip") or ""))
-        if self.film is None or not clip.is_file():
-            return ""
+        if (wrong := self._placed("graphics", cue.get("id"), cue.get("clip"))) or self.film is None:
+            return wrong
         f = (int(cue["f0"]) + int(cue["f1"])) // 2
         off = self.unlike(self.film.frame(f), cue, (f - int(cue["f0"])) / self.clock.fps)
         if off is None:
-            return ""
+            return f'the card "{a["text"]}" could not be read in the finished video'
         self.count["cards"] += 1
         return f'the finished video does not show the card "{a["text"]}"' if off > 2 * FAR else ""
 
     @staticmethod
     def unlike(seen: np.ndarray | None, cue: dict, t: float) -> float | None:
         """How far (8-bit levels) a frame is from the card's own drawing ``t`` seconds in, where the card is solid."""
-        card = _rgba(Path(str(cue["clip"])), t)
+        card = _still(Path(str(cue["clip"])), t, None, "RGBA")
         if seen is None or card is None:
             return None
         h, w = seen.shape[:2]
@@ -749,24 +973,43 @@ class _Look:
         expected = card[..., :3][solid]
         error = np.abs(part[solid] - expected).mean(axis=1)
         whole = float(np.median(error))
-        if cue.get("receipt"):
-            # The panel is often most of the opaque area. Compare the contrasting letters as well,
-            # or a panel with the title completely painted out would still look right.
-            ink = np.abs(expected - np.median(expected, axis=0)).mean(axis=1) > 3 * FAR
-            if ink.sum() >= 50:
-                return max(whole, float(np.median(error[ink])))
-        return whole
+        # The panel is often most of the opaque area. Compare the contrasting letters as well,
+        # or a panel with the title completely painted out would still look right.
+        ink = np.abs(expected - np.median(expected, axis=0)).mean(axis=1) > 3 * FAR
+        return max(whole, float(np.median(error[ink]))) if ink.sum() >= 50 else whole
 
     # ------------------------------------------------------------------------------------ camera, names, music, joins
-    def _moves(self, a: dict, state: str) -> str:
-        if state != "followed":
-            return ""
+    @cached_property
+    def _move_edits(self) -> list[dict]:
+        from ..picture import moves  # noqa: PLC0415
+
+        by = lambda end: [a for a in self.asks["moves"] if a["key"].endswith(end)]  # noqa: E731
+        spots = {"push-in": follow.pushes(by("/camera"), self.clock), "dissolve": follow.dissolves(by("/join"), self.clock)}
+        return moves.name_edits((self.docs.get("edits") or {}).get("moves") or [], spots, self.clock.pieces)
+
+    def _moves(self, a: dict) -> str:
+        from ..picture import moves  # noqa: PLC0415
+
         doc, rows = self.docs.get("moves") or {}, self.at(a)
-        if a["key"].endswith("/camera"):
-            near = [
-                m for m in doc.get("moves") or []
-                if float(m["scale1"]) > float(m["scale0"]) + 1e-6 and any(m["f0"] < f1 and f0 < m["f1"] for _, _, f0, f1 in rows)
-            ]  # fmt: skip
+        key = a["key"]
+        edits = self._move_edits
+        kind = "push-in" if key.endswith("/camera") else "dissolve"
+        mine = [m for m in doc.get("moves" if kind == "push-in" else "dissolves") or [] if m.get("ask") == key]
+        edit = {} if key.endswith("/still") else next((e for e in edits if e.get("ask") == key), {})
+        if not mine and (edit.get("hide") or (kind == "push-in" and edit.get("scale") == 1)):
+            return self._by_person(key, off=True, why="you took it out in Review")
+        if kind == "push-in":
+            near = [m for m in mine if moves.shows_push(m, edits)
+                    and any(m["f0"] < f1 and f0 < m["f1"] for _, _, f0, f1 in rows)]  # fmt: skip
+            for m in near if edits else []:
+                if not (edit := moves.move_edit(edits, key, kind, m["src0"])):
+                    continue
+                cap = moves.scale_cap(doc["headroom"], doc["max_upscale"], doc["over_headroom"])
+                up = next((q["scale0"] for q in doc["moves"] if q.get("close") and q["f0"] == m["f1"]), float("inf"))
+                expected = dict(m)
+                moves.reframe(expected, edit, min(cap, up - doc.get("min_cut_step", 0)), doc["headroom"])
+                if edit.get("hide") or any(expected[k] != m[k] for k in ("scale1", "centre")):
+                    return "the camera framing does not match Review"
             return self._moved_in(a, near) if near else "the camera does not move in"
         if a["key"].endswith("/still"):
             move = [
@@ -776,14 +1019,16 @@ class _Look:
             ]  # fmt: skip
             return "the camera moves in there" if move else ""
         start = self.at(a["next"])
-        at = {int(d["f"]) for d in doc.get("dissolves") or []}
-        return "" if start and start[0][2] in at else "there is no dissolve"
+        at = {int(d["f"]) for d in mine if not moves.move_edit(edits, key, kind, d["src0"]).get("hide")}
+        return "" if start and any(abs(start[0][2] - f) <= 1 for f in at) else "there is no dissolve"
 
     def _moved_in(self, a: dict, moves: list[dict]) -> str:
         """The approved move in the finished picture: the recording is larger at its end than at its start."""
-        main = Path(str(self.docs["ingest"].get("main") or ""))
-        if self.film is None or not main.is_file():
+        main = Path(str(self.docs.get("ingest", {}).get("main") or ""))
+        if self.film is None:
             return ""
+        if not main.is_file():
+            return "the recording could not be read"
         over = self._over()
         add = video_offset_s(self.docs["ingest"], "main")
         for m in moves:
@@ -796,22 +1041,70 @@ class _Look:
                 return "the camera does not move in there in the finished video"
         return ""
 
-    def _captions(self, a: dict, state: str) -> str:
-        from ..broll import norm  # noqa: PLC0415
+    @cached_property
+    def _caption_words(self) -> tuple[list[list], list[int]]:
+        """The caption words of the finished cut before any name was written, on the clock of ``words_out.json``."""
+        from ..stages.captions import caption_stream  # noqa: PLC0415
 
-        text = [norm(str(w[2])) for w in self.docs.get("words_out") or []]
-        for s in a["spelling"] if state == "followed" else []:
-            old, new = [norm(x) for x in s["heard"].split()], [norm(x) for x in s["write"].split()]
-            if old != new and any(text[i : i + len(old)] == old for i in range(len(text) - len(old) + 1)):
-                return f'the captions say "{s["heard"]}", not "{s["write"]}"'
-        return ""
+        items = (self.docs.get("trims") or {}).get("items") or []
+        return caption_stream(self.clock.words, self.docs["edl"], items, names=self.asks["captions"])[:2]
 
-    def _audio(self, a: dict, state: str) -> str:
-        if state != "followed":
+    def _captions(self, a: dict) -> str:
+        """The caption where this name is heard says it as approved. Where the name could not be told, its words stay."""
+        if not a["indices"]:
             return ""
-        rep = self.docs.get("audio") or {}
-        got, why = follow.sound(a, rep) if a["key"] == "sound" else follow.music(a, rep, self.own)
-        return "" if got == "followed" else why
+        ow, src = self._caption_words
+        at = [ow[k] for k in follow.occurrence(ow, src, a, self.docs["edl"])]
+        if not at:
+            return ""  # its words are not in the video
+        lo, hi = at[0][0], at[-1][1]
+        over = lambda w: min(w[1], hi) - max(w[0], lo) > min(w[1] - w[0], hi - lo) / 2  # noqa: E731
+        whole = " ".join(w[2] for w in self.docs.get("words_out") or [] if over(w))
+        shown = whole.strip(bind.PUNCTUATION)
+        same = shown == a["write"].strip(bind.PUNCTUATION) and a["write"] in whole
+        return "" if same else f'the captions say "{shown}", not "{a["write"]}"'
+
+    def _audio(self, a: dict) -> str:
+        return follow.sound(a, self.docs.get("audio") or {}, self.own)
+
+    # ------------------------------------------------------------------------------------------------- for publishing
+    def _package(self, a: dict) -> str:
+        got = str(((self.docs.get("meta") or {}).get("snippet") or {}).get("title") or "")
+        return "" if got.casefold() == a["title"].casefold() else f'it is "{got}", not "{a["title"]}"'
+
+    def _thumbnails(self, a: dict) -> str:
+        """Look at the JPEG that shows the approved moment, or the one chosen in Review since."""
+        from PIL import Image  # noqa: PLC0415
+
+        from ..made_facts import sha256_of  # noqa: PLC0415
+
+        chosen = ((self.docs.get("edits") or {}).get("thumbnail") or {}).get("frame")
+        at = a["at"] if chosen is None else chosen
+        run, rows = Path(self.docs["run"]), self.docs.get("thumbnails") or []
+        said = run / "work" / pins.DONE / "thumbnails.json"
+        row = read_artifact(said, "followed")["rows"][0] if said.is_file() else {}
+        facts = run / "work/analysis.json"
+        looked = (read_artifact(facts, "analysis") if facts.is_file() else {}).get("rushes") or {}
+        shift = float((looked.get(row.get("role", "main")) or {}).get("offset") or 0.0)
+        shows = lambda t: at is not None and t.get("source_t") is not None and abs(t["source_t"] - float(at) - shift) < 0.1  # noqa: E731
+        item = next(filter(shows, rows), None)
+        if item is None:
+            return "no thumbnail shows that moment" if rows else "Rushes made no thumbnail"
+        if chosen is not None:
+            self._by_person(a["key"])
+        path = Path(item.get("file") or "")
+        try:
+            with Image.open(path, formats=["JPEG"]) as image:
+                if image.size != tuple(row.get("size", ())):
+                    return f"{path.name} has the wrong size"
+                image.load()
+            return f"{path.name} changed after it was made" if sha256_of(path) != item.get("sha256") else ""
+        except (OSError, ValueError):
+            return f"{path.name or 'the JPEG'} could not be read"
+
+
+def _letters(text: str) -> str:
+    return "".join(c for c in text.casefold() if c.isalnum())
 
 
 def _ink(seen: np.ndarray, box: list[float], inks: list) -> float | None:
@@ -825,25 +1118,7 @@ def _ink(seen: np.ndarray, box: list[float], inks: list) -> float | None:
     return None if share > 0.8 else share
 
 
-def _inside(pieces: list[dict], t: float) -> bool:
-    return any(float(p["src0"]) <= t < float(p["src1"]) for p in pieces)
-
-
 def _profiles_own(cue: dict) -> bool:
     """A card the profile would have added: not one the person placed (edits.json), nor an end screen for links."""
-    why = str(cue.get("reason") or "")
-    return (cue.get("kind") in ("title-card", "end-card") and why in ("start", "after the cold open", "end")) or why.startswith(
-        "callout "
-    )
-
-
-def _rgba(path: Path, t: float) -> np.ndarray | None:
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{max(0.0, t - EARLY_S):.6f}", "-i", str(path), "-frames:v", "1"]
-    raw = subprocess.run([*cmd, "-f", "image2pipe", "-vcodec", "png", "-"], capture_output=True, check=False).stdout
-    if not raw:
-        return None
-    import io  # noqa: PLC0415
-
-    from PIL import Image  # noqa: PLC0415
-
-    return np.asarray(Image.open(io.BytesIO(raw)).convert("RGBA")).astype(np.float32)
+    why, card = str(cue.get("reason") or ""), cue.get("kind") in ("title-card", "end-card")
+    return (card and why in ("start", "after the cold open", "end")) or why.startswith("callout ")

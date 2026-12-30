@@ -194,7 +194,9 @@ def test_the_title_changes_only_what_shows_it():
     whole = approve.whole(p.doc, p.entries)
     p.write(pick["set"])
     assert [x["rev"] for x in p.parts()] == was and approve.whole(p.doc, p.entries)["title"] == "One dry night"
-    assert {k for k, v in approve.whole(p.doc, p.entries).items() if v != whole[k]} == {"title"}
+    now = approve.whole(p.doc, p.entries)
+    assert {k for k, v in now.items() if v != whole[k]} == {"title", "asked"}
+    assert {k for k, v in now["asked"].items() if v != whole["asked"][k]} == {"title"}
     p = proposed()
     p.doc["beats"][0]["cards"] = [{"kind": "title-card", "text": "x"}]
     assert [t["id"] for t in p.option("title", "title:" + strategy.rev_of("One dry night"))["touches"]] == [A]

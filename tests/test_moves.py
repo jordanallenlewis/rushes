@@ -84,6 +84,42 @@ def scale_track(plan: M.Plan, pieces: list[dict]) -> list[float]:
     return sc
 
 
+def test_review_on_a_repeated_move_and_dissolve():
+    from rushes import feedback
+
+    pieces = make_pieces([4, 4, 4])
+    pieces[0].update(src0=pieces[2]["src0"], src1=pieces[2]["src1"])
+    options = {"faces": [], "asked_push": {"a/camera": 0, "c/camera": 2}, "asked_dissolve": {"b/join": 2}}
+    plan = run(pieces, **options)
+    edits = {}
+    for m in (plan.moves[0], plan.dissolves[-1]):
+        feedback._map("moves", m, {"action": "reject"}, edits, {}, {})
+    changed = run(pieces, **options, vetoes=edits["moves"])
+    assert [m["piece"] for m in changed.moves] == [2]
+    assert len(plan.dissolves) == 1 and not changed.dissolves
+    assert set(changed.off) == {"a/camera", "b/join"}
+
+
+def test_an_older_camera_edit_is_about_one_showing():
+    from rushes.picture.moves import name_edits
+
+    pieces = make_pieces([4, 4, 4])
+    pieces[0].update(src0=pieces[2]["src0"], src1=pieces[2]["src1"])
+    options = {"faces": [], "asked_push": {"a/camera": 0, "c/camera": 2}}
+    old = [{"kind": "push-in", "t": pieces[0]["src0"], "hide": True}]
+    named = name_edits(old, {"push-in": options["asked_push"]}, pieces)
+    assert named == [old[0] | {"ask": "a/camera"}]
+    changed = run(pieces, **options, vetoes=named)
+    assert [m["piece"] for m in changed.moves] == [2] and set(changed.off) == {"a/camera"}
+
+
+def test_review_holds_the_screen_at_its_starting_crop():
+    edit = {"ask": "a/camera", "kind": "push-in", "t": 1.0, "scale": 1.1}
+    plan = run(make_pieces([4]), faces=[], asked_push={"a/camera": 0}, asked_view={0: (1.2, (0.5, 0.5))}, vetoes=[edit])
+    assert not plan.odd and not plan.off
+    assert plan.moves[0]["scale0"] == plan.moves[0]["scale1"] == 1.2
+
+
 durs = st.lists(st.floats(0.6, 20.0, allow_nan=False), min_size=1, max_size=25)
 styles = st.sampled_from(["subtle", "energetic"])
 

@@ -829,6 +829,9 @@ def _gate_results(
     }
 
 
+UNCROPPED = "Rushes could not crop private text out of the chosen frame."
+
+
 def _subject_stills(
     ctx: Ctx, work: Path, rush: Path, faces: list[dict], offset: float, limits: dict[str, float]
 ) -> tuple[list[dict], list[dict]]:
@@ -1937,6 +1940,7 @@ def _elapsed(intervals: list[tuple[float, float]]) -> float:
 def thumbnails(ctx: Ctx) -> None:
     """Write distinct compositor-directed candidates and their complete briefs."""
     ctx.events.set_lane("cpu")
+    ctx.state.setdefault("stages", {}).setdefault("thumbnails", {})["made"] = []
     settings = ctx.profile.section("thumbnails")
     count = int(settings["count"])
     if ctx.w("copy.json").exists():
@@ -1952,12 +1956,9 @@ def thumbnails(ctx: Ctx) -> None:
         old.unlink()
     asked = next(iter(pins.asks(ctx, "thumbnails")), None)
 
-    def follow(why_not: str, **more) -> None:  # noqa: ANN003
-        rows = [pins.row(asked, "not_possible" if why_not else "followed", why_not, **more)] if asked else []
-        pins.record(ctx, "thumbnails", rows)
-
+    asks = [asked] if asked else []
     if count <= 0:
-        follow("This profile has thumbnails turned off.")
+        pins.record(ctx, "thumbnails", asks, {"thumbnail": "This profile has thumbnails turned off."})
         write_artifact(
             ctx.o("thumbnails.json"),
             "thumbnails",
@@ -2071,7 +2072,7 @@ def thumbnails(ctx: Ctx) -> None:
             *(c["file"] for c in (ingest.get("clips") or []) if role == "main"),
         }  # joined from clips
         if manual is not None:
-            why_not = "you chose another moment in Review"
+            pass  # the moment chosen in Review
         elif idea is None or asked["file"] not in own:
             why_not = f"thumbnails are made from {rush.name}, and the idea is a moment of {asked['file']}"
         elif private_at(float(idea), redacted, rush, offset):
@@ -2096,8 +2097,8 @@ def thumbnails(ctx: Ctx) -> None:
         ctx.events.notice("warning", f"Skipped the chosen thumbnail because {reason}.", stage="thumbnails")
         manual = None
         why_not = why_not or reason
-    if asked:
-        follow(why_not, **({} if why_not else {"source_t": round(float(asked["at"]) + offset, 3)}))
+    made_as = {"thumbnail": {"size": [width, height], "role": role}}
+    pins.record(ctx, "thumbnails", asks, {"thumbnail": why_not}, more=made_as)
 
     private_lines: dict[float, Counter[str]] = {}
     rows = (
@@ -2202,7 +2203,7 @@ def thumbnails(ctx: Ctx) -> None:
             title_works=title_works,
         )
         if asked and not why_not and not any(card["frame_scores"].get("manual") for card in cards):
-            follow("Rushes could not crop private text out of the chosen frame.")
+            pins.record(ctx, "thumbnails", asks, {"thumbnail": UNCROPPED}, more=made_as)
         timings = {
             "pick": band_started - pick_started + (time.monotonic() - band_started - render_seconds),
             "score": 0.0,
@@ -2232,7 +2233,7 @@ def thumbnails(ctx: Ctx) -> None:
     distinct_count = len(candidates)
     blocked = {row["t"] for row in rows if row.get("blocked")}
     if asked and not why_not and manual is not None and manual + offset in blocked:
-        follow("Rushes could not crop private text out of the chosen frame.")
+        pins.record(ctx, "thumbnails", asks, {"thumbnail": UNCROPPED}, more=made_as)
     if blocked and not candidates:
         timings = {"pick": time.monotonic() - pick_started, "score": 0.0, "cutout": 0.0, "render": 0.0}
         fewer = _missing(ctx, [], count, FEW_PORTRAITS, private=True)
@@ -2808,6 +2809,9 @@ def _noted(ctx: Ctx, ingest: dict, cards: list[dict]) -> list[dict]:
             parts.append(made_facts.safely(lambda path=path: made_facts.look(path)).generated)
         card["generated"] = True if True in parts else None if None in parts else False
         card["sha256"] = made_facts.sha256_of(Path(card["file"]))
+    ctx.state.setdefault("stages", {}).setdefault("thumbnails", {})["made"] = [
+        Path(c["file"]).relative_to(ctx.outdir).as_posix() for c in cards
+    ]
     return cards
 
 

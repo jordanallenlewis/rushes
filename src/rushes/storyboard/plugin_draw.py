@@ -79,18 +79,11 @@ def results(doc: dict, asks: list[dict]) -> list[str]:
                 skipped["fallback"] = used = "recording"
             else:
                 stopped.append(why)
-        doc.setdefault("plugins", []).append(
-            {
-                "ask": key,
-                "suggested": choice["id"],
-                "used": used,
-                "why": why,
-                "reason": choice["reason"],
-                "licence": receipt.get("licence", ""),
-                "ready": skipped.get("unavailable") is not True,
-                "references": choice.get("references", []),
-            }
-        )
+        doc.setdefault("plugins", []).append({
+            "ask": key, "suggested": choice["id"], "used": used, "why": why, "reason": choice["reason"],
+            "licence": receipt.get("licence", ""), "ready": skipped.get("unavailable") is not True,
+            "references": choice.get("references", []),
+        })  # fmt: skip
     return stopped
 
 
@@ -121,24 +114,5 @@ def still(choice: dict, work: Path) -> bytes:
         req = GraphicsReq(resolve(choice["template"]), params, choice["duration"], 24, 576, height)
     with TemporaryDirectory() as folder:
         result = engine.run(req, EngineCtx("cpu", Path(folder), {}, lambda _line: None))
-        return subprocess.check_output(
-            [
-                "ffmpeg",
-                "-loglevel",
-                "error",
-                "-ss",
-                str(req.duration * 0.65),
-                "-i",
-                str(result.clip),
-                "-frames:v",
-                "1",
-                "-pix_fmt",
-                "rgba",
-                "-f",
-                "image2pipe",
-                "-vcodec",
-                "png",
-                "-",
-            ],
-            timeout=15,
-        )
+        cmd = ["ffmpeg", "-loglevel", "error", "-ss", str(req.duration * 0.65), "-i", str(result.clip)]
+        return subprocess.check_output([*cmd, *"-frames:v 1 -pix_fmt rgba -f image2pipe -vcodec png -".split()], timeout=15)

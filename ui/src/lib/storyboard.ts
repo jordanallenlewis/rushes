@@ -50,6 +50,8 @@ export interface BoardDoc {
   /** What the video promises (#849): other titles and a picture for the thumbnail, when the engine proposes them. */
   alternative_titles?: string[];
   thumbnail?: { file: string; time: number; idea: string } | null;
+  /** What Rushes changed because no step could make it: `id` is the part, empty for the whole video. */
+  adapted?: { id: string; what: string }[];
 }
 export type NoEdge = 'runs_on' | 'unfinished' | 'source_ends';
 export interface Said { words: [string, number, number][]; before: number | null; after: number | null; /** Word edges without a clean start or end, and why. */ no_start?: [number, NoEdge][]; no_end?: [number, NoEdge][]; /** Its words set as large type, where the profile does that. */ type?: TypeBlock[]; /** The times that are named. */ times?: Mark[] }
@@ -184,39 +186,51 @@ export interface Approval {
   state: 'none' | 'approved' | 'changed';
   /** The version of what is shown: approving sends it back, so nothing unseen is ever approved. */
   seen: string; at: string | null; by: 'person' | 'agent' | 'profile' | null;
-  changes: { id: string; n: number; title: string; what: 'changed' | 'added' | 'removed' | 'unsupported'; why?: string }[];
+  changes: { id: string; n: number; title: string; what: 'changed' | 'added' | 'removed' | 'unsupported' | 'item'; why?: string }[];
+  /** What no step can make (the changes with what = item), as one question. Approving again is the yes. */
+  question?: string;
 }
 /** The finished video against the approved storyboard (qa.json `info.storyboard_match`). */
 export interface StoryboardMatch {
   plugins?: PluginResult[];
   parts: number; as_approved: number; faults: number;
-  differences: { part: number | null; id: string; title: string; what: string; state: 'adjusted' | 'not_possible' | 'fault'; why: string }[];
+  differences: { part: number | null; id: string; title: string; what: string; state: 'adjusted' | 'fault'; why: string }[];
   /** Parts the finished video does not show clearly enough to tell. Never a reason to stop. */
   unsure?: { part: number; id: string; title: string; what: string; why: string }[];
   /** What was compared, and whether in the finished video itself or only in the plan of the edit. */
   how?: { what: string; how: string; seen: boolean }[];
 }
 export function matchLine(m: StoryboardMatch): string {
+  if (m.faults) return `${m.faults} ${m.faults === 1 ? 'check' : 'checks'} failed${m.as_approved < m.parts ? ` · ${m.as_approved} of ${m.parts} parts as approved` : ''}`;
   if (m.as_approved === m.parts) return m.parts === 1 ? 'The part is as you approved it' : `All ${m.parts} parts as approved`;
   return `${m.as_approved} of ${m.parts} parts as approved`;
 }
+/** A reason as a sentence, with one full stop. */
+export const sentence = (why: string) => `${why.charAt(0).toUpperCase()}${why.slice(1).replace(/[.\s]+$/, '')}.`;
 /** The changes since the approval, in a few words. */
 export function changedParts(rows: Approval['changes'], most = 3): string {
-  const said = { changed: '', added: ' (new)', removed: ' (removed)', unsupported: '' };
+  const said = { changed: '', added: ' (new)', removed: ' (removed)', unsupported: '', item: '' };
   const names = rows.map((r) => (r.id ? `${r.title ? `“${r.title}”` : `part ${r.n}`}${said[r.what]}` : r.title));
   const head = names.slice(0, most), more = names.length - head.length;
   if (more > 0) return `${head.join(', ')} and ${more} more`;
   return head.length > 1 ? `${head.slice(0, -1).join(', ')} and ${head.at(-1)}` : (head[0] ?? '');
 }
 
-/** Why the approval waits, in one or two sentences. */
-export function whyAgain(rows: Approval['changes']): string {
+/** Why the approval waits, in one or two sentences, and what the button says. */
+export function whyAgain({ changes, question = '' }: Pick<Approval, 'changes' | 'question'>): string {
+  const rows = changes.filter((r) => r.what !== 'item');
+  if (question) return [rows.length ? whyAgain({ changes: rows }) : '', question].filter(Boolean).join(' ');
   const odd = rows.filter((r) => r.what === 'unsupported'), changed = rows.filter((r) => r.what !== 'unsupported');
   const first = odd[0];
   if (!first) return `Changed since you approved it: ${changedParts(changed)}. Only what depends on that is made again.`;
   const more = odd.length > 1 ? ` ${odd.length - 1} more ${odd.length > 2 ? 'parts have' : 'part has'} the same problem.` : '';
   const also = changed.length ? ` Also changed: ${changedParts(changed)}.` : ' Change it, or approve it as it is.';
   return `Part ${first.n}${first.title ? ` (“${first.title}”)` : ''} does not fit the recording: ${first.why}.${more}${also}`;
+}
+export function approveLabel({ state, changes }: Approval): string {
+  const items = changes.filter((r) => r.what === 'item').length;
+  if (items && items === changes.length) return items === 1 ? 'Continue without it' : 'Continue without them';
+  return state === 'changed' ? 'Approve and build again' : 'Approve and build';
 }
 
 export const LEAD_S = 0.08;
@@ -266,7 +280,7 @@ export function resolve(doc: BoardDoc, words: Words, entries: Entries): Resolved
       id: b.id, keep: of(entries, `beats/${b.id}/keep`, 'keep', b.keep), t0: r3(t0), t1: r3(t1), spans,
       s: r3(spans.reduce((sum, [a, c]) => sum + (c - a), 0)), rank: of(entries, `order/${b.id}`, 'rank', b.rank),
       moved: Object.hasOwn(entries, `order/${b.id}`), cut: Math.abs(t0 - b.at.t0) > EPS || Math.abs(t1 - b.at.t1) > EPS,
-      from: 0, n: null, ...((entries[`beats/${b.id}/camera`] ?? {}) as Pick<Part, 'camera'>),
+      from: 0, n: null, ...((entries[`beats/${b.id}/camera`] || {}) as Pick<Part, 'camera'>),
     };
   });
   parts.sort((a, b) => a.rank - b.rank || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -516,7 +530,7 @@ function view(s: Seen): string {
 }
 /** What is seen, line by line. `missing`: the first line is a shot nobody has yet. `title`: the board's title, which the
  *  title card says. */
-export function seenLines(b: Beat, title?: string): { missing: boolean; lines: string[] } {
+export function seenLines(b: Beat): { missing: boolean; lines: string[] } {
   const s = b.seen;
   if (!s) return { missing: false, lines: [b.heard.text ? 'The recording itself' : `Your clip “${fileName(b.at.file)}”`] };
   const lines = [view(s)];
@@ -526,7 +540,7 @@ export function seenLines(b: Beat, title?: string): { missing: boolean; lines: s
   } else if (s.start) lines[0] += `, from the word “${s.start.word}” on`;
   for (const m of s.more ?? []) lines.push(`Then ${lower(view(m))}${m.start ? `, from “${m.start.word}” on` : ''}`);
   for (const t of s.then ?? []) lines.push(`Then the camera turns: ${lower(t)}`);
-  for (const c of b.cards ?? []) lines.push(`Text on screen: “${c.kind === 'title-card' && title ? title : c.text}”`);
+  for (const c of b.cards ?? []) lines.push(`Text on screen: “${c.text}”`);
   return { missing: s.kind === 'missing', lines };
 }
 
@@ -590,16 +604,20 @@ export function laidOver(b: Beat, p: Part, files: PictureFile[] = []): Shown[] {
 const PICTURE_MIN_S = 0.5;
 /** The storyboard with the pictures of the edits, so that a change shows before the server answers (`pictured` in edits.py). */
 export function pictured(doc: BoardDoc, entries: Entries): BoardDoc {
+  const title = entries.title as string | undefined;
   const part = (b: Beat): Beat => {
-    // As in approve.py, either decision replaces the original title card. The plugin has its own still.
-    const choice = entries[`beats/${b.id}/plugin`] as PluginChoice | undefined;
-    if (choice?.id === 'graphics/cinetic' && b.cards) b = { ...b, cards: b.cards.filter(c => c.kind !== 'title-card') };
+    if (title && b.cards) b = { ...b, cards: b.cards.map(c => (c.kind === 'title-card' ? { ...c, text: title } : c)) };
     const seen = (entries[`beats/${b.id}/seen`] as { seen?: Seen | { kind: 'filmed' } } | undefined)?.seen;
     const { proposed, ...rest } = b, first = 'proposed' in b ? proposed : b.seen;
     if (!seen) return 'proposed' in b ? { ...rest, seen: first } : b;
     const own = first?.otherwise ?? first?.until_then ?? first ?? { kind: 'scene' as const, shows: 'The picture has not been checked' };
     return { ...b, seen: seen.kind === 'filmed' ? own : { ...seen, otherwise: own }, proposed: first };
   };
+  return { ...doc, beats: doc.beats.map(part), left_out: doc.left_out.map(part) };
+}
+/** Without the title card where a plugin draws the title: as in approve.py, either decision replaces it. */
+export function drawnTitle(doc: BoardDoc, entries: Entries): BoardDoc {
+  const part = (b: Beat): Beat => ((entries[`beats/${b.id}/plugin`] as PluginChoice | undefined)?.id === 'graphics/cinetic' && b.cards ? { ...b, cards: b.cards.filter(c => c.kind !== 'title-card') } : b);
   return { ...doc, beats: doc.beats.map(part), left_out: doc.left_out.map(part) };
 }
 /** The offers nobody has answered yet: one that was taken or left goes at once, before the server has made its list again. */
@@ -1008,7 +1026,7 @@ export function playBoard(doc: BoardDoc, now: Resolved, answer: Pick<BoardAnswer
     for (const c of b.cards ?? []) {
       const at = c.t !== undefined ? inPart(p, c.t) : c.kind === 'callout' ? Math.min(0.6, p.s / 4) : c.kind === 'end-card' ? Math.max(0, p.s - 3) : 0;
       // the title card says the board's title, also after the title was changed
-      cards.push({ at: p.from + at, dur: Math.min(p.s - at, c.kind === 'callout' ? 2.5 : 3), title: c.kind === 'title-card' && now.title ? now.title : c.text, text: c.sub || undefined, look: c.kind === 'callout' ? 'callout' : 'title', box: c.kind === 'callout' ? [0.06, 0.6, 0.88, 0.16] : [0, 0.5, 1, 0.34] });
+      cards.push({ at: p.from + at, dur: Math.min(p.s - at, c.kind === 'callout' ? 2.5 : 3), title: c.text, text: c.sub || undefined, look: c.kind === 'callout' ? 'callout' : 'title', box: c.kind === 'callout' ? [0.06, 0.6, 0.88, 0.16] : [0, 0.5, 1, 0.34] });
     }
     for (const g of (style && answer.words?.[p.id]?.type) || []) {
       const at = Math.max(p.from, p.from + inPart(p, g.t) + (g.late ?? 0));

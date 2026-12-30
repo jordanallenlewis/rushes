@@ -24,36 +24,20 @@ from uuid import uuid4
 from .. import clip_time, edit_log, origin
 from ..broll import INSERT_DEFAULTS, norm, phrase_tokens
 from ..contract import RushesError
-from . import approve, edits, in_time, offers, pages, run_on, strategy
+from . import approve, edits, follow, in_time, offers, pages, strategy
 
 ABOUT_ONE_PART = (
     "leave_out", "bring_back", "move", "start_at", "end_at", "whole", "camera", "picture", "no_picture", "proposed_picture",
     "large_words", "numbers", "no_numbers", "page", "plugin",
 )  # fmt: skip
 CHANGES = (
-    *ABOUT_ONE_PART,
-    "take_offer",
-    "leave_offer",
-    "title",
-    "brief",
-    "music",
-    "place",
-    "answer",
-    "decide_rest",
-    "use_newest",
-)
-NUMBERS = (
-    "bars",
-    "record",
-    "averages",
-    "lines",
-    "map",
-    "globe",
-)  # the kinds of `rushes.scenes.numbers`, which this module loads only when it draws one
+    *ABOUT_ONE_PART, "take_offer", "leave_offer", "title", "brief", "music", "place", "answer", "decide_rest", "use_newest",
+)  # fmt: skip
+# the kinds of `rushes.scenes.numbers`, which this module loads only when it draws one
+NUMBERS = ("bars", "record", "averages", "lines", "map", "globe")
 MUSIC = ("none", "calm", "warm", "upbeat", "focus")
 CHANGES_MOST = 40
 NEAR_S = 0.15  # a change belongs to the large words that start this close to it (``changeBlock`` in ui/src/lib/boardType.ts)
-PICTURE_MIN_S = 0.5
 WORDS_MOST = 2000
 
 # What a storyboard is made from in a style. Another value makes the storyboard on disk an old one.
@@ -212,7 +196,7 @@ class Table:
 
     def read(self, *, read_only: bool = False) -> None:
         self.state = edit_log.add_up(**self.history)
-        got = self.boards.board(self.run, self.prof.name, self.entries, read_only=read_only, take=self.take)
+        got = self.boards.board(self.run, self.prof.name, self.entries, read_only=read_only, take=self.take, profile=self.prof)
         if got is None:
             where = f"{self.take} --taste {self.prof.name}"
             raise RushesError("usage", "There is no storyboard here yet.", fix=f"rushes storyboard make {where}")
@@ -222,20 +206,6 @@ class Table:
         self.beats = {b["id"]: b for b in [*self.doc["beats"], *self.doc["left_out"]]}
         now = edits.resolve(self.doc, self.said, self.entries)
         self.rows, self.unclean = now["parts"], [edits.edge_text(n, self.said) for n in now.get("edges", [])]
-        self.tabled: dict[str, list[dict]] = {}  # part -> its pictures of numbers, once they were looked at
-
-    def look_at_numbers(self) -> list[dict]:
-        """Draw what the parts show of numbers, to know what is wrong with it; the scenes as the storyboard plays them."""
-        why: dict[str, str] = {}
-        if not any("data" in (v.get("scene") or {}) for k, v in self.entries.items() if k.startswith("scenes/")):
-            return []
-        from ..serve.storyboard import _first  # noqa: PLC0415
-        from . import numbers  # noqa: PLC0415
-        from .drawn import scenes_of  # noqa: PLC0415
-
-        got = scenes_of(self.doc, self.said, self.entries, self.prof, _first(self.doc, self.files), take=self.take, why=why)
-        self.tabled = numbers.view(self.doc, self.entries, why, self.take)
-        return [s for s in got if "entry" in s]
 
     def large(self, make: bool = False) -> None:
         """The words shown large, where the style has them: those placed last, or with ``make`` placed now."""
@@ -293,37 +263,30 @@ class Table:
         return {"word": first[0].strip(".,;:!?"), "t": first[1]}
 
 
-def _laid(b: dict, row: dict, clips: dict[str, dict], speaker: bool) -> list[dict]:
-    """The pictures over a part as the video will show them: where each lands, how long, which part of the clip, and what
-    does not fit. ``speaker``: the speaker can stay over them."""
+def _laid(t: Table, row: dict, clips: dict[str, dict], speaker: bool) -> list[dict]:
+    """The pictures over a part as the video will show them (``as_made``): where each lands, how long and which part of the
+    clip. ``speaker``: the speaker can stay over them."""
     from .bind import _shown  # noqa: PLC0415 - the same pictures the build is asked for
 
-    shown, out = _shown({"seen": b.get("seen") or {"kind": "speaker"}}), []
-    starts = [in_time.played(row["spans"], s["start"]["t"]) if s.get("start") else 0.0 for s in shown]
-    for k, (s, at) in enumerate(zip(shown, starts)):
-        room = max(0.0, min([row["s"], *starts[k + 1 : k + 2]]) - at)
-        wanted = min(float(s.get("hold") or row["s"]), room)
-        known = clips.get(s["file"]) or {}
-        clip = known.get("seconds") if s["kind"] == "clip" and known.get("kind") == "clip" else None
-        left = None if clip is None else max(0.0, clip - float(s.get("from") or 0.0))
-        start, end = run_on.window(s.get("from") or 0.0, wanted, 0.0, clip if clip is not None else float("inf"))
-        plays = max(0.0, end - (start or 0.0))
+    out, places = [], [x for x in t.doc.get("laid", []) if x["part"] == row["id"]]
+    starts = {x["at"] for x in t.doc.get("laid", [])}
+    for s, x in zip(_shown({"seen": t.beats[row["id"]].get("seen") or {"kind": "speaker"}}), places):
+        known, clip, shown = clips.get(s["file"]) or {}, s["kind"] == "clip", edits.r3(x["end"] - x["at"])
+        length = known.get("seconds") if clip and known.get("kind") == "clip" else None
         pic = {
-            "file": s["file"], "kind": s["kind"], "from": start, "at": edits.r3(row["from"] + at),
-            "seconds": edits.r3(plays), "word": (s.get("start") or {}).get("word", ""), "clip_seconds": clip,
+            "file": s["file"], "kind": s["kind"], "from": x["from"], "at": x["at"], "seconds": shown,
+            "word": (s.get("start") or {}).get("word", ""), "clip_seconds": length,
         }  # fmt: skip
-        if clip is not None:
-            pic["to"] = edits.r3(end)
+        if length is not None:
+            pic["to"] = x["to"]
             if run := in_time.fit_of(s, known).get("run"):
-                pic["run"] = run
+                pic["years"] = clip_time.frame_years(run, length, x["from"], x["to"], known.get("fps"))
+            if length > x["to"] + 0.5:
+                pic["note"] = f"{length - x['to']:.1f} s of the clip after that do not show"
         if speaker:
             pic["speaker"] = _layout(s, known) == "screen+cam"
-        if plays < PICTURE_MIN_S:
-            pic["note"] = "there is no time to show it: it starts too late in the part or in the clip"
-        elif left is not None and left < wanted - 0.05:
-            pic["note"] = f"the clip ends {wanted - left:.1f} s before the moment you chose"
-        elif left is not None and left > plays + 0.5:
-            pic["note"] = f"{left - plays:.1f} s of the clip after that do not show"
+        if shown > float(s.get("hold") or row["s"]) + 0.05 and x["end"] in starts:
+            pic["note"] = "It runs up to the picture next to it so the speaker does not flash between them."
         out.append(pic)
     return out
 
@@ -344,13 +307,11 @@ def _part(t: Table, row: dict, text: str, clips: dict[str, dict], speaker: bool)
         "source": {"file": b["at"]["file"], "from": row["t0"], "to": row["t1"]},
     }  # fmt: skip
     if row["keep"]:
-        out |= {"shows": seen_text(seen), "pictures": _laid(b, row, clips, speaker), "join": row["join"]}
+        out |= {"shows": seen_text(seen), "pictures": _laid(t, row, clips, speaker), "join": row["join"]}
         if seen["kind"] == "missing":
             out["shot_needed"] = seen["say"]
         if cards := [{"kind": c["kind"], "text": c["text"]} for c in b.get("cards") or []]:
             out["cards"] = cards
-        if shown := t.tabled.get(row["id"]):
-            out["numbers"] = [{k: r[k] for k in ("data", "problem")} for r in shown]
         if camera := row.get("camera") or (b.get("camera") or {}).get("kind"):
             out["camera"] = camera
         if large := t.said[row["id"]].get("type"):
@@ -362,24 +323,6 @@ def _part(t: Table, row: dict, text: str, clips: dict[str, dict], speaker: bool)
     if row["cut"]:
         out["shortened"] = True
     return out
-
-
-def _no_flash(pics: list[dict], clips: dict[str, dict]) -> None:
-    """The pictures as the build shows them: the speaker never flashes up between two of them."""
-    length = {n: float(c["seconds"]) for n, c in clips.items() if c["kind"] == "clip" and c["seconds"]}
-    shown = [p for p in pics if p["seconds"] >= PICTURE_MIN_S]
-    rows = [{**p, "still": p["kind"] == "still", "end": p["at"] + p["seconds"]} for p in shown]
-    for pic, was, now in zip(shown, [dict(r) for r in rows], run_on.close(rows, length)):
-        if abs(was["at"] - now["at"]) > edits.EPS or abs(was["end"] - now["end"]) > edits.EPS:
-            pic |= {"at": edits.r3(now["at"]), "seconds": edits.r3(now["end"] - now["at"])}
-            if "to" in pic:
-                pic["from"] = edits.r3(now["from"])
-                pic["to"] = edits.r3(now["to"])
-            pic["note"] = "It runs up to the picture next to it so the speaker does not flash between them."
-    for pic in pics:
-        if run := pic.pop("run", None):
-            fps = clips[pic["file"]].get("fps")
-            pic["years"] = clip_time.frame_years(run, pic["clip_seconds"], pic["from"], pic["to"], fps)
 
 
 def _question(r: dict) -> dict:
@@ -405,18 +348,18 @@ def view(take: Path, run: Path, prof: Any) -> dict:
         clip["fps"] = info.get("source_fps", info.get("fps"))
     speaker = speaker_over(t.run, t.prof)
     ctx = Ctx(take=t.take, outdir=t.run / "work" / "storyboard", profile=t.prof)
-    t.look_at_numbers()
     parts = [_part(t, r, playing.get(r["id"], t.beats[r["id"]]["heard"]["text"]), clips, speaker) for r in t.rows]
-    available = plugins.visible(t.doc, t.entries, run / "work")
+    available, tabled = plugins.visible(t.doc, t.entries, run / "work"), numbers.view(t.doc, t.entries, t.take)
     for part in parts:
         key = part["id"]
+        if part["n"] is not None and key in tabled:
+            part["numbers"] = [{k: r[k] for k in ("data", "problem")} for r in tabled[key]]
         if key in available:
             part["plugin_offer"] = available[key]
         if decision := t.entries.get(f"beats/{key}/plugin"):
             part["plugin_decision"] = decision
     plan, everything = strategy.view(t.doc, t.said, t.history, t.prof), approve.whole(t.doc, t.entries)
     state = approve.state(t.run, t.doc, t.entries, t.said, ctx=ctx)
-    _no_flash([pic for p in parts for pic in p.get("pictures", [])], clips)
     used: dict[str, list[int]] = {}
     for p in parts:
         for s in p.get("pictures", []):
@@ -438,12 +381,8 @@ def view(take: Path, run: Path, prof: Any) -> dict:
         notices.append(f"No part shows these clips of the taste: {', '.join(unused[:12])}.")
     notices += t.unclean
     notices += [f"This change does not fit the storyboard any more: {say}" for say in plan["unfit"]]
-    notices += [
-        f"The numbers on part {p['n']} are not shown: {r['problem']}."
-        for p in parts
-        for r in p.get("numbers", [])
-        if r["problem"]
-    ]
+    notices += [row["what"] for row in t.doc.get("adapted", [])]
+    notices += [f"{said} Approving the storyboard again is the yes."] if (said := state.get("question")) else []
     notices += t.doc["problems"]
     note = str(t.doc["made"].get("note") or "")
     return {
@@ -632,7 +571,7 @@ def _picture(t: Table, c: dict, row: dict) -> list[dict]:
         seen["layout"] = "screen+cam" if asked["speaker"] else "screen"
     elif old.get("layout") and old["file"] == clip["file"]:
         seen["layout"] = old["layout"]
-    if seen["hold"] < PICTURE_MIN_S:
+    if seen["hold"] < follow.MIN_S:
         raise _no("There is no time to show this picture.", "start it on an earlier word or earlier in the clip")
     return _set(t, f"beats/{row['id']}/seen", offers.laid([*there, seen]))
 

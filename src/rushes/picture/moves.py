@@ -51,6 +51,7 @@ scale to ``headroom x max_upscale``; ``"warn"`` keeps it (qa then fails above ``
 decision id ``move:<hash>`` over its Take-time anchor (``review_pack.assign_ids``).
 
 Invariants:
+- A reviewed push answers only its own part. Test: tests/test_storyboard_follow.py::test_review_on_an_approved_push
 - A dissolve between two views of the speaker needs the whole person in the same place in every frame it mixes; without
   that measure there is none. Test: tests/test_blend_whole_person.py::test_moving_hands_at_the_cut_do_not_choose_the_blend
 - An approved dissolve to another picture or a screen is not judged by hands and body. Test: tests/test_blend_whole_person.py::test_an_approved_blend_without_one_person_on_both_sides_passes_the_last_check
@@ -71,6 +72,7 @@ import re
 from collections.abc import Collection
 from dataclasses import dataclass, field
 
+from ..decision_id import reviewed
 from ..render.camera import Seg, clamp_centre, ease, move_segments, sample, transform_at, zoom_box
 from .prosody import LIFT_WEIGHT, SAL_FLOOR, Z_FULL
 
@@ -201,7 +203,8 @@ class Plan:
     considered: list[dict] = field(default_factory=list)  # agent-mind records (``considering`` / ``decided``)
     warnings: list[str] = field(default_factory=list)
     dissolves: list[dict] = field(default_factory=list)  # cut covers by a short dissolve (applied by render)
-    odd: dict[str, tuple[str, str]] = field(default_factory=dict)  # approved moves and dissolves not made as asked: why
+    odd: dict[str, str] = field(default_factory=dict)  # approved moves and dissolves that cannot be made: why
+    off: set[str] = field(default_factory=set)  # approved keys turned off in Review
 
     def doc(self) -> dict:
         """The body of ``work/moves.json`` (``rushes.moves/1``)."""
@@ -277,6 +280,35 @@ def _round(x: float) -> float:
 # ------------------------------------------------------------------------------------------------ planning
 
 
+def name_edits(edits: list[dict], spots: dict[str, dict[str, int | None]], pieces: list[dict]) -> list[dict]:
+    """``edits`` with the approved move each older one is about: it says only a kind and a moment. ``spots``: kind -> approved
+    key -> the piece it is on."""
+    items = {key: (kind, pieces[k]) for kind, keys in spots.items() for key, k in keys.items() if k is not None}
+    inside = lambda e, x: e["kind"] == x[0] and x[1]["src0"] - VETO_TOL < e["t"] < x[1]["src1"]  # noqa: E731
+    said = reviewed(edits, items, inside)
+    old = {id(e): key for key, e in said.items() if "ask" not in e}
+    return [e | {"ask": old[id(e)]} if id(e) in old else e for e in edits]
+
+
+def move_edit(edits: list[dict], ask: str | None, kind: str, anchor: float) -> dict:
+    """What Review says about this move (``name_edits``). An approved move that was taken out is gone in every piece of it."""
+    mine = [v for v in edits if v.get("ask") == ask and v["kind"] == kind]
+    return next((v for v in mine if (ask and v.get("hide")) or abs(v["t"] - anchor) < VETO_TOL), {})
+
+
+def shows_push(m: dict, edits: list[dict]) -> bool:
+    """A push stops at its starting crop when Review would otherwise make it move out."""
+    if m["scale1"] > m["scale0"] + 1e-6:
+        return True
+    edit = move_edit(edits, m["ask"], "push-in", m["src0"])
+    return 1 < edit.get("scale", math.inf) <= m["scale0"] == m["scale1"]
+
+
+def scale_cap(head: float, max_up: float, mode: str) -> float:
+    """Round down to the precision of the saved framing."""
+    return math.floor(head * max_up * 1e6) / 1e6 if mode == "cap" else math.inf
+
+
 def plan(
     pieces: list[dict],
     words: list[dict],
@@ -302,7 +334,7 @@ def plan(
     out = Plan(style, dict(cfg), fps, frames)
     if not pieces or (style == "off" and not (cfg.get("cover_screen_cuts", True) and cfg.get("screen_main"))):
         off = "camera moves are switched off in this taste (moves.style)"
-        out.odd = {k: ("not_possible", off) for k in (*cfg.get("asked_push", {}), *cfg.get("asked_dissolve", {}))}
+        out.odd = dict.fromkeys((*cfg.get("asked_push", {}), *cfg.get("asked_dissolve", {})), off)
         return out
     # ``off`` disables decorative moves. Screen cut coverage has its own switch and uses the quiet subtle framing.
     S = STYLES["subtle"] if style == "off" else STYLES[style]
@@ -318,15 +350,14 @@ def plan(
     # floored to the 6 decimals moves.json stores: the gate sees the same cap, and it never exceeds the true headroom
     head = math.floor(float(cfg.get("headroom") or 1.0) * 1e6) / 1e6
     out.cfg["headroom"] = head
-    # floored to the artifact's 6 decimals: a stored (rounded) scale never lands above the cap
-    cap = math.floor(head * max_up * 1e6) / 1e6 if cfg.get("over_headroom", "cap") == "cap" else math.inf
+    cap = scale_cap(head, max_up, cfg.get("over_headroom", "cap"))
     if faces is None and not (cfg.get("cover_screen_cuts", True) and cfg.get("screen_main")):
         out.warnings.append("no face track (no face engine): no subject is known, so no moves were placed")
         out.cuts = [
             {"f": int(p["f0"]), "out": _round(p["out0"]), "exempt": "no face track (no face engine)"} for p in pieces[1:]
         ]  # every cut keeps a recorded reason
         blind = "nothing on this computer can find the face to move in on"
-        out.odd = {k: ("not_possible", blind) for k in (*cfg.get("asked_push", {}), *cfg.get("asked_dissolve", {}))}
+        out.odd = dict.fromkeys((*cfg.get("asked_push", {}), *cfg.get("asked_dissolve", {})), blind)
         return out
     if faces is None:
         out.warnings.append(
@@ -364,7 +395,7 @@ def plan(
         out.cfg["_close_up"], out.cfg["_close_step"] = _round(close), _round(close_step)
 
     # edits.json moves: review rejects (hide) and framings (a crop centre and / or scale a reviewer set in the studio)
-    vetoes = [(str(v["kind"]), float(v["t"])) for v in cfg.get("vetoes") or [] if v.get("hide")]
+    vetoes = [(str(v["kind"]), float(v["t"])) for v in cfg.get("vetoes") or [] if v.get("hide") and not v.get("ask")]
     framings = [v for v in cfg.get("vetoes") or [] if not v.get("hide") and ("centre" in v or "scale" in v)]
 
     def vetoed(kind: str, src: float) -> bool:
@@ -493,7 +524,7 @@ def plan(
     used: set[int] = set()  # one move per moment
     still = set(cfg.get("asked_still") or ())  # approved: here only a cut cover may change the framing
     push_room = S.push[0] <= (beside if close else lo_p - MIN_STEP) + 1e-9
-    for k in dict.fromkeys((cfg.get("asked_push") or {}).values()):  # approved: no budget or gap turns it down
+    for ask, k in (cfg.get("asked_push") or {}).items():  # approved: no budget or gap turns it down
         i = info[k]
         length = i["o1"] - i["o0"]
         if i["kind"] != "screen":  # on a screen it starts from the view that is held there, so it takes the whole shot
@@ -506,7 +537,7 @@ def plan(
                 "mo": None,
                 "t": i["o1"] - length,
                 "length": length,
-                "asked": True,
+                "asked": ask,
             }
             taken.append(chosen[k]["t"])
     for c in sorted(cands, key=lambda c: (-c["score"], c["t"])):
@@ -607,6 +638,8 @@ def plan(
                     continue
             why = "the approved storyboard moves in here" if c.get("asked") else _say("push-in", mo, W, (f1 - f0) / fps, s1)
             m = _move("push-in", k, p, f0, f1, s0, s1, c0, c1, "ease-in-out", why, c["score"], head)
+            if c.get("asked"):
+                m["ask"] = c["asked"]
         else:  # BOX_PUNCHES
             m = c["move"]
         if mo:
@@ -646,11 +679,7 @@ def plan(
     if close:
         _review_close(moves, framings, vetoes, frames, cap, head, close_step, cfg.get("_full") or {})
     for m in moves:
-        fr = (
-            None
-            if m.get("close")
-            else next((v for v in framings if v["kind"] == m["kind"] and abs(float(v["t"]) - m["src0"]) < VETO_TOL), None)
-        )
+        fr = None if m.get("close") else move_edit(framings, m.get("ask"), m["kind"], m["src0"]) or None
         if fr is not None and m["kind"] in BOX_PUNCHES:
             # Preserve the ease and the wide endpoints, even when a card split the sampled path.
             old = max(q[1] for q in m["path"])
@@ -684,7 +713,13 @@ def plan(
     vetoed_punch: set[int] = set()
     vetoed_dissolve: set[int] = set()
     for m in moves:
-        if m.get("flow") or not vetoed(m["kind"], m["src0"]):  # a vetoed flow move was never planned (_plan_flow)
+        off = vetoed(m["kind"], m["src0"])
+        if key := m.get("ask"):
+            edit = move_edit(cfg.get("vetoes") or [], key, m["kind"], m["src0"])
+            off = edit.get("hide") or edit.get("scale") == 1
+            if off:
+                out.off.add(key)
+        if m.get("flow") or not off:  # a vetoed flow move was never planned (_plan_flow)
             kept.append(m)
             continue
         out.considered.append(_skip(pieces[m["piece"]], m["kind"], f"vetoed in review ({m['id']})"))
@@ -750,8 +785,11 @@ def plan(
             clean.add(f)  # displaced faces, or a moved body (#695): no dissolve of any kind mixes the two
     face_cuts = {int(pieces[k]["f0"]) for k in range(1, len(pieces)) if info[k]["kind"] == info[k - 1]["kind"] == "face"}
     clean |= close_cuts & face_cuts  # a close-up lands as a cut, however small the face is
+    requested = set((cfg.get("asked_dissolve") or {}).values()) - {None}
     kept_d = []
     for d in dissolves:
+        if d["piece"] in requested:
+            continue  # the approved join replaces automatic covers here, even when taken out in Review
         hid = opaque_cut(d["f"])
         if hid is not None:
             owner = (
@@ -766,14 +804,15 @@ def plan(
         else:
             kept_d.append(d)
     unread = {int(pieces[k]["f0"]) for k in twice if info[k]["blind"]}
-    dissolves = kept_d + _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts & face_cuts, unread)
+    dissolves = kept_d + _asked_dissolves(out, pieces, cfg, clean, opaque, fps, close_cuts & face_cuts, unread)
+    vetoed_dissolve.update(k for key, k in (cfg.get("asked_dissolve") or {}).items() if key in out.off)
     if min_step > 0:
         dissolves += _morph_cuts(
             out, pieces, info, tracks, moves, dissolves, fps, frames, opaque, vetoed, vetoed_dissolve, rev_of, ms, min_step
         )
     dis_at = {d["f"] for d in dissolves}
     screen_cuts = {int(pieces[k]["f0"]) for k in range(1, len(pieces)) if info[k]["kind"] == info[k - 1]["kind"] == "screen"}
-    skip = {int(d["f"]) for d in dissolves} | screen_cuts | clean
+    skip = dis_at | screen_cuts | clean | {int(pieces[k]["f0"]) for k in vetoed_dissolve}
     soft = _soften(out, pieces, tracks, moves, skip, fps, frames, opaque, vetoed, rev_of, ms)
     soft_at = {d["f"]: d["frames"] for d in soft}
     dissolves += soft
@@ -1583,7 +1622,7 @@ def _anchor(d: dict, p: dict, fps: float, rev_of, ms) -> None:  # noqa: ANN001
     src = float(p["src0"])
     d["rush"] = str(p.get("rush", "main"))
     d["src0"] = _round(src)
-    d["key"] = [d["kind"], d["rush"], ms(src)]
+    d["key"] = [d["kind"], d["rush"], ms(src)] + ([d["ask"]] if "ask" in d else [])
     d["rev"] = rev_of([d["kind"], d["frames"], d["f"]])
     d["_ord"] = [d["f0"]]
 
@@ -1593,7 +1632,7 @@ def _move_anchor(d: dict, p: dict, fps: float, ms) -> None:  # noqa: ANN001
     src = float(p["src0"]) + (int(d["f0"]) - int(p["f0"])) / fps
     d["rush"] = str(p.get("rush", "main"))
     d["src0"] = _round(src)
-    d["key"] = [d["kind"], d["rush"], ms(src)]
+    d["key"] = [d["kind"], d["rush"], ms(src)] + ([d["ask"]] if "ask" in d else [])
 
 
 def _slow_rate(m: dict) -> float:
@@ -1715,9 +1754,7 @@ def _calm(
     before, moves = moves, [dict(m) for m in moves]
 
     def held(m: dict) -> bool:
-        by_hand = m.get("reviewed") and any(
-            "scale" in v and v["kind"] == m["kind"] and abs(float(v["t"]) - m["src0"]) < VETO_TOL for v in framings
-        )
+        by_hand = m.get("reviewed") and "scale" in move_edit(framings, m.get("ask"), m["kind"], m["src0"])
         return bool(by_hand or m.get("close") or m.get("closer") or m["kind"] not in FLOW_KINDS)
 
     def at(f: int) -> dict | None:
@@ -1898,7 +1935,7 @@ def _morph_cuts(
     return kept
 
 
-def _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts=frozenset(), unread=frozenset()) -> list[dict]:  # noqa: ANN001, PLR0913
+def _asked_dissolves(out, pieces, cfg, clean, opaque, fps, close_cuts=frozenset(), unread=frozenset()) -> list[dict]:  # noqa: ANN001, PLR0913
     """The dissolves the approved storyboard has between two parts, where the picture allows one."""
     from ..review_pack import assign_ids, ms, rev_of  # noqa: PLC0415
 
@@ -1930,13 +1967,13 @@ def _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts=fr
             else ""
         )
         if why:
-            out.odd[key] = ("not_possible", why)
-        elif vetoed("dissolve", float(p["src0"])):
-            out.odd[key] = ("adjusted", "you took it out in Review")
+            out.odd[key] = why
+        elif move_edit(cfg.get("vetoes") or [], key, "dissolve", float(p["src0"])).get("hide"):
+            out.off.add(key)
         else:
             o = float(p["out0"])
             made[f] = {"kind": "dissolve", "piece": k, "f": f, "f0": f - side, "f1": f + side, "frames": 2 * side,
-                       "out0": _round(o - side / fps), "out1": _round(o + side / fps), "score": 1.0, "approved": True,
+                       "out0": _round(o - side / fps), "out1": _round(o + side / fps), "score": 1.0, "approved": True, "ask": key,
                        "reason": "the approved storyboard dissolves here"}  # fmt: skip
             _anchor(made[f], p, fps, rev_of, ms)
     assign_ids(list(made.values()), lambda m: "cover")
@@ -1945,20 +1982,17 @@ def _asked_dissolves(out, pieces, cfg, clean, opaque, vetoed, fps, close_cuts=fr
 
 def _judge_pushes(out: Plan, pieces: list[dict], cfg: dict) -> None:
     for key, k in (cfg.get("asked_push") or {}).items():
-        mine = [m for m in out.moves if m["piece"] == k and float(m["scale1"]) > float(m["scale0"]) + 1e-6]
-        if mine:
-            continue
-        gone = next((c["reason"] for c in out.considered if c["subject"].endswith(f"at {float(pieces[k]['out0']):.2f} s")), "")
-        why = (
-            "you took it out in Review"
-            if "vetoed" in gone
-            else "another picture is shown over it"
-            if "under a" in gone
-            else "the shot is too short to move in calmly"
-            if (int(pieces[k]["f1"]) - int(pieces[k]["f0"])) / float(out.fps) < 1.0
-            else "the recording has no spare pixels to move in without going soft"
-        )
-        out.odd[key] = ("adjusted" if "vetoed" in gone else "not_possible", why)
+        if any(m.get("ask") == key and shows_push(m, cfg.get("vetoes") or []) for m in out.moves):
+            out.off.discard(key)  # a fragment beside a source card still moves in
+        elif key not in out.off:
+            gone = [c["reason"] for c in out.considered if c["subject"] == f"push-in at {float(pieces[k]['out0']):.2f} s"]
+            out.odd[key] = (
+                "another picture is shown over it"
+                if any("under a" in reason for reason in gone)
+                else "the shot is too short to move in calmly"
+                if (int(pieces[k]["f1"]) - int(pieces[k]["f0"])) / float(out.fps) < 1.0
+                else "the recording has no spare pixels to move in without going soft"
+            )
 
 
 def _plan_covers(out, pieces, info, moves, fps, frames, S, cap, head, beside=1.0):  # noqa: ANN001, ANN202, PLR0913

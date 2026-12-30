@@ -3181,7 +3181,8 @@ def _anchored_cues(r: QARun, cues: list[dict]) -> list[tuple[dict, float | None]
     rows = []
     for c in cues:
         a = c.get("anchor") or {}
-        if "time" in (_override(edits.get("graphics") or [], str(c.get("kind")), a) or {}):
+        # an approved card is checked against its own word and its own edit (storyboard_match)
+        if c.get("ask") or "time" in (_override(edits.get("graphics") or [], str(c.get("kind")), a) or {}):
             continue
         at = (
             _sentence_start(sents, pieces, int(a["sid"]))
@@ -4745,7 +4746,7 @@ def large_type_family(r: QARun) -> None:
     clear = max(float(g["clear"]) for g in groups)
     clear_of = not (hits or hands or texts)
     faint = {k for k, c in each.items() if c < check.MIN_CONTRAST}
-    complete = n == sum(s["f1"] - s["f0"] for s in doc["scenes"])
+    complete = 0 < n == sum(s["f1"] - s["f0"] for s in doc["scenes"])
     if not complete:
         r.notices.append("Some frames could not be read, so I could not check all the large words.")
     r.gates["large_type"] = complete and not faint and clear_of and phone >= check.PHONE_PX
@@ -5061,18 +5062,38 @@ def features_family(r: QARun) -> None:
 
 
 def storyboard_family(r: QARun) -> None:
-    """``storyboard_match``: the finished video is the storyboard that was approved, part by part, and every difference
-    has a reason (``rushes.storyboard.check``). Without an approved storyboard there is nothing to check."""
-    from .. import plugin_proof  # noqa: PLC0415
+    """Compare the finished video with the approved storyboard. Only agreed differences are allowed."""
     from ..storyboard import approve, check, pins  # noqa: PLC0415
-    from .broll import board_files  # noqa: PLC0415
 
-    approved = approve.load(r.ctx.outdir)
+    approved = approve.load(pins.run_folder(r.ctx))
     if approved is None:
         return
-    names = ("words", "ingest", "edl", "broll", "graphics", "moves", "audio", "words_out", "captions")
+    try:
+        res = _storyboard_result(r, approved)
+    except (RushesError, OSError, ValueError, KeyError, TypeError, IndexError):
+        res = check.failed(approved, "The result for the approved storyboard could not be read.")
+    r.gates["storyboard_match"] = not res["faults"]
+    r.info["storyboard_match"] = res
+    if res.get("plugins"):
+        r.info["plugin_choices"] = res["plugins"]
+    if (res["differences"] or res["unsure"]) and not res["faults"]:
+        r.notices.append(res["text"])
+        r.ctx.events.notice("warning", res["text"])
+    log("qa: " + res["text"])
+
+
+def _storyboard_result(r: QARun, approved: dict) -> dict:
+    from .. import plugin_proof  # noqa: PLC0415
+    from ..storyboard import check, pins  # noqa: PLC0415
+    from .broll import board_files  # noqa: PLC0415
+
+    names = "words ingest edl broll graphics moves audio words_out captions scenes sentences trims".split()
     docs = {n: r.art(f"work/{n}.json", n) for n in names}
+    docs |= {"run": r.ctx.outdir, "edits": dict(r.ctx.edits())}
     docs["master"] = r.master_json
+    docs["pins"] = pins.on_disk(r.ctx.work)
+    if any(p.get("type") for p in approved["parts"]):
+        docs["type"] = r.art("work/type.json", "type")
     if any(p.get("plugin") for p in approved["parts"]):
         record = load_state(r.ctx)["stages"].get("graphics") or {}
         docs["plugin_intact"] = bool(record.get("plugin_proof")) and plugin_proof.intact(r.ctx.outdir, "graphics", record)
@@ -5082,18 +5103,11 @@ def storyboard_family(r: QARun) -> None:
         said[owner] = read_artifact(f, "followed")["rows"] if f.is_file() else None
     lead = round(master_offset_s(r.edl, r.master_json) * r.fps)
     film = check.Film(r.master, r.fps, lead, r.size, voice=r.ctx.w("voice.wav"))
-    res = check.match(
-        approved, docs, said, film, board_files(r.ctx), skipped=set(r.ctx.p("stages.skip") or []),
+    files = board_files(r.ctx) if docs["pins"].get("broll") else {}
+    return check.match(
+        approved, docs, said, film, files, skipped=set(r.ctx.p("stages.skip") or []),
         own_music=Path(str(r.ctx.p("audio.music") or "")).name, inks=_caption_inks(r),
     )  # fmt: skip
-    r.gates["storyboard_match"] = not res["faults"]
-    r.info["storyboard_match"] = res
-    if res.get("plugins"):
-        r.info["plugin_choices"] = res["plugins"]
-    if (res["differences"] or res["unsure"]) and not res["faults"]:
-        r.notices.append(res["text"])
-        r.ctx.events.notice("warning", res["text"])
-    log("qa: " + res["text"])
 
 
 def _caption_inks(r: QARun) -> list[tuple[int, int, int]]:
@@ -5371,11 +5385,14 @@ def _needs(profile: object) -> list[str]:
         "work/words_out.json",
         "work/voice_edit.wav",
         "work/overlays/*.json",
-        *(["work/type.json"] if (profile.get("graphics.type") or {}).get("where", "off") != "off" else []),  # type: ignore[attr-defined]
+        "work/type.json",
         "work/mezz/**",
         "work/matte/**",
         "work/camoverlay/**",
         "work/graphics/**",
+        "work/broll/**",
+        "work/scenes.json",
+        "work/scenes/**",
         "storyboard.json",
         "work/pins/*.json",
     ]
@@ -5509,16 +5526,21 @@ def _inputs(ctx: Ctx) -> list[Path]:
     )
     present = [p for f in optional if (p := ctx.outdir / f).exists()]
     alpha_files = [*ctx.w("matte").glob("*.mkv"), *ctx.w("camoverlay").glob("*.mov")]
-    if (ctx.outdir / "storyboard.json").is_file():  # an approved storyboard, what was made of it and the files it shows
+    from ..storyboard import pins  # noqa: PLC0415
+
+    if (approval := pins.run_folder(ctx) / pins.FILE).is_file():  # what was made of it and the files it shows
         from ..storyboard.check import OWNERS  # noqa: PLC0415
         from .broll import board_files  # noqa: PLC0415
 
         present += [
-            ctx.outdir / "storyboard.json",
+            approval,
+            *sorted(ctx.w("pins").glob("*.json")),
             *(f for o in sorted(OWNERS) if (f := ctx.w("followed") / f"{o}.json").is_file()),
         ]
-        present += [p for p in board_files(ctx).values() if p is not None]
-        present += sorted(ctx.w("graphics").glob("*.mov"))
+        if pins.path(ctx.work, "broll").is_file():
+            present += [p for p in board_files(ctx).values() if p is not None]
+        clips = [ctx.outdir / o["clip"] for o in overlays_mod.load(ctx, owners=frozenset(OWNERS)) if o.get("clip")]
+        present += [path for path in (ctx.w("type.json"), ctx.w("scenes.json"), *clips) if path.is_file()]
     inputs = [ctx.outdir / f for f in fixed] + present + overlays_mod.files(ctx) + alpha_files + [ctx.take / "edits.json"]
     strip = ctx.w("overlays") / "chapterstrip.json"
     if strip.exists() and strip not in inputs:
@@ -5566,7 +5588,7 @@ def _uses_asr(ctx: Ctx) -> bool:
 
 @stage(
     "qa",
-    edits=("overlays", "graphics", "cut_spans"),
+    edits=("overlays", "graphics", "cut_spans", "cut", "cut_words", "keep", "cold_open", "type", "broll", "moves", "chapters"),
     version=19,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),

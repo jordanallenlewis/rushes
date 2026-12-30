@@ -34,7 +34,7 @@ from ..contract import RushesError
 from ..decision_id import rev_of
 from ..lease import STUDIO_ENV
 from ..util import jsonable, log, now
-from . import bind, edits, pins, plugins, strategy
+from . import bind, edits, follow_cut, pins, plugins, strategy
 from .board import spell
 from .pins import FILE, run_folder
 
@@ -48,6 +48,8 @@ KEPT = (
     "the person asked to see it before the video is made, and only they can change that: in the studio, or by running "
     "this command themselves in a terminal"
 )
+NAMES = {"title": "the title", "thumbnail": "the thumbnail idea", "music": "the music", "spelling": "how a name is written",
+         "chapters": "the chapters"}  # fmt: skip
 _LOCK = threading.RLock()
 
 
@@ -79,17 +81,10 @@ def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[
         trims = [t for t in b["heard"]["trims"] if t[1] > row["t0"] and t[0] < row["t1"]]
         words = said_in(row, said.get(row["id"]), trims)
         own = {
-            "file": b["at"]["file"],
-            "t0": row["t0"],
-            "t1": row["t1"],
-            "trims": trims,
-            "rank": row["rank"],
-            "again": bool(b.get("again")),
-            "seen": _shown_of(b.get("seen") or {"kind": "speaker"}),
-            "cards": b.get("cards") or [],
-            "camera": {"kind": row["camera"]} if "camera" in row else b.get("camera"),
-            "next": (b.get("next") or {}).get("join", "cut"),
-        }
+            "file": b["at"]["file"], "t0": row["t0"], "t1": row["t1"], "trims": trims, "rank": row["rank"], "again": bool(b.get("again")),
+            "seen": _shown_of(b.get("seen") or {"kind": "speaker"}), "cards": b.get("cards") or [],
+            "camera": {"kind": row["camera"]} if "camera" in row else b.get("camera"), "next": (b.get("next") or {}).get("join", "cut"),
+        }  # fmt: skip
         request = b.get("plugin_offer") or b.get("plugin_request") or {}
         decision = entries.get(f"beats/{row['id']}/plugin") or {}
         if request.get("kind") == "phrase-card" or decision.get("id") == "graphics/hyperframes":
@@ -101,41 +96,46 @@ def parts_of(doc: dict, entries: dict[str, Any], said: dict[str, dict]) -> list[
                 own["plugin"] = choice
         if hand := large_type.edits_of(entries, row["id"]):  # their places follow from this and the picture
             own["large"] = hand
-        if shown := numbers.of_part(entries, b):
-            own["numbers"] = [row for _, row in shown]
+        if shown := [v for k, v in numbers.of_part(entries, b) if k not in doc.get("undrawn", ())]:
+            own["numbers"] = shown
         text = spell(" ".join(w[0] for w in words), spelling)
-        out.append(
-            {
-                "id": row["id"],
-                "n": row["n"],
-                "title": b.get("title") or " ".join(text.split()[:6]),
-                **own,
-                "join": row["join"],
-                "text": text,
-                "words": words,
-                "seconds": row["s"],
-                **({"type": there["type"]} if "type" in (there := said.get(row["id"]) or {}) else {}),
-                "rev": rev_of(own),
-            }
-        )
+        large = {k: v for k, v in (said.get(row["id"]) or {}).items() if k == "type"}
+        out.append({
+            "id": row["id"], "n": row["n"], "title": b.get("title") or " ".join(text.split()[:6]), **own, "join": row["join"],
+            "text": text, "words": words, "seconds": row["s"], **large, "rev": (rev := rev_of(own)),
+            "asked": doc.get("asked", {}).get(row["id"], rev),
+        })  # fmt: skip
     return out
 
 
 def whole(doc: dict, entries: dict) -> dict:
     """What is decided for the whole video, not for one part."""
-    thumb, heard = doc.get("thumbnail"), entries.get("sound") or {}
-    music = doc.get("music")
+    thumb, music, heard = doc.get("thumbnail"), doc.get("music"), entries.get("sound") or {}
     if mood := heard.get("music"):
         where = (music or {}).get("where") or "all"
         music = None if mood == "none" else {"track": "", "mood": mood, "where": where}
-    return {
-        "title": entries.get("title", doc["title"]),
+    out = {
+        "title": doc.get("short_title") or entries.get("title", doc["title"]),
         "thumbnail": {k: thumb[k] for k in ("file", "time", "idea")} if thumb else None,
         "music": music,
         **({"sound": heard} if heard else {}),
         "spelling": doc.get("spelling") or [],
         "chapters": [{"beat": c["beat"], "title": c["title"]} for c in doc.get("chapters") or []],
     }
+    return out | {"asked": {k: doc.get("asked", {}).get(k, rev_of(out[k])) for k in NAMES}}
+
+
+def asked_of(doc: dict, entries: dict, said: dict[str, dict]) -> dict[str, str]:
+    """The hash of each part and of what is decided for the whole video, as somebody asked for it: ``Boards.board`` keeps it
+    before anything is changed for the steps (``as_made``), and nothing else is compared with an approval."""
+    return {p["id"]: p["rev"] for p in parts_of(doc, entries, said)} | whole(doc, entries)["asked"]
+
+
+def settings(take: Path, run: Path, profile: Any) -> Any:
+    """The settings in force for this video, as its run has them: what the page, the command line and chat say of the steps."""
+    from ..pipeline import Ctx  # noqa: PLC0415
+
+    return Ctx(take=take, outdir=run, profile=profile).profile if profile is not None else None
 
 
 def cuts_on_beat(ctx: Ctx) -> bool:
@@ -150,43 +150,62 @@ def seen_rev(parts: list[dict], every: dict, approved: dict | None) -> str:
     return rev_of([[p["id"], p["rev"]] for p in parts] + [every] + against)
 
 
+def _change(part: dict, what: str, **more: str) -> dict:
+    return {"id": part["id"], "n": part["n"], "title": part["title"], "what": what, **more}
+
+
 def changes(approved: dict, parts: list[dict], every: dict) -> list[dict]:
     """What is different from the approved storyboard: ``{id, n, title, what}`` with what = changed, added, removed;
-    ``{id: "", what: ...}`` for music, spelling and chapters."""
-    was = {p["id"]: p for p in approved["parts"]}
-    out = [
-        {"id": p["id"], "n": p["n"], "title": p["title"], "what": "changed" if p["id"] in was else "added"}
-        for p in parts
-        if p["id"] not in was or was[p["id"]]["rev"] != p["rev"]
-    ]
-    now_there = {p["id"] for p in parts}
-    out += [
-        {"id": p["id"], "n": p["n"], "title": p["title"], "what": "removed"}
-        for p in approved["parts"]
-        if p["id"] not in now_there
-    ]
-    names = {
-        "title": "the title",
-        "thumbnail": "the thumbnail idea",
-        "music": "the music",
-        "spelling": "how a name is written",
-        "chapters": "the chapters",
-    }
-    differs = [k for k in names if approved.get(k, every[k]) != every[k]]
+    ``{id: "", what: ...}`` for music, spelling and chapters. What was asked is compared with what was asked. An approval
+    from before that was kept has the hash of the part alone, which was adjusted or not."""
+    was, there = {p["id"]: p for p in approved["parts"]}, {p["id"] for p in parts}
+    same = lambda old, new: old["asked"] == new["asked"] if "asked" in old else old["rev"] in (new["asked"], new["rev"])  # noqa: E731
+    out = [_change(p, "changed" if p["id"] in was else "added") for p in parts if not same(was.get(p["id"], {"rev": ""}), p)]
+    out += [_change(p, "removed") for p in approved["parts"] if p["id"] not in there]
+    old = {k: approved.get("asked", {}).get(k) or rev_of(approved.get(k, every[k])) for k in NAMES}
+    differs = [k for k in NAMES if old[k] != every["asked"][k] and ("asked" in approved or old[k] != rev_of(every[k]))]
     place = lambda whole: (whole.get("sound") or {}).get("place")  # noqa: E731
-    odd = [names[k] for k in differs] + (["the sound of the place"] if place(approved) != place(every) else [])
+    odd = [NAMES[k] for k in differs] + (["the sound of the place"] if place(approved) != place(every) else [])
     return out + [{"id": "", "n": 0, "title": t, "what": "changed"} for t in odd]
 
 
 def unsupported(approved: dict) -> list[dict]:
-    """The approved parts the full words of the recording do not support and nobody has looked at yet: like ``changes``,
-    with ``what`` = unsupported and ``why``."""
-    parts = {p["id"]: p for p in approved["parts"]}
-    return [
-        {"id": u["id"], "n": parts[u["id"]]["n"], "title": parts[u["id"]]["title"], "what": "unsupported", "why": u["why"]}
-        for u in approved["unsupported"]
-        if not u["accepted"]
-    ]
+    """What nobody has answered yet: the approved parts the full words of the recording do not support, and the items a step
+    cannot make by its own rule. Like ``changes``, with ``what`` = unsupported or item, ``why`` and the ``rev`` it was said
+    about; an item has its ``key`` and says it in a sentence (``said``)."""
+    parts, out = {p["id"]: p for p in approved["parts"]}, []
+    names = {key: name for own in bind.items(approved).values() for key, name in own.items()}
+    for u in (u for u in approved["unsupported"] if not u["accepted"] and ("key" not in u or u["key"] in names)):
+        row = _change(parts.get(u["id"], {"id": "", "n": 0, "title": ""}), "unsupported", why=u["why"], rev=u["rev"])
+        out.append(row | {"what": "item", "key": u["key"], "said": _sentence(names[u["key"]], u["why"])} if "key" in u else row)
+    return out
+
+
+def _sentence(name: str, why: str) -> str:
+    """Part 1: the card "Lake" has no room beside the face."""
+    return f"{name.replace(', ', ': ', 1)}{why[2:] if why.startswith('it ') else ': ' + why}".rstrip(".") + "."
+
+
+def question(rows: list[dict]) -> str:
+    """The one question about every item no step can make: the page, the command line and an agent answer the same."""
+    said = [r["said"] for r in rows if r["what"] == "item"]
+    return f"{' '.join(said)} Continue without {'it' if len(said) == 1 else 'them'}?" if said else ""
+
+
+def _versions(approved: dict) -> dict[str, str]:
+    """Item, or part for what the full words say of it -> the version an answer is about. A name made from the item itself
+    (``pins.identity``) says it all; what else changes about its part is no new question."""
+    own = dict(approved.get("asked") or {k: rev_of(approved.get(k)) for k in NAMES})
+    for p in approved["parts"]:
+        words, drawing = [p[k] for k in ("id", "file", "t0", "t1", "trims")], p.get("plugin")
+        own |= {p["id"]: rev_of([words, drawing]), pins.identity(p, "words"): rev_of(words)}
+        own[pins.identity(p, "plugin")] = rev_of([p["id"], drawing])
+    return own | {key: own.get(key, key) for names in bind.items(approved).values() for key in names}
+
+
+def _revs(parts: list[dict], every: dict) -> set[str]:
+    """What an answer can be about. The hash of a whole part is in the answers of earlier versions."""
+    return {p[k] for p in parts for k in ("asked", "rev")} | set(_versions({**every, "parts": parts}).values())
 
 
 # -------------------------------------------------------------------------------------------------------- the approval
@@ -195,9 +214,11 @@ def load(run: Path) -> dict | None:
     return read_artifact(path, "storyboard_approved") if path.is_file() else None
 
 
-def current(take: Path, run: Path, prof: str, entries: dict | None = None) -> tuple[dict, str, dict, dict, dict] | None:
+def current(
+    take: Path, run: Path, prof: str, entries: dict | None = None, profile: Any = None
+) -> tuple[dict, str, dict, dict, dict] | None:
     """(document, its version, edits in force, the words of its parts, the words of its recordings): what the storyboard
-    page shows now. ``entries``: with these edits instead."""
+    page shows now. ``entries``: with these edits instead. ``profile``: the settings, for what the steps can make."""
     from ..serve.storyboard import Boards  # noqa: PLC0415 - the page and this read one board the same way
     from . import large_type  # noqa: PLC0415
 
@@ -205,7 +226,8 @@ def current(take: Path, run: Path, prof: str, entries: dict | None = None) -> tu
     if entries is None:
         there = (take / edit_log.LOG).exists() or (take / "edits.json").exists()
         entries = edit_log.snapshot(take) if there else {}
-    got = boards.board(run, prof, entries, take=take)
+    boards.recall(take, run, profile)
+    got = boards.board(run, prof, entries, take=take, profile=profile)
     if got is None:
         return None
     doc, rev, _ = got
@@ -218,8 +240,10 @@ def current(take: Path, run: Path, prof: str, entries: dict | None = None) -> tu
 def said_rev(approved: dict) -> str:
     """The version of what was approved, whoever approved it and when: the check of the finished video depends on this
     much of ``storyboard.json``, so the same storyboard approved again needs no new check."""
-    out = {k: v for k, v in approved.items() if k not in ("schema", "at", "by", "strategy", "unsupported", "without_words")}
-    return rev_of(jsonable(out | {"parts": [{k: v for k, v in p.items() if k != "approved"} for p in approved["parts"]]}))
+    beside = ("schema", "at", "by", "strategy", "unsupported", "without_words", "asked")
+    out = {k: v for k, v in approved.items() if k not in beside}
+    parts = [{k: v for k, v in p.items() if k not in ("approved", "asked")} for p in approved["parts"]]
+    return rev_of(jsonable(out | {"parts": parts}))
 
 
 def without_words(doc: dict) -> dict[str, list]:
@@ -238,7 +262,9 @@ def _frozen(got: tuple, old: dict | None, prof: str, by: str) -> dict:
     was = {(p["id"], p["rev"]): p["approved"] for p in (old or {}).get("parts", [])}
     for p in parts:
         p["approved"] = was.get((p["id"], p["rev"])) or {"at": at, "by": by}
-    revs = {p["id"]: p["rev"] for p in parts}
+    every = whole(doc, entries)
+    revs = _revs(parts, every)
+    answered = by == "profile" or (old or {}).get("by") != "profile"  # what only the profile accepted, the page asks now
     files = {p["file"] for p in parts if p["words"]}
     return {
         "at": at,
@@ -246,12 +272,12 @@ def _frozen(got: tuple, old: dict | None, prof: str, by: str) -> dict:
         "profile": prof,
         "proposal": rev,
         "parts": parts,
-        **whole(doc, entries),
+        **every,
         "strategy": strategy.record(doc, said, entries),
         "heard": {n: [[w["w"], edits.r3(w["t0"]), edits.r3(w["t1"])] for w in heard.get(n, [])] for n in sorted(files)},
         "without_words": without_words(doc),
-        # what the full words said against a part was on the screen when it was approved again
-        "unsupported": [{**u, "accepted": True} for u in (old or {}).get("unsupported", []) if revs.get(u["id"]) == u["rev"]],
+        # what the full words or a step said against it was on the screen when it was approved again
+        "unsupported": [{**u, "accepted": answered} for u in (old or {}).get("unsupported", []) if u["rev"] in revs],
     }
 
 
@@ -264,25 +290,20 @@ def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str |
         agent_rights.check(run, "approve the storyboard", take, profile or prof)
         by = origin.AGENT
         if seen is None:
-            raise RushesError(
-                "usage", "Say which version of the storyboard you looked at.", fix="--seen, from `rushes storyboard view`"
-            )
-    got = current(take, run, prof)
+            fix = "--seen, from `rushes storyboard view`"
+            raise RushesError("usage", "Say which version of the storyboard you looked at.", fix=fix)
+    got = current(take, run, prof, profile=profile)
     if got is None:
         raise RushesError("usage", "There is no storyboard here yet.", fix="Make the storyboard first.")
     doc, _, entries, said, _ = got
     if seen is not None and seen != seen_rev(parts_of(doc, entries, said), whole(doc, entries), load(run)):
-        raise RushesError(
-            "usage", "The storyboard changed since you looked at it.", fix="Look at the newest version, then approve it."
-        )
-    if (
-        by == origin.AGENT
-        and (old := load(run))
-        and old["by"] == "person"
-        and state(run, doc, entries, said)["state"] == "approved"
-    ):
-        return old  # the person approved exactly this already, and that stays theirs
+        fix = "Look at the newest version, then approve it."
+        raise RushesError("usage", "The storyboard changed since you looked at it.", fix=fix)
+    theirs = (load(run) or {}).get("by") == "person"
+    if by == origin.AGENT and theirs and state(run, doc, entries, said)["state"] == "approved":
+        return load(run)  # the person approved exactly this already, and that stays theirs
     if profile is not None:
+        profile = settings(take, run, profile)
         got = (*got[:3], large_type.placed(take, run, profile, *got[:4]), got[4])
     with _LOCK:
         old = load(run)
@@ -297,15 +318,10 @@ def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str |
             answer = entries.get(f"beats/{p['id']}/plugin") or {}
             if answer.get("decision") == "use":
                 choice = p.get("plugin")
-                if (
-                    not choice
-                    or not p["t0"] <= choice["t"] < p["t1"]
-                    or choice["t"] + choice["duration"] > p["t1"] + 0.02
-                    or any(w not in p["words"] for w in choice["anchors"])
-                ):
-                    raise RushesError(
-                        "usage", f"The plugin no longer fits part {p['n']}.", fix="Choose again or keep the recording."
-                    )
+                inside = choice and p["t0"] <= choice["t"] < p["t1"] and choice["t"] + choice["duration"] <= p["t1"] + 0.02
+                if not inside or any(w not in p["words"] for w in choice["anchors"]):
+                    fix = "Choose again or keep the recording."
+                    raise RushesError("usage", f"The plugin no longer fits part {p['n']}.", fix=fix)
                 if (p["id"], p["rev"]) not in previous:
                     plugins.verify(choice, Path(run) / "work")
         write_artifact(Path(run) / FILE, "storyboard_approved", out)
@@ -320,7 +336,7 @@ def counts(ctx: Ctx, run: Path, approved: dict | None) -> bool:
 
 
 def state(run: Path, doc: dict, entries: dict, said: dict[str, dict], *, ctx: Ctx | None = None) -> dict:
-    """Where the approval stands, for the page: ``{state: none | approved | changed, seen, at, by, changes}``. ``seen`` is
+    """Where the approval stands, for the page: ``{state: none | approved | changed, seen, at, by, changes, question}``. ``seen`` is
     the version of what is shown, which the page sends back when the person approves it. ``ctx``: only an approval that
     ``counts`` is said."""
     parts, every = parts_of(doc, entries, said), whole(doc, entries)
@@ -328,11 +344,10 @@ def state(run: Path, doc: dict, entries: dict, said: dict[str, dict], *, ctx: Ct
     seen = seen_rev(parts, every, approved)
     out: dict[str, Any] = {"state": "none", "seen": seen, "at": None, "by": None, "changes": []}
     if approved is not None and (ctx is None or counts(ctx, run, approved)):
-        diff = changes(approved, parts, every)
-        shown = {(p["id"], p["rev"]) for p in parts}
-        open_ = {u["id"] for u in approved["unsupported"] if (u["id"], u["rev"]) in shown}
-        diff += [u for u in unsupported(approved) if u["id"] in open_]
+        revs = _revs(parts, every)
+        diff = changes(approved, parts, every) + [u for u in unsupported(approved) if u["rev"] in revs]
         out |= {"state": "changed" if diff else "approved", "at": approved["at"], "by": approved["by"], "changes": diff}
+        out |= {"question": ask} if (ask := question(diff)) else {}
     return out
 
 
@@ -408,7 +423,7 @@ def wanted(ctx: Ctx, entries: dict) -> tuple[dict[str, list], bool]:
     mode, approved = mode_of(ctx), load(run_folder(ctx))
     if approved is None and mode == "off":
         return {}, False
-    got, waits = current(Path(ctx.take), run_folder(ctx), ctx.profile.name, entries), False
+    got, waits = current(Path(ctx.take), run_folder(ctx), ctx.profile.name, entries, ctx.profile), False
     if got is not None:
         doc, _, _, said, _ = got
         if approved is None or changes(approved, parts_of(doc, entries, said), whole(doc, entries)):
@@ -421,11 +436,16 @@ def wanted(ctx: Ctx, entries: dict) -> tuple[dict[str, list], bool]:
 
 
 # ------------------------------------------------------------------------------------------------------- the holding
+class MissingItem(RushesError):
+    """An approved result is missing. Further steps wait for the same repair, even before they start."""
+
+
 class Gate:
     """One run and the approved storyboard. ``ctx._shared["storyboard"]`` while there is something to wait for or to
     follow; without a setting and without an approval there is no gate at all."""
 
     def __init__(self, ctx: Ctx, mode: str):
+        self.scan_pending = False
         self.mode = mode
         self.run = run_folder(ctx)
         self.lock = threading.Lock()
@@ -437,7 +457,7 @@ class Gate:
     def _refusal(self, ctx: Ctx) -> RushesError | None:
         """Why a person has to look first, or None."""
         approved = load(self.run)
-        got = current(Path(ctx.take), self.run, ctx.profile.name)
+        got = current(Path(ctx.take), self.run, ctx.profile.name, profile=ctx.profile)
         if approved is None or not counts(ctx, self.run, approved):
             if got is None:
                 return self._error(ctx, "There is no storyboard yet. It comes first, before anything heavy starts.", make=True)
@@ -453,7 +473,9 @@ class Gate:
     def plain(self) -> bool:
         """Whether ``hold`` has nothing to say or to approve but what each step is asked, so that it can be answered as
         soon as the light steps are known to be finished."""
-        return self.mode != "auto" and not self.closed and not (load(self.run) or {}).get("unsupported")
+        return (
+            self.mode != "auto" and not self.closed and all("key" in u for u in (load(self.run) or {}).get("unsupported") or [])
+        )
 
     def _error(self, ctx: Ctx, message: str, *, make: bool = False) -> RushesError:
         from ..publish.in_step import typed  # noqa: PLC0415
@@ -481,19 +503,27 @@ class Gate:
     def _bind(self, ctx: Ctx) -> RushesError | None:
         """The approved parts on the full words: what each step is asked, or which part the recording does not support."""
         if not all(ctx.w(f"{n}.json").is_file() for n in ("words", "ingest")):
-            return None  # a run of one step in an empty folder: the step itself says what is missing
+            return self._error(ctx, "The recording and transcript are needed to place the approved parts.")
         words, ing = read_artifact(ctx.w("words.json"), "words"), read_artifact(ctx.w("ingest.json"), "ingest")
         with _LOCK:
             approved = load(self.run)
             rows = bind.fit(approved, words, ing)
-            known = {(u["id"], u["why"]) for u in approved["unsupported"] if u["accepted"]}
+            try:
+                assignments = bind.pins_of(approved, rows, ing, beat=cuts_on_beat(ctx))
+            except RushesError as e:
+                raise MissingItem(e.kind, e.message, fix=e.fix) from e
+            known = {(u["id"], u["why"]) for u in approved["unsupported"] if u["accepted"] and "key" not in u}
+            of = _versions(approved)
+            auto = self.mode == "auto"
             found = [
-                {"id": p["id"], "rev": p["rev"], "why": r["why"], "accepted": self.mode == "auto" or (p["id"], r["why"]) in known}
+                {"id": p["id"], "rev": of[p["id"]], "why": r["why"], "accepted": auto or (p["id"], r["why"]) in known}
                 for p, r in zip(approved["parts"], rows)
                 if r["why"]
             ]
-            if found != approved["unsupported"]:
-                approved["unsupported"] = found
+            # an item nobody answered is asked about again by its step, if that is still so
+            rows = found + [u for u in approved["unsupported"] if u["accepted"] and "key" in u]
+            if rows != approved["unsupported"]:
+                approved["unsupported"] = rows
                 write_artifact(self.run / FILE, "storyboard_approved", approved)
         if open_ := unsupported(approved):
             first, more = open_[0], len(open_) - 1
@@ -504,7 +534,7 @@ class Gate:
         for u in found:
             n = next(p["n"] for p in approved["parts"] if p["id"] == u["id"])
             ctx.events.notice("warning", f"storyboard: part {n} does not fit the recording: {u['why']}")
-        pins.write(ctx.work, bind.pins_of(approved, rows, ing, beat=cuts_on_beat(ctx)))
+        pins.write(ctx.work, assignments, approved)
         self._name_left_out(ctx)
         return None
 
@@ -512,7 +542,7 @@ class Gate:
         """The approval wins over a style that changed since, and the run says so."""
         from . import offers  # noqa: PLC0415
 
-        got = current(Path(ctx.take), self.run, ctx.profile.name)
+        got = current(Path(ctx.take), self.run, ctx.profile.name, profile=ctx.profile)
         if got is None:
             return
         try:
@@ -537,6 +567,45 @@ class Gate:
         except RushesError as e:
             return e
 
+    def after(self, ctx: Ctx, name: str) -> RushesError | None:
+        """Hold new work as soon as a producer leaves an approved item missing. What it cannot make by its own rule is one
+        question (``_ask``); a missing file or a failed tool is a fault."""
+        open_: list[dict] = []
+        if not (problems := missing(ctx, name, open_)):
+            return self._ask(ctx, open_) if open_ else None
+        fix = "If a file or tool was missing, put it back and try again. If not, change this in the storyboard."
+        for problem in problems[1:]:
+            log(f"{name}: {problem}")
+        others = len(problems) - 1
+        more = f" {others} more {'is' if others == 1 else 'are'} affected (see the log)." if others else ""
+        err = MissingItem("gate_failed", problems[0] + more, fix=fix)
+        with self.lock:
+            self._answer = (err,)
+        return err
+
+    def _ask(self, ctx: Ctx, items: list[dict]) -> RushesError | None:
+        """Ask a person once whether to go on without these items; the yes is kept in the approval, by item and reason. An
+        approval that nobody gave (``auto``) goes on and says so."""
+        with _LOCK:
+            approved = load(self.run)
+            alone, keys = approved["by"] == "profile", {i["key"] for i in items}
+            versions = _versions(approved)
+            rows = [u for u in approved["unsupported"] if u.get("key") not in keys]
+            rows += [{**i, "rev": versions[i["key"]], "accepted": False} for i in items]
+            asked = [u for u in unsupported(approved | {"unsupported": rows}) if "key" in u]
+            rows = [u | {"accepted": u["accepted"] or alone} for u in rows]
+            write_artifact(self.run / FILE, "storyboard_approved", approved | {"unsupported": rows})
+        if alone:
+            for u in asked:
+                ctx.events.notice("warning", f"The video goes on without it. {u['said']}")
+            return None
+        err = self._error(ctx, question(asked))
+        if any(i["why"] == follow_cut.PRIVATE for i in items):
+            err.fix += ". Or change what counts as private and run the privacy scan again"
+        with self.lock:
+            self._answer = (err,)
+        return err
+
     def hold(self, ctx: Ctx, name: str) -> RushesError | None:
         """Why step ``name`` may not start, or None. Answered once per run, after its light steps are done."""
         if name in LIGHT:
@@ -545,6 +614,22 @@ class Gate:
             if self._answer is None:
                 self._answer = (self._settle(ctx),)
             return self._answer[0]
+
+
+def missing(ctx: Ctx, name: str, open_: list[dict] | None = None) -> list[str]:
+    """What step ``name`` was asked for by the approved storyboard and did not make (``check.missing``)."""
+    from . import check
+
+    owner = "cut" if name == "scan" else name
+    if owner not in bind.STEPS:
+        return []
+    try:
+        if (approved := load(run_folder(ctx))) is None:
+            return ["The storyboard approval is missing."]
+        pending = name == "cut" and getattr(ctx._shared.get("storyboard"), "scan_pending", False)
+        return check.missing(ctx, owner, approved, pending=pending, open_=open_)
+    except (RushesError, OSError):
+        return ["The storyboard approval could not be read."]
 
 
 def _name(part: dict) -> str:

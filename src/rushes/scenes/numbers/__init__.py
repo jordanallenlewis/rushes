@@ -76,6 +76,8 @@ def place(
     doc = row["scene"]["data"]
     until = float(row.get("until", row["t"]))
     inside = [k for k, t in enumerate(took) if float(row["t"]) - SAME_S <= t <= until + SAME_S]
+    if "opening_end" in row:
+        inside = [k for k in inside if (words[k].t0 < row["opening_end"]) == row["front"]]
     if not inside:
         return None, "the words it is shown on are not in the video any more"
     runs: list[list[int]] = [[inside[0]]]

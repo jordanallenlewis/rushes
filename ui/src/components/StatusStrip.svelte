@@ -23,7 +23,8 @@
   const early = $derived(summary.starting || summary.kind === 'starting');
   const cur = $derived(early ? null : leadStage(run, lastSecs));
   const progress = $derived(early ? null : overallProgress(run, lastSecs));
-  const going = $derived(['running', 'paused', 'starting'].includes(summary.kind));
+  const finishing = $derived(summary.finishing && (summary.needsYou?.next === 'retry' || !!summary.failure?.storyboardMissing));
+  const going = $derived(['running', 'paused', 'starting'].includes(summary.kind) || finishing);
   const eta = $derived.by(() => {
     const text = summary.eta.text;
     if (!text) return summary.kind === 'starting' ? { text: 'estimating…', known: false } : null;
@@ -74,6 +75,10 @@
   }
 </script>
 
+{#snippet recovery()}
+  <button class="btn primary" disabled={busy} onclick={onretry}>Try again</button>
+  <button class="btn" disabled={busy} onclick={onboard}>Edit storyboard</button>
+{/snippet}
 <section class="status-strip {summary.kind}">
   <div class="top">
     <h1 role={summary.failure ? 'alert' : undefined} aria-live="polite">{summary.headline}</h1>
@@ -88,11 +93,13 @@
     {:else if summary.kind === 'needs-you' && summary.needsYou && !readOnly}
       {#if summary.needsYou.group === 'cut'}<button class="btn watch" onclick={onreview}><Icon name="play" />Watch the cut</button>{/if}
       {#if summary.needsYou.next === 'sign'}<button class="btn primary" disabled={busy} onclick={onsign}>Sign off the {summary.needsYou.group}</button>
+      {:else if summary.needsYou.next === 'retry'}{@render recovery()}
       {:else if summary.needsYou.next === 'build'}<button class="btn primary" disabled={busy} onclick={onresume}>{summary.needsYou.resumes ? 'Continue' : 'Build'}</button>
       {:else}<button class="btn primary" onclick={onboard}>Open the storyboard</button>{/if}
     {:else if summary.failure}
       <button class="btn ghost" aria-expanded={detailsOpen} onclick={ontoggle}>Details</button>
-      {#if detailsOpen && (summary.failure.remedy || finalCheck)}<!-- repair actions below -->
+      {#if summary.failure.storyboardMissing && !readOnly}{@render recovery()}
+      {:else if detailsOpen && (summary.failure.remedy || finalCheck)}<!-- repair actions below -->
       {:else if summary.failure.remedy && !readOnly}
         <button class="btn primary" disabled={busy || summary.finishing} onclick={() => onremedy(summary.failure!.remedy!.primary)}>{summary.failure.remedy.primary.label}</button>
       {:else if finalCheck}
@@ -105,6 +112,7 @@
   {#if going}
     <div class="meter" role="progressbar" aria-label="Edit progress" aria-valuenow={progress == null ? undefined : Math.round(progress * 100)}><i style:width={(progress ?? 0) * 100 + '%'}></i></div>
   {/if}
+  {#if finishing}<p class="why">The remaining steps are finishing. You can continue after that.</p>{/if}
   {#if summary.failure && !detailsOpen}<p class="why">{summary.failure.why}</p>{/if}
   {#if summary.kind === 'needs-you' && summary.needsYou}<p class="why">{summary.needsYou.group ? `This covers ${summary.needsYou.covers}.` : summary.needsYou.covers}</p>{/if}
   {#if detailsOpen && summary.kind === 'failed' && summary.failure}
@@ -182,8 +190,8 @@
     .top { gap: var(--s-3); }
     h1 { font-size: var(--fs-lg); min-width: 0; }
     /* what goes on has a line of its own, so a longer sentence never moves the picture under it */
-    .failed .top, .top:has(.eta, .going, .watch) { flex-wrap: wrap; }
-    .failed h1, .top:has(.eta, .going, .watch) h1 { flex-basis: 100%; }
+    .failed .top, .needs-you .top, .top:has(.eta, .going) { flex-wrap: wrap; }
+    .failed h1, .needs-you h1, .top:has(.eta, .going) h1 { flex-basis: 100%; }
     .top .eta { flex: 1; text-align: left; }
     .top .going { margin-left: auto; }
   }
@@ -197,7 +205,7 @@
   .finishing { color: var(--c-danger); }
   .technical { margin-top: var(--s-6); color: var(--c-muted); font-size: var(--fs-sm); }
   .failed .btn.sm { margin-top: var(--s-4); }
-  .failed .why { overflow-wrap: anywhere; }
+  .failed .why, .failed h1, .needs-you h1 { overflow-wrap: anywhere; }
   .failed .actions .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .repair { min-width: 0; max-width: 100%; }
   .technical pre { white-space: pre-wrap; user-select: text; margin-top: var(--s-4); padding: var(--s-4); border-radius: var(--r-sm); background: var(--c-raised); overflow-wrap: anywhere; }

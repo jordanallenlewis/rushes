@@ -62,6 +62,29 @@ def test_vetoing_one_source_card_split_fragment_keeps_the_other():
     assert {(m["id"], m["rev"]) for m in again.moves} == {(m["id"], m["rev"]) for m in first.moves if m["id"] != victim["id"]}
 
 
+def test_both_pieces_of_one_approved_move_stay_rejected():
+    """A source card splits an approved push in two, each with a row of its own in Review (#1326)."""
+    from rushes.picture.moves import move_edit
+
+    one, two, other = [("one/camera", 2.0), ("one/camera", 6.0), ("two/camera", 9.0)]
+    row = lambda k, ask, t: {"id": f"move:{k}", "rev": "a" * 8, "kind": "push-in", "src": t, "key": ["push-in", 0, round(t * 1000), ask]}  # noqa: E731  # fmt: skip
+    pack = {"schema": "rushes.review_pack/1", "moves": [row(k, *m) for k, m in enumerate((one, two, other))]}
+    no = lambda e: {"id": e["id"], "action": "reject", "rev": e["rev"]}  # noqa: E731
+    gone = lambda ed, m: bool(move_edit(ed["moves"], m[0], "push-in", m[1]).get("hide"))  # noqa: E731
+    both = fb.apply(pack, {"decisions": [no(e) for e in pack["moves"][:2]]}, {}, graphics_anchors={})["edits"]
+    assert gone(both, one) and gone(both, two) and not gone(both, other)
+    first = fb.apply(pack, {"decisions": [no(pack["moves"][0])]}, {}, graphics_anchors={})["edits"]
+    assert gone(first, two), "one rejection is about the whole move"
+    frame = lambda e: {"id": e["id"], "action": "change", "rev": e["rev"], "params": {"scale": 1.2}}  # noqa: E731
+    for out, framed in ((0, 1), (1, 0)):
+        rows = [no(pack["moves"][out]), frame(pack["moves"][framed])]
+        for order in (rows, rows[::-1]):
+            res = fb.apply(pack, {"decisions": order}, {}, graphics_anchors={})
+            assert gone(res["edits"], one) and gone(res["edits"], two), "a framing of the other piece takes nothing back"
+    back = fb.apply(pack, {"decisions": [frame(pack["moves"][0])]}, first, graphics_anchors={})["edits"]
+    assert not gone(back, one), "the same piece framed again is wanted again"
+
+
 def test_a_move_change_takes_only_its_framing(tmp_path):
     ctx = _run_folder(tmp_path)
     _events(ctx)

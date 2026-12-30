@@ -1232,7 +1232,7 @@ whole line, heard = the one wrong word, write = the right word, sure = whether t
 Leave names, grammar and style alone."""
 
 CHAPTERS_TASK = """
-- chapters: 2 to 6 chapters where the subject changes; the first one starts with the opening; title = 2 to 5 words."""
+- chapters: 3 to 6 chapters where the subject changes; the first one starts with the opening; title = 2 to 5 words."""
 
 PICTURES_TASK = """For every beat say:
 - starts: the first three words of the beat, copied, so that nothing lands on the wrong one.

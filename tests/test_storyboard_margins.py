@@ -131,9 +131,8 @@ def test_a_plain_picture_is_never_judged(tmp_path):
     grey = "gradients=s=640x360:r=30:d=3:c0=navy:c1=orange:x0=0:y0=0:x1=640:y1=360:seed=1"
     atomic_ffmpeg(film, "-f", "lavfi", "-i", grey, "-pix_fmt", "yuv420p")
     look, _ = _look([_piece(0.0, 0, 90)], [], check.Film(film, 30.0, 0, (640, 360)), film)
-    look.files = {"plain.mp4": film}
-    ask = {"id": "beat:00", "shows": [{"file": "plain.mp4", "from": 0.0, "still": False}]}
-    assert look._shown(ask, [{"insert": "plain.mp4", "f0": 0, "f1": 90}]) == ""
+    ask = {"key": "beat:00/picture", "id": "beat:00", "show": {"file": "plain.mp4", "from": 0.0, "still": False}}
+    assert look._shown(ask, {"f0": 0, "f1": 90, "clip_f0": 0}, "plain.mp4", film) == ""
     assert "too little detail" in look.unsure[0]["why"]
 
 
@@ -235,15 +234,17 @@ def test_a_camera_move_is_measured_in_the_finished_picture(tmp_path):
     docs = {"words": [], "ingest": {"main": str(still), "duration": 4.0, "offsets": {}}, "edl": {"pieces": pieces}}
     ask = {"key": "beat:00/camera", "id": "beat:00", "words": [], "spans": [[0.0, 4.0]]}
     for size in (0.06, 0.1):
-        docs["moves"] = {"moves": [{"f0": 0, "f1": 120, "scale0": 1.0, "scale1": 1 + size}]}
+        docs["moves"] = {"moves": [{"ask": ask["key"], "f0": 0, "f1": 120, "scale0": 1.0, "scale1": 1 + size}]}
         for name, moved, ok in (("moves", size, True), ("still", 0.0, False)):
             film = tmp_path / f"{name}.mp4"
             grade = ",eq=contrast=1.2:saturation=0.4,drawbox=x=100:y=290:w=440:h=50:c=white:t=fill"
             if moved or not film.exists():  # the no-movement control is identical at both requested zooms
                 atomic_ffmpeg(film, "-i", still, "-vf", big(moved) + grade, "-pix_fmt", "yuv420p")
             clock = check.follow.Clock(pieces, [], 30.0)
-            look = check._Look(clock, docs, check.Film(film, 30.0, 0, (640, 360)), {}, {}, {"cut": []}, "")
-            said = look._moves(ask, "followed")
+            look = check._Look(
+                clock, docs, check.Film(film, 30.0, 0, (640, 360)), {}, {"parts": []}, {"cut": [], "moves": [ask]}, ""
+            )
+            said = look._moves(ask)
             assert look.count["cameras"] == 1 and (said == "") is ok, (size, name, said)
 
 
@@ -258,8 +259,8 @@ def test_a_move_in_a_part_held_still_is_reported():
         (row | {"f0": 200, "f1": 300}, True),
     ):
         docs = {"words": [], "ingest": {}, "edl": {"pieces": pieces}, "moves": {"moves": [move]}}
-        look = check._Look(check.follow.Clock(pieces, [], 30.0), docs, None, {}, {}, {"cut": []}, "")
-        assert (look._moves(ask, "followed") == "") is ok, move
+        look = check._Look(check.follow.Clock(pieces, [], 30.0), docs, None, {}, {"parts": []}, {"cut": [], "moves": [ask]}, "")
+        assert (look._moves(ask) == "") is ok, move
 
 
 # ------------------------------------------------------------------------------------------- whole made-up videos
@@ -406,13 +407,17 @@ def test_a_whole_video_passes_and_every_planted_fault_is_found(tmp_path, sample_
 # ----------------------------------------------------------------------------- what finished edits of real footage taught
 def _look(pieces, words, film, main, **docs):
     clock = check.follow.Clock(pieces, words, 30.0)
-    docs = {"words": words, "ingest": {"main": str(main), "duration": 60.0, "offsets": {}}, "edl": {"pieces": pieces}} | docs
-    parts = {f"beat:0{k}": {"n": k + 1, "title": ""} for k in range(len(pieces))}
+    docs = {
+        "words": words,
+        "ingest": {"main": str(main), "duration": 60.0, "offsets": {}},
+        "edl": {"pieces": pieces, "fps": 30},
+    } | docs
+    parts = [{"id": f"beat:0{k}", "n": k + 1, "title": ""} for k in range(len(pieces))]
     asks = [
         {"key": f"beat:0{k}/words", "id": f"beat:0{k}", "words": [], "sure": [], "spans": [[p["src0"], p["src1"]]]}
         for k, p in enumerate(pieces)
     ]
-    return check._Look(clock, docs, film, {}, parts, {"cut": asks}, ""), asks
+    return check._Look(clock, docs, film, {}, {"parts": parts}, {"cut": asks}, ""), asks
 
 
 def _piece(src0, f0, n, **more):
@@ -438,23 +443,23 @@ def test_a_held_stretch_is_compared_with_the_frame_it_holds(scenes):
     assert check.source_s(piece, 60, 30.0) == pytest.approx(3.0 + 29 / 30)
     film = check.Film(scenes, 30.0, 119 - 45, (640, 360))  # the middle of the part shows frame 119, the last of its place
     look, asks = _look([piece], [], film, scenes)
-    assert look._cut(asks[0], "followed") == "" and look.count["pictures"] == 1 and not look.unsure
+    assert look._cut(asks[0]) == "" and look.count["pictures"] == 1 and not look.unsure
 
 
 def test_another_part_is_known_by_the_picture_that_fits_best(scenes):
     pieces = [_piece(0.5, 0, 60), _piece(4.5, 60, 60)]
     right, wrong = check.Film(scenes, 30.0, 15, (640, 360)), check.Film(scenes, 30.0, 135, (640, 360))
     look, asks = _look(pieces, [], right, scenes)
-    assert look._cut(asks[0], "followed") == "" and not look.unsure
+    assert look._cut(asks[0]) == "" and not look.unsure
     look, asks = _look(pieces, [], wrong, scenes)
-    assert look._cut(asks[0], "followed") == "part 2 is seen there instead"
+    assert look._cut(asks[0]) == "part 2 is seen there instead"
 
 
 def test_two_parts_that_look_alike_are_no_fault(scenes, monkeypatch):
     look, asks = _look([_piece(0.5, 0, 60), _piece(4.5, 60, 60)], [], check.Film(scenes, 30.0, 15, (640, 360)), scenes)
     points = iter([80, 100])  # the other part fits a little better: nobody can say which one it is
     monkeypatch.setattr(check, "spots", lambda *_: (next(points), 1.0))
-    assert look._cut(asks[0], "followed") == "" and "too much like part 2" in look.unsure[0]["why"]
+    assert look._cut(asks[0]) == "" and "too much like part 2" in look.unsure[0]["why"]
 
 
 def test_a_short_or_silent_stretch_never_stops_a_video():
@@ -476,7 +481,8 @@ def test_a_short_or_silent_stretch_never_stops_a_video():
 
 def test_a_tiny_camera_move_is_not_measured(scenes):
     pieces = [_piece(0.0, 0, 90)]
-    move = {"moves": [{"f0": 0, "f1": 3, "scale0": 1.0, "scale1": 1.0002}]}
+    move = {"moves": [{"ask": "beat:00/camera", "f0": 0, "f1": 3, "scale0": 1.0, "scale1": 1.0002}]}
     look, _ = _look(pieces, [], check.Film(scenes, 30.0, 0, (640, 360)), scenes, moves=move)
     ask = {"key": "beat:00/camera", "id": "beat:00", "words": [], "spans": [[0.0, 3.0]]}
-    assert look._moves(ask, "followed") == "" and look.count["cameras"] == 0
+    look.asks["moves"] = [ask]
+    assert look._moves(ask) == "" and look.count["cameras"] == 0

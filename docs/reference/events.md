@@ -76,6 +76,14 @@ without that setting. Nothing failed, so there is no
 did fail, `failed` names it and `waits_for` is absent. The envelope of `rushes run --json` keeps `ok: false`, the kind
 `gate_failed` and exit code 1, and has `waits_for` and `group` in `data`.
 
+When an approved item is missing, `held` and `run_end` include `storyboard_missing: true` in ask mode.
+In auto and off modes the `error` event carries the same flag. The envelope's `data` includes it in every mode.
+Show the message and offer to retry or edit the storyboard. The approval still stands.
+
+Where a step finds no way to make an approved item, for example a card without room beside the face, `held` has no
+`storyboard_missing` and `message` asks once: "Continue without it?". Approving the storyboard again is the yes. It holds
+for later runs while the reason is the same.
+
 ## Reporting progress
 
 The execution graph includes stages that write empty results or pass their input through unchanged.
@@ -108,7 +116,7 @@ Every event has `schema`, `type`, `seq`, `t` (Unix seconds), `run` and `stage` (
 | `decided` | agent mind: `message`, `reason`, `chosen` (null: nothing placed), `rejected`, `confidence` (0-1), `decision_id` (the R2 id, e.g. `move:0123456789`), optional `candidates` |
 | `done` | optional `nothing_to_do`, `secs`, `cache`: `hit` (cached result reused), `miss` (the stage ran), `skip` (the taste leaves the stage off); `note`: why, when known: `stages.skip`, `profile: <stage>.enabled = false` (a stage switched off in its section, such as `profile: matte.enabled = false`; it still writes its empty record, so its `secs` is not zero), `take store` (a hit copied from another taste's run of the take); `lane` |
 | `error` | `kind` (an [error kind](cli.md#error-kinds-and-exit-codes)), `message`, `fix`, `secs`, `lane`, and optional `title` and `detail` (the same in plain words), `reportable` (it looks like a fault in Rushes) and [`failed_checks`](cli.md#commands) with the full list of failed checks |
-| `held` | the stage did not start, it waits for a person and nothing failed: `waits_for` (`signoff` or `storyboard`), `group` (`cut`, `look` or `package`, for a sign-off), `message`, `fix`, `secs` |
+| `held` | the stage waits for a person. Fields include `waits_for` (`signoff` or `storyboard`), optional `group` or `storyboard_missing`, `message`, `fix` and `secs` |
 | `model` | the local model the run will ask, `stage` null: `state` (`loading`: its server loads it again after a sleep; then `ready`, or `down` when it did not come), `secs` since it was asked. Nothing is sent for a model that is awake |
 | `run_end` | `ok`, `failed` (the stage, or `null`), `secs`; when the run waits for a person: `waits_for`, `group`, `message`, `fix`; when the run could not start: `kind` (`locked`, or the error kind of an engine or model that is missing), `message`, `fix` |
 

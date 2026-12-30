@@ -5,6 +5,9 @@ playing order per word, and stretches without words. Every run of approved words
 taken out is cut speech like any other. Private or damaged words and later edits by the person come before the storyboard.
 
 Invariants:
+- Chapter replacements apply to the approved cut. Test: tests/test_storyboard_bind.py::test_review_replaces_only_the_chapters_it_names
+- Every retained interval must still play. Test: tests/test_storyboard_bind.py::test_review_allows_only_the_interval_left_out
+- A privacy removal cannot quote the part. Test: tests/test_storyboard_bind.py::test_a_partial_privacy_drop_does_not_quote_the_part
 - The approved words play, in the approved order, and nothing else. Test: tests/test_storyboard_bind.py::test_the_cut_plays_the_approved_words_in_the_approved_order
 - A stretch a person left out or put in in Review wins over the storyboard, and its part says so; without it the approved
   cut is back. Test: tests/test_storyboard_bind.py::test_a_change_by_hand_wins_over_the_storyboard
@@ -13,15 +16,42 @@ Invariants:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import Any
 
-from .. import cut_spans
+from .. import cut_spans, word_cuts
 from . import pins
 
 HAND = "changed by you in Review"
+PRIVATE = "something private is said in it"
 PLANNED = "the approved storyboard has it here"  # why a stretch without words is in the edit
+CHAPTER_S = 1.5  # a chapter starts this close before the first word of its part
 NEAR_S = 0.25  # a stretch without words is as approved when its length is this close
+
+
+def chapters(
+    asks: list[dict], parts: list[dict], words: list[dict], plays: set[int], of_word: dict[int, int], edl: dict, edits: dict
+) -> dict[str, str]:
+    """Per approved chapter what a person has to know, "" when it stands at its moment with its title. A list said in Review
+    replaces them, also an empty one. One the cut has no place for is left out, and that is said."""
+    body, got = [p for p in edl["pieces"] if not p.get("cold_open")], edl.get("chapters") or []
+    first = {a["id"]: next((i for i in a["words"] if i in plays), None) for a in parts}
+    said, out = {c["id"]: c["title"] for c in edits.get("chapters") or [] if "id" in c}, {}
+    for a in asks:
+        i = first.get(a["id"])
+        title = said.get(of_word.get(i)) if "chapters" in edits else a["title"]
+        if title is None:
+            out[a["key"]] = HAND
+            continue
+        mid = (words[i]["t0"] + words[i]["t1"]) / 2 if i is not None else math.inf
+        at = next((p["out0"] + mid - p["src0"] for p in body if p["src0"] <= mid < p["src1"]), -1.0)
+        near = [
+            g["title"] for g in got if g["t"] <= at and (g is got[0] or at - g["t"] < CHAPTER_S)
+        ]  # the first starts the video
+        why = "nobody speaks in this part" if i is None else "the chapters are too few, too close together or turned off"
+        out[a["key"]] = "" if " ".join(title.split()) in near else f'the chapter "{title}" is left out, because {why}'
+    return out
 
 
 class Board:
@@ -31,12 +61,13 @@ class Board:
     ):  # fmt: skip
         self.asks = asks
         self.parts = [a for a in asks if a["key"].endswith("/words")]
-        self.chapters = next((a for a in asks if a["key"] == "chapters"), None)
+        self.chapters = [a for a in asks if "/chapter:" in a["key"]]
         self.end_card = any(a["key"] == "end" for a in asks)
         self.of_word = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
         self.private, self.cut, self.keep = private, cut, keep
-        self.taken: list[list[float]] = []  # what a person left out by hand of the stretches without words (seconds)
+        self.taken: list[tuple[float, float]] = []  # what a person left out by hand of the stretches without words (seconds)
         self.added: list[tuple[float, float, int]] = []  # what they put in: start, end, the part it plays in or after
+        self.shy: list[tuple[float, float]] = []  # loud stretches beside something private
         self.gone: dict[int, str] = {}  # approved word -> why it does not play
         self.sure = {i for a in self.parts for i in a["sure"]}
         others = {i for a in self.parts if not a.get("again") for i in a["words"]}
@@ -49,17 +80,12 @@ class Board:
                     self.order.setdefault(i, k)
         self.back = {i for sid in keep - private for i, s in self.of_word.items() if s == sid} - self.order.keys()
         for i in sorted(self.back):  # put back in Review: with the words before it, or the ones after it at the start
-            near = self.order.get(i - 1, next((self.order[j] for j in sorted(self.order) if j > i), 0))
-            self.order[i] = near
+            self.order[i] = self.order.get(i - 1, next((self.order[j] for j in sorted(self.order) if j > i), 0))
         self.rows, self.real = [], {}
         top = max((s["id"] for s in sents), default=0) + 1
         for s in sents:
             wanted = [i for i in range(s["w0"], s["w1"] + 1) if i in self.order]
-            why = ""
-            if s["id"] in private:
-                why = "something private is said in it"
-            elif s["id"] in cut:
-                why = HAND
+            why = PRIVATE if s["id"] in private else HAND if s["id"] in cut else ""
             for a, b in _runs(wanted):
                 ws = words[a : b + 1]
                 reason = why or ("" if s["id"] in keep or not damaged(ws) else "the picture is damaged there")
@@ -76,9 +102,7 @@ class Board:
 
     def rows_of(self, sids: set[int]) -> set[int]:
         """The rows that hold the end of one of these sentences."""
-        last: dict[int, int] = {}
-        for r in self.rows:
-            last[self.real[r["id"]]] = r["id"]
+        last = {self.real[r["id"]]: r["id"] for r in self.rows}
         return {last[s] for s in sids if s in last}
 
     @staticmethod
@@ -114,7 +138,7 @@ class Board:
         ``keep_spans``), and a notice for what they could not change: speech goes by its sentences. A piece keeps its place
         in the approved order; ``why`` is the reason a changed piece carries."""
         silent = lambda p: not self.kept_words or not p.get("sids")  # noqa: E731
-        self.taken = cut_spans.seconds(edits, "cut_spans")
+        self.taken = _cuts(edits, fps)
         speech = words if self.kept_words else []
         out, notes, added = cut_spans.beside_words(pieces, speech, edits, fps, avoid, why, silent)
         self.added += [(a, b, self._part_of(near, words)) for a, b, near in added]
@@ -134,82 +158,100 @@ class Board:
         mid = [(p["src0"] + p["src1"]) / 2 for p in pieces]
         return [next((k for k, a in self.silent if any(t0 <= t <= t1 for t0, t1 in a["spans"])), None) for t in mid]
 
-    def chapter_rows(self, words: list[dict]) -> list[dict]:
+    def chapter_rows(self, words: list[dict], edits: dict) -> list[dict]:
         """The approved chapters as the plan writes them, each at the first word of its part."""
         first = {a["id"]: next((i for i in a["words"] if i in self.kept_words), None) for a in self.parts}
-        got = [(first.get(c["part"]), c["title"]) for c in (self.chapters or {}).get("chapters", [])]
-        return [{"id": self.of_word[i], "title": t, "at": words[i]["t0"]} for i, t in got if i is not None]
+        got = [(first.get(c["id"]), c["title"]) for c in self.chapters]
+        rows = [{"id": self.of_word[i], "title": t, "at": words[i]["t0"]} for i, t in got if i is not None]
+        if "chapters" not in edits:
+            return rows
+        by_id = {c["id"]: c for c in rows}
+        return [by_id.get(c["id"], {}) | c for c in edits["chapters"]]
 
-    def record(self, ctx: Any, words: list[dict], edl: dict, removed: set[int], note: str | None) -> None:
-        """What became of every part, read from the finished cut."""
+    def record(self, ctx: Any, words: list[dict], edl: dict, removed: set[int], by_hand: set[int], note: str | None) -> None:
+        """What became of every part, read from the finished cut. ``by_hand``: the words a person took out."""
         body = [p for p in edl["pieces"] if not p.get("cold_open")]
         mid = lambda w: (w["t0"] + w["t1"]) / 2  # noqa: E731
         plays = {w["i"] for w in words if w["i"] not in removed and any(p["src0"] <= mid(w) < p["src1"] for p in body)}
-        done = [self._part(a, k, words, body, plays, edl, note) for k, a in enumerate(self.parts)]
-        spoken = [bool(a["words"]) for a in self.parts]
-        for k, r in enumerate(done):
+        edits, why, more = ctx.edits(), {}, {}
+        for k, a in enumerate(self.parts):
             put_in = [(t0, t1) for t0, t1, part in self.added if part == k]
             back = {i for i in self.back if self.order[i] == k}
             back |= {w["i"] for w in words if w["i"] in plays and any(t0 <= mid(w) < t1 for t0, t1 in put_in)}
-            if back:
-                r["back"] = sorted(back)
-            if put_in and spoken[k]:
-                more = f"{sum(t1 - t0 for t0, t1 in put_in):.1f} s are put in after it"
-                r |= (
-                    {"state": "adjusted", "why": f"{HAND}: {more}"}
-                    if r["state"] == "followed"
-                    else {"why": f"{r['why']}; {more}"}
-                )
-        if self.chapters:
-            asked, got = [c["title"] for c in self.chapters["chapters"]], [c["title"] for c in edl["chapters"]]
-            if got == asked:
-                done.append(pins.row(self.chapters))
-            elif not ctx.p("plan.chapters", True):
-                done.append(pins.row(self.chapters, "not_possible", "Chapters are turned off for this video."))
-            else:
-                lost = [t for t in asked if t not in got]
-                why = "the video is too short for chapters, or they are too close together" if not got else (
-                    f"no room for {', '.join(lost)}: chapters must be some seconds apart")  # fmt: skip
-                done.append(pins.row(self.chapters, "adjusted" if got else "not_possible", why))
-        done += [pins.row(a) for a in self.asks if a["key"] == "end"]
-        pins.record(ctx, "cut", done)
+            said = HAND if a is self.front and edits.get("cold_open") is not None else ""
+            if not said:
+                why[a["key"]], said = self._part(a, k, body, plays, edl, by_hand, note)
+            if put_in and a["words"]:
+                said = f"{said or HAND}: {sum(t1 - t0 for t0, t1 in put_in):.1f} s are put in after it"
+            more[a["key"]] = {**({"note": said} if said else {}), **({"back": sorted(back)} if back else {})}
+        for key, said in chapters(self.chapters, self.parts, words, plays, self.of_word, edl, edits).items():
+            more[key] = {"note": said} if said else {}
+        pins.record(ctx, "cut", [*self.parts, *self.chapters, *(a for a in self.asks if a["key"] == "end")], why, more=more)
 
-    def _part(self, a: dict, k: int, words: list, body: list, plays: set[int], edl: dict, note: str | None) -> dict:
+    def _part(
+        self, a: dict, k: int, body: list, plays: set[int], edl: dict, by_hand: set[int], note: str | None
+    ) -> tuple[str, str]:  # fmt: skip
+        """Why a part does not play as approved, or what a person changed about it."""
         if not a["spans"]:
-            return pins.row(a, "not_possible", a["why"])
+            return a["why"], ""
         if a is self.front:
-            if edl.get("cold_open"):
-                return pins.row(a)
-            return pins.row(a, "not_possible", note or "the line could not be played twice")
+            private = any(self.of_word.get(i) in self.private for i in a["words"])
+            return ("" if edl.get("cold_open") else PRIVATE if private else note or "the line could not be played twice"), ""
         if not a["words"]:
-            want = sum(t1 - t0 for t0, t1 in a["spans"])
-            got = sum(max(0.0, min(t1, p["src1"]) - max(t0, p["src0"])) for t0, t1 in a["spans"] for p in body)
-            over = lambda s0, s1: sum(max(0.0, min(s1, t1) - max(s0, t0)) for t0, t1 in a["spans"])  # noqa: E731
-            hand = min(max(0.0, want - got), sum(over(s0, s1) for s0, s1 in self.taken))
+            left, hand, why = _coverage(a, self.taken, body, edl["fps"])
             more = sum(t1 - t0 for t0, t1, part in self.added if part == k)
-            if hand > 0.02 or more > 0.02:  # the storyboard gives way to what the person did after it
-                if got <= 0.12 and more <= 0.02:
-                    return pins.row(a, "adjusted", f"{HAND}: this part is left out")
-                said = [f"{hand:.1f} s are left out"] if hand > 0.02 else []
-                said += [f"{more:.1f} s are put in"] if more > 0.02 else []
-                return pins.row(a, "adjusted", f"{HAND}: {' and '.join(said)}")
-            if abs(want - got) <= NEAR_S:
-                return pins.row(a)
-            why = "the picture is damaged there, something private is said, or it already plays in another part"
-            return pins.row(a, "adjusted" if got > 0.12 else "not_possible", f"{want - got:.1f} s are left out: {why}")
-        mine = [i for i in a["words"] if self.order[i] == k]
+            said = [f"{hand:.1f} s are left out"] if hand > 0.02 else []
+            said += [f"{more:.1f} s are put in"] if more > 0.02 else []
+            if not left and more <= 0.02:
+                said = ["this part is left out"]
+            if why and any(x < t1 and t0 < y for x, y in self.shy for t0, t1 in a["spans"]):  # left out beside something private
+                return PRIVATE, ""
+            return why, f"{HAND}: {' and '.join(said)}" if said and not why else ""
         lost = [i for i in a["words"] if (i not in plays or self.order[i] != k) and (i in self.sure or i in self.gone)]
         if not lost:
-            back = {self.of_word[i] for i in self.back if self.order[i] == k}
-            return pins.row(a, "adjusted", f"{HAND}: words are back in it") if back else pins.row(a)
-        i = next((i for i in lost if i in self.gone), lost[0])
-        why = self.gone.get(i) or (
-            "its words already play in another part" if self.order[i] != k else "there is no clean cut around its words"
-        )
-        said = " ".join(words[j]["w"] for j in lost[:6]) + (" ..." if len(lost) > 6 else "")
-        if not any(j in plays for j in mine):
-            return pins.row(a, "not_possible", why)
-        return pins.row(a, "adjusted", f'"{said}" is left out: {why}')
+            return "", f"{HAND}: words are back in it" if any(self.order[i] == k for i in self.back) else ""
+        if all(i in by_hand or self.gone.get(i) == HAND for i in lost):  # also where a privacy rule finds the same words
+            return "", HAND
+        if any(self.of_word.get(i) in self.private for i in lost):
+            return PRIVATE, ""
+        i = next(i for i in lost if self.gone.get(i) != HAND)
+        elsewhere = "its words already play in another part" if self.order[i] != k else "there is no clean cut around its words"
+        return self.gone.get(i) or elsewhere, ""
+
+
+def _cuts(edits: dict, fps: float) -> list[tuple[float, float]]:
+    return [(x / fps, y / fps) for x, y in cut_spans.frames(edits, "cut_spans", fps)]
+
+
+def _coverage(a: dict, taken: list, pieces: list, fps: float) -> tuple[list, float, str]:
+    """Only automatic cuts can move to a beat. Review edits stop at their frame boundaries."""
+    wanted = cut_spans.minus(a["spans"], taken)
+    if taken:
+        wanted = [(x, y) for x, y in wanted if round(y * fps) - round(x * fps) >= fps * cut_spans.SHORTEST_S - 1e-6]
+    hand = sum(y - x for x, y in a["spans"]) - sum(y - x for x, y in wanted)
+    gaps = cut_spans.minus(wanted, [(p["src0"], p["src1"]) for p in pieces if not p.get("cold_open")])
+    lost = sum(b - a for a, b in gaps)
+    slack = 1 / fps + 0.0001 if hand > 0 else NEAR_S
+    why = f"{lost:.1f} s of the approved part are missing" if lost > slack or (wanted and gaps == wanted) else ""
+    return wanted, hand, why
+
+
+def removed_words(docs: dict, words: list[dict]) -> set[int]:
+    """Only speech the current Review edit actually leaves out."""
+    edits = docs.get("edits") or {}
+    cut = set(edits.get("cut") or []) - set(edits.get("keep") or [])
+    removed = {i for s in docs.get("sentences") or [] if s["id"] in cut for i in range(s["w0"], s["w1"] + 1)}
+    if refs := edits.get("cut_words"):
+        hand = (docs.get("trims") or {}).get("hand") or []
+        hits, _ = word_cuts.resolve(refs, words, hand)
+        removed.update(i for indices in hits.values() for i in indices)
+    return removed
+
+
+def missing_footage(a: dict, edl: dict, edits: dict) -> str:
+    """Compare the remaining approved intervals against the final recording spans."""
+    taken = _cuts(edits, edl["fps"]) if edits.get("cut_spans") else []
+    return _coverage(a, taken, edl["pieces"], edl["fps"])[2]
 
 
 def _runs(idx: list[int]) -> list[tuple[int, int]]:

@@ -13,21 +13,21 @@ from rushes.pipeline import CONTENT_KEYED, Stage, cache_key, load_stages, run_fi
 
 # what a person changes -> the steps that read it themselves (what they make then re-runs the rest, by its content)
 READERS = {
-    "cut": {"cut", "scan"},
-    "keep": {"cut", "scan", "captions"},
+    "cut": {"cut", "scan", "qa"},
+    "keep": {"cut", "scan", "captions", "qa"},
     "keep_trims": {"cut", "scan"},
-    "cut_words": {"cut", "scan"},
+    "cut_words": {"cut", "scan", "qa"},
     "cut_spans": {"cut", "scan", "qa"},
     "keep_spans": {"cut", "scan"},
-    "cold_open": {"cut", "scan"},
-    "chapters": {"plan"},
+    "cold_open": {"cut", "scan", "qa"},
+    "chapters": {"plan", "cut", "scan", "qa"},
     "takes": {"retakes"},
     "captions": {"captions"},
     "graphics": {"graphics", "qa"},
     "overlays": {"graphics", "qa"},
-    "moves": {"moves"},
-    "type": {"spokentype"},
-    "broll": {"broll"},
+    "moves": {"moves", "qa"},
+    "type": {"spokentype", "qa"},
+    "broll": {"broll", "qa"},
     "cards": {"cards"},
     "scenes": {"scenes"},
     "layout": {"layout"},
@@ -114,6 +114,14 @@ def test_an_edits_file_with_nothing_in_force_is_no_edits_file(ctx_factory):
     before = _keys(ctx)
     _edit(ctx, cut=[], captions=[], graphics=[])
     assert _keys(ctx) == before
+
+
+def test_an_empty_chapter_list_turns_off_the_approved_chapters(ctx_factory):
+    ctx = _ctx(ctx_factory)
+    before = _keys(ctx)
+    _edit(ctx, chapters=[])
+    after = _keys(ctx)
+    assert {n for n in before if before[n] != after[n]} == READERS["chapters"]
 
 
 def test_a_step_cannot_read_an_edit_it_does_not_declare(ctx_factory, monkeypatch):

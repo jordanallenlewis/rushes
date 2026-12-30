@@ -343,8 +343,12 @@ class Stage:
     edits: tuple[str, ...] = ()  # the sections of the take's edits.json it reads; "redact?": only whether there is any
     pins: list[str] = field(default_factory=list)  # other steps whose part of the approved storyboard it reads too
 
+    @property
+    def pin_paths(self) -> list[str]:
+        return [f"work/pins/{n}.json" for n in dict.fromkeys((self.name, *self.pins))]
+
     def input_paths(self, ctx: "Ctx") -> list[Path]:
-        pins = [p for n in (self.name, *self.pins) if (p := ctx.outdir / "work" / "pins" / f"{n}.json").is_file()]
+        pins = [p for name in self.pin_paths if (p := ctx.outdir / name).is_file()]
         if callable(self.inputs):
             return [*self.inputs(ctx), *pins]
         own = [ctx.take / p.removeprefix("<take>/") if p.startswith("<take>/") else ctx.outdir / p for p in self.inputs]
@@ -352,13 +356,10 @@ class Stage:
 
     def need_list(self, profile: Profile) -> list[str]:
         """The declared needs for ``profile`` (run-folder relative globs)."""
-        if callable(self.needs):
-            return list(self.needs(profile))
-        if self.needs is not None:
-            return list(self.needs)
-        if callable(self.inputs):
-            return []
-        return [p for p in self.inputs if not p.startswith("<take>/")]
+        needs = self.needs(profile) if callable(self.needs) else self.needs
+        if needs is None:
+            needs = [] if callable(self.inputs) else [p for p in self.inputs if not p.startswith("<take>/")]
+        return [*needs, *self.pin_paths]
 
     @property
     def footprint(self) -> list[str]:
@@ -835,7 +836,8 @@ def edits_fp(p: Path, sections: tuple[str, ...] | None = None, data: Any = None)
     view = {}
     for name in data if sections is None else sections:
         value = data.get(name.rstrip("?"))
-        if name == "schema" or value is None or value in ([], {}, ""):
+        # An empty chapter list explicitly removes all approved chapters.
+        if name == "schema" or value is None or (name != "chapters" and value in ([], {}, "")):
             continue
         if name.endswith("?"):
             value = True
@@ -1183,14 +1185,24 @@ def mark(ctx: Ctx, name: str, status: str, **info: Any) -> None:
             "asked_key",
             "plugin_proof",
             "without_model",
+            "storyboard_missing",
         ):
             s.pop(attr, None)
         if status == "done":
             for attr in ("error", "kind", "fix"):
                 s.pop(attr, None)
         before = s.get("key")
+        if info.get("storyboard_missing"):
+            pin = ctx.work / "pins" / f"{'cut' if name == 'scan' else name}.json"
+            stamp = pin.with_name(".approval")
+            if stamp.is_file():
+                info["approval"] = stamp.read_text(encoding="utf-8")
+            if pin.is_file():
+                info["inputs"] = {pin.relative_to(ctx.outdir).as_posix(): run_file_fp(ctx.outdir, {}, pin, name)}
         s.update(status=status, at=now(), **info)
-        if status == "done" and name in REGISTRY:  # after ``info``: a result that was brought back has those of its time
+        if (
+            status == "done" or info.get("storyboard_missing")
+        ) and name in REGISTRY:  # after ``info``: a result that was brought back has those of its time
             s["edits"] = edits_asked(ctx, REGISTRY[name])
             if name == "shorts":
                 s["style"] = style_values(ctx, name)
@@ -1292,16 +1304,18 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
 
         for message in toolreport.preflight(ctx.p, ready, [st.name]):
             ctx.events.notice("warning", message)
+    if not _storyboard_gate(ctx, st.name):
+        return False
     skip = ctx.p("stages.skip") or []
     if st.name in skip:
+        if not _storyboard_gate(ctx, st.name, after=True):
+            return False
         overlays.clear(ctx, st.name)  # a skipped stage shows no overlay
         mark(ctx, st.name, "skipped", note="stages.skip")
         if st.idle:
             st.idle(ctx)
         ctx.events.done("skip", note="stages.skip")
         return True
-    if not _storyboard_gate(ctx, st.name):
-        return False
     prev = load_state(ctx)["stages"].get(st.name, {})
     key = finished_key(ctx, st, prev) or cache_key(ctx, st)  # finished work stays finished, whatever devices are here now
     # a result made by a local fallback while the planned remote worker was busy is keyed by what ran; it stands for
@@ -1315,6 +1329,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         with as_runner():
             if not bad and not plugin_proof.intact(ctx.outdir, st.name, prev):
                 bad.append("the plugin evidence or the video changed")
+            if not bad and (ctx.work / "pins/.approval").is_file():
+                bad = importlib.import_module(".storyboard.approve", __package__).missing(ctx, st.name)
         if bad:  # a corrupt or invalid artifact is a cache miss, not a failure
             have_outputs = False
             add_note(ctx, f"{st.name}: re-running, output unusable ({bad[0]})")
@@ -1326,6 +1342,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         _edits_seen(ctx, st)
         if st.idle:
             st.idle(ctx)
+        if not _storyboard_gate(ctx, st.name, after=True):
+            return False
         _stage_done(ctx, st, "hit")
         return True
     if st.share and not force and _from_store(ctx, st, key):
@@ -1334,6 +1352,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         return False
     kept = importlib.import_module(".kept", __package__)
     if not force and kept.bring_one(ctx, st, key):
+        if not _storyboard_gate(ctx, st.name, after=True):
+            return False
         _stage_done(ctx, st, "hit", note="brought back")
         return True
     asked = cache_key(ctx, st, asked=True) if kept.wanted(ctx) else None
@@ -1405,6 +1425,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         mark(ctx, st.name, "failed", key=None, secs=secs, error="interrupted", kind="interrupted")
         return False
     info = {**ctx.state["stages"].get(st.name, {}), **info}  # engine, backend, fallbacks recorded by ctx.engines
+    if ok and not _storyboard_gate(ctx, st.name, after=True, secs=secs):
+        return False
     if ok:
         # post-run key: a stage may rewrite an input (scan -> edl)
         key = cache_key(ctx, st, drawn=True)
@@ -1452,11 +1474,11 @@ def _program_error(e: Exception) -> RushesError | None:
     )
 
 
-def _stage_failure(ctx: Ctx, name: str, secs: float, err: str, info: dict) -> None:
+def _stage_failure(ctx: Ctx, name: str, secs: float | None, err: str, info: dict) -> None:
     if name == "qa" and info.get("failed_checks"):
         info["qa_inputs"] = qa_inputs(ctx.take, ctx._shared.get("saved_profile", ctx.profile))
-    mark(ctx, name, "failed", key=None, secs=secs, error=err, **info)
-    log(f"{name}: FAILED in {secs}s")
+    mark(ctx, name, "failed", key=None, error=err, **info, **({"secs": secs} if secs is not None else {}))
+    log(f"{name}: FAILED" + (f" in {secs}s" if secs is not None else ""))
     ctx.events.error(
         info.get("kind") or "stage_failed",
         err,
@@ -1465,6 +1487,7 @@ def _stage_failure(ctx: Ctx, name: str, secs: float, err: str, info: dict) -> No
         detail=info["detail"],
         reportable=info["reportable"],
         failed_checks=info.get("failed_checks"),
+        storyboard_missing=info.get("storyboard_missing", False),
     )
 
 
@@ -1526,18 +1549,39 @@ def _bring_back(ctx: Ctx, stages: dict[str, Stage], names: list[str], deps: dict
     kept.bring_back(ctx, stages, names, deps, wait=wait)
 
 
-def _storyboard_gate(ctx: Ctx, name: str) -> bool:
-    """Whether ``name`` may start: a light step always, every other one once the storyboard is settled
-    (``rushes.storyboard.approve``)."""
+def _storyboard_gate(ctx: Ctx, name: str, *, after: bool = False, secs: float | None = None) -> bool:
+    """Before a step, require approval. After it, require the results the storyboard asked for."""
     gate = ctx._shared.get("storyboard")
-    if gate is not None and (err := gate.hold(ctx, name)) is not None:
+    err = None
+    if gate is not None:
+        with as_runner():
+            err = gate.after(ctx, name) if after else gate.hold(ctx, name)
+    if err is not None:
         old = load_state(ctx)["stages"].get(name, {})
+        elapsed = secs if secs is not None else old.get("secs", 0)
+        missing = isinstance(err, importlib.import_module("rushes.storyboard.approve").MissingItem)
+        if missing and gate.mode != "ask":
+            _, _, info = _said(name, err)
+            info.update(storyboard_missing=True, detail=f"{err.message} {err.fix}")
+            _stage_failure(ctx, name, secs, err.message, info)
+            return False
         before = old if old.get("status") == "done" else old.get("before")
-        mark(ctx, name, "held", error=err.message, kind=err.kind, fix=err.fix, before=before)
+        mark(
+            ctx,
+            name,
+            "held",
+            error=err.message,
+            kind=err.kind,
+            fix=err.fix,
+            secs=elapsed,
+            before=None if after else before,
+            storyboard_missing=missing,
+        )
         log(f"{name}: held: {err.message}")
-        ctx.events.held("storyboard", err.message, err.fix)
+        ctx.events.held("storyboard", err.message, err.fix, storyboard_missing=missing)
         return False
-    _unhold(ctx, name)
+    if not after:
+        _unhold(ctx, name)
     return True
 
 
@@ -2329,6 +2373,7 @@ def _run(
     ctx._shared["storyboard"] = gate = storyboard.open_run(ctx)
     now_names = names
     if gate is not None:  # the storyboard is judged once, when everything it is checked against is there
+        gate.scan_pending = "scan" in names and "scan" not in (ctx.p("stages.skip") or []) and ctx.p("scan.enabled", True)
         light = {n for n in names if n in storyboard.LIGHT}
         deps = {n: d if n in light else d | light for n, d in deps.items()}
         if gate.closed:  # nothing is fetched or woken up for steps that may not start

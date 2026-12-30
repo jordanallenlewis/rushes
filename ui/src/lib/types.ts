@@ -585,6 +585,7 @@ export interface FailedCheck {
 }
 
 export interface FailureText {
+  storyboard_missing?: boolean;
   failed_checks?: FailedCheck[];
   title?: string;
   detail?: string;
@@ -598,21 +599,19 @@ export interface ErrorEvent extends EventBase, FailureText {
   fix: string;
   secs?: number;
 }
-/** What a build that stopped without a failure waits for: a person signs a group off, or approves the storyboard. */
-export interface WaitsFor { waits_for: 'signoff' | 'storyboard'; group?: SignoffGroupName; message: string; fix: string }
+/** The next action is sign-off, approval or a retry of an approved item. */
+export interface WaitsFor { waits_for: 'signoff' | 'storyboard'; storyboard_missing?: boolean; group?: SignoffGroupName; message: string; fix: string }
 export interface HeldEvent extends EventBase, WaitsFor {
   type: 'held';
   stage: string;
   secs?: number;
 }
-export interface RunEndEvent extends EventBase, FailureText, Partial<Pick<WaitsFor, 'waits_for' | 'group'>> {
+export interface RunEndEvent extends EventBase, FailureText, Partial<WaitsFor> {
   type: 'run_end';
   ok: boolean;
   failed: string | null;
   secs?: number;
   kind?: string;
-  message?: string;
-  fix?: string;
 }
 export interface FrameEvent extends EventBase {
   type: 'frame';
