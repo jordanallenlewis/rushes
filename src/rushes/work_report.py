@@ -16,7 +16,7 @@ def work_report(ctx: Ctx, names: list[str]) -> dict:
     skip = ctx.p("stages.skip") or []
     switches = {"chapterstrip": "chapters.strip", "sfx": "sound.sfx"}
     if "spokentype" in names and (ctx.p("graphics.type") or {}).get("where", "off") == "off":
-        off["spokentype"] = "Turned off in this style"
+        off["spokentype"] = "Turned off in this taste"
     for name in names:
         if name in skip:
             off[name] = "Skipped for this edit"
@@ -27,7 +27,7 @@ def work_report(ctx: Ctx, names: list[str]) -> dict:
             or ctx.p(f"{name}.engine") in ("off", "none")
             or ctx.p(f"{name}.count") == 0
         ):
-            off[name] = "Turned off in this style"
+            off[name] = "Turned off in this taste"
     if "bokeh" in names and ("matte" in skip or ctx.p("matte.enabled") is False):
         off.setdefault("bokeh", "Background separation is off")
     if "broll" in names and not ctx.p("broll.inserts"):

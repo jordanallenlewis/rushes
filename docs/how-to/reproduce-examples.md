@@ -37,7 +37,7 @@ The recording includes fillers, false starts, pauses and quiet audio. A 30-secon
 
 Rushes made the edit below in one run with an earlier version of
 [`examples/profiles/nasa-interview.toml`](../../examples/profiles/nasa-interview.toml). Today's version of that
-profile draws no cards, so a new run has no link card and its numbers can differ from the table.
+taste draws no cards, so a new run has no link card and its numbers can differ from the table.
 
 | | Original | Rushes |
 |---|---|---|
@@ -59,7 +59,7 @@ SHA-256 of the two source files, before trimming or scaling
 ```
 
 Re-make it from a checkout of this repository. `ffmpeg` range-seeks into NASA's file, so you download about the 52
-seconds you need rather than the whole 5.9 GB interview. The profile uses word-level cuts, the filler aligner and the
+seconds you need rather than the whole 5.9 GB interview. The taste uses word-level cuts, the filler aligner and the
 subject matte, so install those extras and their models first (on a GPU with 10 GB or more, fetch the matte model
 `rushes doctor` names instead of `birefnet-general-lite`):
 
@@ -72,7 +72,7 @@ mkdir -p take
 ffmpeg -y -ss 129.45 -to 181.75 -i "$SVS/a010000/a014500/a014553/Gavin_SVS_Final_Questions_2.mp4" \
   -vf scale=1920:1080 -c:v libx264 -crf 16 -c:a aac -b:a 256k take/cam.mp4
 curl --fail --location -o take/screen-gistemp.mp4 "$SVS/a000000/a005200/a005207/2023GISTEMP_Map_HD.mp4"
-rushes run ./take --profile nasa-interview --profile-path examples/profiles
+rushes run ./take --taste nasa-interview --taste-path examples/profiles
 rushes showcase ./take/_rushes/nasa-interview      # 60-90 s layer-by-layer reel of what each stage did
 ```
 
@@ -89,8 +89,8 @@ rushes showcase <run> --length 75 --layers raw,cuts,audio,captions,final --out r
 ```
 
 Rushes selects high-change 3-8 second windows from the EDL, captions, moves, overlays, B-roll and sound decisions. It
-uses the canonical order—raw, cuts, mastered audio, captions, moves, the combined matte/bokeh/camera-overlay layer,
-the combined graphics/B-roll layer, soundscape, final—and omits a layer that the run profile switched off. Combined
+starts with raw footage, then shows cuts, mastered audio, captions, moves, the combined matte/bokeh/camera-overlay layer,
+the combined graphics/B-roll layer, soundscape and the final video. It skips layers your taste switched off. Combined
 labels are intentional: those stages cannot always be demonstrated independently from their shared output.
 
 Each clip is content-addressed in the same user range-cache area used by heavy stages. Repeating the command is a

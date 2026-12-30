@@ -16,12 +16,12 @@ export const TOPICS = [
   { id: 'models', label: 'Downloads that help', about: 'A missing part would make your edit better.' },
   { id: 'devices', label: 'Devices', about: 'A paired device came or went, asks for something or gets no answer.' },
   { id: 'storage', label: 'Storage', about: 'Little space is left for the project you opened.' },
-  { id: 'styles', label: 'Shared styles', about: 'A style you use has a newer version.' },
+  { id: 'styles', label: 'Shared tastes', about: 'A taste you use has a newer version.' },
 ] as const;
 export type Topic = (typeof TOPICS)[number]['id'] | 'app';
 
 export interface NoticeAction { label: string; run: () => void }
-export interface NoticeProgress { done: number; total: number; text: string }
+export interface NoticeProgress { done: number; total: number; text: string; paused?: boolean }
 
 export interface NoticeInput {
   /** Notices with the same key are one notice: a later one takes the place of the earlier one. */

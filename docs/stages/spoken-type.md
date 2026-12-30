@@ -4,6 +4,9 @@
 
 ## What it does
 
+Only confirmed English uses large type. In [other languages](../how-to/languages.md), or when Rushes
+is unsure, the words stay in the regular captions.
+
 Sets the words a person says as large type beside them. The speaker is framed to the side they do not look towards, the
 other side falls into shade, and every word sharpens into its final place as it is said. Nothing moves afterwards.
 

@@ -60,7 +60,7 @@
     </div>
   {/if}
   <div class="set-row">
-    <div class="set-what"><span id="{uid}-frames">Allow frames</span><small id="{uid}-frames-about">For all profiles that use these settings. Draft review and thumbnail judging can use video frames. A service outside this computer gets them only after every frame was scanned for private text.</small></div>
+    <div class="set-what"><span id="{uid}-frames">Allow frames</span><small id="{uid}-frames-about">For all tastes that use these settings. Draft review and thumbnail judging can use video frames. A service outside this computer gets them only after every frame was scanned for private text.</small></div>
     <button type="button" class="switch" role="switch" aria-checked={frames} aria-labelledby="{uid}-frames" aria-describedby="{uid}-frames-about" disabled={saving} onclick={() => (frames = !frames)}></button>
   </div>
   <details>

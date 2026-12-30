@@ -186,13 +186,14 @@ export interface NewSharingPair extends SharingPair { reached?: boolean | null; 
 /** GET /api/sharing: this computer shared on the local network; `code` while a pairing code is open (opened here only,
  * POST /api/sharing/code); `pairs` the computers paired with it; `paired` the last one, announced. */
 export interface Part { id: string; name: string;
+  weights?: boolean;
   /** What it is good for, in words ("Separates you from the background"). */
   does?: string; licence: string; size: number | null; download: boolean; fix?: string;
   /** Something can be done about it on the computer that misses it. */
   finish?: boolean; }
-/** `state`: waiting (for the owner), downloading, paused (a full disk: `need` bytes more; it goes on by itself), done, failed
+/** `state`: waiting (for the owner), downloading, paused (by hand or while waiting for disk space or an idle engine), done, failed
  * or declined. */
-export interface Preparation { state: string; message?: string; done: number; total: number; need?: number; ids?: string[]; }
+export interface Preparation { state: string; manual?: boolean; current?: string; message?: string; done: number; total: number; need?: number; ids?: string[]; }
 export interface Readiness {
   message?: string; can_update?: boolean; step?: string; job?: Preparation; parts?: Part[];
   /** Whether it is ready to help, and with what, in one or two sentences. */
@@ -248,6 +249,7 @@ export interface AiTestResult { service: string; ok: boolean; sent: boolean; mes
 export interface ProfileRow { captionLock?: string; name: string; description: string; level?: string; /** What its card is drawn from. */ facts?: StyleFacts; /** The length it asks for itself, in seconds; 0: none. */ length?: number }
 /** GET /api/speech: the model that turns speech into words. `tools`: what is missing here altogether, in words. */
 export interface SpeechModel {
+  paused?: boolean;
   state: 'ready' | 'missing' | 'downloading' | 'failed' | 'none';
   name?: string; size?: number | null; done?: number; total?: number | null; left?: number | null; message?: string; reason?: string; tools?: string;
   /** The person's own words with times, which are used instead: the file's name. */ transcript?: string; one?: boolean; transcript_problem?: string;
@@ -1097,13 +1099,20 @@ export type StyleSort = 'best' | 'new' | 'name';
 export type StyleScreen = 'wide' | 'upright' | 'square';
 export type StyleFacts = Record<string, string | number | boolean>;
 /** `confirm`: the site says that the account is `handle`'s, and nothing is saved before the person says that this is them. */
-export interface HubSignin { state: 'waiting' | 'confirm' | 'done' | 'failed'; code: string; link: string; handle?: string; message: string; why?: string; offline?: boolean }
+export interface HubIdentity {
+  signed_in?: boolean; legacy?: boolean; store_locked?: boolean; label?: string; permissions?: string[]; session_only?: boolean; picture?: string; picture_on?: boolean; maker?: string;
+}
+export interface HubLibrary {
+  styles: StyleCard[]; published: { id: string; name: string; status: string; latest: number; verified: boolean }[];
+  as_of: string; offline: boolean;
+}
+export interface HubSignin { method?: 'browser' | 'code'; label?: string; attempt?: string; session_only?: boolean; state: 'waiting' | 'confirm' | 'done' | 'failed'; code: string; link: string; handle?: string; message: string; why?: string; offline?: boolean }
 /** GET /api/hub/account: what the site says of the sign-in when it is asked. */
-export interface HubAccount { handle: string; may_write: boolean; /** What keeps this person from writing, in the site's words. */ why_not?: { code: string; message: string } | null; since: string }
+export interface HubAccount extends HubIdentity { handle: string; may_write: boolean; /** What keeps this person from writing, in the site's words. */ why_not?: { code: string; message: string } | null; since: string }
 /** GET /api/hub: asks nobody. `profiles`: a profile of yours -> `handle/name@version`; `back`: the version an update can be undone to.
  * `here`: false on another device and through a proxy, where nothing is told about the account; `account`: false where the
  * server was started without it. `ending`: signed out here, and the site has not heard of it yet. */
-export interface HubState { enabled: boolean; address: string; account_page?: string; here?: boolean; account?: boolean; ending?: boolean; handle: string; profiles: Record<string, string>; back?: Record<string, number>; shared?: Record<string, { style: string; version: number }>; signin: HubSignin | null; look?: StyleLook | null }
+export interface HubState extends HubIdentity { connection?: string; enabled: boolean; address: string; account_page?: string; here?: boolean; account?: boolean; ending?: boolean; handle: string; profiles: Record<string, string>; back?: Record<string, number>; shared?: Record<string, { style: string; version: number }>; signin: HubSignin | null; look?: StyleLook | null }
 /** A quick look at a style: the start of a project, drafted in it. `step`: the one it is at; `part`: 0 to 1. `seconds`: how much of the recording. */
 export interface StyleLook { id: string; style: string; take: string; state: 'running' | 'done' | 'failed' | 'stopped'; step: string; part: number; seconds: number; started: number; error: { message: string; fix: string } | null }
 export interface StyleCard {

@@ -5,6 +5,7 @@
 // by going to `/desktop/updates/<what>?key=<key>`, an address the app's window catches before anything is loaded: only the
 // page in that window can ask, never a web page, another browser or a paired device. Without the app the engine asks
 // GitHub (rushes.newest), and somebody updates by hand.
+import type { PartAction } from './managed.svelte';
 import { ApiError } from './api';
 import { app } from './app.svelte';
 import { rememberRow, rowSeen } from './capsSeen';
@@ -40,7 +41,7 @@ export class Updates {
   told = $state.raw<Told | null>(null);
   checking = $state(false);
   private page: string | null = null;
-  private queue: ShellAsk[] = [];
+  private queue: string[] = [];
   private asking: ReturnType<typeof setTimeout> | undefined;
   private waiting: ReturnType<typeof setTimeout> | undefined;
   private said = '';
@@ -51,7 +52,12 @@ export class Updates {
   get byApp(): boolean { return !!this.told && this.told.phase !== 'cannot'; }
   get oldPage(): boolean { return !!this.page && !!this.here?.page && this.page !== this.here.page; }
   /** The kinds of work a restart would end, by the engine's one answer. */
-  work = $state.raw<readonly string[]>([]);
+  private engineWork = $state.raw<readonly string[]>([]);
+  installingPart = $state(false);
+  get work(): readonly string[] {
+    return this.installingPart && !this.engineWork.includes('download') ? [...this.engineWork, 'download'] : this.engineWork;
+  }
+  set work(value: readonly string[]) { this.engineWork = value; }
   get busy(): boolean { return this.work.length > 0; }
   get auto(): boolean { return this.byApp ? this.told!.auto : !!this.here?.auto; }
   /** Whether this page can look for updates, or the person has to go to the device or the app. */
@@ -96,7 +102,7 @@ export class Updates {
   async lookAtWork(): Promise<void> {
     let kinds: string[];
     try { kinds = (await app.client.going()).work.map((w) => w.kind); } catch { return; }
-    if (kinds.join() !== this.work.join()) this.work = kinds;
+    if (kinds.join() !== this.engineWork.join()) this.work = kinds;
   }
   private async lookByItself(): Promise<void> {
     if (this.byApp || !this.here?.auto || !this.able) return;
@@ -114,7 +120,7 @@ export class Updates {
     const t = this.told;
     if (!t || !this.byApp) return;
     // shown at once; the app says how it really goes
-    this.told = { ...t, asked: true, later: false, phase: t.phase !== 'ready' ? 'downloading' : this.busy ? 'waiting' : 'installing' };
+    this.told = { ...t, asked: true, later: false, phase: 'checking', done: 0, total: 0 };
     this.ask('install');
     this.expect();
   }
@@ -137,7 +143,10 @@ export class Updates {
   }
 
   // ---- the desktop app
-  private ask(what: ShellAsk): void {
+  part(action: PartAction): void { this.enqueue('parts/' + action); }
+  private ask(what: ShellAsk): void { this.enqueue('updates/' + what); }
+  // The window catches both kinds of navigation. Two at once would lose the first one.
+  private enqueue(what: string): void {
     if (!this.queue.includes(what)) this.queue.push(what);
     if (this.asking) return;
     const next = () => {
@@ -145,7 +154,7 @@ export class Updates {
       const key = bridge().__RUSHES_UPDATES__;
       if (!one || !key) return void (this.asking = undefined);
       this.asking = setTimeout(next, GAP_MS);
-      this.go(`/desktop/updates/${one}?key=${encodeURIComponent(key)}`);
+      this.go(`/desktop/${one}?key=${encodeURIComponent(key)}`);
     };
     next();
   }
@@ -208,6 +217,9 @@ export class Updates {
     const later = { label: 'Later', run: () => this.later() };
     if (t.phase !== 'soon') notices.withdraw('update-soon');
     switch (t.phase) {
+      case 'checking':
+        if (!t.asked) return;
+        return void notices.post({ ...base, weight: 'progress', title: 'Checking for updates', text: 'Looking for the newest version of Rushes.', progress: { done: 0, total: 0, text: '' } });
       case 'ready':
         if (t.later) return notices.withdraw('update');
         return void notices.post({ ...base, weight: 'card', title: `Rushes ${next} is ready`, text: t.summary ?? (busy ? after : 'Restarting takes a moment.'), link, main, later });

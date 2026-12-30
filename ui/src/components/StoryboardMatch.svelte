@@ -76,7 +76,7 @@
     {:else}<p>{@render head()}</p>{/if}
     {#if without.length}
       <details data-testid="left-out">
-        <summary><span class="mark some"><Icon name="image" size={14} /></span><span class="line">{without.length === 1 ? '1 picture of your style is not in the storyboard you approved' : `${without.length} pictures of your style are not in the storyboard you approved`}</span><span class="more">{without.length === 1 ? 'See it' : 'See them'}</span></summary>
+        <summary><span class="mark some"><Icon name="image" size={14} /></span><span class="line">{without.length === 1 ? '1 picture of your taste is not in the storyboard you approved' : `${without.length} pictures of your taste are not in the storyboard you approved`}</span><span class="more">{without.length === 1 ? 'See it' : 'See them'}</span></summary>
         <ul>
           {#each without as x, i (i)}
             <li><b>{fileName(x.file)}</b><span>{x.part ? `Part ${x.part}${x.title ? `, “${x.title}”` : ''}` : ''}{x.word ? `, when “${x.word}” is said` : ''}.</span></li>

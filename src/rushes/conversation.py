@@ -66,7 +66,7 @@ def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str
         where = "Choose a service in Settings"
         source = ctx.profile.source.get("llm.provider")
         if provider.cfg.get("provider") == "none" and source in {str(f) for f in ctx.profile.chain[:-1]}:
-            where = "AI is off for this profile. Choose a service for it in Profiles"
+            where = "AI is off for this taste. Choose a service in the Taste Library"
         return f"{where} to ask questions. You can still request simple edits."
     rows = []
     for section in feedback.KINDS:
@@ -187,7 +187,7 @@ def _undo(ctx: Any, reply: dict) -> None:
         raise RushesError("usage", "This change is no longer available.", fix="Reload the conversation.")
     changes = json.loads(receipt.read_text(encoding="utf-8"))
     if changes["profile"] != ctx.profile.name:
-        raise RushesError("usage", "This edit belongs to another profile.", fix="Open the original profile.")
+        raise RushesError("usage", "This edit belongs to another taste.", fix="Open the original taste.")
     edit_log.settle(ctx.take)
     with RunLock(ctx.outdir), EditsLock(ctx.take, shared=False):
         files = _files(ctx)
@@ -198,7 +198,7 @@ def _undo(ctx: Any, reply: dict) -> None:
             _check(kind, doc, files[kind].name)
             docs[kind] = doc
         if set(changes["delta"]["edits"].get("profile", {})) & set(ctx.profile.get("locks") or []):
-            raise RushesError("usage", "This choice is locked.", fix="Check the profile locks.")
+            raise RushesError("usage", "This choice is locked.", fix="Check the taste locks.")
         with_take_values(ctx.profile, docs["edits"].get("profile") or {}, "edits.json")
         for kind, doc in docs.items():
             if kind == "edits":

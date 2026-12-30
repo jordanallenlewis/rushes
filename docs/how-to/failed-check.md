@@ -22,7 +22,7 @@ Start with the first sentence. Later ones often have the same cause.
 ## Ask again later
 
 ```bash
-rushes qa my-take --profile talking-head
+rushes qa my-take --taste talking-head
 ```
 
 This reads the last result and measures nothing:
@@ -53,7 +53,7 @@ What each name means is in the table on [the qa page](../stages/qa.md#why-this-t
 
 ## Fix the usual ones
 
-Change the setting in your profile, or with `--set` for one run, and run again. Only the steps that read it, and
+Change the setting in your taste, or with `--set` for one run, and run again. Only the steps that read it, and
 the ones that use their results, are made again.
 
 | Name | What to do |
@@ -72,7 +72,7 @@ the ones that use their results, are made again.
 Some checks point at a fault in the making, such as `frame_count` or `audio_offset`. Run the last steps again:
 
 ```bash
-rushes run my-take --profile talking-head --from render
+rushes run my-take --taste talking-head --from render
 ```
 
 For `join_sync` (at a cut the sound or the picture does not change where the edit plans it) use `--from audio`.
@@ -85,10 +85,10 @@ Do this only for a check you have looked at and accept. `qa.warn_only` lists the
 default one, so repeat the two names it holds:
 
 ```bash
-rushes run my-take --profile talking-head --set 'qa.warn_only=["pause_floor", "screen_readable", "pauses"]'
+rushes run my-take --taste talking-head --set 'qa.warn_only=["pause_floor", "screen_readable", "pauses"]'
 ```
 
-Or for every video, in [your own profile](first-run-profile.md#make-a-profile):
+Or for every video, in [your own taste](first-run-profile.md#make-a-profile):
 
 ```toml
 [qa]

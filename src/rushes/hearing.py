@@ -267,23 +267,29 @@ def _starts(rows: list[tuple[Path, float, float | None]], wav16: Path) -> list[f
     return out
 
 
-def kept(ctx: Ctx, wav16: Path, key: str, listen: Callable[[float, float | None], dict]) -> dict | None:
+def kept(ctx: Ctx, wav16: Path, keys: list[str], listen: Callable[[int, float, float | None], dict]) -> dict | None:
     """The transcript the storyboard kept of this take's sound (``stages.transcribe.hear``), on the take's clock, or None:
     no storyboard, another sound track or other settings. Clips of a joined take without one are listened to by
-    ``listen(from, to)``, but only when it is known where every clip lies; ``again`` holds their numbers."""
+    ``listen(index, from, to)``, but only when it is known where every clip lies; ``again`` holds their numbers."""
     rows = _looked(ctx)
-    docs = [_heard(own, key) for own, _, _ in rows]
+    docs = [_heard(own, key) for (own, _, _), key in zip(rows, keys)]
     if not any(doc["heard"].get("words", doc["words"]) for doc in docs if doc):
         return None  # a take in which the storyboard heard nobody is listened to as if there were none
     starts = _starts(rows, wav16)
     if starts is None:
         return None
-    out: dict[str, Any] = {"words": [], "gaps": [], "left": [], "record": {}, "ran": {}, "again": []}
+    return joined(docs, starts, listen)
+
+
+def joined(docs: list[dict | None], starts: list[float], listen: Callable[[int, float, float | None], dict]) -> dict:
+    """Keep the decision for every recording, including clips without a cached transcript."""
+    out: dict[str, Any] = {"words": [], "gaps": [], "left": [], "record": {}, "ran": {}, "again": [], "records": []}
     for n, (doc, start) in enumerate(zip(docs, starts)):
         end = starts[n + 1] if n + 1 < len(starts) else None
         if doc is None:
             out["again"].append(n)
-        one = listen(start, end) if doc is None else _placed(doc, start, end)
+        one = listen(n, start, end) if doc is None else _placed(doc, start, end)
+        out["records"].append(one["record"])
         for k in ("words", "gaps", "left"):
             out[k] += one[k]
         out["record"], out["ran"] = one["record"] or out["record"], one["ran"] or out["ran"]
@@ -309,10 +315,10 @@ def said(words: list[dict]) -> str:
     return vhash([t for w in words if (t := norm(w["w"]))])[:12]
 
 
-def kept_said(ctx: Ctx, key: str) -> str | None:
+def kept_said(ctx: Ctx, keys: list[str]) -> str | None:
     """``said`` of the transcript the storyboard kept for these settings, or None when it kept none. A clip it has no
     transcript of makes it another one."""
-    docs = [_heard(own, key) for own, _, _ in _looked(ctx)]
+    docs = [_heard(own, key) for (own, _, _), key in zip(_looked(ctx), keys)]
     if not any(doc["heard"].get("words", doc["words"]) for doc in docs if doc):
         return None
     if None in docs:

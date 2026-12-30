@@ -4,7 +4,7 @@ name: Windows
 # in ci.yml.
 #
 # - Every pull request: tests/test_text_and_commands.py and the studio's unit tests (about a minute of tests).
-# - Every push to main, and "Run workflow": also the whole Python suite in 8 parts. It is red when a test fails.
+# - Every push to main, every release PR, and "Run workflow": also the whole Python suite in 8 parts. It is red when a test fails.
 #
 # PYTHONUTF8 stays unset here, on purpose: with it Python uses UTF-8 everywhere and hides every fault of the first kind,
 # and the people who use Rushes on Windows do not have it set.
@@ -68,7 +68,7 @@ jobs:
 
   suite:
     name: windows suite (${{ matrix.part }}/8)
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')
     runs-on: ${{ matrix.os }}
     permissions: {contents: read}
     timeout-minutes: 40

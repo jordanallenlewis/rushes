@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape
 
+from . import languages
 from .artifacts import read_artifact
 from .contract import RushesError
 from .footage import owed
@@ -793,8 +794,7 @@ def export_zip(
         names.add(name.casefold())
         urls[m] = f"media/{name}"
     if kind == "fcpxml":
-        lang = str(ctx.p("transcribe.language", "en") or "en").split("-")[0].lower()
-        text, timeline = fcpxml(tl, urls, "en" if lang == "auto" else lang), "timeline.fcpxml"
+        text, timeline = fcpxml(tl, urls, languages.confirmed(ctx) or "und"), "timeline.fcpxml"
     elif kind == "xmeml":
         text, timeline = xmeml(tl, urls), "timeline.xml"
     else:

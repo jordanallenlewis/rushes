@@ -20,7 +20,8 @@ Invariants:
 - Another device reads nothing of the account and changes nothing in it. Test: tests/test_serve_hub.py::test_the_account_is_for_this_computer_only
 - What a proxy passed on is not from this computer. Test: tests/test_serve_hub.py::test_what_a_proxy_passes_on_is_not_from_here
 - Nothing is saved after Cancel, and no token is left behind. Test: tests/test_serve_hub.py::test_cancel_while_the_site_is_asked_signs_nobody_in
-- Nobody is signed in before they said that the account is theirs. Test: tests/test_serve_hub.py::test_the_person_says_whose_account_it_is_before_anything_is_saved
+- A code grant needs local confirmation. Test: tests/test_serve_hub.py::test_the_person_says_whose_account_it_is_before_anything_is_saved
+- A browser reply is accepted once, on this computer only. Test: tests/test_desktop_account.py::test_browser
 - No page elsewhere makes this server ask the hub. Test: tests/test_serve_hub.py::test_a_page_elsewhere_cannot_make_the_studio_ask_the_site
 - Nothing is asked before the hub is open. Test: tests/test_serve_hub.py::test_while_the_site_is_closed_the_studio_asks_nothing
 - Opening the page of a style, by a link too, writes nothing of it here and starts nothing. Test: tests/test_serve_hub.py::test_opening_a_page_stores_and_starts_nothing
@@ -34,6 +35,7 @@ import contextlib
 import ipaddress
 import json
 import re
+import secrets
 import threading
 import time
 from collections.abc import Callable
@@ -50,6 +52,7 @@ from ..cache import read_text_shared
 from ..contract import RushesError, envelope
 from ..hub import HubError
 from ..profiles import list_profiles
+from . import account, connect
 from .going import Going
 from .guard import passed_on, safe_name
 from .looks import Looks
@@ -59,7 +62,7 @@ STATUS = {
     "off": 409, "signed_out": 409, "version_conflict": 409, "changed": 409, "confirm": 403, "not_here": 403, "closed": 503, "unreachable": 503, "no_key": 503, "no_index": 503,
     "expired": 503, "bad_answer": 502, "bad_signature": 502, "old_index": 502, "not_found": 404, "agent": 403,
     "rate_limited": 429, "daily_limit": 429, "account_again": 429, "hub_full": 503, "busy": 503, "resting": 503, "publishing_rests": 503, "read_only": 503, "gone": 409, "removed": 409,
-    "no_look": 404,
+    "no_look": 404, "store_locked": 409, "not_saved": 409, "insufficient_scope": 403, "handle_required": 403,
 }  # fmt: skip
 AT_ONCE = 4  # requests of the page that wait for the hub at the same time
 MEDIA_AT_ONCE = 4  # and pictures and clips, apart, so that a page of them holds up no search
@@ -100,82 +103,164 @@ def here(request: Request) -> bool:
         return False
 
 
+Attempt = hub.SignIn | connect.Grant
+
+
 class SignIn:
-    """The one sign-in under way. A thread asks the hub; the page only sees the code, the link, whose account it is, and how
-    it went. What is saved is decided under the lock: after ``stop`` nothing is, and the token goes back."""
+    """One attempt from the start of the features probe through the final local save.
+
+    All network waits run outside the lock. Replacement, cancellation and quit invalidate
+    even a start still waiting for a reply. Only the current worker can commit a grant.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._now: tuple[hub.SignIn, threading.Event] | None = None  # the one that is wanted, and whether that is over
+        self._now: Attempt | None = None
+        self._over = threading.Event()
+        self._over.set()
         self.view: dict[str, Any] | None = None
 
-    def start(self) -> dict[str, Any]:
-        s, over = hub.sign_in(), threading.Event()
+    def start(self, method: str, session_only: bool, unlock: bool) -> dict[str, Any]:
+        over = threading.Event()
+        attempt = secrets.token_urlsafe(16)
         with self._lock:
-            old, self._now = self._now, (s, over)
-            self.view = seen = view("waiting", code=s.code, link=s.link)
-        self._leave(old)
-        threading.Thread(target=self._wait, args=(s, over), daemon=True, name="hub-sign-in").start()
-        return seen
+            old = self._cancel()
+            self._over = over
+            self.view = view("waiting", method=method, attempt=attempt, session_only=session_only)
+        try:
+            if old:
+                old.drop()
+            s = connect.start(method, session_only, unlock)
+        except (RushesError, OSError) as e:
+            with self._lock:
+                if self._over is over:
+                    self._cancel()
+            if isinstance(e, OSError):
+                raise HubError("not_saved", "Check the free space on this computer and try again.", kind="usage") from None
+            raise
+        browser = isinstance(s, connect.Grant) and s.listener is not None
+        seen = view(
+            "waiting",
+            method="browser" if browser else "code",
+            code=s.code,
+            link=s.link,
+            attempt=attempt,
+            session_only=session_only,
+        )
+        with self._lock:
+            if not over.is_set():
+                self._now, self.view = s, seen
+                threading.Thread(target=self._wait, args=(s, over, seen), daemon=True, name="hub-sign-in").start()
+                return seen
+        s.drop()
+        raise HubError("changed", "This sign-in ended.", kind="usage")
 
     def under_way(self) -> int:
-        with self._lock:
-            return int(self._now is not None)
+        return int(not self._over.is_set())
 
-    def stop(self) -> None:
-        with self._lock:
-            old, self._now, self.view = self._now, None, None
-        self._leave(old)
+    def _cancel(self) -> Attempt | None:
+        self._over.set()
+        old, self._now, self.view = self._now, None, None
+        return old
 
-    @staticmethod
-    def _leave(old: tuple[hub.SignIn, threading.Event] | None) -> None:
+    def stop(self, attempt: str = "") -> None:
+        with self._lock:
+            if attempt and (not self.view or self.view.get("attempt") != attempt):
+                return
+            old = self._cancel()
         if old:
-            old[1].set()
-            old[0].drop()  # its thread drops what an answer still under way brings
+            old.drop()
 
-    def keep(self, handle: str) -> None:
-        """The person said that this account is theirs."""
+    def shutdown(self) -> None:
+        try:
+            self.stop()
+        finally:
+            hub.end_session()
+
+    def _save(self, s: Attempt, seen: dict) -> None:
+        s.keep()
+        self._now = None
+        self._over.set()
+        self.view = view("done", method=seen["method"], attempt=seen["attempt"], session_only=seen["session_only"])
+
+    def keep(self, handle: str, attempt: str) -> None:
         with self._lock:
-            if not (self._now and self.view and self.view["state"] == "confirm" and self.view["handle"] == handle):
-                raise HubError("changed", "that sign-in is over", "sign in again", "usage")
-            old, self._now = self._now, None
+            s, seen = self._now, self.view
+            if not (
+                s
+                and seen
+                and seen["state"] == "confirm"
+                and seen["handle"] == handle
+                and (attempt == seen["attempt"] or (not attempt and isinstance(s, hub.SignIn)))
+            ):
+                raise HubError("changed", "This sign-in ended.", "Sign in again.", "usage")
             try:
-                old[0].keep()
-                self.view = view("done")
-            except HubError as e:
-                self.view = view("failed", e.message, e.code)
+                self._save(s, seen)
             except (RushesError, OSError) as e:
-                self.view = view("failed", getattr(e, "message", "it could not be saved here"), "not_saved")
-        self._leave(old)  # nothing to give back once it is saved
+                self._fail(s, e)
+        s.drop()
         hub.settle(hub.SIGN_OUT_S)
 
-    def _show(self, over: threading.Event, seen: dict[str, Any], last: bool = False) -> None:
-        with self._lock:
-            if self._now and self._now[1] is over:
-                self.view = seen
-                if last:
-                    self._now = None
+    def _fail(self, s: Attempt, e: Exception) -> None:
+        if self._now is s:
+            progress = {k: (self.view or {}).get(k) for k in ("attempt", "method", "session_only")}
+            if isinstance(e, HubError):
+                message = e.message + (f". {e.fix.capitalize()}" if e.code == "account_again" else "")
+                self.view = view("failed", message, e.code, **progress)
+            else:
+                self.view = view("failed", "Check free space and try again.", "not_saved", **progress)
+            self._now = None
+            self._over.set()
 
-    def _wait(self, s: hub.SignIn, over: threading.Event) -> None:
-        end: dict[str, Any] | None = None
-        while end is None and not over.wait(s.every):
+    def _browser(self, s: connect.Grant, over: threading.Event, seen: dict, listener: connect.Listener) -> None:
+        def finish(code: str) -> str:
             try:
-                if s.ask():
-                    self._show(over, view("confirm", handle=s.handle))
-                    if not over.wait(hub.HOLD_S):
-                        end = view("failed", "nobody answered in time", "no_answer")
-                    break
-                self._show(over, view("waiting", code=s.code, link=s.link, offline=s.offline))
-            except HubError as e:
-                end = view("failed", e.message, e.code)
-                if e.code == "account_again":  # the page has no other word on when
-                    end["message"] += f". {e.fix.capitalize()}"
+                s.exchange(code)
+                with self._lock:
+                    if self._now is not s or over.is_set():
+                        return connect.DENIED
+                    self._save(s, seen)
+                return connect.DONE
             except (RushesError, OSError) as e:
-                end = view("failed", getattr(e, "message", "it could not be saved here"), "not_saved")
-        if end:
-            self._show(over, end, last=True)
-            s.drop()
-        elif over.is_set():
+                with self._lock:
+                    self._fail(s, e)
+                return connect.DENIED if not code else connect.FAILED
+
+        listener.finish = finish
+        listener.live = lambda: not over.is_set() and s.live()
+        with listener:
+            threading.Thread(target=s.launch, daemon=True, name="open-browser").start()
+            while listener.live() and not listener.used:
+                listener.handle_request()
+            if not over.is_set():
+                raise connect.expired()
+        if self.view and self.view["state"] == "done":
+            hub.settle(hub.SIGN_OUT_S)
+
+    def _wait(self, s: Attempt, over: threading.Event, seen: dict) -> None:
+        try:
+            if isinstance(s, connect.Grant) and s.listener:
+                self._browser(s, over, seen, s.listener)
+                return
+            while not over.wait(min(s.every, max(0.0, s.ends - time.monotonic()))):
+                approved = s.ask()
+                with self._lock:
+                    if self._now is not s:
+                        return
+                    if approved:
+                        label = f"@{s.handle}"
+                        if isinstance(s, connect.Grant):
+                            label = s.identity["label"]
+                            s.ends = time.monotonic() + hub.HOLD_S
+                        self.view = seen | dict(state="confirm", handle=s.handle, label=label, code="", link="")
+                        break
+                    self.view = seen | {"offline": s.offline}
+            if not over.wait(hub.HOLD_S):
+                raise HubError("no_answer", "Nobody answered in time.")
+        except (RushesError, OSError, ValueError) as e:
+            with self._lock:
+                self._fail(s, e)
+        finally:
             s.drop()
 
 
@@ -218,7 +303,7 @@ def part(data: bytes, asked: str | None) -> Response:
 def routes(
     handle: Callable, small_body: Callable, ok: Callable, as_json: Callable, take_dir: Callable, runs: Any,
     profile_dirs: Callable, offers_account: bool = True, going: Going | None = None, looks: Looks | None = None,
-    send_file: Callable | None = None,
+    send_file: Callable | None = None, signing: SignIn | None = None,
 ) -> list[Route]:  # fmt: skip
     """``offers_account``: False on a server that is not the person's own computer (``--no-account``). ``going`` hears
     of a sign-in and a look under way, which would be lost with this engine. ``send_file(path, what, fix, request)``
@@ -236,7 +321,7 @@ def routes(
             raise HubError("confirm", "only the studio's own page can ask for this", "open the studio and do it there", "usage")
 
     limiter = anyio.CapacityLimiter(AT_ONCE)
-    signing = SignIn()
+    signing = signing or SignIn()
     if going:
         going.sources += [("other", signing.under_way), ("edit", looks.going)]
     pictures, clips = _LRU(256), _LRU(6)
@@ -255,6 +340,8 @@ def routes(
                     own_page(request)
                     if account and not is_here(request):
                         raise HubError("not_here", "the account is used on the computer Rushes runs on", "do it there", "usage")
+                    if account:
+                        hub.person_only("use this account")
                     if path not in HERE:
                         hub.must_be_offered()
                     data = await anyio.to_thread.run_sync(fn, request, body, limiter=limiter)
@@ -262,7 +349,12 @@ def routes(
                     more = {k: v for k, v in e.more.items() if k in ("problems", "latest", "retry_after") and v}
                     status = STATUS.get(e.code, 503 if e.kind == "engine_unavailable" else 400)
                     return as_json(envelope(command, False, {"code": e.code, **more}, e), status)
-                return data if isinstance(data, Response) else ok(command, data, 202 if path.endswith(("/try", "/look")) else 200)
+                response = (
+                    data if isinstance(data, Response) else ok(command, data, 202 if path.endswith(("/try", "/look")) else 200)
+                )
+                if account or path == "/api/hub":
+                    response.headers["Cache-Control"] = "private, no-store"
+                return response
 
             return Route(path, ep, methods=list(methods or ("GET",)))
 
@@ -276,7 +368,7 @@ def routes(
     def taken(request: Request, b: dict[str, Any]) -> str:
         """The version to take: the one the page showed (``seen``), as long as it is still the newest, or one that is named
         on purpose (``version``). Without either nobody knows what the person agreed to."""
-        hub.person_only("take a style")
+        hub.person_only("take a taste")
         ref = style(request)
         if "version" in b:
             return style(request, b["version"])
@@ -318,13 +410,17 @@ def routes(
 
     def state(r: Request) -> dict[str, Any]:
         seen = signing.view  # first: a sign-in that ends in between is then still waiting, never done without a name
-        said = hub_cli.state() | {"signin": seen, "here": True, "account": offers_account, "look": looks.now()}
-        if is_here(r):
-            return said
-        return said | {"signin": None, "here": False, "handle": "", "account_page": "", "shared": {}, "ending": False}
+        local = is_here(r) and not hub.in_agent_session()
+        said = hub_cli.state(local=local, include_handle=False)
+        if local:
+            said.update(account.display())
+        return said | {"signin": seen if local else None, "here": local, "account": offers_account, "look": looks.now()}
 
     @on("/api/hub", "profile hub", "GET", "HEAD")
     def _state(r: Request, _b: dict) -> dict:
+        if r.query_params.get("signin") == "1":
+            seen = signing.view if is_here(r) and not hub.in_agent_session() else None
+            return {"signin": {k: seen.get(k) for k in ("attempt", "state")} if seen else None}
         return state(r)
 
     @on("/api/hub", "profile hub", "POST", account=True)  # off ends a sign-in under way
@@ -387,10 +483,10 @@ def routes(
         """Keep a style in the person's own list, or take it out. Nobody else learns of it."""
         ref, keep = _only(b, style=str, saved=bool).get("style", ""), b.get("saved")
         if not hub.good_id(ref) or not isinstance(keep, bool):
-            raise RushesError("usage", "say which style, and whether to keep it", fix='{"style": "handle/name", "saved": true}')
-        hub.person_only("save a style")
+            raise RushesError("usage", "say which taste, and whether to keep it", fix='{"style": "handle/name", "saved": true}')
+        hub.person_only("save a taste")
         if keep:
-            card = cards.get((hub.address(), ref))
+            card = cards.get((hub.address(), ref)) or account.saved_card(ref)
             hub_kept.save(card or {k: v for k, v in hub.style(ref).items() if k in CARD})
         else:
             hub_kept.unsave(ref)
@@ -400,7 +496,7 @@ def routes(
     def _compare(r: Request, b: dict) -> dict:
         profile = _only(b, **{"with": str, "version": int}).get("with", "")
         if profile not in names():
-            raise RushesError("usage", "that is not the name of a profile", fix="GET /api/profiles lists them")
+            raise RushesError("usage", "that is not the name of a taste", fix="GET /api/profiles lists them")
         return hub_styles.compare(style(r, b.get("version")), profile, profile_dirs())
 
     @on(STYLE + "/comments", "serve hub comments")
@@ -452,7 +548,7 @@ def routes(
     @on(STYLE + "/try", "profile try", "POST")
     def _try(r: Request, b: dict) -> dict:
         _only(b, version=int, seen=int, take=str)
-        hub.person_only("try a style")
+        hub.person_only("try a taste")
         t: Path = take_dir(b.get("take", ""))
         here = hub_styles.bring(taken(r, b))
         name = share.split_hub(f"hub:{here.name}")
@@ -465,7 +561,7 @@ def routes(
     def _start_look(r: Request, b: dict) -> dict:
         """The start of a project in this style (``rushes.serve.looks``). The project stays as it is."""
         _only(b, version=int, seen=int, take=str)
-        hub.person_only("try a style")
+        hub.person_only("try a taste")
         t: Path = take_dir(b.get("take", ""))
         here = hub_styles.bring(taken(r, b))
         handle_, name, _n = share.split_hub(f"hub:{here.name}")
@@ -529,22 +625,41 @@ def routes(
 
     @on("/api/hub/account", "serve hub account", account=True)
     def _account(_r: Request, _b: dict) -> dict:
-        return hub.whose()
+        return account.live()
+
+    @on("/api/hub/library", "serve hub library", account=True)
+    def _library(r: Request, _b: dict) -> dict:
+        which = r.query_params.get("list", "saved")
+        if which not in ("saved", "published") or r.query_params.get("cached", "0") not in ("0", "1"):
+            raise RushesError("usage", "Choose saved or published.")
+        return account.library(which, r.query_params.get("cached") == "1")
+
+    @on("/api/hub/library", "serve hub library", "POST", account=True)
+    def _manage(_r: Request, b: dict) -> dict:
+        _only(b, clear=bool, picture=bool)
+        if b == {"clear": True}:
+            return account.clear_saved()
+        if set(b) == {"picture"}:
+            return account.picture(b["picture"])
+        raise RushesError("usage", "Choose a picture or clear the downloaded list.")
 
     @on("/api/hub/signin", "profile sign-in", "POST", account=True)
     def _sign_in(_r: Request, b: dict) -> dict:
-        _only(b)
-        return signing.start()
+        _only(b, method=str, session_only=bool, unlock=bool)
+        method = b.get("method", "browser")
+        if method not in ("browser", "code"):
+            raise RushesError("usage", "Choose browser or code.")
+        return signing.start(method, b.get("session_only", False), b.get("unlock", False))
 
     @on("/api/hub/signin/answer", "serve hub answer", "POST", account=True)
     def _answer(r: Request, b: dict) -> dict:
         """Whether the account is the person's own. No, at any time, ends the sign-in and leaves who was signed in before."""
-        if not isinstance(_only(b, yes=bool, handle=str).get("yes"), bool):
+        if not isinstance(_only(b, yes=bool, handle=str, attempt=str).get("yes"), bool):
             raise RushesError("usage", "say yes or no", fix='{"yes": true, "handle": "the handle that was shown"}')
         if b["yes"]:
-            signing.keep(b.get("handle", ""))
+            signing.keep(b.get("handle", ""), b.get("attempt", ""))
         else:
-            signing.stop()
+            signing.stop(b.get("attempt", ""))
         return state(r)
 
     @on("/api/hub/signout", "profile sign-out", "POST", account=True)
@@ -576,7 +691,7 @@ def routes(
         _only(b, name=str, changes=str, good_for=str, not_for=str, base=int, seen=str, confirm=str)
         profile = r.path_params["profile"]
         if profile not in names():  # a name, never a path
-            raise RushesError("usage", "that is not the name of a profile", fix="GET /api/profiles lists them")
+            raise RushesError("usage", "that is not the name of a taste", fix="GET /api/profiles lists them")
         texts = {k: b.get(k) for k in ("changes", "good_for", "not_for", "base")}
         plan = hub_styles.publish(profile, b.get("name"), paths=profile_dirs(), **texts)
         if "seen" not in b:

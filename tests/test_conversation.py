@@ -299,7 +299,7 @@ def test_a_profile_without_ai_says_where_to_turn_it_on(ctx):
     ctx.profile.values["llm.provider"] = "none"
     assert "Choose a service in Settings" in conversation.turn(ctx, "ask", "Why this cut?", 1, None, None)["reply"]["text"]
     ctx.profile.source["llm.provider"] = str(ctx.profile.path)
-    assert "AI is off for this profile" in conversation.turn(ctx, "ask", "Why this cut?", 1, None, None)["reply"]["text"]
+    assert "AI is off for this taste" in conversation.turn(ctx, "ask", "Why this cut?", 1, None, None)["reply"]["text"]
 
 
 @pytest.mark.parametrize(

@@ -56,12 +56,20 @@ def test_the_ass_file_honours_the_contract(tmp_path, build):
 
 
 def test_the_platform_tracks_are_saved_as_the_contract_states(ctx_factory, monkeypatch):
-    ctx = ctx_factory()
+    ctx = ctx_factory(**{"transcribe.language": "en"})
     ctx.outdir.mkdir(parents=True, exist_ok=True)
     seen: dict[str, dict] = {}
-    monkeypatch.setattr(pysubs2.SSAFile, "save", lambda self, path, **kw: seen.__setitem__(Path(path).name, kw))
+    save = pysubs2.SSAFile.save
+
+    def record_save(self, path, **kw):
+        seen[Path(path).name] = kw
+        return save(self, path, **kw)
+
+    monkeypatch.setattr(pysubs2.SSAFile, "save", record_save)
     captions._plain_tracks(ctx, [{"t0": 0.0, "t1": 1.0, "text": "one"}], {})
     assert seen == SUBS["save"]
+    for suffix in ("srt", "vtt"):
+        assert ctx.o(f"captions.en.{suffix}").read_bytes() == ctx.o(f"captions.{suffix}").read_bytes()
 
 
 # libass

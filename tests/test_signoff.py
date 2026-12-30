@@ -318,7 +318,7 @@ def test_run_cli_refuses_then_renders_once_signed(tmp_path, monkeypatch, capsys)
     assert main(run) == 1
     env = _env(capsys)
     assert env["ok"] is False and env["error"]["kind"] == "gate_failed" and env["error"]["stage"] == "render"
-    assert "rushes signoff cut take --profile talking-head --out run" in env["error"]["fix"]
+    assert "rushes signoff cut take --taste talking-head --out run" in env["error"]["fix"]
     assert env["data"]["stages"]["render"] == "held"
     assert (env["data"]["waits_for"], env["data"]["group"]) == ("signoff", "cut")
     assert main(["status", str(take), "--out", str(out)]) == 0
@@ -1103,13 +1103,13 @@ def test_cut_commands_quote_the_take_and_output(tmp_path, monkeypatch, platform)
     monkeypatch.setattr(sys, "platform", platform)
     args = signoff.where(ctx)
     if platform == "win32":
-        assert args == '"Unpublished Take" --profile talking-head --out "New Cut"'
+        assert args == '"Unpublished Take" --taste talking-head --out "New Cut"'
     for command in ("draft", "signoff cut"):
         assert shlex.split(f"rushes {command} {args}") == [
             "rushes",
             *command.split(),
             "Unpublished Take",
-            "--profile",
+            "--taste",
             "talking-head",
             "--out",
             "New Cut",

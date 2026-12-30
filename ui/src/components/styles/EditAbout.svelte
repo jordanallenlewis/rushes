@@ -29,7 +29,7 @@
 <div class="edit dialog" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="ea-title" use:focusTrap={onclose}>
   <form onsubmit={send} novalidate>
     <h2 id="ea-title">What people read</h2>
-    <p class="quiet">Public at once, for the style as it is. A new version is not needed.</p>
+    <p class="quiet">Public at once, for the taste as it is. A new version is not needed.</p>
     <label><span>Good for</span><input class="input" data-first bind:value={good_for} maxlength="200" /></label>
     <label><span>Not for</span><input class="input" bind:value={not_for} maxlength="200" /></label>
     {#if links}

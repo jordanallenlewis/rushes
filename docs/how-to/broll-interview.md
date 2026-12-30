@@ -15,7 +15,9 @@ my-interview/
   screen-map.mp4       the B-roll
 ```
 
-## 2. Name the inserts in your profile
+<a id="2-name-the-inserts-in-your-profile"></a>
+
+## 2. Name the inserts in your taste
 
 Save this as `profiles/my-interview.toml` in the folder that holds `my-interview`:
 
@@ -50,7 +52,7 @@ is a complete example.
 ## 3. Run and check the spans
 
 ```bash
-rushes run ./my-interview --profile my-interview
+rushes run ./my-interview --taste my-interview
 ```
 
 `work/broll.json` lists each span, with its output times and the reason it was placed. It also lists every candidate
@@ -64,7 +66,7 @@ and link cards stay on top.
 Make the review pack, then reject the span by its id:
 
 ```bash
-rushes review-pack ./my-interview --profile my-interview
+rushes review-pack ./my-interview --taste my-interview
 ```
 
 It writes `work/draft/review.md` in the run folder, with the ids. Save the one to reject as `my-interview/feedback.json`:
@@ -74,8 +76,8 @@ It writes `work/draft/review.md` in the run folder, with the ids. Save the one t
 ```
 
 ```bash
-rushes feedback apply ./my-interview --profile my-interview
-rushes run ./my-interview --profile my-interview
+rushes feedback apply ./my-interview --taste my-interview
+rushes run ./my-interview --taste my-interview
 ```
 
 The veto lands in `edits.json` (`broll`). Only the broll stage and the stages after it re-run, and every other span

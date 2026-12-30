@@ -23,7 +23,7 @@ def check_publishable(outdir: Path, video=None, command: str = "", short: bool =
         raise RushesError(
             "usage",
             "publish needs a passed run (out/qa.json pass); run `rushes run` first",
-            fix="rushes run <take> with the same profile",
+            fix="rushes run <take> with the same taste",
         )
     st_p = Path(outdir) / "state.json"
     try:

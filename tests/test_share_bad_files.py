@@ -60,7 +60,7 @@ def test_a_bad_file_in_the_shared_styles_folder_never_loads(tmp_path, monkeypatc
     for name, body, *_rest in CASES:
         f.write_bytes(body)
         f.with_suffix(".sha256").write_text(share.sha256(body))
-        with pytest.raises(P.ProfileError, match="not a valid shared style"):
+        with pytest.raises(P.ProfileError, match="not a valid shared taste"):
             P.load("hub:example/quick-cuts@4")
             pytest.fail(name)
 

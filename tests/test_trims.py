@@ -508,7 +508,7 @@ def test_unaligned_trims_advice_follows_the_setting_without_a_record(tmp_path):
     import io
 
     from rushes.events import Events
-    from rushes.stages.cut import build_edl
+    from rushes.stages.cut import unaligned_notice
 
     def notice(**values):
         ctx = make_ctx(tmp_path / str(len(list(tmp_path.iterdir()))), timing="asr", **{"cut.fillers": "remove", **values})
@@ -517,7 +517,7 @@ def test_unaligned_trims_advice_follows_the_setting_without_a_record(tmp_path):
         ctx.events.start_run(ctx.outdir, ["cut"], take="take", profile="t")
         ctx.events.stage_start("cut")
         ctx.stage = "cut"
-        build_edl(ctx)
+        unaligned_notice(ctx, {})
         (n,) = [e for e in (json.loads(x) for x in sink.getvalue().splitlines() if x.strip()) if e["type"] == "notice"]
         return n
 
@@ -537,7 +537,7 @@ def test_unaligned_trims_recomputes_incomplete_legacy_record(tmp_path):
 
     from rushes import align
     from rushes.events import Events
-    from rushes.stages.cut import build_edl
+    from rushes.stages.cut import unaligned_notice
 
     ctx = make_ctx(
         tmp_path,
@@ -556,7 +556,7 @@ def test_unaligned_trims_recomputes_incomplete_legacy_record(tmp_path):
     ctx.events.start_run(ctx.outdir, ["cut"], take="take", profile="t")
     ctx.events.stage_start("cut")
     ctx.stage = "cut"
-    build_edl(ctx)
+    unaligned_notice(ctx, legacy)
     (notice,) = [e for e in (json.loads(x) for x in sink.getvalue().splitlines() if x.strip()) if e["type"] == "notice"]
     assert notice["kind"] == "notice" and "transcribe.align" not in notice["fix"]
     assert notice["models"] == [align.MODEL_ID]
@@ -571,6 +571,7 @@ def test_sample_take_keys_off_unchanged(sample_take, tmp_path, monkeypatch):
 
     prof = load("talking-head", hardware="cpu")
     prof.values.update(KEYS_OFF)
+    prof.values["transcribe.language"] = "en"
     prof.values.update({"cut.max_pause": 0.75, "cut.pre_roll": 0.25, "cut.post_roll": 0.32})  # the pacing of that golden
     ctx = Ctx(take=sample_take, outdir=tmp_path / "run", profile=prof)
     # the words that golden was built from: the sample's own transcript has better times since (#1070)
@@ -803,6 +804,7 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
     extra = set(mods) - set(fingerprint_modules("rushes.stages.ingest"))
     assert extra <= {
         "rushes.stages.cut",
+        "rushes.languages",  # the confirmed speech language decides whether automatic cuts may run
         "rushes.lint",
         "rushes.trims",
         "rushes.cut_spans",  # the stretches a person left out of an edit without words, or put in

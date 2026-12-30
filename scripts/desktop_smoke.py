@@ -3,10 +3,9 @@
 
   desktop_smoke.py PROGRAM [--minutes 15]
 
-PROGRAM is the installed app's program. It runs on a computer without the app's data folder: the app has to fetch FFmpeg
-(when the computer has none) and its engine by itself. state.json gets "good" only when the studio's page has drawn itself
-in the window (desktop/core/src/drawn.rs). Then the app is closed, and its engine has to be gone too. It needs a desktop
-session: a Windows service session and a Linux without a display have none.
+PROGRAM is the installed app's program. It runs on a computer without the app's data folder. The app has to fetch its engine
+by itself. Once the studio has drawn itself in the window (state.json gets "good", desktop/core/src/drawn.rs), it fetches
+FFmpeg if needed. Then the app is closed, and its engine has to be gone too. It needs a desktop session.
 """
 
 from __future__ import annotations
@@ -43,6 +42,47 @@ def good(state: Path) -> bool:
         return bool(json.loads(state.read_text(encoding="utf-8")).get("good"))
     except (OSError, ValueError):  # the app is writing it
         return False
+
+
+def runs(program: Path | str | None) -> bool:
+    if program is None:
+        return False
+    try:
+        return subprocess.run([program, "-version"], capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def has_ffmpeg() -> bool:
+    """Search the same extra folders as desktop/core/src/environment.rs on a fresh install."""
+    folders = list(filter(None, os.get_exec_path()))
+    if sys.platform == "darwin":
+        full = ["/opt/homebrew/opt/ffmpeg-full/bin", "/usr/local/opt/ffmpeg-full/bin"]
+        folders[:0] = [p for p in full if p not in folders]
+        folders.extend(["/opt/homebrew/bin", "/usr/local/bin"])
+    elif sys.platform == "win32":
+        folders.append(str(Path(os.environ["LOCALAPPDATA"]) / "Microsoft/WinGet/Links"))
+    folders.append(str(Path.home() / ".local/bin"))
+    if sys.platform == "linux":
+        folders.append("/usr/local/bin")
+    path = os.pathsep.join(folders)
+    names = ("ffmpeg.exe", "ffprobe.exe") if sys.platform == "win32" else ("ffmpeg", "ffprobe")
+    return all(runs(shutil.which(name, path=path)) for name in names)
+
+
+def check_ffmpeg(data: Path, seconds: float = 300) -> str | None:
+    folder = data / "ffmpeg"
+    if has_ffmpeg():
+        print("FFmpeg and ffprobe already work on this computer")
+        return "the app downloaded FFmpeg despite a working copy" if any(folder.glob("*")) else None
+    probe = folder / ("ffprobe.exe" if sys.platform == "win32" else "ffprobe")
+    print(f"waiting for {probe}")
+    end = time.monotonic() + seconds
+    while not probe.is_file():
+        if time.monotonic() >= end:
+            return f"no ffprobe after {seconds:g} s"
+        time.sleep(1)
+    return None if runs(probe) else "the installed ffprobe failed to run"
 
 
 def engines(data: Path) -> list[str]:
@@ -105,7 +145,6 @@ def main(argv: list[str] | None = None) -> int:
     if data.exists():
         print(f"{data} exists: this is for a computer without the app", file=sys.stderr)
         return 2
-    had_ffmpeg = shutil.which("ffmpeg")
     scratch = Path(tempfile.mkdtemp(prefix="rushes-smoke-"))
     data.mkdir(parents=True)
     state = data / "state.json"
@@ -124,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"the studio is on screen after {time.monotonic() - started:.0f} s")
             if not engines(data):
                 problem = "the studio is shown, but no engine of the app's own runs"
+            else:
+                problem = check_ffmpeg(data)
         app.terminate()
         app.wait(30)
     if problem is None:
@@ -134,10 +175,6 @@ def main(argv: list[str] | None = None) -> int:
             problem = f"the engine outlived the app: {left[0]}"
     if problem is None:
         problem = answers(data, scratch)
-    fetched = sorted(p.name for p in (data / "ffmpeg").glob("*"))
-    print(f"FFmpeg: {had_ffmpeg or 'none before, the app fetched ' + ', '.join(fetched)}")
-    if problem is None and not had_ffmpeg and len(fetched) != 2:
-        problem = "the app did not fetch FFmpeg"
     if problem:
         show_logs(scratch / "app.out")
         print(f"desktop_smoke: {problem}", file=sys.stderr)

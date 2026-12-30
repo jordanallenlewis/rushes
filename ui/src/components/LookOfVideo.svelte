@@ -27,7 +27,7 @@
   const rows = $derived(read ? inOrder(read.rows) : { asks: [], rest: [] });
   const open = $derived(rows.asks.filter((r) => !(r.id in answers)).length);
   const slug = $derived(profileSlug(name));
-  const wrong = $derived(name.trim() ? nameProblem(name, bases) || (taken().includes(slug) ? `You have a profile ${slug} already.` : '') : '');
+  const wrong = $derived(name.trim() ? nameProblem(name, bases) || (taken().includes(slug) ? `You have a taste ${slug} already.` : '') : '');
   const why = (e: unknown, other: string) => { if (!(e instanceof ApiError)) return other; const { text, fix } = plainError(e); return `${sentence(text)} ${sentence(fix)}`.trim(); };
 
   onMount(() => {
@@ -65,7 +65,7 @@
     e.preventDefault();
     if (!read || saving || !name.trim() || wrong) return;
     saving = true; said = '';
-    try { const s = await app.client.lookSave(read.id, name.trim(), extend, $state.snapshot(answers) as Record<string, string>); onsaved(s.name, s.open.length); } catch (err) { said = why(err, 'The profile could not be saved.'); } finally { saving = false; }
+    try { const s = await app.client.lookSave(read.id, name.trim(), extend, $state.snapshot(answers) as Record<string, string>); onsaved(s.name, s.open.length); } catch (err) { said = why(err, 'The taste could not be saved.'); } finally { saving = false; }
   }
   function keys(e: KeyboardEvent) {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onclose(); return; }
@@ -120,7 +120,7 @@
         </div>
       {/if}
       {#if problem}<p class="bad" role="alert"><Icon name="warn" size={14} /><span>{problem}</span></p>{/if}
-      <p class="note">Only settings are kept. No picture, music, logo, font or text of the video goes into your profile, and the copy is deleted once it is read.</p>
+      <p class="note">Only settings are kept. No picture, music, logo, font or text of the video goes into your taste, and the copy is deleted once it is read.</p>
     </div>
   {:else}
     <div class="body two">
@@ -150,7 +150,7 @@
       <label class="field">Name<input class="input" bind:value={name} type="text" autocomplete="off" spellcheck="false" maxlength="80" placeholder="My look" aria-invalid={!!wrong} aria-describedby="lk-said" /></label>
       <label class="field">Built on<select class="input" bind:value={extend}>{#each bases as b (b)}<option value={b}>{profileName(b)}</option>{/each}</select></label>
       <p id="lk-said" class="said" class:bad={!!wrong || !!said} role="status">{wrong || said || (open ? `${open} open question${open === 1 ? '' : 's'}: left as they are if you save now.` : '')}</p>
-      <button type="submit" class="btn primary" disabled={!name.trim() || !!wrong || saving}>{saving ? 'Saving…' : 'Save as profile'}</button>
+      <button type="submit" class="btn primary" disabled={!name.trim() || !!wrong || saving}>{saving ? 'Saving…' : 'Save as taste'}</button>
     </form>
   {/if}
 </div>

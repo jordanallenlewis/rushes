@@ -161,7 +161,7 @@ def emit(env: dict, compact: bool = False) -> int:
     return EXIT[err["kind"]] if err else EXIT["stage_failed"]
 
 
-STABLE = {"run", "status", "profile", "doctor", "publish"}
+STABLE = {"run", "status", "taste", "profile", "doctor", "publish"}
 
 
 def _input_schema(parser: argparse.ArgumentParser) -> dict | None:
@@ -174,7 +174,9 @@ def _input_schema(parser: argparse.ArgumentParser) -> dict | None:
         if isinstance(a, argparse._SubParsersAction) or a.type not in (None, str, int, float):  # noqa: SLF001
             return None
         flag = next((f for f in a.option_strings if f.startswith("--")), None)
-        key = flag[2:].replace("-", "_") if flag else a.dest
+        # A new spelling can lead in help without changing the original JSON name.
+        canonical = "--" + a.dest.replace("_", "-")
+        key = a.dest if not flag or canonical in a.option_strings else flag[2:].replace("-", "_")
         kind = {int: "integer", float: "number"}.get(a.type, "string")
         if isinstance(a, argparse._StoreTrueAction):  # noqa: SLF001
             kind = "boolean"
@@ -229,7 +231,7 @@ def contract(parser: argparse.ArgumentParser) -> dict:
         info = _command_info(p)
         if schema := _input_schema(p):
             info["inputSchema"] = schema
-        info["help"] = helps.get(name) or info["help"]
+        info["help"] = helps.get(p.prog.split()[-1]) or info["help"]
         cmds[name] = info
     events = events_contract()
     cmds["status"]["data_properties"] = {"qa_inputs_changed": {"type": "boolean"}}
@@ -322,6 +324,10 @@ def contract_markdown(parser: argparse.ArgumentParser) -> str:
         "",
         "Stable commands keep their flags and JSON fields within a major version (ADR 0012); beta commands may change in a",
         "minor release.",
+        "",
+        "Use `rushes taste` for every `rushes profile` action. Both spellings return the same JSON, including",
+        "the original `profile` command name. `--taste`, `--taste-path` and `--shared-tastes` also accept the old",
+        "spellings `--profile` (or `-p` where shown), `--profile-path` and `--shared-styles`.",
         "",
         "| Command | Tier | Arguments | Flags | What it does |",
         "|---|---|---|---|---|",

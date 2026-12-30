@@ -368,6 +368,97 @@ def test_making_is_told_step_by_step(client, tmp_path):
     assert got["files"] == [{"name": "harbour.mov", "kind": "video", "duration": 21.0, "words": 33, "pictures": False}]
 
 
+def test_read_again_in_one_language(client, take, monkeypatch):
+    from unittest.mock import Mock
+
+    import jsonschema
+    import yaml
+
+    from rushes import languages, profiles
+
+    spec = yaml.safe_load(Path("docs/reference/serve-api.yaml").read_text(encoding="utf-8"))
+    post = spec["paths"]["/api/takes/{take}/storyboard/make"]["post"]
+    request_schema = post["requestBody"]["content"]["application/json"]["schema"]
+    jsonschema.validate({"language": {"file": "harbour.mov", "code": "pt-BR"}}, request_schema)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"language": {"code": "pt-BR"}}, request_schema)
+    profile = profiles.load("talking-head")
+    monkeypatch.setattr(profiles, "load", lambda *args, **kwargs: profile)
+    profile.values["transcribe.language"] = "auto"
+    reads = []
+
+    def launch(argv):
+        reads.append(languages.choices(take))
+        return Mock(stdout=[], wait=lambda: 0, _rushes_job=None)
+
+    monkeypatch.setattr(client.app.state.makers, "_launch", launch)
+    path = take / "_rushes/talking-head/work/storyboard/proposal.json"
+    old = show(client)
+    doc = old["board"]
+    doc["made"]["languages"] = {"harbour.mov": languages.decision("auto", "es", 0.97)}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    got = show(client, stamp=old["stamp"])
+    assert got["board"]["made"]["languages"]["harbour.mov"]["confirmed"] == "es"
+    assert not got["language_fixed"]
+    font = got["caption_fonts"]["harbour.mov"]
+    assert font["key"] and font["lang"] == "es"
+    assert client.get(f"/media/harbour/@font/{font['key']}").status_code == 200
+
+    def choose(code, file="harbour.mov"):
+        return client.post(f"{URL}/make", json={"language": {"file": file, "code": code}}).status_code
+
+    assert choose("../pt") == choose("pt", "../harbour.mov") == choose("es", "missing.wav") == 400
+    assert not languages.choices(take)
+    (take / "_rushes/languages.json").write_text(json.dumps({"other.mov": "fr"}))
+    assert choose("pt-BR") == 202
+    assert until(client, lambda m: m["state"] != "running")["state"] == "done"
+    assert languages.choices(take) == {"harbour.mov": "pt-BR", "other.mov": "fr"}
+    assert choose("auto") == 202
+    assert until(client, lambda m: m["state"] != "running")["state"] == "done"
+    assert languages.choices(take) == {"other.mov": "fr"}
+    profile.values["transcribe.language"] = "de"
+    assert show(client)["language_fixed"] and choose("es") == 400
+    assert languages.choices(take) == {"other.mov": "fr"}
+    assert reads == [{"harbour.mov": "pt-BR", "other.mov": "fr"}, {"other.mov": "fr"}]
+
+
+def test_saved_language(client, take, monkeypatch):
+    from unittest.mock import Mock
+
+    from rushes import languages
+
+    path = take / "_rushes/talking-head/work/storyboard/proposal.json"
+    saved = json.dumps({**DATA["board"], "made": {"by": "local", "style": {"transcribe.language": "en"}}})
+    path.write_text(saved, encoding="utf-8")
+    (take / "other.wav").write_bytes(b"other")
+    (take / "picture.jpg").write_bytes(b"picture")
+    got = show(client)
+    assert got["board"]["made"]["languages"] == {"harbour.mov": languages.decision("en")}
+    assert not got["language_fixed"] and path.read_text(encoding="utf-8") == saved
+    assert show(client)["rev"] == got["rev"]
+    requests = []
+
+    def probe(prof, take=None):
+        requests.append(prof.get("transcribe.language"))
+        return {"state": "ready", "size": None, "name": "m"}
+
+    monkeypatch.setattr(speech_model, "state", probe)
+    monkeypatch.setattr(client.app.state.makers, "_launch", lambda argv: Mock(stdout=[], wait=lambda: 0, _rushes_job=None))
+    speech = "/api/speech?take=harbour&profile=talking-head"
+    assert client.get(speech).status_code == 200 and requests[-1] == "en"
+    assert client.post(f"{URL}/make", json={}).status_code == 202 and requests[-1] == "en"
+    assert until(client, lambda m: m["state"] != "running")["state"] == "done"
+    change = {"language": {"file": "harbour.mov", "code": "es"}}
+    assert client.post(f"{URL}/make", json=change).status_code == 202 and requests[-1] == "auto"
+    assert until(client, lambda m: m["state"] != "running")["state"] == "done"
+    assert languages.choices(take) == {"harbour.mov": "es", "other.wav": "en"}
+    assert client.get(speech).status_code == 200 and requests[-1] == "auto"
+    change["language"]["code"] = "auto"
+    assert client.post(f"{URL}/make", json=change).status_code == 202
+    assert until(client, lambda m: m["state"] != "running")["state"] == "done"
+    assert languages.choices(take) == {"other.wav": "en"}
+
+
 def test_making_that_fails_says_why(client, tmp_path):
     made(client, tmp_path, "fail")
     assert until(client, lambda m: m["state"] == "failed")["error"] == "nothing to build from"

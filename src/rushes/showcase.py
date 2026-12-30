@@ -339,7 +339,7 @@ def _profile(run: Path) -> dict[str, Any]:
         return recorded(state["profile_values"])
     name = state.get("profile")
     if not isinstance(name, str) or not name:
-        raise RushesError("usage", "state.json does not name the run profile", fix="pass a finished Rushes run folder")
+        raise RushesError("usage", "state.json does not name the taste for this run", fix="pass a finished Rushes run folder")
     from .profiles import load  # noqa: PLC0415
 
     try:
@@ -347,8 +347,8 @@ def _profile(run: Path) -> dict[str, Any]:
     except Exception as exc:  # ProfileError is deliberately kept out of this module's import path
         raise RushesError(
             "usage",
-            f"cannot load the run profile {name!r}: {exc}",
-            fix="put that profile on the normal profile search path",
+            f"cannot load the taste for this run, {name!r}: {exc}",
+            fix="put the profile file on the usual search path",
         ) from None
 
 

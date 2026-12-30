@@ -106,6 +106,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | speaker-driven-camera-switcher | none | Rushes' own code, no third-party call, absent |
 | thumbnail-scorecard | none | Rushes' own code, no third-party call (thumbs/score.py) |
 | typed-ffmpeg | none | not called by Rushes: no import of typed_ffmpeg; filter graphs are hand-built strings |
+| uniseg | none | pure Python text boundaries, no external program |
 | vid-stab | none | not called by Rushes: no vidstabdetect/vidstabtransform in src |
 | video-use-packed-transcript-hard-rules | none | vendored into Rushes and tested as its own code |
 | video-use-rules-timeline-view | none | vendored into Rushes and tested as its own code |

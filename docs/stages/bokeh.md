@@ -6,7 +6,7 @@
 
 Blurs the background behind the person on camera the way a fast lens would, after the recording: the subject stays
 exactly as it was, the room behind goes soft. It needs the subject matte. When `bokeh.enabled = true` but
-`matte.enabled = false`, the profile remains valid: bokeh records `needs matte`, passes every piece through and does
+`matte.enabled = false`, the taste remains valid: bokeh records `needs matte`, passes every piece through and does
 not fail the run. On a single-camera take it writes the **mezzanine** (the last pixel stage), on top of skin's retouch.
 
 Blurring a frame that still holds the person smears their colours into the background around them (the glow around

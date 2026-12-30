@@ -202,10 +202,10 @@ def test_what_was_in_the_file_before_can_be_restored(root):
     "body, said",
     [
         ({"profile": "talking-head", "service": "none"}, "comes with Rushes"),
-        ({"profile": "../private", "service": "none"}, "not a profile name"),
-        ({"profile": "", "service": "none"}, "not a profile name"),
+        ({"profile": "../private", "service": "none"}, "not a taste name"),
+        ({"profile": "", "service": "none"}, "not a taste name"),
         ({"profile": None, "service": "none"}, "must be a string"),
-        ({"profile": "nobody", "service": "none"}, "no profile named"),
+        ({"profile": "nobody", "service": "none"}, "no taste named"),
         ({"profile": "public", "service": "openai"}, "needs a model name"),
         ({"profile": "public", "service": "anthropic", "model": "m"}, "ANTHROPIC_API_KEY is not set"),
         ({"service": "inherit"}, "service 'inherit'"),
@@ -373,5 +373,5 @@ def test_a_profile_found_beside_the_videos_gets_no_service(root):
     """Nobody named the folder, so it may be somebody else's. The answer says how to use the profile."""
     before = (root / "profiles/public.toml").read_text(encoding="utf-8")
     r = studio(root).post("/api/ai/choose", headers=AUTH, json={"profile": "public", "service": "openai", "model": "m1"})
-    assert r.status_code == 400 and "--profile-path" in r.text
+    assert r.status_code == 400 and "--taste-path" in r.text
     assert (root / "profiles/public.toml").read_text(encoding="utf-8") == before

@@ -10,7 +10,7 @@ sha256 take.mp4: `b919dab6173fe97364f5f4181c3e4c45c4fecc4789e26001471f78b11621ca
 
 The script reads a fixed text with deliberate retakes ("The first thing you need to know is that..."), filler ("Um."),
 talk to the editor ("Oops, let me say that again.") and long pauses, so every word-level stage has something to do.
-The transcript is committed so tests and CI run without an ASR model; delete it to make Rushes transcribe the take itself.
+The transcript is labelled as English and committed so tests and CI run without an ASR model; delete it to make Rushes transcribe the take itself.
 
 Use only CC0 or public-domain media, record the source in a MANIFEST.md like this one and get a written release
 for anyone identifiable. The maintainer approved both README clips on 2026-12-28. Their

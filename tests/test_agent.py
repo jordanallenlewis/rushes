@@ -522,6 +522,7 @@ def test_mcp_schemas_match_cli_contract(capsys):
         cli = cmd["inputSchema"]
         keys = set(cmd["positionals"]) | {f[2:].replace("-", "_") for f in cmd["flags"] if f.startswith("--")}
         keys -= {"help", "json", "profile_path"} | _OMIT.get(spec.command, set())
+        keys -= {"taste", "taste_path"}  # the new names of --profile and --profile-path, whose arguments stay
         required = keys.intersection(cli["required"])
         if name in ("rushes_run_stage", "rushes_export"):
             keys -= {"from", "to", "only", "tier", "height"}

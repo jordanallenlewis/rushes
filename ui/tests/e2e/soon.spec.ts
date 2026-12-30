@@ -59,7 +59,7 @@ test('the run body is strict: an unknown key, or signoff on a serve without it, 
   expect(r2.status()).toBe(400);
 });
 
-// Shared styles while their site is not open: no button, link or command leads there, and an old link says what works today.
+// Shared tastes while their site is not open: no button, link or command leads there, and an old link says what works today.
 test('without a site for shared styles, nothing leads to one', async ({ page }) => {
   const asked: string[] = []; page.on('request', (r) => { if (r.url().includes('/api/hub')) asked.push(r.url()); });
   // a profile of one's own, the kind that could be shared
@@ -72,17 +72,19 @@ test('without a site for shared styles, nothing leads to one', async ({ page }) 
   await expect(page.locator('[data-profile="my-own"]')).toBeVisible();
   await expect(page.locator('[data-profile]').first()).toBeVisible();
   await expect(page.locator('a[href*="#/styles"], a[href$="/share"]')).toHaveCount(0);
-  await expect(page.getByText(/find more styles|share this style|shared styles/i)).toHaveCount(0);
+  await expect(page.getByText(/browse tastes|share taste|shared tastes/i)).toHaveCount(0);
   await page.keyboard.press('Control+k');
   const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await palette.getByRole('combobox').fill('Profiles');
+  await expect(palette.getByRole('option', { name: /Taste Library/ })).toBeVisible();
   await palette.getByRole('combobox').fill('styles');
-  await expect(palette.getByRole('option', { name: /Profiles/ })).toBeVisible();
-  await expect(palette.getByRole('option', { name: /find more styles/i })).toHaveCount(0);
+  await expect(palette.getByRole('option', { name: /Taste Library/ })).toBeVisible();
+  await expect(palette.getByRole('option', { name: /browse tastes/i })).toHaveCount(0);
   await page.keyboard.press('Escape');
   for (const to of ['#/styles', '#/styles/sam/loud', '#/profiles/vlog/share']) {
     await page.goto(to);
-    await expect(page.getByRole('heading', { name: 'Shared styles are not open yet' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Go to your styles' })).toHaveAttribute('href', '#/profiles');
+    await expect(page.getByRole('heading', { name: 'Shared tastes are not open yet' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Go to your tastes' })).toHaveAttribute('href', '#/profiles');
   }
   await page.goto('#/new');
   await page.getByLabel('Video files').setInputFiles({ name: 'camera.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(2048) });

@@ -59,7 +59,7 @@ def edit(tmp_path: Path, src: list[str], shape: str, *more: str) -> tuple[Ctx, d
     take.mkdir()
     film(src, size, take / "take.mp4")
     words = [{"w": w, "t0": round(0.8 + 0.28 * k, 3), "t1": round(1.02 + 0.28 * k, 3)} for k, w in enumerate(TEXT.split())]
-    (take / "transcript.json").write_text(json.dumps({"words": words}))
+    (take / "transcript.json").write_text(json.dumps({"language": "en", "words": words}))
     (take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "keep": [0, 1]}))
     sets = [*SAMPLE_SET, f"render.width={size[0]}", f"render.height={size[1]}", "graphics.type.where=all", "cut.max_pause=5"]
     prof = load("talking-head", hardware="cpu", overrides=[*sets, 'stages.skip=["thumbnails","shorts","sfx"]', *more])

@@ -427,3 +427,13 @@ def test_media_on_another_drive_has_no_relative_path(tmp_path, monkeypatch):
 
     monkeypatch.setattr(nle.os.path, "relpath", other_drive)
     assert nle._relative(str(media), tmp_path / "out") is None
+
+
+def test_fcp_uses_confirmed_subtitle_tag(ctx_factory, tmp_path):
+    ctx = _run(ctx_factory, **{"transcribe.language": "auto"})
+    for speech in ["zh-Hant", ""]:
+        write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "sidecar", "confirmed": speech})
+        nle.export_zip(ctx, "fcp", tmp_path / "f.zip")
+        with zipfile.ZipFile(tmp_path / "f.zip") as archive:
+            xml = archive.read("timeline.fcpxml").decode()
+        assert f'role="SRT?captionFormat=SRT.{speech or "und"}"' in xml

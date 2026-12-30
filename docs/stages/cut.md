@@ -4,6 +4,11 @@
 
 ## What it does
 
+**Automatic speech cuts require confirmed English.** With another language, a mix of languages or an uncertain result,
+Rushes keeps the recording, including long pauses and repeated words. This applies even with precise word times or a
+profile that trims speech. You can still cut words and sentences, move or remove parts in the storyboard and edit
+stretches of footage. Privacy exclusions still take priority.
+
 Builds the edit decision list (EDL): the list of source time ranges that make up the video. It drops flagged sentences, tightens long pauses (never to maximum tightness: short pauses stay as spoken and a key point keeps its pause), gives the video a lead-in beat before the first word and a tail beat after the last, snaps every boundary to a frame, validates the result, places chapters on output time, and exports an editable timeline so a human can open the same cut in an editor.
 
 With an intro clip and `intro.place = "after_hook"`, cut also chooses the hook boundary. A `work/salience.json` hook sentence wins when it is kept and ends by 20 seconds; otherwise the hook is the first one or two complete sentences whose end is at least 4 seconds and at most 20 seconds. The insertion frame is the first frame after the sentence's last word and may never fall inside a word. If no such sentence exists, the intro stays at the start and the EDL records why. The decision and its reason are stored in `edl.json` `intro`, exported as an intro clip in the editable timeline, and listed as a vetoable `intro:` review-pack decision.
@@ -162,7 +167,7 @@ weights used are in `work/highlights.json`. Captions, moves, music and the rest 
 on any other edit: a sentence inside a shot is kept whole and captioned.
 
 ```bash
-rushes run <take> --profile vlog --set cut.engine=highlights --set cut.target_s=45 --set cut.shot_max_s=3
+rushes run <take> --taste vlog --set cut.engine=highlights --set cut.target_s=45 --set cut.shot_max_s=3
 ```
 
 Alternatives:
@@ -204,7 +209,7 @@ Alternatives:
 | `cut.fade_ms` | `30` | Audio fade at a cut, in ms, when `audio.joins` is `fade` or `roomtone`. The default, `crossfade`, uses `audio.crossfade_ms` (10 ms) instead. Applied by `audio`. |
 | `cut.silence_db` | `-35.0` | `silence` and `auto-editor` engines: level (dBFS) below which audio counts as silence. |
 | `cut.max_cuts_per_min` | `12.0` | Warn when there are more jump cuts per minute than this. Joins a word-level trim made are counted apart (`trims.json` `joins`, and the cut's log line), not here. |
-| `cut.fillers` | `"keep"` | `remove`: cut filler sounds (uh, um, er; per language) inside kept sentences. `keep`: list them in `work/trims.json` only. `talking-head`, `short-vertical`, `screen-tutorial`, `news-explainer` and `voiceover-essay` set `remove` (with `cut.false_starts` and `cut.repeats`); `vlog` and the rest keep. |
+| `cut.fillers` | `"keep"` | `remove`: cut English filler sounds (uh, um, er) inside kept sentences. `keep`: list them in `work/trims.json` only. `talking-head`, `short-vertical`, `screen-tutorial`, `news-explainer` and `voiceover-essay` set `remove` (with `cut.false_starts` and `cut.repeats`); `vlog` and the rest keep. |
 | `cut.repeats` | `"keep"` | Immediate repeats ("the the", "we're, we're, we're"): `keep` or `remove`. |
 | `cut.false_starts` | `"keep"` | An abandoned phrase restarted ("if you are, if you have"), or a word broken off ("New- uh, Washington"): `keep` or `remove`. With an approved storyboard, a broken-off start it did not show goes even with `keep`; a broken-off "not" stays. |
 | `cut.filler_words` | `[]` | Extra words that count as fillers for this speaker (the built-in lists hold sounds only). |
@@ -306,7 +311,7 @@ Which sentences are cut: those flagged by `retakes` (retake, filler, editor, fra
 
 Rules first and deterministic (`src/rushes/trims.py`):
 
-- **Fillers:** filler sounds per language (en, de, fr, es, it, pt, nl, sv), plus `cut.filler_words`. A run of fillers is one trim.
+- **Fillers:** English filler sounds, plus `cut.filler_words`. A run of fillers is one trim.
 - **Repeats:** the same word or phrase twice in a row ("the the"), except grammatical doubles ("had had", "is is").
   A doubled discourse marker ("so", "well", "now") is a repeat when a function word follows it ("and so so these
   are"); elsewhere it stays a word ("it was so-so"). "is, is" before a verb in -ing ("the probe is, is sitting") is a
@@ -353,7 +358,7 @@ Rules first and deterministic (`src/rushes/trims.py`):
   sentence when the word before the fillers comes back after them ("other, uh... uh... other sources", however long the
   pause) and when "uh..." runs on into a lower-case word.
 
-**What filler cuts need.** A transcript that holds the fillers and aligned word times: `transcribe.align = "auto"`
+**What English filler cuts need.** A transcript that holds the fillers and aligned word times: `transcribe.align = "auto"`
 with the aligner installed (`pip install "rushes[align]"`, `rushes models fetch --core`; `rushes doctor` says whether
 it can run), which also turns on the verbatim prompt that makes the recogniser write "um" down; the default
 `transcribe.model = "small"` or larger for real takes. Without
@@ -368,7 +373,7 @@ their cue. Alignment is judged per word: a trim is cut only when its words and t
 stay (`why: unaligned`). When no word is aligned because the aligner could not run (no onnxruntime, the model not
 fetched, `transcribe.align = "none"`), the trims stay too, and the run says so: one `WARNING` and a `notice` event
 whose fix names only what is missing (from `work/transcribe.json` `align`), never a silent skip. Once the fix is in,
-the next run re-runs transcribe by itself and aligns. A language without an aligner is one info `notice`.
+the next run re-runs transcribe by itself and aligns.
 An older `rushes.transcribe/1` align record without all of `problem`, `fix`, `rerun` and `level` is not trusted for
 advice: cut derives the advice again from the current language, setting and aligner readiness. Its old singular
 `model` field is still exposed as the notice's `models` metadata.
@@ -412,7 +417,7 @@ leaves them be), and no removed word may stay half or more outside it, beyond a 
 more than a quarter of the word: else `why: tight`. A kept stretch between removals shorter than `min_piece` keeps the later removal
 (`why: min_piece`), so the edit never stutters. The audio stage crossfades every join (`audio.joins`, 10 ms) and the render
 extracts each piece and concatenates them losslessly, as for any cut. Captions leave the removed words out
-(`trimmed_words` in the EDL). A filler the profile removes but the cut had to keep (`why: tight`, `unaligned`,
+(`trimmed_words` in the EDL). A filler the taste removes but the cut had to keep (`why: tight`, `unaligned`,
 `min_trim` or `min_piece`) is still heard but never written: the EDL lists it in `caption_dropped_words` and the
 captions leave it out. A repeat or false start the cut had to keep is heard, so the captions show it (unless
 `captions.clean_repeats = true`, or it is a broken-off word that the approved storyboard did not show), and qa reports it from the words that are heard, whatever the captions show. The validator rejects an EDL in which a removed word lies half or more inside the
@@ -480,8 +485,8 @@ words leaves the edit. After a new transcription an entry finds its word again a
 finds none is warned about and listed in `unmatched_words`. In Review and by feedback a word is either taken out or held
 in, whichever was chosen last. If a file written by hand names it in both `cut_words` and `keep_trims`, it goes out.
 
-When `cut.fillers`, `cut.false_starts` or `cut.repeats` is `remove` only because a built-in profile says so (no profile of yours,
-and no `--set`, set it), the cut logs one line naming the profile and the keys that opt out.
+When `cut.fillers`, `cut.false_starts` or `cut.repeats` is `remove` only because a built-in taste says so (no taste of yours,
+and no `--set`, set it), the cut logs one line naming the taste and the keys that opt out.
 
 In a test on the [NASA interview about temperature anomalies](../how-to/reproduce-examples.md#edit-a-nasa-interview),
 Rushes found and removed all 13 fillers and false starts labelled in `tests/fixtures/disfluency/`.
@@ -510,7 +515,7 @@ pay for their screen time. The selector solves this exactly, per chapter, with o
 The drops go in before user keeps, the edge passes run again, and the result is intersected with the baseline, so
 the selector can only ever remove sentences. Privacy drops still apply after every keep. If the result fails
 validation, the cut falls back to the baseline and says so in the warnings. `work/selection.json` lists the drops
-and the digests of what they were computed from. The screen-tutorial profile ignores the flag.
+and the digests of what they were computed from. The screen-tutorial taste ignores the flag.
 
 `rushes select compare <take>` renders both cuts as cut-only proxies, A and B in random order, in
 `work/compare/` (`key.json` says which is which), so you can pick without knowing which one the selector made. Each
@@ -524,17 +529,17 @@ CPU only.
 ## How to drive it
 
 ```
-rushes run <take> --profile talking-head --only cut
-rushes run <take> --profile talking-head --set cut.max_pause=0.5 --only cut
-rushes run <take> --profile talking-head --set cut.engine=silence --set cut.silence_db=-38 --only cut
-rushes run <take> --profile talking-head --set cut.engine=auto-editor --only cut
+rushes run <take> --taste talking-head --only cut
+rushes run <take> --taste talking-head --set cut.max_pause=0.5 --only cut
+rushes run <take> --taste talking-head --set cut.engine=silence --set cut.silence_db=-38 --only cut
+rushes run <take> --taste talking-head --set cut.engine=auto-editor --only cut
 ```
 
 `talking-head`, `short-vertical`, `screen-tutorial`, `news-explainer` and `voiceover-essay` remove fillers, repeats and false starts inside sentences. To keep them:
 
 ```
-rushes run <take> --profile talking-head --set cut.repeats=keep
-rushes run <take> --profile talking-head --set cut.fillers=keep --set cut.false_starts=keep --set cut.repeats=keep
+rushes run <take> --taste talking-head --set cut.repeats=keep
+rushes run <take> --taste talking-head --set cut.fillers=keep --set cut.false_starts=keep --set cut.repeats=keep
 ```
 
 Override single decisions in `edits.json` in the take folder, using sentence ids from `work/transcript.txt`:

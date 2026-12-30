@@ -12,7 +12,6 @@ audio_track = "auto"
 # not built yet: broll_library = "footage/**"
 
 [transcribe]
-language = "en"
 align = "auto"             # use word alignment when available and keep ASR timings otherwise
 
 [retakes]
