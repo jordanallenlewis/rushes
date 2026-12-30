@@ -387,7 +387,7 @@ components:
   licence: Unlicense
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: "31.13.0"
+  pinned_version: "31.14.0"
   update_source:
     type: pypi
     id: auto-editor
@@ -1042,7 +1042,7 @@ components:
   licence: MIT
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: "1.47.8"
+  pinned_version: "1.47.9"
   update_source:
     type: pypi
     id: ffmpeg-normalize
@@ -2758,7 +2758,7 @@ components:
   licence_flags:
   - telemetry
   licence_fit_for_core: core
-  pinned_version: "0.1.1683"
+  pinned_version: "0.1.1687"
   update_source:
     type: github
     id: Forward-Future/scarlet
