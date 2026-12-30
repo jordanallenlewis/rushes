@@ -1,1 +1,0 @@
-Setup selects compatible Cinetic, HyperFrames and Bloodshot plugins for new projects. Untick any to reduce the download. The storyboard asks before each use, and you can still edit offline or after a failed download.

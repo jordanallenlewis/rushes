@@ -35,7 +35,8 @@ def test_verify_helpers_on_reuse_even_at_same_size(package, monkeypatch):
     p = models.fetch(entry["id"]) / entry["files"][1]["name"]
     stamp = p.stat()
     p.write_bytes(b"broken")
-    os.utime(p, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    if os.name != "nt":  # there the change time gives it away; Windows only tells when the file was made
+        os.utime(p, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
     with pytest.raises(RushesError, match="not downloaded"):
         models.model_path(entry["id"])
     models.fetch(entry["id"])

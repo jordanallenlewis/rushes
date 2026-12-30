@@ -1,1 +1,0 @@
-Rushes handles simple requests such as “Add captions” and “Add chapters” without a model. For other requests, it leaves room for a local model to correct an incomplete answer and suggests a working example if the edit still fails.
