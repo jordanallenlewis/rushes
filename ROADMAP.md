@@ -86,15 +86,13 @@ Talking-head, screen tutorial and the review loop work end to end on every suppo
 
 ### 0.4: Steer the edit
 
-191 of 203 done
+193 of 203 done
 
 The web studio lets you steer the edit by conversation or notes, see real progress, open result cards and move between versions.
 
 - [ ] [#1207](https://github.com/jordanallenlewis/rushes/issues/1207) Learn a thumbnail style from example thumbnails (P1) (in progress)
 - [ ] [#1216](https://github.com/jordanallenlewis/rushes/issues/1216) A slow graphics check makes a paired computer look unreachable (P1) (in progress)
 - [ ] [#1274](https://github.com/jordanallenlewis/rushes/issues/1274) Thumbnails: never use a frame whose private text no crop can hide (P1)
-- [ ] [#1300](https://github.com/jordanallenlewis/rushes/issues/1300) The example project shows a real recording (P1)
-- [ ] [#1303](https://github.com/jordanallenlewis/rushes/issues/1303) A held last picture is sometimes the one before it (P1)
 - [ ] [#1247](https://github.com/jordanallenlewis/rushes/issues/1247) perf(render): too few parts of a long video run at once with FFmpeg 8.1 and newer (P2) (in progress)
 - [ ] [#1273](https://github.com/jordanallenlewis/rushes/issues/1273) Small faults left over from #1230 (P2)
 - [ ] [#1275](https://github.com/jordanallenlewis/rushes/issues/1275) Thumbnail headlines: four small gaps (P2)
@@ -293,6 +291,8 @@ The web studio lets you steer the edit by conversation or notes, see real progre
 - [x] [#1258](https://github.com/jordanallenlewis/rushes/issues/1258) A note such as "Drop its volume by 3 dB" cuts the sentence
 - [x] [#1259](https://github.com/jordanallenlewis/rushes/issues/1259) After a typed change the finished video stays empty until the page is reloaded
 - [x] [#1297](https://github.com/jordanallenlewis/rushes/issues/1297) Linux app: the storyboard does not play when the sound output does not run
+- [x] [#1300](https://github.com/jordanallenlewis/rushes/issues/1300) The example project shows a real recording
+- [x] [#1303](https://github.com/jordanallenlewis/rushes/issues/1303) A held last picture is sometimes the one before it
 
 ### 0.4.5: Shared styles
 
@@ -593,12 +593,21 @@ The 1.0 contract is met, launch assets are ready and the project is announced.
 - [ ] [#1027](https://github.com/jordanallenlewis/rushes/issues/1027) perf(render): put the pieces of a long video together several at a time (P1)
 - [ ] [#1046](https://github.com/jordanallenlewis/rushes/issues/1046) Thumbnail words are scraps of the transcript that mean nothing alone (P1)
 - [ ] [#1056](https://github.com/jordanallenlewis/rushes/issues/1056) Sound effects that belong together: one family per style, louder for big moments, silence on purpose (P1)
+- [ ] [#1312](https://github.com/jordanallenlewis/rushes/issues/1312) Plugins: install motion tools in the studio and get suggestions in the storyboard (P1)
+- [ ] [#1313](https://github.com/jordanallenlewis/rushes/issues/1313) Local models: suggestions for your computers, installed inside the studio (P1)
+- [ ] [#1314](https://github.com/jordanallenlewis/rushes/issues/1314) Studio: weak spots from the first file to the finished video (P1)
+- [ ] [#1315](https://github.com/jordanallenlewis/rushes/issues/1315) Cleaner edges when cutting out the speaker (P1)
+- [ ] [#1325](https://github.com/jordanallenlewis/rushes/issues/1325) A short "so" is cut as if it were an "um" (P1)
+- [ ] [#1326](https://github.com/jordanallenlewis/rushes/issues/1326) One detailed edit plan before any work starts, checked while the video is made (P1)
+- [ ] [#1328](https://github.com/jordanallenlewis/rushes/issues/1328) Cinetic and HyperFrames on Windows and Mac (P1)
 - [ ] [#368](https://github.com/jordanallenlewis/rushes/issues/368) Install from git fails without Node: the UI build needs node at install time (P2)
 - [ ] [#372](https://github.com/jordanallenlewis/rushes/issues/372) ui: an internal stage error shows the raw Python traceback full-screen on phones (cut off sideways) (P2)
 - [ ] [#447](https://github.com/jordanallenlewis/rushes/issues/447) bug(utilization): remote GPU busy reads 0% while the worker is inferring (P2)
 - [ ] [#636](https://github.com/jordanallenlewis/rushes/issues/636) Working files of stopped and older runs are never removed (P2)
 - [ ] [#652](https://github.com/jordanallenlewis/rushes/issues/652) Thumbnail formats: three candidates use three different proven layouts (P2)
 - [ ] [#1090](https://github.com/jordanallenlewis/rushes/issues/1090) Name a style with # in the message box (P2)
+- [ ] [#1320](https://github.com/jordanallenlewis/rushes/issues/1320) Send an edit to somebody for review as one file (P2)
+- [ ] [#1321](https://github.com/jordanallenlewis/rushes/issues/1321) Match presentation slides to the recording (P2)
 - [ ] [#227](https://github.com/jordanallenlewis/rushes/issues/227) Gyro-based stabilisation and horizon lock (P3)
 - [ ] [#233](https://github.com/jordanallenlewis/rushes/issues/233) 360 footage: auto-reframe to flat (P3)
 - [ ] [#234](https://github.com/jordanallenlewis/rushes/issues/234) Semantic highlight scoring and learned feedback (P3)
