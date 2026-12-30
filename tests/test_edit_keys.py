@@ -116,14 +116,6 @@ def test_an_edits_file_with_nothing_in_force_is_no_edits_file(ctx_factory):
     assert _keys(ctx) == before
 
 
-def test_an_empty_chapter_list_turns_off_the_approved_chapters(ctx_factory):
-    ctx = _ctx(ctx_factory)
-    before = _keys(ctx)
-    _edit(ctx, chapters=[])
-    after = _keys(ctx)
-    assert {n for n in before if before[n] != after[n]} == READERS["chapters"]
-
-
 def test_a_step_cannot_read_an_edit_it_does_not_declare(ctx_factory, monkeypatch):
     monkeypatch.setenv("RUSHES_VALIDATE_ARTIFACTS", "1")
     ctx = ctx_factory()

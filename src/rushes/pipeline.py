@@ -836,8 +836,7 @@ def edits_fp(p: Path, sections: tuple[str, ...] | None = None, data: Any = None)
     view = {}
     for name in data if sections is None else sections:
         value = data.get(name.rstrip("?"))
-        # An empty chapter list explicitly removes all approved chapters.
-        if name == "schema" or value is None or (name != "chapters" and value in ([], {}, "")):
+        if name == "schema" or value is None or value in ([], {}, ""):
             continue
         if name.endswith("?"):
             value = True

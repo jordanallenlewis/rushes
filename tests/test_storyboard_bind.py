@@ -864,3 +864,17 @@ def test_review_changes_only_the_named_speech(tmp_path, edits):
     assert not result["faults"], result["text"]
     if edits.get("cold_open") == "off" or "cut" in edits:
         assert list(result["states"].values()).count("off") == 1
+
+
+def test_who_took_out_the_last_chapter():
+    """Taking out the last chapter turns chapters off for this video: a person's choice. Otherwise it is missing, and an
+    empty list alone says nothing."""
+    from rushes.storyboard import follow_cut
+
+    ask = {"key": "p1/chapter", "id": "p1", "title": "Harbour"}
+    part, words = {"id": "p1", "words": [0]}, [{"t0": 1.0, "t1": 1.4}]
+    edl = {"pieces": [{"src0": 0.0, "src1": 9.0, "out0": 0.0}], "chapters": []}
+    why = lambda edits, off=False: follow_cut.chapters([ask], [part], words, {0}, {0: 4}, edl, edits, off)["p1/chapter"]  # noqa: E731
+    assert why({"chapters": []}, True) == follow_cut.HAND
+    assert why({"chapters": [{"id": 9, "title": "Another"}]}) == follow_cut.HAND
+    assert why({"chapters": []}) == why({}) not in ("", follow_cut.HAND)

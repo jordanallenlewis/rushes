@@ -31,16 +31,24 @@ NEAR_S = 0.25  # a stretch without words is as approved when its length is this 
 
 
 def chapters(
-    asks: list[dict], parts: list[dict], words: list[dict], plays: set[int], of_word: dict[int, int], edl: dict, edits: dict
+    asks: list[dict],
+    parts: list[dict],
+    words: list[dict],
+    plays: set[int],
+    of_word: dict[int, int],
+    edl: dict,
+    edits: dict,
+    off: bool = False,
 ) -> dict[str, str]:
     """Per approved chapter what a person has to know, "" when it stands at its moment with its title. A list said in Review
-    replaces them, also an empty one. One the cut has no place for is left out, and that is said."""
+    replaces them, and so does ``off``: chapters turned off for this video, which taking out the last one does. One the cut has no place for is left out, and that is said."""
     body, got = [p for p in edl["pieces"] if not p.get("cold_open")], edl.get("chapters") or []
     first = {a["id"]: next((i for i in a["words"] if i in plays), None) for a in parts}
+    by_hand = off or bool(edits.get("chapters"))
     said, out = {c["id"]: c["title"] for c in edits.get("chapters") or [] if "id" in c}, {}
     for a in asks:
         i = first.get(a["id"])
-        title = said.get(of_word.get(i)) if "chapters" in edits else a["title"]
+        title = said.get(of_word.get(i)) if by_hand else a["title"]
         if title is None:
             out[a["key"]] = HAND
             continue
@@ -163,7 +171,7 @@ class Board:
         first = {a["id"]: next((i for i in a["words"] if i in self.kept_words), None) for a in self.parts}
         got = [(first.get(c["id"]), c["title"]) for c in self.chapters]
         rows = [{"id": self.of_word[i], "title": t, "at": words[i]["t0"]} for i, t in got if i is not None]
-        if "chapters" not in edits:
+        if not edits.get("chapters"):
             return rows
         by_id = {c["id"]: c for c in rows}
         return [by_id.get(c["id"], {}) | c for c in edits["chapters"]]
@@ -184,7 +192,8 @@ class Board:
             if put_in and a["words"]:
                 said = f"{said or HAND}: {sum(t1 - t0 for t0, t1 in put_in):.1f} s are put in after it"
             more[a["key"]] = {**({"note": said} if said else {}), **({"back": sorted(back)} if back else {})}
-        for key, said in chapters(self.chapters, self.parts, words, plays, self.of_word, edl, edits).items():
+        off = ctx.own.get("plan.chapters") is False  # said for this video, which taking out the last one does
+        for key, said in chapters(self.chapters, self.parts, words, plays, self.of_word, edl, edits, off).items():
             more[key] = {"note": said} if said else {}
         pins.record(ctx, "cut", [*self.parts, *self.chapters, *(a for a in self.asks if a["key"] == "end")], why, more=more)
 

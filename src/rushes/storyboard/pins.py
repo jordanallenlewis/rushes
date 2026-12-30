@@ -13,6 +13,7 @@ Invariants:
 
 from __future__ import annotations
 
+import importlib
 from collections.abc import Callable, Mapping, Set
 from pathlib import Path
 from types import MappingProxyType
@@ -83,11 +84,16 @@ def asks(ctx: Ctx, step: str) -> list[dict]:
     if p.is_file() and (asks := _read(p)):
         return asks
     if (run_folder(ctx) / FILE).is_file():
-        from . import bind
-
+        bind = _by_name("bind")
         approved = read_artifact(run_folder(ctx) / FILE, "storyboard_approved")
         bind.require({step: bind.items(approved).get(step, {})}, {})
     return []
+
+
+def _by_name(module: str) -> Any:
+    """A module of the gate. It says whether a step may start and what is missing, and changes nothing a step makes, so it is
+    not among the imports that key the results of every step: a new version of it does not cut a video again."""
+    return importlib.import_module(f".{module}", __package__)
 
 
 def _read(p: Path) -> list[dict]:
@@ -179,8 +185,8 @@ def write(work: Path, wanted: dict[str, list[dict]], approved: dict | None = Non
         write_artifact(p, "pins", {"step": step, "asks": rows})
     if wanted and folder.is_dir():
         from ..cache import atomic_write
-        from . import approve
 
+        approve = _by_name("approve")
         # Bind the whole set last. A changed title must not invalidate the cut's cache key.
         board = approved or approve.load(work.parent)
         if board:

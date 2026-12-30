@@ -54,8 +54,10 @@ def sample(tmp_path, monkeypatch):
                 str(ctx.w("voice.wav")),
             ]
         )
+        ctx.own = dict((edits or {}).get("profile") or {})  # as a run takes them from edits.json
         ctx.profile.values.update(
-            {
+            ctx.own
+            | {
                 "plan.chapter_min_gap": 2,
                 "scan.secrets": False,
                 "scan.pii": False,
@@ -95,11 +97,15 @@ def judge(ctx, owner="cut"):
     return result
 
 
-@pytest.mark.parametrize("edits", [None, {}, {"keep": [0]}, {"schema": "rushes.edits/2", "keep": [1]}, {"chapters": []}])
-def test_only_an_explicit_empty_list_turns_approved_chapters_off(sample, edits):
+OFF = {"chapters": [], "profile": {"plan.chapters": False}}  # what Review writes when the last chapter is taken out
+
+
+@pytest.mark.parametrize("edits", [None, {}, {"keep": [0]}, {"schema": "rushes.edits/2", "keep": [1]}, {"chapters": []}, OFF])
+def test_only_the_switch_turns_approved_chapters_off(sample, edits):
+    """An empty list alone says nothing: undoing the last change leaves one."""
     ctx = sample(chapters=True, edits=edits)
     chapters = read_artifact(ctx.w("edl.json"), "edl")["chapters"]
-    off = "chapters" in (edits or {})
+    off = edits is OFF
     assert [c["t"] for c in chapters] == ([] if off else [0, 7.84, 16.18])
     report = judge(ctx)
     assert not report["faults"]

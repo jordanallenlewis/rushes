@@ -981,14 +981,14 @@ class _Look:
     # ------------------------------------------------------------------------------------ camera, names, music, joins
     @cached_property
     def _move_edits(self) -> list[dict]:
-        from ..picture import moves  # noqa: PLC0415
+        from ..picture import review_moves as moves  # noqa: PLC0415
 
         by = lambda end: [a for a in self.asks["moves"] if a["key"].endswith(end)]  # noqa: E731
         spots = {"push-in": follow.pushes(by("/camera"), self.clock), "dissolve": follow.dissolves(by("/join"), self.clock)}
         return moves.name_edits((self.docs.get("edits") or {}).get("moves") or [], spots, self.clock.pieces)
 
     def _moves(self, a: dict) -> str:
-        from ..picture import moves  # noqa: PLC0415
+        from ..picture import review_moves as moves  # noqa: PLC0415
 
         doc, rows = self.docs.get("moves") or {}, self.at(a)
         key = a["key"]
