@@ -416,17 +416,22 @@ def _check_fillers(words: list[dict], logp: np.ndarray) -> None:
     for i, w in enumerate(words):
         if not _is_filler(w["w"]):
             continue
-        lo = max(w["t0"] - FILLER_EDGE_S, words[i - 1]["t1"] if i else 0.0)
-        hi = min(w["t1"] + FILLER_EDGE_S, words[i + 1]["t0"] if i + 1 < len(words) else len(logp) * step)
-        a, b = round(lo / step), round(hi / step)
-        # A letter still sounding from the preceding frame belongs to the word before.
-        start = max(0, a - 1)
-        runs = [(VOCAB[k], group) for f, _, k, group in _letter_runs(logp[start:b]) if start + f >= a]
+        prev = round(words[i - 1]["t1"] / step) if i else 0
+        nxt = round(words[i + 1]["t0"] / step) if i + 1 < len(words) else len(logp)
+        a = max(prev, round((w["t0"] - FILLER_EDGE_S) / step))
+        b = min(nxt, round((w["t1"] + FILLER_EDGE_S) / step))
+        # Ignore a held letter only at the previous word's boundary. An S can start before our window.
+        start = a - 1 if a and a == prev else a
+        runs = [r for r in _letter_runs(logp[start:b]) if start + r[0] >= a]
         if not runs:
             continue
-        letters = "".join(c for c, _ in runs)
-        vowel = re.fullmatch(r"[AEIOU]+(?:RE?)?", letters)
-        if runs[0][1] != runs[-1][1] or not (_is_filler(letters) or vowel):
+        letters = "".join(VOCAB[k] for _, _, k, _ in runs)
+        # The model can spell a hesitation "are" or "our". An ambiguous vowel running straight into
+        # the next word without a separator could be part of the phrase, as in "a new one".
+        after = start + runs[-1][1] + 1
+        separate = b < nxt or i + 1 == len(words) or SEP in logp[after:b].argmax(axis=1)
+        vowel = separate and (re.fullmatch(r"[AEU]+", letters) or letters in {"AR", "ARE", "OUR"})
+        if runs[0][3] != runs[-1][3] or not (_is_filler(letters) or vowel):
             w["word_under_filler"] = True
 
 

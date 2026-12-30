@@ -232,6 +232,11 @@ def is_filler(word: str, lang: str = "en", extra: tuple[str, ...] | list[str] = 
     return _collapse(n) in lex or n in {norm(x) for x in extra}
 
 
+def word_under_filler(words: list[dict], span: dict) -> bool:
+    """Does a sentence or trim contain speech mistaken for a hesitation?"""
+    return any(words[i].get("word_under_filler") for i in range(span["w0"], span["w1"] + 1))
+
+
 def detect(
     words: list[dict],
     lang: str = "en",
@@ -664,7 +669,7 @@ NO_ROOM = ("tight", "unaligned", "min_trim", "min_piece")
 
 # The same, for a reader (the QA notice).
 WHY_KEPT = {
-    "tight": "there is no room for a clean cut: it runs into the words around it, and a cut would clip one that stays",
+    "tight": "there is no room for a clean cut without losing part of a word",
     "unaligned": "its exact place in the sound is not known, so a cut could land inside a word that stays",
     "min_trim": "the cut would be shorter than cut.min_trim",
     "min_piece": "the cut would leave a piece shorter than cut.min_piece",

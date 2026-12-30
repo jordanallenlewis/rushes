@@ -230,14 +230,43 @@ def test_a_repeat_cannot_take_a_misheard_word_as_its_connector(tmp_path):
 
 @pytest.mark.parametrize("phrase", ["I um think I think", "I um can, I will"])
 def test_a_misheard_word_stays_inside_a_repeat_or_restart(tmp_path, phrase):
+    from rushes.artifacts import write_artifact
+    from rushes.stages import captions, qa
+
     spec = [("Great.", 0.1, 0.7)] + [(w, 1.6 + i * 0.6, 1.85 + i * 0.6) for i, w in enumerate((phrase + " go.").split())]
     x = voice(7, [(a, b, -20) for _, a, b in spec]) + noise(7 * SR, -60)
     ctx = cut_ctx(tmp_path, spec, x)
     doc = json.loads(ctx.w("words.json").read_text())
     doc["words"][2]["word_under_filler"] = True
     ctx.w("words.json").write_text(json.dumps(doc))
-    edl, _ = build(ctx)
+    edl, items = build(ctx)
     assert not edl.get("trimmed_words") and edl["caption_dropped_words"] == [2]
+    shown, _, _ = captions.caption_stream(doc["words"], edl, items)
+    write_artifact(ctx.w("words_out.json"), "words_out", shown)
+    run = qa.QARun(ctx=ctx, Q={}, master=Path("unused.mp4"), probe={})
+    qa.disfluency_family(run)
+    assert run.gates["edit_no_repeats"]
+
+
+@pytest.mark.parametrize("letters", [True, False])
+def test_a_word_written_as_a_filler_sentence_stays(tmp_path, letters):
+    from rushes.stages.retakes import retakes
+
+    spec = [("Done.", 0.5, 1.2), ("Um.", 1.8, 2), ("We", 2.6, 3), ("won.", 3.1, 4.1)]
+    x = voice(5, [(a, b, -20) for _, a, b in spec]) + noise(5 * SR, -60)
+    if not letters:
+        x[round(1.7 * SR) : round(1.8 * SR)] = noise(SR // 10, -24, pink=False)
+    ctx = cut_ctx(tmp_path, spec, x)
+    if letters:
+        doc = json.loads(ctx.w("words.json").read_text())
+        doc["words"][1]["word_under_filler"] = True
+        ctx.w("words.json").write_text(json.dumps(doc))
+    retakes(ctx)
+    for cut in ([], [0], [1]):
+        (ctx.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "cut": cut}))
+        edl, items = build(ctx)
+        assert edl["cut_sentences"] == cut and not items
+        assert any(p["src0"] <= 1.7 and p["src1"] >= 2 for p in edl["pieces"]) == (1 not in cut)
 
 
 def test_a_quiet_gap_after_have_is_not_a_filler(tmp_path):
@@ -251,17 +280,51 @@ def test_a_quiet_gap_after_have_is_not_a_filler(tmp_path):
 
 
 def test_a_silent_uh_does_not_split_a_pause_or_lose_a_veto(tmp_path):
+    from rushes.stages.captions import caption_stream, output_words
+
     spec = [("We", 0.5, 0.7), ("have", 0.8, 1.4), ("uh", 1.55, 1.75), ("more", 1.9, 2.15), ("time.", 2.2, 3)]
     x = voice(4, [(0.5, 1.4, -18), (1.9, 3, -18)]) + noise(4 * SR, -55)
     ctx = cut_ctx(tmp_path, spec, x)
     edl, items = build(ctx)
     assert not items and not edl.get("trimmed_words")
     assert [pause["s"] for pause in edl["pauses"]] == [0.5]
+    words = words_of(spec)
+    shown, _, starts = caption_stream(words, edl, items)
+    assert shown == output_words(words, edl["pieces"], {2}) and not starts
 
     keep = {"schema": "rushes.edits/2", "keep_trims": [trims.anchor("main", 1.55, 1.75)]}
     (ctx.take / "edits.json").write_text(json.dumps(keep))
     edl, items = build(ctx)
     assert [t["why"] for t in items] == ["veto"] and not edl.get("caption_dropped_words")
+
+
+def test_a_silent_mark_cannot_hide_a_long_pause(tmp_path):
+    spec = [("We", 0.5, 0.7), ("have", 0.8, 1.4), ("uh", 2, 2.2), ("more", 2.9, 3.15), ("time.", 3.2, 4)]
+    x = voice(6, [(0.5, 1.4, -18), (2.9, 4, -18)]) + noise(6 * SR, -61)
+    plain, _ = build(cut_ctx(tmp_path / "plain", spec[:2] + spec[3:], x))
+    edl, items = build(cut_ctx(tmp_path / "marked", spec, x))
+    assert len(plain["pieces"]) == 2 and not items
+    assert edl["pieces"] == plain["pieces"] and edl["pauses"] == plain["pauses"]
+    assert edl["caption_dropped_words"] == [2]
+
+
+def test_a_full_stop_on_a_silent_mark_does_not_cut_a_short_pause(tmp_path):
+    from rushes.stages.retakes import retakes
+
+    spec = [("It", 0.5, 0.7), ("works.", 0.8, 1.4), ("Um.", 1.55, 1.75), ("More", 1.9, 2.15), ("time.", 2.2, 3)]
+    ctx = cut_ctx(tmp_path, spec, voice(4, [(0.5, 1.4, -18), (1.9, 3, -18)]) + noise(4 * SR, -55))
+    retakes(ctx)
+    edl, items = build(ctx)
+    assert not items and len(edl["pieces"]) == 1
+    assert [pause["s"] for pause in edl["pauses"]] == [0.5]
+
+
+def test_a_silent_mark_cannot_empty_the_only_sentence_kept(tmp_path):
+    ctx = cut_ctx(tmp_path, [("Um.", 0.5, 1.2)], noise(3 * SR, -61))
+    (ctx.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "keep": [0]}))
+    edl, items = build(ctx)
+    assert not items and edl["caption_dropped_words"] == [0]
+    assert any(p["src0"] <= 0.5 and p["src1"] >= 1.2 for p in edl["pieces"])
 
 
 # --- the ending ------------------------------------------------------------------------------------------------------

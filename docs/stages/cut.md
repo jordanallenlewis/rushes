@@ -314,8 +314,9 @@ Rules first and deterministic (`src/rushes/trims.py`):
 - **Fillers** include English hesitation sounds and words in `cut.filler_words`. A run of fillers is one trim.
   Before removing a sound such as “um”, Rushes checks the letters the alignment model heard on its own.
   It also compares the start of the sound with what came just before it. This catches the “s” in “so” even
-  with an older transcript. If either check suggests a word, the speech stays. If the whole gap between
-  words is quiet, it counts as a pause. In both cases the mistaken “um” stays out of the captions.
+  with an older transcript. If either check suggests a word, the speech stays, even if the transcript
+  gives “um” a sentence of its own. If the whole gap between words is quiet, Rushes treats it as one
+  pause. In both cases the mistaken “um” stays out of the captions and the next word keeps its timing.
 - **Repeats:** the same word or phrase twice in a row ("the the"), except grammatical doubles ("had had", "is is").
   A doubled discourse marker ("so", "well", "now") is a repeat when a function word follows it ("and so so these
   are"); elsewhere it stays a word ("it was so-so"). "is, is" before a verb in -ing ("the probe is, is sitting") is a

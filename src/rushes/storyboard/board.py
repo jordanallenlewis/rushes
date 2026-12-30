@@ -7,6 +7,7 @@ from the recording's own words and times.
 
 Invariants:
 - Keep the words, pauses and edges of mixed and unconfirmed speech. Test: tests/test_keep_speech.py::test_mixed_board
+- Keep speech the aligner heard under a filler. Test: tests/test_storyboard_board.py::test_the_storyboard_keeps_speech_under_a_filler_mark
 - The same read, plan and profile give the same bytes. Test: tests/test_storyboard_board.py::test_same_input_same_bytes
 - A beat is never longer than 12 s unless one part cannot be split, and then it says so. Test: tests/test_storyboard_board.py::test_no_beat_over_twelve_seconds_without_a_reason
 - A kept beat only holds words that were said, in the order they were said in that beat. Test: tests/test_storyboard_board.py::test_words_are_never_invented_or_reordered
@@ -94,7 +95,12 @@ def removed_words(row: dict, sents: list[dict], prof: Any) -> set[int]:
         return set()
     sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
     found = trims.detect(row["words"], "en", extra_fillers=list(prof.get("cut.filler_words") or []), sent_of=sent_of)
-    return {i for t in found if t["reason"] in kinds for i in range(t["w0"], t["w1"] + 1)}
+    return {
+        i
+        for t in found
+        if t["reason"] in kinds and not trims.word_under_filler(row["words"], t)
+        for i in range(t["w0"], t["w1"] + 1)
+    }
 
 
 def _split(words: list[dict], idx: list[int], edges: list[float], max_pause: float) -> list[list[int]]:
@@ -156,7 +162,10 @@ def units_of(look: dict, prof: Any) -> list[dict]:
             idx = [i for i in range(s["w0"], s["w1"] + 1) if i not in gone]
             if not idx:
                 continue
-            flag = (flags.get(s["id"]) or [None])[0]
+            reasons = flags.get(s["id"]) or []
+            if "filler" in reasons and trims.word_under_filler(words, s):
+                reasons.remove("filler")
+            flag = reasons[0] if reasons else None
             if not preserve and s is sents[-1] and not _END.search(words[idx[-1]]["w"]):
                 flag = flag or "cut_off"
             whole = _apart(words, idx, r.get("unclear") or [])

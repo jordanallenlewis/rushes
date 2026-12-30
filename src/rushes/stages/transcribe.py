@@ -4,6 +4,7 @@ Invariants:
 - The selected revision runs for detection and transcription. Test: tests/test_speech_choice.py::test_saved_choice_reaches_the_recogniser
 - A different revision or helper invalidates the storyboard and stage caches. Test: tests/test_speech_choice.py::test_reuse_checks_the_whole_package
 - Exact word times bypass a stale word timing choice. Test: tests/test_speech_choice.py::test_changed_aligner_needs_a_new_choice_only_when_used
+- A saved transcript keeps the evidence of speech under a filler. Test: tests/test_align.py::test_a_sidecar_keeps_the_word_the_aligner_heard
 - Explain unavailable automatic alignment once per run. Test: tests/test_filler_alignment.py::test_other_language_is_explained_once_without_a_key_change
 - Repair reversed word times before grouping sentences. Test: tests/test_asr_context.py::test_repair_word_ends_before_grouping
 - Spell sign names before grouping recognised words, never on a sidecar. Test: tests/test_signs.py::test_transcript
@@ -511,7 +512,7 @@ def read_sidecar(p: Path, *, cue_times: bool = False) -> list[dict]:
     if p.suffix == ".json":
         d = jload(p)
         ws = d.get("words", d) if isinstance(d, dict) else d
-        fields = ("sep", "cue", "aligned", "placed", "asr_t0", "asr_t1", "gap_t0", "gap_t1")
+        fields = ("sep", "cue", "aligned", "placed", "asr_t0", "asr_t1", "gap_t0", "gap_t1", "word_under_filler")
         words = []
         for w in ws:
             if not str(w["w"]).strip():
@@ -1014,7 +1015,7 @@ def hear_key(ctx: Ctx, engine: str, amode: str) -> str:
     if amode == "ctc" or (_lang(ctx) == "auto" and ctx.p("transcribe.align", "auto") != "none"):
         asked.append(_align_revision())
         if ctx.p("cut.fillers") == "remove":
-            asked.append("check_fillers")
+            asked.append("check_fillers:2")
     return vhash([HEAR, engine, model, amode, context, *asked])[:12]
 
 

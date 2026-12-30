@@ -503,7 +503,7 @@ def test_each_filler_of_a_run_gets_the_whole_gap():
     assert (out[1]["gap_t0"], out[1]["gap_t1"]) == (out[2]["gap_t0"], out[2]["gap_t1"]) == (lo, hi)
 
 
-@pytest.mark.parametrize("heard", ["so", "we", "me", "am", "but", "are", "um", "uh"])
+@pytest.mark.parametrize("heard", ["so", "we", "me", "am", "and", "but", "or", "air", "are", "um", "uh"])
 def test_a_forced_um_cannot_overrule_the_letters(tmp_path, heard):
     from rushes.artifacts import read_artifact, write_artifact
     from rushes.stages.transcribe import align_ctc
@@ -528,13 +528,56 @@ def test_a_forced_um_cannot_overrule_the_letters(tmp_path, heard):
 
 def test_the_filler_check_respects_word_boundaries():
     # A held N belongs to the previous word. Two separate vowels are two words, even if each could be an "uh".
-    lp = planted(40, {f: align.VOCAB.index(c) for f, c in [(4, "N"), (5, "N"), (9, "A"), (12, "|"), (13, "I")]})
-    words = [{"w": "in", "t1": 0.1}, {"w": "um", "t0": 0.18, "t1": 0.22}, {"w": "it", "t0": 0.26}]
+    lp = planted(40, {f: align.VOCAB.index(c) for f, c in [(4, "N"), (5, "N"), (9, "A"), (12, "|"), (13, "E")]})
+    words = [{"w": "in", "t1": 0.1}, {"w": "um", "t0": 0.18, "t1": 0.22}, {"w": "each", "t0": 0.26}]
     align._check_fillers(words, lp)
     assert not words[1].get("word_under_filler")
     words[2]["t0"] = 0.4
     align._check_fillers(words, lp)
     assert words[1]["word_under_filler"]
+
+
+def test_a_consonant_held_across_the_search_edge_belongs_to_the_mark():
+    lp = planted(40, {f: align.VOCAB.index("S") for f in range(8, 15)})
+    words = [{"w": "go", "t1": 0.1}, {"w": "um", "t0": 0.3, "t1": 0.4}]
+    align._check_fillers(words, lp)
+    assert words[1]["word_under_filler"]
+
+
+@pytest.mark.parametrize("heard", ["so", "and", "but", "or", "a", "our"])
+def test_a_short_word_running_into_the_next_one_stays(tmp_path, heard):
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages.transcribe import align_ctc
+    from tests.test_outdoor_cuts import build, cut_ctx, noise, voice
+
+    spec = [("I", 0.5, 0.7), ("see", 0.8, 1.0), ("Um,", 1.5, 1.62), ("new", 1.62, 1.8), ("words.", 2, 2.6)]
+    x = voice(4, [(0.5, 1, -20), (1.45, 1.8, -24), (2, 2.6, -20)]) + noise(4 * 16000, -55)
+    ctx = cut_ctx(tmp_path, spec, x)
+    emit = fake_emitter([(heard if i == 2 else w, a) for i, (w, a, _) in enumerate(spec)], 200)
+    words = align_ctc(ctx, ctx.w("voice.wav"), read_artifact(ctx.w("words.json"), "words"), emit)
+    write_artifact(ctx.w("words.json"), "words", words)
+    edl, items = build(ctx)
+    assert not items and any(p["src0"] <= 1.45 and p["src1"] >= 1.8 for p in edl["pieces"])
+
+
+@pytest.mark.parametrize("timing", ["aligned", "sidecar"])
+def test_a_sidecar_keeps_the_word_the_aligner_heard(tmp_path, timing):
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.stages.transcribe import sidecar_words
+    from tests.test_outdoor_cuts import build, cut_ctx, voice
+
+    spec = [("Go", 0.5, 1), ("Um,", 1.5, 1.7), ("with", 2, 2.2), ("it.", 2.4, 2.6)]
+    ctx = cut_ctx(tmp_path, spec, voice(4, [(0.5, 1, -20), (1.4, 1.7, -24), (2, 2.6, -20)]))
+    words = read_artifact(ctx.w("words.json"), "words")
+    words[1]["word_under_filler"] = True
+    if timing == "sidecar":
+        write_artifact(tmp_path / "transcript.json", "words", words)
+        words = [dict(w, i=i) for i, w in enumerate(sidecar_words(tmp_path / "transcript.json"))]
+    write_artifact(ctx.w("words.json"), "words", words)
+    write_artifact(ctx.w("transcribe.json"), "transcribe", {"engine": "sidecar", "timing": timing})
+    edl, items = build(ctx)
+    assert not items and edl["caption_dropped_words"] == [1]
+    assert any(p["src0"] <= 1.4 and p["src1"] >= 1.7 for p in edl["pieces"])
 
 
 def test_keeping_fillers_skips_both_sound_checks(tmp_path, monkeypatch):

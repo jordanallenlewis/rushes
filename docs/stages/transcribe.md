@@ -280,8 +280,10 @@ removal next to it); pause tightening, captions and loudness see the letters' ti
 pause around it. `work/trims.json` `aligned_share` (and the cut log line) says what share of words aligned.
 
 When removing English fillers, Rushes also reads the most likely letters within each mark and up to 100 ms
-on either side, stopping at the neighbouring words. If they suggest a word such as “so”, the transcript
-keeps its original text and times and adds `word_under_filler` so the cut keeps the speech.
+on either side, stopping at the neighbouring words. A vowel such as “a” can sound like “uh”. If it runs
+straight into the next word and the model hears no break, Rushes keeps it. When the letters suggest
+a word, the transcript keeps its original text and times and adds `word_under_filler`. This also
+protects the speech when you use the saved transcript for another edit.
 
 `transcribe.verbatim = auto` primes the recogniser only when the words will be aligned: without alignment (no model,
 no onnxruntime, a language without a model) the fillers could never be cut and would only show in the captions.
