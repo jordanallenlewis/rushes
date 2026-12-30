@@ -491,7 +491,7 @@ def _encoder_works(enc: str) -> bool:
     source = ["-f", "lavfi", "-i", "testsrc2=s=256x144:d=0.2:r=30", "-vf", ",".join(["format=yuv420p"] + vf)]
     cmd = ["ffmpeg", "-v", "error", *pre, *source, "-c:v", enc, "-f", "null", "-"]
     try:
-        return procs.run_group(cmd, text=False, timeout=30).returncode == 0
+        return procs.run_group(cmd, timeout=30, encoding="utf-8", errors="replace").returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
 
