@@ -36,6 +36,11 @@ frames, so the master always has `sum(f1 - f0) = round(runtime x fps)` frames (c
   parts are made several at a time (below) and read as one ffconcat list with explicit durations and encoded once for
   delivery; audio and picture must end within one frame of each other.
 
+**Upright framing.** When a wider recording fills a 9:16 frame with `picture.fit = "crop"`, both paths use
+the [Shorts face crop](shorts.md) after camera moves and before captions. The crop can follow the speaker
+and change position at a new shot. It follows the largest detected face. Without a face track it stays
+centred. A separate camera keeps the main screen out of face tracking.
+
 **Several parts at a time.** On the window path the parts do not wait for each other. As many are made at once as the
 step has threads (at most 8), as fit into `hardware.max_memory_gb` beside the other running steps, and as fit into the
 memory that is free when the next one is about to start. When an NVIDIA card

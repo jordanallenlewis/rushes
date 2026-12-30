@@ -768,6 +768,7 @@ then from `base`. `rushes taste explain <name>` prints each value and the file i
 
 | Key | Type | What it does |
 |---|---|---|
+| `edge` | string | Standard uses the whole picture. Best edge also looks closely at hair and clothing. It takes longer and uses the same BiRefNet model. |
 | `model` | string | BiRefNet model: auto (CPU or a GPU with under 10 GB of memory -> general-lite; 10 GB or more -> portrait; 24 GB or more -> hr-matting; where that one is not downloaded, the next smaller one that is), or one named explicitly (always wins): hr-matting (2048 px input, best hair), portrait (1024 px) or general-lite (1024 px, fastest). Fetch it first: rushes models fetch birefnet-<model>. |
 | `precision` | string | ONNX precision. auto uses fp16 on CUDA when onnxconverter-common is installed, otherwise fp32. FP16 is never used on non-CUDA backends; the first remote-worker frame is checked against fp32. |
 | `cuda_algo` | string | CUDA EP cuDNN convolution search. exhaustive gives the fastest steady state; heuristic starts faster. |

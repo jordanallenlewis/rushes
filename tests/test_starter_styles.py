@@ -8,21 +8,26 @@ import itertools
 import json
 import math
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
+from PIL import ImageFont
 
 import rushes.stages  # noqa: F401  (registers every stage, with the settings it reads)
+from rushes import hub, hub_styles, practice, share
 from rushes import profiles as P
-from rushes import share
 from rushes.audio.soundscape import Asset, choose
-from rushes.captions_place import text_measurer
+from rushes.captions_place import font_file, text_measurer
 from rushes.cli import main
+from rushes.fonts import cell
 from rushes.pipeline import REGISTRY
+from rushes.scenes import make
 from rushes.stages.captions import _oklab, active_colour, relative_luminance
 from rushes.stages.cut import build_edl
 
 from .conftest import has_ffmpeg
+from .scene_words import TEXTS, timed
 from .test_highlights import _ride_ctx
 
 ROOT = Path(__file__).parents[1]
@@ -31,18 +36,22 @@ PAGES = ROOT / "docs" / "styles"
 SUFFIX = ".rushes-profile.toml"
 NAMES = [
     "action-and-sport",
+    "after-hours",
     "calm-and-slow",
+    "event-recap",
     "fast-upright-short",
+    "in-brief",
     "made-by-hand",
+    "podcast-portrait",
     "product-demo",
+    "quick-tips",
     "screen-lesson",
+    "show-the-numbers",
     "talk-to-camera",
     "travel-day",
     "two-person-interview",
     "voice-over-pictures",
 ]
-# no speech carries these: their shots are chosen by picture and sound
-WITHOUT_SPEECH = {"action-and-sport"}
 PAIRS = list(itertools.combinations(NAMES, 2))
 SECTIONS = [
     "## What it is for",
@@ -86,7 +95,23 @@ def test_a_style_passes_the_checks_of_a_shared_file_and_is_written_as_rushes_wri
     shared = share.read(raw)
     assert shared.text().encode() == raw, "write the file with `rushes profile export`, not by hand"
     assert share.name_problem(name) is None
-    assert shared.values["description"]
+    assert shared.values["description"].endswith(".")
+    assert not re.search(r"\b(takes?|cuts?)\b", shared.values["description"].split(".")[0], re.I)
+
+
+def test_each_taste_passes_the_publish_preview_offline(monkeypatch):
+    """Prepare the first version on an empty hub. Nothing leaves the machine."""
+    monkeypatch.setattr(share, "local_names", lambda: ("example",))
+    monkeypatch.setattr(hub, "handle", lambda: "example")
+    monkeypatch.setattr(hub, "takes_versions", lambda: None)
+    monkeypatch.setattr(hub, "my_styles", dict)
+    for name in NAMES:
+        plan = hub_styles.publish(str(file_of(name)), name)
+        assert not plan.data["done"] and not plan.data["left_out"]
+        shared = share.read(plan.data["file"].encode())
+        assert shared.values == own(name)
+        assert shared.share["values_sha256"] == share.read(file_of(name).read_bytes()).share["values_sha256"]
+        share.match_lock(shared, share.read_lock(plan.data["lock"].encode()))
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -147,6 +172,8 @@ NEEDS = {
     "captions.candidates": lambda p: p.get("captions.place") == "auto",
     "captions.emphasis_": lambda p: p.get("captions.mode") == "emphasis",
     "captions.keyword_colour": lambda p: p.get("captions.highlight") == "both",
+    "captions.accent_numbers": lambda p: p.get("captions.highlight") == "both",
+    "scenes.": lambda p: p.get("scenes.enabled"),
     "camoverlay.": lambda p: p.get("camoverlay.enabled"),
     "layout.": lambda p: p.get("layout.enabled"),
     "graphics.": lambda p: p.get("graphics.enabled"),
@@ -175,11 +202,17 @@ def test_no_setting_waits_for_another_one_that_is_off(styles, name):
 
 PLAYS = {
     "action-and-sport": "upbeat-pulse",
+    "after-hours": None,
     "calm-and-slow": "calm-pad",
+    "event-recap": "upbeat-pulse",
     "fast-upright-short": "upbeat-pulse",
+    "in-brief": None,
     "made-by-hand": None,
+    "podcast-portrait": None,
     "product-demo": "upbeat-pulse",
+    "quick-tips": "focus-drone",
     "screen-lesson": "focus-drone",
+    "show-the-numbers": "focus-drone",
     "talk-to-camera": "warm-keys",
     "travel-day": "warm-keys",
     "two-person-interview": None,
@@ -203,12 +236,18 @@ def test_the_mood_of_a_style_plays_the_track_its_page_names(styles):
             assert f"`{PLAYS[name]}`" in (PAGES / f"{name}.md").read_text(encoding="utf-8"), name
 
 
+def _ride_with_style(tmp_path, styles, name):
+    ctx = _ride_ctx(tmp_path)
+    ctx.profile = copy.deepcopy(styles[name])
+    assert ctx.p("cut.engine") == "highlights"
+    ctx.profile.values["render.fps"] = 30.0
+    return ctx
+
+
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_action_cuts_short_shots_on_the_beat(tmp_path, styles):
     """On made-up signals of a ride: every shot is one to two and a half seconds and ends on a beat of the track."""
-    settings = {k: v for k, v in own("action-and-sport").items() if k.split(".")[0] in ("cut", "sound", "audio")}
-    ctx = _ride_ctx(tmp_path, **{"sound.music": styles["action-and-sport"].get("sound.music")}, **settings)
-    ctx.profile.values["render.fps"] = 30.0
+    ctx = _ride_with_style(tmp_path, styles, "action-and-sport")
     edl = build_edl(ctx)
     music = json.loads(ctx.w("music.json").read_text(encoding="utf-8"))
     assert music["on_beat"] and music["asset"]["id"] == "upbeat-pulse"
@@ -218,14 +257,35 @@ def test_action_cuts_short_shots_on_the_beat(tmp_path, styles):
     assert all(min(abs(e - b) for b in music["beats"]) <= 0.5 / 30 + 0.002 for e in ends)
 
 
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_event_recap_holds_reactions_longer_than_sport(tmp_path, styles):
+    ctx = _ride_with_style(tmp_path, styles, "event-recap")
+    assert ctx.p("cut.on_beat") == "off"
+    pieces = build_edl(ctx)["pieces"]
+    assert len(pieces) > 1
+    assert all(piece["out1"] - piece["out0"] > styles["action-and-sport"].get("cut.shot_max_s") for piece in pieces)
+
+
+def test_show_the_numbers_can_draw_a_chart_without_a_model(styles):
+    cfg = styles["show-the-numbers"].section("scenes")
+    words = timed(TEXTS["solar"])
+    (scene,), _ = make.plans(words, [w.t0 for w in words], [], [], cfg["enabled"], cfg["most"], cfg["apart_s"])
+    style = make.style_of(cfg)
+    assert not style.made and not cfg["llm"]
+    chart = make.make(scene, words, 30, words[-1].t1 + 2, style, (960, 540))
+    assert [fact["do"] for fact in chart.score["facts"]] == ["bar"] * 3
+
+
 # ------------------------------------------------------------------------------------------------ the house rules
 @pytest.mark.parametrize("name", NAMES)
 def test_the_house_rules(styles, name):
     p = styles[name]
     # captions: one line, no dark glow, box or shade behind it, the spoken word in colour
-    assert p.get("captions.mode") == "running"
+    assert p.get("captions.burn") and p.get("captions.mode") == "running"
+    assert not p.get("captions.over_faces")
     assert p.get("captions.show") == "cue"
     assert p.get("captions.lines") == 1
+    assert p.get("captions.position") <= 0.90  # leave the lower edge clear for gestures
     assert p.get("captions.highlight") in ("spoken", "both")
     assert (p.get("captions.box"), p.get("captions.shadow"), p.get("captions.scrim")) == (0, 0, "off")
     assert p.get("captions.halo_above") == 255
@@ -236,22 +296,29 @@ def test_the_house_rules(styles, name):
     assert p.get("screen.reframe") == "off"
     if name == "screen-lesson":
         assert p.get("screen.crop_chrome") is False
-    # no cut under one second, whether somebody speaks or not
+        assert not p.get("layout.enabled")
+    if name == "made-by-hand":
+        assert p.get("captions.position") <= 0.12  # keep the bench clear
+    # Aim for at least a second per shot when the recording allows it.
     if p.get("cut.engine") == "highlights":
         assert float(p.get("cut.shot_min_s")) >= 1.0
     else:
         assert p.get("cut.min_piece") >= 1.0
         if p.get("cut.engine") == "words":  # the pause limit is applied after min_piece: a 0.6 s line needs this much air
+            assert practice.speaks_soon(p.get("cut.lead_in"))
             air = min(p.get("cut.max_pause"), p.get("cut.pre_roll") + p.get("cut.post_roll"))
             assert 0.6 + air >= 1.0
     # the simple sound chain leaves out everything in [sound]
     if p.get("audio.chain") == "simple":
         assert [p.get(f"sound.{k}") for k in ("music", "ambience", "sfx")] == ["none", "none", "off"]
-    # action: a driving track or none, and never a bed of room noise
-    if name in WITHOUT_SPEECH:
+    if name == "action-and-sport":
         assert p.get("sound.music") == "none" or p.get("sound.music_mood") == "upbeat"
         assert p.get("cut.on_beat") == "always" and float(p.get("cut.shot_max_s")) <= 3.0
         assert p.get("sound.ambience") == "none"
+    if name in ("fast-upright-short", "podcast-portrait"):
+        assert p.get("render.width") * 16 == p.get("render.height") * 9
+        assert p.get("picture.fit") == "crop"
+        assert 0.6 < p.get("captions.position") <= 1 - 420 / 1920
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -270,7 +337,7 @@ def _squeeze(p: P.Profile, chars: int, size: float, w: int, h: int) -> float:
     """How far the widest caption line is narrowed to fit (1 = not at all), as ``captions.build_subs`` does it."""
     words = (LINE.upper() if p.get("captions.case") == "upper" else LINE).split()
     lines = [" ".join(words[i:j]) for i in range(len(words)) for j in range(i + 1, len(words) + 1)]
-    measure = text_measurer("Inter", bool(p.get("captions.bold")))
+    measure = text_measurer(p.get("brand_values.font") or "Inter", bool(p.get("captions.bold")))
     if measure is None:
         pytest.skip("no caption font measurer here")
     fs = round(h * size)
@@ -288,7 +355,12 @@ def test_captions_read_on_a_phone_and_are_not_squeezed(styles, name):
     p, mine = styles[name], own(name)
     w, h = p.get("render.width"), p.get("render.height")
     size, chars = p.get("captions.size"), p.get("captions.max_chars")
-    assert 390 / w * h * size >= 12
+    # ASS size includes blank space above and below the letters. Measure the ink at phone width.
+    font = font_file(p.get("brand_values.font") or "Inter", bool(p.get("captions.bold")))
+    assert font
+    face = ImageFont.truetype(font, 1000)
+    _, top, _, bottom = face.getbbox("H")
+    assert 390 / w * h * size * (bottom - top) / (1000 * cell(Path(font))) >= 12
     assert _squeeze(p, chars, size, w, h) >= 0.8
     if p.get("shorts.enabled") and p.get("shorts.count"):
         upright = _squeeze(p, mine.get("captions.max_chars", 18), mine.get("captions.size", 0.056), 1080, 1920)
@@ -308,8 +380,7 @@ def _grade(p: P.Profile) -> dict[str, float]:
 
 
 def differences(a: P.Profile, b: P.Profile) -> set[str]:
-    """The parts of the picture in which a viewer sees that these are two styles. Colours of the text alone never
-    count: ten copies in other colours are one style."""
+    """Count differences in the finished edit, ignoring caption colour and cover art."""
     out = set()
     far = lambda k, d: abs(float(a.get(k)) - float(b.get(k))) >= d  # noqa: E731
     other = lambda *keys: sum(a.get(k) != b.get(k) for k in keys)  # noqa: E731
@@ -321,18 +392,17 @@ def differences(a: P.Profile, b: P.Profile) -> set[str]:
     if any(abs(ga[k] - gb[k]) >= d for k, d in {"contrast": 0.05, "saturation": 0.1, "light": 0.04, "warmth": 0.05}.items()):
         out.add("colour")
     pause = lambda p: float(p.get("cut.max_pause"))  # noqa: E731
-    if other("cut.engine") or max(pause(a), pause(b)) / min(pause(a), pause(b)) >= 1.3:
+    if other("cut.engine", "cut.on_beat") or max(pause(a), pause(b)) / min(pause(a), pause(b)) >= 1.3:
         out.add("rhythm")
-    keys = ("render.height", "picture.fit", "camoverlay.enabled", "layout.enabled", "moves.style", "moves.flow")
-    if other(*keys, "chapters.strip", "transitions.broll_in"):
+    aspect = lambda p: p.get("render.width") / p.get("render.height")  # noqa: E731
+    if aspect(a) != aspect(b) or other("camoverlay.enabled", "layout.enabled", "moves.style", "moves.flow", "moves.close_up"):
         out.add("framing")
-    look = lambda p: {  # noqa: E731
-        "face": ("face",),
-        "band": ("band", p.get("thumbnails.band.position")),
-        "poster": ("poster", *(p.get(f"thumbnails.poster.{k}") for k in ("look", "position", "crop"))),
-    }[p.get("thumbnails.style")]
-    if look(a) != look(b):
-        out.add("thumbnail")
+    if (
+        far("audio.target_lufs", 3)
+        or other("sound.music", "sound.ambience", "sound.sfx", "audio.chain")
+        or (a.get("sound.music") != "none" and other("sound.music_mood", "sound.music_where"))
+    ):
+        out.add("sound")
     return out
 
 
@@ -349,11 +419,12 @@ def test_the_captions_of_every_pair_can_be_told_apart(styles):
         assert "captions" in differences(styles[a], styles[b]) or gap >= 0.1, (a, b)
 
 
-def test_a_copy_in_other_colours_counts_as_the_same_style(styles):
+def test_a_copy_in_other_colours_with_a_different_cover_counts_as_the_same_style(styles):
     first = styles["talk-to-camera"]
     twin = copy.deepcopy(first)
     twin.values["brand_values.accent_color"] = "#40E0FF"
     twin.values["brand_values.text_color"] = "#FFFFE0"
+    twin.values["thumbnails.style"] = "band"
     assert differences(first, twin) == set()
 
 
@@ -366,6 +437,7 @@ def test_the_styles_do_not_all_sound_alike(styles):
         "sound.ambience",
         "sound.sfx",
         "audio.denoise",
+        "audio.chain",
     )
     heard = {n: tuple(str(p.get(k)) for k in keys) for n, p in styles.items()}
     assert len(set(heard.values())) == len(NAMES), json.dumps(heard, indent=1)
@@ -375,6 +447,9 @@ def test_the_styles_do_not_all_sound_alike(styles):
 @pytest.mark.parametrize("name", NAMES)
 def test_every_style_has_an_honest_page(name):
     text = (PAGES / f"{name}.md").read_text(encoding="utf-8")
+    title, opening, _ = text.split("\n\n", 2)
+    assert title.removeprefix("# ").lower().replace(" ", "-") == name
+    assert not re.search(r"\b(takes?|cuts?)\b", title + " " + opening, re.I)
     at = [text.find(s) for s in SECTIONS]
     assert -1 not in at and at == sorted(at)
     assert f"{name}{SUFFIX}" in text
@@ -399,4 +474,17 @@ def test_a_page_quotes_the_values_of_its_file(name):
 
 def test_the_index_lists_every_style():
     text = (PAGES / "README.md").read_text(encoding="utf-8")
-    assert all(f"({n}.md)" in text for n in NAMES)
+    rows = re.findall(r"^\| \[.+?\]\(([a-z0-9-]+)\.md\) \| ([^|]+) \| ([^|]+) \|$", text, re.M)
+    assert sorted(name for name, *_ in rows) == NAMES
+    assert len({sentence for _, sentence, _ in rows}) == len(NAMES)
+    for name, sentence, clip in rows:
+        assert sentence == (PAGES / f"{name}.md").read_text(encoding="utf-8").split("\n\n")[1]
+        assert sentence.endswith(".") and clip.strip()
+    assert text.lower().count("warning") == 1
+
+
+def test_the_photo_command_makes_the_clip_the_example_uses():
+    text = (PAGES / "README.md").read_text(encoding="utf-8")
+    example = tomllib.loads(text.split("```toml\n")[1].split("```")[0])
+    output = next(line for line in text.splitlines() if line.startswith("ffmpeg ")).split()[-1]
+    assert Path(output).match(example["broll"]["inserts"]["dial"]["file"])

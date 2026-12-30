@@ -54,7 +54,9 @@ from ..audiolab import (
     speech_hf_ratio,
     speech_level_series,
     speech_phrases,
+    speech_samples,
     tone_ratios,
+    word_samples,
 )
 from ..media import NOTHING_DBFS
 from ..util import find_deep_filter, log
@@ -677,6 +679,7 @@ def warmth(
     mud_max: float = 4.0,
     guard: bool = True,
     max_boom: float = BOOM_MAX,
+    words: Words | None = None,
 ) -> tuple[np.ndarray, dict]:
     """Body without boom or mud (on by default: ``audio.warmth``): a broad bell (Q 0.8) of ``shelf_db`` on the chest,
     centred at 1.25 x the voice's median f0 (``voice_f0``; 160-200 Hz; 160 with ``bell_reason`` recorded when there is
@@ -688,21 +691,20 @@ def warmth(
     bell at 300 Hz takes back any 150-400 Hz energy (relative to the whole band, speech frames) that sits more than 1 dB
     over the source ``ref`` (or over the input when no ``ref``), at most ``mud_max`` dB. The high-pass already removed
     the rumble under it."""
-    f0 = voice_f0(x, sr) if f0 is None else f0
+    f0 = voice_f0(word_samples(x, sr, words), sr) if f0 is None else f0
     hz = float(np.clip(1.25 * f0, BELL_LOW, 200.0)) if f0 else BELL_LOW
     y = signal.sosfilt(peaking_sos(hz, 0.8, float(shelf_db), sr), x).astype(np.float32) if shelf_db else x
     reasons = []
     if not f0:  # no pitch to centre on (too few voiced frames): the middle of the chest range, and say so
         reasons.append(f"no measurable pitch (fewer than 5 voiced frames): the default centre, {BELL_LOW:g} Hz")
-    speech = _speech_of(x, sr)
+    speech = speech_samples(x, sr, words)
+    original = speech if ref is None else speech_samples(ref, sr, words)
     lowmid = band_ratio(speech, sr, *LOWMID)
     low_voice = f0 is not None and f0 < BOOM_F0
     body_heavy = lowmid is not None and lowmid > BOOM_LOWMID
     input_boom = band_ratio(speech, sr, 0.0, BOOM_CUT) if guard and shelf_db else None
-    source_boom_ratio = (
-        band_ratio(_speech_of(x if ref is None else ref, sr), sr, 0.0, BOOM_CUT) if input_boom is not None else None
-    )
-    b1 = band_ratio(_speech_of(y, sr), sr, 0.0, BOOM_CUT) if input_boom is not None else None
+    source_boom_ratio = band_ratio(original, sr, 0.0, BOOM_CUT) if input_boom is not None else None
+    b1 = band_ratio(speech_samples(y, sr, words), sr, 0.0, BOOM_CUT) if input_boom is not None else None
     source_rise = b1 - source_boom_ratio if source_boom_ratio is not None and b1 is not None else None
     source_boom = source_boom_ratio is not None and source_boom_ratio > max_boom
     output_boom = b1 is not None and b1 > max_boom - BOOM_SAFETY
@@ -713,7 +715,7 @@ def warmth(
 
         def bell_at(gain: float) -> tuple[np.ndarray, float | None]:
             candidate = x if gain == 0 else signal.sosfilt(peaking_sos(hz, 0.8, gain, sr), x).astype(np.float32)
-            boom = band_ratio(_speech_of(candidate, sr), sr, 0.0, BOOM_CUT)
+            boom = band_ratio(speech_samples(candidate, sr, words), sr, 0.0, BOOM_CUT)
             return candidate, boom
 
         def boom_safe(boom: float) -> bool:
@@ -756,10 +758,10 @@ def warmth(
     if reasons:
         info["bell_reason"] = "; ".join(reasons)
     if mud_cut:
-        base = band_ratio(_speech_of(x if ref is None else ref, sr), sr, *LOWMID)
+        base = band_ratio(original, sr, *LOWMID)
         cut = 0.0
         for _ in range(3):
-            now = band_ratio(_speech_of(y, sr), sr, *LOWMID)
+            now = band_ratio(speech_samples(y, sr, words), sr, *LOWMID)
             if base is None or now is None or now - base <= 1.0 or cut >= mud_max:
                 break
             cut = float(min(mud_max, cut + (now - base - 0.5) * 1.6))
@@ -769,14 +771,6 @@ def warmth(
             ).astype(np.float32)
         info["mud_db"] = round(-cut, 2)
     return y, info
-
-
-def _speech_of(x: np.ndarray, sr: int) -> np.ndarray:
-    fr, _n = frames(np.asarray(x, np.float32), sr)
-    if len(fr) == 0:
-        return np.zeros(0, np.float32)
-    fdb = 20 * np.log10(np.sqrt((fr.astype(np.float64) ** 2).mean(1)) + 1e-12)
-    return fr[fdb > np.percentile(fdb, 95) - 30].ravel()
 
 
 def saturate(x: np.ndarray, sr: int, amount: float, over: int = 4) -> np.ndarray:
@@ -825,12 +819,12 @@ def parallel_compress(
 
 
 def tone_match(
-    x: np.ndarray, sr: int, ref: float | None, tol: float = TONE_TOL, cap: float = TONE_MAX
+    x: np.ndarray, sr: int, ref: float | None, tol: float = TONE_TOL, cap: float = TONE_MAX, *, words: Words | None = None
 ) -> tuple[np.ndarray, dict]:
     """Put the voice's brightness back to its source's: when the speech's energy above 5 kHz relative to the whole band
     (``audiolab.hf_ratio``) is more than ``tol`` dB over the source's ``ref``, a high shelf at 5 kHz takes the excess
     (re-measured, at most ``cap`` dB). Leveling and peak catching lift consonants against vowels; this never boosts."""
-    now = speech_hf_ratio(x, sr)
+    now = speech_hf_ratio(x, sr, words)
     info: dict = {"source_hf_ratio": ref, "before_hf_ratio": now, "shelf_db": 0.0}
     if ref is None or now is None or now - ref <= tol:
         info["after_hf_ratio"] = now
@@ -839,7 +833,7 @@ def tone_match(
     for _ in range(4):
         cut = float(np.clip(cut + (now - ref) * 1.3, 0.0, cap))  # the shelf reaches a little under 5 kHz: undershoots
         y = signal.sosfilt(highshelf_sos(HF_CUT * 0.8, -cut, sr), x).astype(np.float32)
-        now = speech_hf_ratio(y, sr)
+        now = speech_hf_ratio(y, sr, words)
         if now is None or now - ref <= tol / 2 or cut >= cap:
             break
     info |= {"shelf_db": round(-cut, 2), "after_hf_ratio": now}
@@ -847,13 +841,20 @@ def tone_match(
 
 
 def bright_match(
-    x: np.ndarray, sr: int, ref: float | None, over: float, limit: float = BRIGHT_MAX, cap: float = TONE_MAX
+    x: np.ndarray,
+    sr: int,
+    ref: float | None,
+    over: float,
+    limit: float = BRIGHT_MAX,
+    cap: float = TONE_MAX,
+    *,
+    words: Words | None = None,
 ) -> tuple[np.ndarray, dict]:
     """The brightness check of qa (``harshness``), asked after the last step that changes the tone. Catching peaks lowers the
     vowels under them, and in a clip of a few words that alone can make the voice more than 1 dB brighter than its source
     ``ref`` (its ``tone_ratios`` ``hf_ratio``, as qa reads it). Above ``limit``, try a high shelf of up to ``cap`` dB.
     Keep it only if the voice is less bright after catching peaks again."""
-    before = tone_ratios(x, sr).get("hf_ratio")
+    before = tone_ratios(x, sr, words).get("hf_ratio")
     info: dict = {"source_hf_ratio": ref, "before_hf_ratio": before, "after_hf_ratio": before, "shelf_db": 0.0}
     if ref is None or before is None:
         return x, info
@@ -865,7 +866,7 @@ def bright_match(
         cut = float(min(cap, cut + max(0.05, (now - goal) / effect)))
         y = signal.sosfilt(highshelf_sos(HF_CUT * 0.8, -cut, sr), x).astype(np.float32)
         y, catcher = peak_catcher(y, sr, over, tolerance=0.05)
-        now = tone_ratios(y, sr)["hf_ratio"]
+        now = tone_ratios(y, sr, words)["hf_ratio"]
         if now is None or now <= goal + BRIGHT_SAFETY / 2 or cut >= cap:
             break
         effect = float(np.clip((before - now) / cut, 0.75, 1.0))  # dB of brightness per dB of shelf, for the next guess
@@ -877,38 +878,28 @@ def bright_match(
 def boom_match(
     x: np.ndarray, sr: int, ref: np.ndarray, max_boom: float = BOOM_MAX, words: Words | None = None
 ) -> tuple[np.ndarray, dict]:
-    """Keep the whole-voice guard and check the same words as QA. Find the smallest single shelf cut
-    reaching twice BOOM_SAFETY below each exceeded limit, or leave the samples alone if unreachable.
+    """Check the same words as QA. Find the smallest single shelf cut reaching twice BOOM_SAFETY
+    below the limit, or leave the samples alone if unreachable.
     """
-    targets = []
-    for times in (None, words) if words else (None,):
-        source = tone_ratios(ref, sr, times)["sub150_ratio"]
-        before = tone_ratios(x, sr, times)["sub150_ratio"]
-        info: dict = {"source_sub150_ratio": source, "before_sub150_ratio": before, "after_sub150_ratio": before, "shelf_db": 0.0}
-        if times:
-            info["timed"] = True
-        if source is None or before is None:
-            continue
-        # QA compares the source delta rounded to hundredths, as are the measured ratios.
-        limit = max(max_boom, round(source + BOOM_SOURCE_RISE, 2))
-        info["limit_db"] = limit
-        if before > limit:
-            targets.append((times, info))
-    if not targets:
+    source = tone_ratios(ref, sr, words)["sub150_ratio"]
+    before = tone_ratios(x, sr, words)["sub150_ratio"]
+    info: dict = {"source_sub150_ratio": source, "before_sub150_ratio": before, "after_sub150_ratio": before, "shelf_db": 0.0}
+    if words:
+        info["timed"] = True
+    if source is None or before is None:
+        return x, info
+    limit = info["limit_db"] = max(max_boom, round(source + BOOM_SOURCE_RISE, 2))
+    if before <= limit:
         return x, info
 
     # Search in hundredths of a dB so the audit records the exact cut. Always filter the original.
+    target = round(limit - 2 * BOOM_SAFETY, 10)
     lo, hi = 1, round(100 * BOOM_MATCH_MAX)
     while True:
         cut = (lo + hi) // 2
         y = signal.sosfilt(lowshelf_sos(BOOM_CUT, -cut / 100, sr), x).astype(np.float32)
-        # Report the words when both pass, or the measurement that prevented the cut.
-        for times, info in targets:
-            target = round(info["limit_db"] - 2 * BOOM_SAFETY, 10)
-            after = tone_ratios(y, sr, times)["sub150_ratio"]
-            qualifies = after is not None and after <= target
-            if not qualifies:
-                break
+        after = tone_ratios(y, sr, words)["sub150_ratio"]
+        qualifies = after is not None and after <= target
         if lo == hi:
             if not qualifies:
                 return x, info | {"unreachable": True}
@@ -1209,7 +1200,7 @@ def _process_voice(
     """Voice-only processing and the pause-floor plan used to explain a missed gate."""
     target, tp = float(C["target_lufs"]), float(C["true_peak"])
     S, steps, warn = rep["stages"], rep["steps"], rep["warnings"]
-    tone_ref = speech_hf_ratio(x_in, sr)
+    tone_ref = rep["in"].get("hf_ratio")
     where = speech_region(len(x), sr, words)
     if where is not None:
         S["sparse_speech"] = {"region_pct": round(float(where.mean()) * 100, 1)}
@@ -1266,6 +1257,7 @@ def _process_voice(
             ref=x_in,
             guard=bool(C["warmth_guard"]),
             max_boom=float(C.get("max_boom", BOOM_MAX)),
+            words=words,
         )
         x = _finite(x, "warmth", S)
         sat, par = float(C["warmth_saturation"]), float(C["warmth_parallel"])
@@ -1289,7 +1281,7 @@ def _process_voice(
         x = _finite(x, "air shelf", S)
         # Tone matching still corrects accidental brightness, but treats this explicit top-octave lift as intentional.
         air_ref, _ = air_shelf(x_in, sr, air_db)
-        tone_ref = speech_hf_ratio(air_ref, sr)
+        tone_ref = speech_hf_ratio(air_ref, sr, words)
         steps.append(f"air shelf {air_db:+g} dB at {AIR_HZ / 1000:g} kHz")
     level_lra = float(C.get("level_lra", 0.0))
     if level_lra > 0:
@@ -1310,7 +1302,7 @@ def _process_voice(
         x = _finite(x, "leveler", S)
         steps.append(f"compressor RMS 2:1 at {WORK_LUFS:.0f} dBFS")
     if C.get("tone_match", True):
-        x, S["tone_match"] = tone_match(x, sr, tone_ref)
+        x, S["tone_match"] = tone_match(x, sr, tone_ref, words=words)
         x = _finite(x, "tone match", S)
         if S["tone_match"]["shelf_db"]:
             steps.append(f"tone match: high shelf {S['tone_match']['shelf_db']:+.1f} dB at {HF_CUT * 0.8 / 1000:g} kHz")
@@ -1330,7 +1322,7 @@ def _process_voice(
         # a measurable peak increase after makeup on transient-heavy takes.
         x, catcher = peak_catcher(x, sr, over, tolerance=0.05)
         x = _finite(x, "peak catcher", S)
-        after = tone_ratios(x, sr, words if match.get("timed") else None)["sub150_ratio"]
+        after = tone_ratios(x, sr, words)["sub150_ratio"]
         boom["rounds"].append(match | {"peak_catcher": catcher, "post_peak_sub150_ratio": after})
         boom["shelf_db"] = round(sum(r["shelf_db"] for r in boom["rounds"]), 2)
         boom["after_sub150_ratio"] = after
@@ -1359,8 +1351,8 @@ def _process_voice(
     if C.get("tone_match", True):  # last: every step above moves the balance of treble and bass
         limit = float(C.get("max_harshness", BRIGHT_MAX))
         room = TONE_MAX + S["tone_match"]["shelf_db"]  # one budget for both shelves
-        source = tone_ratios(x_in, sr).get("hf_ratio")  # without the AIR shelf: qa compares with the recording itself
-        y, bright = bright_match(x, sr, source, over, limit, room)
+        source = tone_ratios(x_in, sr, words).get("hf_ratio")  # QA compares with the recording before the AIR shelf.
+        y, bright = bright_match(x, sr, source, over, limit, room, words=words)
         S["bright_match"] = bright
         if bright["shelf_db"]:
             y = _finite(y, "brightness match", S)
@@ -1368,12 +1360,12 @@ def _process_voice(
             if match["shelf_db"]:
                 y, catcher = peak_catcher(_finite(y, "boom match", S), sr, over, tolerance=0.05)
                 y = _finite(y, "peak catcher", S)
-                after = tone_ratios(y, sr)
+                after = tone_ratios(y, sr, words)
                 if after["hf_ratio"] is None or after["hf_ratio"] >= bright["before_hf_ratio"]:
                     bright.update(shelf_db=0.0, after_hf_ratio=bright["before_hf_ratio"])
                     bright.pop("peak_catcher")
                 else:
-                    bass = tone_ratios(y, sr, words)["sub150_ratio"] if match.get("timed") else after["sub150_ratio"]
+                    bass = after["sub150_ratio"]
                     boom["rounds"].append(match | {"peak_catcher": catcher, "post_peak_sub150_ratio": bass})
                     boom["shelf_db"] = round(sum(r["shelf_db"] for r in boom["rounds"]), 2)
                     boom["after_sub150_ratio"], bright["after_hf_ratio"] = bass, after["hf_ratio"]
@@ -1398,7 +1390,7 @@ def _process_voice(
 def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | None = None, *, no_speech: bool = False) -> dict:
     """Run the voice finish chain on ``voice`` (mono or mixed down) and write ``work/mix.wav``.
 
-    Only ``no_speech`` confirms an empty transcript. Otherwise empty ``words`` use level-based ducking.
+    Only ``no_speech`` confirms an edit without words. Otherwise empty ``words`` use level-based ducking.
     ``cfg`` holds ``[audio]``
     keys (``DEFAULTS`` fill the rest) plus ``sfx``: ``[{path, t, under_db}]``. ``beds_fn(voice_bus, sr, words)``
     returns more stereo beds for the master bus (the soundscape's music and ambience) and their report (``sound``);
@@ -1416,9 +1408,10 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
     warn: list[str] = []
     x = _finite(x, "input", S)
     x_in = x
+    activity_words = words if words or no_speech else None
     rep: dict = {
         "chain": "voice",
-        "in": measure(voice, words or None, C.get("loud")),
+        "in": measure(voice, activity_words, C.get("loud")),
         "stages": S,
         "steps": steps,
         "warnings": warn,
@@ -1482,7 +1475,6 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
         S["tail"] = {"s": round(tail_n / sr, 4)}
         steps.append(f"master runs {tail_n / sr:.2f} s past the edit (the held tail): the beds carry under it")
     beds = []
-    activity_words = words if words or no_speech else None
     music: list[int] = []  # which beds are music (the others are room ambience)
     if C["music"]:
         act = speech_activity(vbus, sr, activity_words)
@@ -1567,8 +1559,8 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
         S["master"]["capped_at_db"] = capped
     steps.append(f"master gain {gm:+.2f} dB, true-peak limiter at {tp - 0.1:g} dBTP")
     rep["limiter_share"] = round(share, 4)
-    rep["voice"] = measure(work / "voice_bus.wav", words or None, C.get("loud"))
-    rep["out"] = measure(work / "mix.wav", words or None, C.get("loud"))
+    rep["voice"] = measure(work / "voice_bus.wav", activity_words, C.get("loud"))
+    rep["out"] = measure(work / "mix.wav", activity_words, C.get("loud"))
     rep["beds"] = len(beds)
     fo = rep["out"].get("floor_pause")
     if beds and rep["voice"].get("floor_pause") is not None:  # the beds fill the pauses by design: gate the voice

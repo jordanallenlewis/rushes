@@ -92,6 +92,7 @@ from ..storyboard import follow, pins
 from ..timeline import (
     Piece,
     from_dicts,
+    heard_words,
     master_offset_s,
     output_fps,
     runs,
@@ -405,8 +406,7 @@ def output_words(words: list[dict], pieces: list[dict], trimmed: set[int] | froz
     """[[t0, t1, text]] in output time for every word at least half inside kept pieces (timeline.words_in_pieces),
     except possible recogniser insertions (``unheard``) and words a word-level trim removed (the EDL's
     ``trimmed_words``). Canonical words and sentences keep ``unheard`` candidates so they cannot change the cut."""
-    kept = [w for k, w in enumerate(words) if not w.get("unheard") and int(w.get("i", k)) not in trimmed]
-    return _punctuate(words_in_pieces(kept, from_dicts(pieces)))
+    return _punctuate(heard_words(words, pieces, trimmed))
 
 
 def _punctuate(ow: list[list]) -> list[list]:

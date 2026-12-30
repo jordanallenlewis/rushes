@@ -1273,6 +1273,7 @@ def markdown(p: dict) -> str:
             for e in p["cuts"]
         ],
     )
+    private = [(e["src0"], e["src1"]) for e in p["removed"] if "scan" in e["reasons"]]
     table(
         "Removed sentences",
         ["n", "id", "source", "why", "text"],
@@ -1282,7 +1283,7 @@ def markdown(p: dict) -> str:
                 _idc(e),
                 f"{_tc(e['src0'])}-{_tc(e['src1'])}",
                 ", ".join(WHY_REMOVED.get(r, r) for r in e["reasons"]),
-                e["text"],
+                "(not written here)" if "scan" in e["reasons"] else e["text"],
             ]
             for e in p["removed"]
         ],
@@ -1297,7 +1298,7 @@ def markdown(p: dict) -> str:
                 f"{_tc(e['src0'])}-{_tc(e['src1'])}",
                 e["reason"],
                 e["action"] + (f" ({e['why']})" if e.get("why") else ""),
-                e["text"],
+                "(not written here)" if any(e["src0"] < b and e["src1"] > a for a, b in private) else e["text"],
             ]
             for e in p["trims"]
         ],

@@ -1,69 +1,68 @@
 # Fast upright short
 
-Upright, one idea, almost no pauses. Capitals pop in one or two words at a time.
+A speaker fills the phone screen as yellow capitals pop into view.
 
-File: [`fast-upright-short.rushes-profile.toml`](../../examples/styles/fast-upright-short.rushes-profile.toml). It builds on the built-in `short-vertical`; what the
-file does not name comes from there. [How to use a starter taste](README.md#use-one).
+[Fast upright short](../../examples/styles/fast-upright-short.rushes-profile.toml) builds on `short-vertical`.
+[How to use a starter taste](README.md#use-one) explains how to try it.
 
 ## What it is for
 
-- One tip, one answer, one joke in under a minute.
-- Video watched on a phone, often without sound.
+One quick answer, tip or joke from a single speaker works well on a phone, even with the sound off.
 
 ## What it is not for
 
-- Wide video. For a wide video that also gives you Shorts take [talk-to-camera](talk-to-camera.md).
-- Anything that needs a pause. This taste removes nearly all of them.
-- Screen recordings.
+An upright frame can lose people at the edges of a group shot. [Two-person interview](two-person-interview.md)
+keeps the wide view. A joke that depends on a long silence may lose its timing here.
 
 ## What you need
 
-- Camera: a phone held upright, eyes a little above the middle. Upright 4K leaves room for the push-ins; from a wide 1080p picture there is none, and the camera stands still.
-- Microphone: one close to the mouth. The taste evens out a voice but does not repair a room full of echo.
-- Graphics memory: none. Everything here runs on the processor. A graphics card only makes speech recognition and the export faster.
-- Optional: `rushes[asr,align,face]` and the core models. This taste gains the most from them.
+A clear voice and a chest-up shot give the captions room. A face detector can follow one speaker in a wide
+recording. Optional speech models can transcribe the speech and time individual words.
 
 ## When something is missing
 
-- No speech recognition installed: no captions, and the cut works on silence instead of words. For this taste that means it does not work.
-- No word aligner: the filler sounds and false starts stay in. Rushes says so in a notice.
-- No face finder: no push-ins, so no sounds either, because the sounds belong to the push-ins. What is left is the fast cut and the captions.
+A [timed transcript](../stages/transcribe.md) saved as transcript.json beside the recording can supply the words
+without a model. An English language label and accurate times for each word let Rushes shorten pauses
+and trim hesitations. Without confirmed English the automatic cuts stay off. Without words there are no captions.
+
+Without face detection, Rushes crops the middle of a wide shot. A centred speaker or a recording
+that is already upright works well. A small recording may leave too little detail for extra zooms.
 
 ## Why it looks and sounds like this
 
 | Setting | Reason |
 |---|---|
-| `cut.key_pause = 0.6` | Even a punch line waits little more than half a second. |
-| `cut.pre_roll = 0.15` | Straight into the word. |
-| `cut.post_roll = 0.3` | A sentence of three words, with this, still fills a whole second. |
-| `cut.min_piece = 1.0` | Fast, but somebody is speaking, so a sentence is not cut under a second. |
-| `captions.size = 0.052` | Large on a phone and still inside the buttons at the right. |
-| `captions.max_chars = 13` | One to three words. |
-| `captions.case = "upper"` | Capitals, readable at a glance. |
-| `captions.animate = "pop"` | Each line pops in. |
-| `captions.outline = 0.09` | A thick edge: people scroll past in bright light. |
-| `captions.position = 0.68` | Under the chin and well above the title and buttons of the apps. |
-| `brand_values.accent_color = "#FFE500"` | Pure yellow, the strongest contrast with black. |
-| `picture.eq = "contrast=1.1:saturation=1.16"` | More contrast and colour for small screens outdoors. |
-| `screen.reframe = "off"` | If you put a screen recording in, it is shown whole. |
-| `sound.music_mood = "upbeat"` | A track with a clear pulse. Of the tracks that come with Rushes that is `upbeat-pulse`. |
-| `sound.music_under_db = 20.0` | Louder than in a wide video. Phones have small speakers. |
-| `sound.ambience = "none"` | No room noise. |
-| `sound.sfx = "energetic"` | Short sounds are part of this kind of video. |
-| `sound.sfx_on = ["moves"]` | They come with the push-ins, never by themselves. |
-| `sound.sfx_density = "lively"` | At most six a minute. |
-| `sound.sfx_family = "clean"` | The sounds belong together: a click for a jump, a sweep for a slow push. |
-| `thumbnails.width = 1080` | An upright cover. |
-| `thumbnails.height = 1920` | In the size of the video. |
-| `thumbnails.style = "band"` | A frame with one line on a band. |
-| `thumbnails.band.position = "top"` | At the top. The apps put their own text at the bottom. |
+| `cut.key_pause = 0.6` | An important line can keep a slightly longer pause than the usual 0.45 seconds. |
+| `cut.pre_roll = 0.15` | A short breath leads into the next phrase. |
+| `cut.post_roll = 0.3` | The last sound of a phrase has room to finish. |
+| `cut.min_piece = 1.0` | Rushes gives a short answer a second where there is room. |
+| `captions.size = 0.075` | The letters stay large on an upright phone. |
+| `captions.max_chars = 10` | The narrow frame has room for a few words at a time. |
+| `captions.case = "upper"` | Capitals make a short phrase stand out. |
+| `captions.animate = "pop"` | Each line pops into view as the speaker reaches it. |
+| `captions.outline = 0.068` | A thick edge keeps the letters clear against a bright background. |
+| `captions.position = 0.705` | The words sit across the chest, clear of the chin and the playback controls. |
+| `brand_values.accent_color = "#FFE500"` | Bright yellow draws the eye to the spoken word. |
+| `brand_values.font = "Anton"` | Tall, narrow letters leave room for longer words on a phone. |
+| `picture.eq = "contrast=1.1:saturation=1.16"` | Stronger colours and contrast help the picture read on a small screen. |
+| `screen.reframe = "off"` | Rushes skips extra zooms on a screen recording. |
+| `sound.music_mood = "upbeat"` | The built-in track `upbeat-pulse` adds a quick, steady beat. |
+| `sound.music_under_db = 20.0` | The music sits well below the voice. |
+| `sound.ambience = "none"` | Rushes adds no background room sound. |
+| `sound.sfx = "energetic"` | Both quick and gradual zooms can carry a sound. |
+| `sound.sfx_on = ["moves"]` | Only camera moves can trigger effects. |
+| `sound.sfx_density = "lively"` | Effects stay at least a second apart, with at most six a minute. |
+| `sound.sfx_family = "clean"` | A click marks a quick change and a sweep follows a longer move. |
+| `thumbnails.width = 1080` | The cover matches the width of the upright video. |
+| `thumbnails.height = 1920` | The full height leaves room for the speaker. |
+| `thumbnails.style = "band"` | A single strip holds the cover title. |
+| `thumbnails.band.position = "top"` | A high title leaves the bottom of the cover clear. |
 
 ## What it cannot do yet
 
-- Cut on the beat of the music. That works for shots chosen by picture and sound (see [action-and-sport](action-and-sport.md)); here the words decide where a cut is.
-- Hold every piece to one second. A line of one word comes out shorter where removed speech beside it leaves no room.
-- Turn the last picture into the first for an endless loop.
+The cuts follow the words. [Action and sport](action-and-sport.md) can follow the beat of the music instead.
+A single word between two cuts can still run shorter than a second when the surrounding speech has to go.
 
 ## Best clip for a preview
 
-One person filmed upright on a phone, 25 to 40 seconds, fast talk with three or four false starts and one clear point at the end.
+A 30-second answer filmed upright with a false start, a pause and a clear final line shows how the timing changes.

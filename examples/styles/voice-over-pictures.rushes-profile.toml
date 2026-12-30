@@ -1,5 +1,5 @@
 # A Rushes taste. Needs Rushes 0.4.0 or newer: rushes taste import <this file>
-description = "A told story over photos and footage: pictures drift and melt into each other, muted film colours, a calm bed that breathes"
+description = "Cream and gold captions fade in over muted colour. Archive clips you supply can fade in with the narration. A live demo needs faster changes. A speech model can time the words."
 extends = "builtin:voiceover-essay"
 
 [share]
@@ -7,12 +7,13 @@ format = 1
 id = ""
 version = 1
 schema = 1
-made_with = "0.4.0b1"
+made_with = "0.4.4"
 licence = "CC0-1.0"
-values_sha256 = "27924088d2fec23ac50ec26c139b9523c27b7357d39e795ef2f30a19a9e9ccc7"
+values_sha256 = "2ade59d0e86313538057cd7b32e9923398d4af4b8833dd30b6fec236ba918561"
 
 [brand_values]
 accent_color = "#FFB84D"
+font = "Abril Fatface"
 text_color = "#FFF3D1"
 
 [broll]
@@ -20,9 +21,10 @@ push_in = 1.12
 
 [captions]
 animate = "fade"
-max_chars = 18
-position = 0.9
-size = 0.068
+bold = false
+max_chars = 12
+position = 0.897
+size = 0.099
 
 [cut]
 key_pause = 1.5
@@ -31,7 +33,10 @@ min_piece = 1.5
 voice_lead_frames = 8
 
 [picture]
-eq = "contrast=1.08:saturation=0.78:gamma_r=1.03:gamma_b=0.95"
+eq = "contrast=1.09:saturation=0.42:gamma_r=1.12:gamma_b=0.86"
+
+[render]
+width = 1440
 
 [screen]
 reframe = "off"

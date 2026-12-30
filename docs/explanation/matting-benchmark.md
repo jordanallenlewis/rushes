@@ -80,6 +80,43 @@ clip; full-length BiRefNet belongs on a GPU.
   `min(1, |Y - (a*Yi + (1-a)*Yo)| / s)`. 0 = the alpha blends the source exactly, 1 = as wrong as a step can be.
   It is measured on every third frame. It compares engines on one clip; it is not an absolute quality grade.
 
+## How steady is Best edge?
+
+In a one-second test on the processor, edge opacity changed by an average of **0.006015 with Standard** and
+**0.002682 with Best edge** on a scale from 0 to 1. That is about 55% less change in this test.
+
+The usual stability check misses a hair that goes from 0.2 to 0.4 opacity. To catch changes like that,
+`edge_change` measures the mean absolute difference in alpha from one frame to the next. Both runs use the
+same pixels. Around each 0.5 outline we take a band four pixels wide on either side at 1920 pixels across,
+scaled with the picture width and at least two pixels on either side. A pixel counts if it lies in that band
+in either frame of either run. Each pair with an edge counts equally. Zero means the edge stayed still.
+Real movement also counts, so a still shot makes flicker easier to spot.
+
+The graphics card was unreachable here. We measured all 23 neighbouring frame pairs in a synthetic clip
+at 192 × 108 and 24 frames per second. A dark disc stays still against a light background.
+Each frame adds noise of up to three levels out of 255 with a fixed random seed of 1315. In place of BiRefNet,
+both runs mark pixels darker than 128 in a 64 × 64 image as the subject. Rushes processes every frame with
+temporal smoothing at 0.6. The test also checks the finished 16-bit masks against the known disc.
+This measures the filtering on a simple outline. It cannot tell us how well BiRefNet Portrait keeps
+moving hair in a 4K interview.
+
+You can repeat the processor check from a checkout with FFmpeg installed.
+
+```
+uv run pytest -q -s tests/test_bench.py::test_best_edge_on_a_still_outline
+```
+
+With BiRefNet Portrait installed on a computer with a usable NVIDIA card, you can compare both choices on
+the same two seconds of the interview.
+
+```
+rushes bench matte --clip nasa-giss-interview_raw_1080p.mp4 --start 8 --seconds 2 --out edge-out \
+  --backend cuda --no-remote --engines matte/birefnet:model=portrait,edge=standard matte/birefnet:model=portrait,edge=best
+```
+
+Each successful pair of runs reports `edge_change` and the number of frame pairs (`edge_pairs`) in
+`edge-out/bench-matte.json`. Both masks stay in `edge-out/alpha/` for inspection.
+
 ## Stills
 
 Frame 330, subject over flat red so a halo or a hole shows. Rows: source, mediapipe (CPU), BiRefNet general-lite (CPU).

@@ -7,13 +7,14 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from rushes.artifacts import read_artifact
+from rushes.artifacts import read_artifact, write_artifact
 from rushes.audiolab import tone_ratios
 from rushes.pipeline import load_stages, run_stage
 from rushes.util import which
 
 from .conftest import has_ffmpeg
 from .test_audio_chain import SR, _stage_ctx, speechlike
+from .test_audio_harshness import _sample_voice
 
 pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 SIMPLE = {"audio.chain": "simple", "audio.denoise": "off", "audio.target_lufs": -14.0}
@@ -71,6 +72,22 @@ def test_the_voice_keeps_one_gain(ctx_factory, normaliser, compress, loud):
     assert spread <= 1.0, "only single peaks may be limited"
     assert abs(rep["out"]["I"] + 14.0) <= 1.0 and rep["out"]["TP"] <= -1.0
     assert rep["limiter_max_db"] <= 3.0
+
+
+def test_a_loud_passage_cannot_supply_missing_room_tone(ctx_factory):
+    x, words = _sample_voice(0.8, 2.0)
+    ctx = _stage_ctx(ctx_factory, then_loud(x, rms=0.2), words, **SIMPLE)
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    (piece,) = edl["pieces"]
+    edl["pieces"] = [
+        piece | {"src1": 2.0, "out1": 2.0, "f1": 60},
+        piece | {"src0": 2.0, "out0": 2.0, "f0": 60, "sids": [], "loud": True},
+    ]
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    assert run_stage(ctx, load_stages()["audio"])
+    rep = read_artifact(ctx.w("audio.json"), "audio")
+    assert rep["in"]["floor_pause"] is None
+    assert rep["out"]["floor_pause"] is None
 
 
 def test_a_peaky_voice_is_levelled_without_a_setting_and_says_why(ctx_factory):

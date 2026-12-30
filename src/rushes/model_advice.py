@@ -215,6 +215,8 @@ def advise(profile: Profile, devices: list[dict], preferences: dict | None = Non
         for m in items:
             if not on or m.job != job or constraint.get("reason") or (m.english and languages != ("en",)):
                 continue
+            if job == "matte" and profile.get("matte.params.edge") == "best" and m.engine != "matte/birefnet":
+                continue
             if m.job == "speech" and m.english and not english and pin.get("model") != m.model:
                 continue
             for d in fresh:

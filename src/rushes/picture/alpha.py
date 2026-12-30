@@ -402,6 +402,11 @@ class MattePost:
         coef, off, mn, mx = guided_lo(a, g_lo, self.r, self.eps)
         return np.stack([coef, off, mn, mx], axis=-1), self._flat(mn, mx)  # (lo_h, lo_w, 4): one gather per tap
 
+    def push_guided(self, alpha: np.ndarray, rgb: np.ndarray, *, reset: bool = False) -> np.ndarray:
+        """An already guided full-resolution matte still gets the same temporal history, feather and quantisation."""
+        assert self.lo == self.hi == alpha.shape
+        return self.push(alpha, rgb, prepared=(alpha, self._flat(alpha, alpha)), reset=reset)
+
     def push(
         self,
         alpha_lo: np.ndarray,
@@ -471,9 +476,12 @@ class MattePost:
                 m = top
             else:
                 m = maps[iy[:, :, None], ix[:, None, :]]
-            lt = self._lum(l, iy, ix)
-            q = m[..., 0] * lt + m[..., 1]
-            at = np.clip(q, m[..., 2], m[..., 3]).astype(np.float32, copy=False)
+            if maps.ndim == 2:
+                at = m  # push_guided supplies alpha directly
+            else:
+                lt = self._lum(l, iy, ix)
+                q = m[..., 0] * lt + m[..., 1]
+                at = np.clip(q, m[..., 2], m[..., 3]).astype(np.float32, copy=False)
             s1, k1_ = time.perf_counter(), time.thread_time()
             at = np.clip(at, 0.0, 1.0)  # temporal_filter's own clip (a no-op here, kept for parity)
             if first:

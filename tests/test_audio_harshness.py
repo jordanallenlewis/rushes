@@ -10,6 +10,9 @@ import pytest
 import soundfile as sf
 from scipy import signal
 
+from rushes.artifacts import read_artifact, write_artifact
+from rushes.profiles import load
+
 from .conftest import has_ffmpeg
 from .test_audio_chain import SR, speechlike
 
@@ -112,13 +115,12 @@ def test_qa_harshness_gate_fails_a_brighter_master_and_logs_both_numbers(ctx_fac
 
 
 @pytest.mark.parametrize("changed_voice", [False, True])
-def test_tone_checks_only_the_words(ctx_factory, tmp_path, changed_voice):
-    from rushes.artifacts import write_artifact
-
+@pytest.mark.parametrize("points", [False, True])
+def test_tone_checks_only_the_words(ctx_factory, tmp_path, changed_voice, points):
     voice, words = speechlike(6.0, seed=8, level=0.03)
     noise = _bright(np.random.default_rng(1).normal(0, 0.3, 8 * SR), -10)
     ctx = ctx_factory()
-    write_artifact(ctx.w("words_out.json"), "words_out", [[a, b, "go"] for a, b in words])
+    write_artifact(ctx.w("words_out.json"), "words_out", [[a, a if points else b, "go"] for a, b in words])
     source = np.concatenate([voice, noise])
     finished = np.concatenate([_bright(voice, 6), noise] if changed_voice else [voice, _bright(noise, 6)])
     r = _qa_run(ctx_factory, tmp_path, finished, source)
@@ -129,15 +131,80 @@ def test_tone_checks_only_the_words(ctx_factory, tmp_path, changed_voice):
         assert r.info["tone"]["source"] == r.info["tone"]["voice"]
 
 
-def test_tone_skips_a_cut_that_keeps_no_words(ctx_factory, tmp_path):
-    from rushes.stages import qa
+def test_voice_times_stop_at_a_loud_cut(ctx_factory):
+    from rushes.audiolab import word_samples
+    from rushes.stages import audio, qa
 
     ctx = ctx_factory()
-    r = qa.QARun(ctx=ctx, Q={}, master=Path("unused.mp4"), probe={})
-    r._arts["work/words.json"] = [{"w": "go", "t0": 0.1, "t1": 0.4}]
-    r._arts["work/edl.json"] = {"pieces": [{"src0": 1.0, "src1": 4.0, "out0": 0.0, "out1": 3.0}]}
-    qa.harshness_check(r, tmp_path / "none.wav")
+    pieces = [
+        {"src0": 0, "src1": 1, "out0": 0, "out1": 1},
+        {"src0": 3, "src1": 5, "out0": 1, "out1": 3, "loud": True},
+    ]
+    words = [
+        {"t0": 0.2, "t1": 0.4, "w": "one", "unheard": True},
+        {"t0": 0.99, "t1": 0.99, "w": "two"},
+        {"t0": 3.2, "t1": 3.4, "w": "three"},
+    ]
+    write_artifact(ctx.w("words.json"), "words", words)
+    r = qa.QARun(ctx, {}, ctx.w("mix.wav"), {})
+    r._arts["work/edl.json"] = {"pieces": pieces}
+    samples = np.arange(300)
+    for times in (r.word_times, audio._words_out(ctx, pieces)):
+        assert word_samples(samples, 100, times).tolist() == [99]
+
+
+@pytest.mark.parametrize("chain", ["voice", "simple"])
+@pytest.mark.parametrize("keep_words", [True, False])
+def test_audio_and_qa_follow_the_same_words(ctx_factory, chain, keep_words):
+    from rushes.stages import audio, qa
+
+    from .test_sound_stage import OFF, _ctx
+
+    voice, words = _sample_voice(0.6, 8.4)
+    tail = 0.225 * np.tanh(np.random.default_rng(1).standard_normal(7 * SR))
+    ctx = _ctx(ctx_factory, np.concatenate([voice * 0.45, tail]), words, **OFF, **{"audio.chain": chain, "qa.min_crest": 9.0})
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    (piece,) = edl["pieces"]
+    start = 8.4 if keep_words else 0.0
+    edl["runtime"] = start + 7
+    edl["pieces"] = [piece | {"src1": 8.4, "out1": 8.4, "f1": 252}] if keep_words else []
+    edl["pieces"].append(
+        piece
+        | {
+            "src0": 8.4,
+            "out0": start,
+            "out1": start + 7,
+            "f0": round(start * 30),
+            "f1": round((start + 7) * 30),
+            "sids": [],
+            "loud": True,
+        }
+    )
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    audio.audio(ctx)
+    rep = read_artifact(ctx.w("audio.json"), "audio")
+    r = qa.QARun(ctx, ctx.profile.section("qa"), ctx.w("mix.wav"), {})
+    qa.sound_gates(r)
+    assert all(r.gates.values()), r.info
+    if keep_words:
+        assert {"harshness", "lowmid", "boom", "audio_offset"} <= r.gates.keys()
+        if chain == "voice":
+            assert rep["stages"]["bright_match"]["source_hf_ratio"] == r.info["tone"]["source"]["hf_ratio"]
+            assert rep["stages"]["tone_match"]["source_hf_ratio"] == rep["in"]["hf_ratio"]
+            assert rep["stages"]["warmth"]["mud_db"] == 0
+        else:
+            assert rep["levelling"]["tone_match"]["source_hf_ratio"] < -10
+        return
+    assert rep["no_speech"] and not {"crest", "pause_floor"} & rep["gates"].keys()
+    assert rep["voice"]["speech_frac"] == 0 and rep["out"]["hf_ratio"] is None
+    assert "no speech in this edit" in r.info["voice_dynamics"]
     assert r.info["tone"] == "not checked (no speech in this edit)"
+    assert "not measured" in r.info["loudness"]["crest"]
+    assert "not measured" in r.info["loudness"]["floor_pause"]
+    assert "not measured" in r.info["audio_offset_ms"]
+    assert not {"harshness", "lowmid", "boom", "audio_offset", "crest", "pause_floor"} & r.gates.keys()
+    assert {"loudness", "true_peak", "no_clipping"} <= r.gates.keys()
+    assert ("limiter" in r.gates) == (chain == "voice")
 
 
 def test_qa_harshness_passes_highpass_only(ctx_factory, tmp_path):
@@ -209,8 +276,6 @@ def test_deesser_band_never_reaches_under_4500_hz():
 
 @pytest.mark.parametrize("transcript", ["empty", "missing", "broken", "edited_words", "source_words"])
 def test_noise_only_skips_tone_gates_with_confirmed_empty_transcript(ctx_factory, tmp_path, transcript):
-    from rushes.artifacts import write_artifact
-
     ctx = ctx_factory()
     ctx.work.mkdir(parents=True, exist_ok=True)
     if transcript == "broken":
@@ -242,6 +307,82 @@ def _sample_voice(t0: float, seconds: float, only: tuple[float, float] | None = 
     return x, [(a, b) for a, b in words if a >= 0 and b <= seconds]
 
 
+@pytest.mark.parametrize("change", ["tail", "harshness", "lowmid", "audio_offset"])
+def test_voice_checks_follow_the_words_through_a_cut_and_intro(ctx_factory, change):
+    from rushes.audiolab import tone_ratios
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**load("talking-head").values)
+    voice, words = _sample_voice(0.6, 8.4)
+    voice = voice * 0.45
+    tail = 0.225 * np.tanh(np.random.default_rng(1).standard_normal(7 * SR))
+
+    def late(x):
+        return np.pad(x, (round(0.020 * SR), 0))[: len(x)]
+
+    finished = voice
+    if change == "harshness":
+        finished = _bright(voice, 9.0)
+    elif change == "lowmid":
+        finished = voice + 9 * signal.sosfiltfilt(signal.butter(3, [180, 340], "bandpass", fs=SR, output="sos"), voice)
+    elif change == "audio_offset":
+        finished = late(voice)
+    source_tail = _bright(tail, -10) if change == "tail" else tail
+    bus = np.concatenate([finished, late(tail) if change == "tail" else tail])
+    sf.write(ctx.w("voice_edit.wav"), np.concatenate([voice, source_tail]), SR, subtype="FLOAT")
+    sf.write(ctx.w("voice_bus.wav"), bus, SR, subtype="FLOAT")
+    master = ctx.w("master.wav")
+    sf.write(master, np.concatenate([np.zeros(SR), bus]), SR, subtype="FLOAT")
+    r = qa.QARun(ctx, ctx.profile.section("qa"), master, {})
+    pieces = [
+        {"src0": 0.6, "src1": 9.0, "out0": 0.0, "out1": 8.4},
+        {"src0": 11.0, "src1": 18.0, "out0": 8.4, "out1": 15.4, "loud": True},
+    ]
+    r._arts = {
+        "work/words.json": [{"w": "go", "t0": a + 0.6, "t1": b + 0.6} for a, b in words],
+        "work/edl.json": {"pieces": pieces, "fps": 60, "runtime": 15.4, "master_offset_s": 1.0},
+        "out/master.json": {} if change == "audio_offset" else {"intro_frames": 60, "bumper_frames": 60},
+        "work/audio.json": {"limiter_share": 0.0},
+    }
+    qa.sound_gates(r)
+    tone = r.info["tone"]
+    assert tone["source"] == tone_ratios(voice, SR, words)
+    assert r.info["audio_offset_ms"]["value"] == pytest.approx(20 if change == "audio_offset" else 0, abs=0.1)
+    assert tone["mix"]["hf_ratio"] == pytest.approx(tone["voice"]["hf_ratio"], abs=0.02)
+    if change == "tail":
+        assert tone["source"] == tone["voice"]
+        assert {"harshness", "lowmid", "boom", "audio_offset", "crest", "pause_floor"} <= r.gates.keys()
+        assert all(r.gates.values()), r.info
+    else:
+        assert not r.gates[change] and change not in r.warn_only
+
+
+@pytest.mark.parametrize("duration", [0.02, 0.5])
+def test_too_little_voice_cannot_be_measured_from_the_loud_tail(ctx_factory, duration):
+    from rushes.stages import qa
+
+    ctx = ctx_factory(**load("talking-head").values)
+    x = np.random.default_rng(2).normal(0, 0.08, 3 * SR)
+    if duration == 0.5:
+        x[: SR // 2] = 0
+    for name in ("voice_edit.wav", "voice_bus.wav"):
+        sf.write(ctx.w(name), x, SR, subtype="FLOAT")
+    r = qa.QARun(ctx, ctx.profile.section("qa"), ctx.w("voice_bus.wav"), {})
+    r._arts = {
+        "work/words_out.json": [[0.0, duration, "a"]],
+        "work/edl.json": {"pieces": [{"out0": 0.0, "out1": duration}, {"out0": duration, "out1": 3.0, "loud": True}]},
+        "work/audio.json": {"limiter_share": 0.0},
+    }
+    qa.sound_gates(r)
+    for key in ("tone", "harshness", "audio_offset_ms", "voice_dynamics", "final_dialogue_change_db"):
+        assert "not measured" in r.info[key]
+    for key in ("crest", "floor_pause"):
+        assert "not measured" in r.info["loudness"][key]
+    assert not any(r.gates.get(k) for k in ("harshness", "lowmid", "boom", "audio_offset", "crest", "pause_floor"))
+    assert "crest" not in r.gates
+    assert any("not measured" in note for note in r.notices)
+
+
 def _finished(tmp_path, x, words, **cfg):  # noqa: ANN001, ANN003, ANN202
     from rushes.audio.chain import finish
     from rushes.audiolab import tone_ratios
@@ -250,10 +391,10 @@ def _finished(tmp_path, x, words, **cfg):  # noqa: ANN001, ANN003, ANN202
     sf.write(src, x, SR, subtype="FLOAT")
     rep = finish(src, words, {"target_lufs": -14.0, "true_peak": -1.5, **cfg}, tmp_path / "w")
     bus, _ = sf.read(tmp_path / "w" / "voice_bus.wav", dtype="float32")
-    return rep, bus, round(tone_ratios(bus, SR)["hf_ratio"] - tone_ratios(x, SR)["hf_ratio"], 2)
+    return rep, bus, round(tone_ratios(bus, SR, words)["hf_ratio"] - tone_ratios(x, SR, words)["hf_ratio"], 2)
 
 
-@pytest.mark.parametrize(("t0", "seconds"), [(0.6, 2.0), (37.5, 2.0), (37.5, 3.0)])
+@pytest.mark.parametrize(("t0", "seconds"), [(0.6, 2.0), (37.5, 2.0), (0.6, 3.0)])
 def test_a_clip_of_a_few_words_is_no_brighter_than_the_final_check_allows(tmp_path, t0, seconds):
     """#1007: tone match measured before the peaks were caught, and catching them made a short clip more than 1 dB brighter."""
     x, words = _sample_voice(t0, seconds)
@@ -294,7 +435,7 @@ def test_a_final_bass_correction_cannot_undo_the_brightness_check(tmp_path, monk
         return (y, info) if len(calls) == 1 else (_bright(x, 6.0), info | {"shelf_db": -1.0})
 
     monkeypatch.setattr(chain, "boom_match", boom)
-    rep, _, delta = _finished(tmp_path, *_sample_voice(37.5, 3.0))
+    rep, _, delta = _finished(tmp_path, *_sample_voice(0.6, 3.0))
     bright = rep["stages"]["bright_match"]
     assert delta <= round(bright["before_hf_ratio"] - bright["source_hf_ratio"], 2)
     assert len(calls) == 2 and bright["shelf_db"] == 0
@@ -331,9 +472,11 @@ def test_both_shelves_share_one_budget(tmp_path, monkeypatch):
     rooms = []
     real = chain.bright_match
     monkeypatch.setattr(
-        chain, "bright_match", lambda x, sr, ref, over, limit, cap: rooms.append(cap) or real(x, sr, ref, over, limit, cap)
+        chain,
+        "bright_match",
+        lambda x, sr, ref, over, limit, cap, **kw: rooms.append(cap) or real(x, sr, ref, over, limit, cap, **kw),
     )
-    rep, _, _ = _finished(tmp_path, *_sample_voice(0.6, 1.0))
+    rep, _, _ = _finished(tmp_path, *_sample_voice(37.5, 3.0))
     first, last = (rep["stages"][k]["shelf_db"] for k in ("tone_match", "bright_match"))
     assert first < 0 and rooms == [pytest.approx(chain.TONE_MAX + first)] and -first - last <= chain.TONE_MAX
 
@@ -345,7 +488,7 @@ def test_the_bass_stays_in_its_limit_when_the_treble_is_taken_back(tmp_path, mon
     asked = []
     real = chain.boom_match
     monkeypatch.setattr(chain, "boom_match", lambda *a, **k: asked.append(1) or real(*a, **k))
-    x, words = _sample_voice(37.5, 3.0)
+    x, words = _sample_voice(0.6, 3.0)
     rep, _, _ = _finished(tmp_path, x, words)
     assert rep["stages"]["bright_match"]["shelf_db"] < 0 and len(asked) >= 2
     boom = rep["stages"]["boom_match"]

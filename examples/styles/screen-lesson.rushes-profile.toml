@@ -1,5 +1,5 @@
 # A Rushes taste. Needs Rushes 0.4.0 or newer: rushes taste import <this file>
-description = "A lesson on a screen recording: the whole screen stays in view, small low captions, time to read, your camera in a corner"
+description = "The full screen stays in view above a line of blue and white instructions. Tiny menus need a closer recording. A face detector can frame a second camera in the corner."
 extends = "builtin:screen-tutorial"
 
 [share]
@@ -7,9 +7,9 @@ format = 1
 id = ""
 version = 1
 schema = 1
-made_with = "0.4.0b1"
+made_with = "0.4.4"
 licence = "CC0-1.0"
-values_sha256 = "a050ac7e0be9fea97dd0abfc833736b5ff4712fe955c8de61f388fa7c5d44a8f"
+values_sha256 = "dd374d471922b167d65e0cd1e50453e35f8ebebd598764fe00f222d7987341ed"
 
 [brand_values]
 accent_color = "#4FD8FF"
@@ -18,8 +18,9 @@ accent_color = "#4FD8FF"
 size = 0.18
 
 [captions]
-position = 0.955
-size = 0.058
+max_chars = 22
+position = 0.885
+size = 0.094
 
 [chapters]
 strip = true
@@ -32,10 +33,7 @@ post_roll = 0.6
 pre_roll = 0.3
 
 [layout]
-max_screen_s = 90.0
-share = 0.15
-target_gap_s = 45.0
-transition = "crossfade"
+enabled = false
 
 [moves]
 style = "off"

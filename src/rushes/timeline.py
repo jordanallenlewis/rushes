@@ -21,6 +21,7 @@ sound stay together, and no length changes. ``heard`` gives a piece as it is hea
 EDL's rows; words and take times are placed by them (``words_in_pieces``, ``to_output``).
 
 Invariants:
+- Exclude an inserted intro from room tone. Test: tests/test_film_sound.py::test_intro_and_loud_sound_are_not_room_tone
 - An edit without ``split`` is heard exactly where it is seen. Test: tests/test_word_over_scene.py::test_without_an_offset_nothing_changes
 - The sound of a join moves whole samples, so no length changes. Test: tests/test_word_over_scene.py::test_the_sound_runs_on_under_the_next_picture
 """
@@ -122,8 +123,12 @@ def frame_pieces(spans: list[tuple[float, float]], fps: float, rush: str = "main
 
 
 def loud_spans(edl: dict) -> list[tuple[float, float]]:
-    """Where the edit plays a loud moment without words (output time): sound that is no room tone between the words."""
-    return [(float(p["out0"]), float(p["out1"])) for p in edl.get("pieces") or [] if p.get("loud")]
+    """Sounds to exclude from room tone, in edit time, including an intro inserted between words."""
+    spans = [(float(p["out0"]), float(p["out1"])) for p in heard_pieces(edl.get("pieces") or []) if p.get("loud")]
+    if intro := intro_frame_range(edl):
+        fps = output_fps(edl)
+        spans.append((intro[0] / fps, intro[1] / fps))
+    return spans
 
 
 def runs(pieces: list[Piece]) -> list[list[Piece]]:
@@ -192,6 +197,13 @@ def words_in_pieces(words: list[dict], pieces: list[Piece], min_share: float = 0
         t1 = min(p1.out1, p1.out0 + (z1 - p1.src0))
         out.append([round(t0, _NDIGITS), round(t1, _NDIGITS), w["w"]])
     return out
+
+
+def heard_words(words: list[dict], pieces: list[dict], trimmed: set[int] | frozenset[int] = frozenset()) -> list[list]:
+    """The words that can be heard in the edit, in output time: no possible recogniser insertions (``unheard``) and none
+    that a word-level trim removed."""
+    kept = [w for k, w in enumerate(words) if not w.get("unheard") and int(w.get("i", k)) not in trimmed]
+    return words_in_pieces(kept, from_dicts(pieces))
 
 
 def screen_indices(decisions: list[dict], pieces: list[Piece]) -> list[int] | None:

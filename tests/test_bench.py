@@ -102,6 +102,75 @@ def test_halo_score_grows_with_background_in_the_edge_band():
     assert halo_score(np.ones((h, w), np.float32), luma) is None  # no edge: no score
 
 
+def test_edge_change_counts_partial_alpha_on_the_same_pixels():
+    from rushes.bench import edge_change
+
+    # Four columns around each of two different outlines. No pixel crosses 0.5.
+    a, b = (np.zeros((8, 24), np.float32) for _ in range(2))
+    a[:, :6], b[:, :18] = 1, 1
+    da, db = a.copy(), b.copy()
+    da[:, 6], db[:, 17] = 0.25, 0.875
+    da[:, 12] = 0.25  # far from both outlines
+    assert edge_change([a, da, da], [b, db, db]) == (0.25 / 16, 0.125 / 16, 2)
+    empty = np.zeros_like(a)
+    assert edge_change([a, empty], [b, b]) == (0.25, 0, 1)  # the vanishing edge still counts
+    assert edge_change([empty, empty], [empty, empty]) == (None, None, 0)
+
+
+@ffmpeg_only
+def test_bench_keeps_both_edge_choices(clip, fakes, tmp_path):
+    from rushes.bench import bench, table
+
+    schema = {"type": "object", "properties": {"edge": {"type": "string"}, "temporal": {"type": "number"}}}
+    fakes("luma", "matte/fake-edge", params_schema=schema)
+    out = tmp_path / "bench"
+    specs = ["matte/fake-edge:edge=best", "matte/fake-edge:edge=best,temporal=0", "matte/fake-edge"]
+    res = bench("matte", specs, clip, out, seconds=0.1)
+    assert len({row["alpha"] for row in res["rows"]}) == 3
+    assert "Best edge" in table(res)
+    best, unsmoothed, standard = json.loads((out / "bench-matte.json").read_text())["rows"]
+    assert "edge_change" not in unsmoothed
+    for row in best, standard:
+        assert row["edge_pairs"] == 2 and row["edge_change"] == 0
+
+
+@ffmpeg_only
+def test_best_edge_on_a_still_outline(tmp_path):
+    """Repeat the CPU comparison in the matting benchmark with a small, noisy picture."""
+    from rushes.bench import edge_change
+    from rushes.engines import EngineCtx
+    from rushes.engines.matte import MatteReq, read_alpha, run_matte, write_rgb
+
+    y, x = np.mgrid[:108, :192]
+    radius = np.hypot(x - 96, y - 54)
+    truth = np.clip(39.5 - radius, 0, 1)
+    grey = 208 - 160 * truth
+    rng = np.random.default_rng(1315)
+    clip = tmp_path / "still.mkv"
+    frames = (np.repeat((grey + rng.integers(-3, 4, grey.shape))[:, :, None], 3, axis=2).astype(np.uint8) for _ in range(24))
+    write_rgb(clip, frames, 24)
+
+    def run(edge):
+        scratch = tmp_path / edge
+        scratch.mkdir()
+        ctx = EngineCtx("cpu", scratch, {"edge": edge}, lambda _: None)
+        req = MatteReq(clip, 0, 24, 24)
+
+        # The same tiny segmenter sees the whole frame and any close-ups.
+        def infer(rgb):
+            return (rgb[:, :, 0] < 128).astype(np.float32)
+
+        result = run_matte(req, ctx, infer, work_width=64, in_size=lambda w, h: (64, 64))
+        assert result.frames == 24
+        for alpha in read_alpha(result.alpha):
+            assert np.abs(alpha - truth).mean() < 0.02  # an empty mask would look perfectly steady
+            yield alpha
+
+    standard, best, pairs = edge_change(run("standard"), run("best"))
+    print(f"Mean edge change over {pairs} pairs. Standard {standard:.6f}. Best edge {best:.6f}.")
+    assert pairs == 23 and 0 <= best < standard
+
+
 def test_utilization_threshold_logic():
     from rushes.bench import utilization_gate
 

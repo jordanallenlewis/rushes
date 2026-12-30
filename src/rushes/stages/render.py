@@ -7,6 +7,7 @@ lossless FFV1 parts joined with explicit durations, one delivery encode. Both ar
 ``sum(f1 - f0) = round(runtime * fps)`` frames, checked here (a mismatch fails the stage with ``gate_failed``).
 
 Invariants:
+- A 9:16 crop follows a detected speaker across cuts on both render paths. Test: tests/test_render_windows.py::test_portrait_master_follows_the_face_across_cuts
 - Record the mix and overlays carried by the master. Test: tests/test_toolreport.py::test_master_must_carry_the_result
 - Record the overlays that play over the held last picture too. Test: tests/test_render_timing.py::test_an_end_card_after_the_edit_is_in_the_master_record
 - Fail rendering if the recorded effects mix is missing. Test: tests/test_sound_stage.py::test_sfx_master_missing_means_a_rerun_and_render_never_falls_back
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import importlib
 import shutil
+from bisect import bisect_left
 from dataclasses import replace
 from pathlib import Path
 
@@ -50,6 +52,7 @@ from ..render.camera import Seg
 from ..render.compose import (
     Source,
     WindowSources,
+    _esc,
     compose_window,
     concat_windows,
     conform_bumper,
@@ -63,8 +66,10 @@ from ..render.compose import (
 )
 from ..render.moves_io import load_dissolves, load_segments, moves_input
 from ..render.windows import Window, limit_runs, split_range, split_windows
-from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s, video_tail_clone_frames
+from ..shorts_reframe import CropPath, crop_path, sendcmd_lines
+from ..timeline import Piece, from_dicts, intro_frame_range, output_fps, to_output, video_offset_s, video_tail_clone_frames
 from ..util import log
+from .captions import faces_in_output
 from .picture import load_plan
 
 RENDER_DIR = "render"  # work/render/: window parts, the joined picture, filter scripts
@@ -203,8 +208,15 @@ def load_framing(ctx: Ctx) -> list[Framing]:
     ]
 
 
+def _upright(width: int | None, height: int | None) -> bool:
+    """A 9:16 picture. A draft rounds its width to an even number, up to one pixel off. An unset size keeps the recording's."""
+    return bool(width and height) and abs(width * 16 - height * 9) <= 16
+
+
 def _inputs(ctx: Ctx) -> list[Path]:
     fixed = ["edl.json", "picture.json", "captions.ass", "ingest.json", "redact.json"]
+    if _upright(ctx.p("render.width"), ctx.p("render.height")):
+        fixed.append("analysis.json")
     master = master_audio(ctx, strict=False)  # sfx.json keys the render only when it carries SFX (mix_sfx.wav)
     audio = [master] + ([ctx.w("sfx.json")] if master != ctx.w("mix.wav") else [])
     if mezzanine_writer(ctx):  # keyed on the writer's manifest, never on what happens to sit in work/mezz
@@ -342,6 +354,56 @@ def _generated(ctx: Ctx, edl: dict) -> made_facts.Facts:
     return made_facts.safely(find)
 
 
+def portrait_filters(path: CropPath, y: int, fps: float, cmds: Path, width: int, height: int) -> list[str]:
+    """Apply the same face crop to an upright master and to a Short, before overlays and captions."""
+    cw, ch = path.crop
+    cmds.parent.mkdir(parents=True, exist_ok=True)
+    cmds.write_text(sendcmd_lines(path.x, fps, "crop@rf"), encoding="utf-8")
+    return [
+        "format=yuv444p",
+        f"sendcmd=f='{_esc(cmds)}'",
+        f"crop@rf=w={cw}:h={ch}:x={int(path.x[0])}:y={y}",
+        f"scale={width}:{height}:flags=lanczos",
+        "setsar=1",
+    ]
+
+
+def _portrait(
+    ctx: Ctx, ing: dict, plan: dict, pieces: list[Piece], moves: list[Seg], fps: float
+) -> tuple[tuple[int, int] | None, list[str]]:
+    """Follow the main camera's face after moves. Keep the normal fit for a screen or a missing track."""
+    from ..engines.face import display_size  # noqa: PLC0415
+
+    w, h = plan["width"], plan["height"]
+    if plan.get("fit") != "crop" or not _upright(w, h) or ing.get("cam") or not ctx.w("analysis.json").exists():
+        return None, []
+    analysis = read_artifact(ctx.w("analysis.json"), "analysis")
+    main = analysis["rushes"].get("main", {})
+    faces = main.get("faces") or []
+    if not faces:
+        return None, []
+    sw, sh = display_size(Path(ing["main"]))
+    if sw * h <= sh * w:
+        return None, []
+    cuts = [p.f0 for p in pieces]
+    for scene in main.get("scenes", []):
+        t = scene["t"]
+        # The proxy rounds to the nearest sample (analyze.cut_span). Keep the first face of
+        # the new shot out of the previous one, even if the edit removes the change itself.
+        i = bisect_left(faces, t, key=lambda s: s["t"])
+        if i and t - faces[i - 1]["t"] < 0.5 / analysis["fps"]:
+            faces[i - 1]["t"] = t
+        if (out := to_output(pieces, t)) is not None:
+            cuts.append(round(out * fps))
+    samples = faces_in_output(analysis, pieces, segs=moves)["samples"]
+    if not samples:
+        return None, []
+    for s in samples:  # match the frame rounding of the cuts, including at fractional frame rates
+        s["t"] = round(s["t"] * fps) / fps
+    path = crop_path(pieces[-1].f1, fps, sw, sh, samples, cuts, cuts)
+    return (sw, sh), portrait_filters(path, 0, fps, ctx.w(RENDER_DIR) / "portrait.crop", w, h)
+
+
 def window_path(
     ctx: Ctx,
     ing: dict,
@@ -409,6 +471,8 @@ def window_path(
     src_pix = vs.get("pix_fmt")
     # window parts are always lossless FFV1; render.mezzanine only governs what the pixel stages write
     enc = mezzanine_encoder("ffv1", mezzanine_pix_fmt(src_pix))
+    moves = load_moves(ctx)
+    base_size, post = _portrait(ctx, ing, plan, pieces, moves, f)
     sources = WindowSources(
         warn=lambda text: ctx.events.notice("warning", text),
         fps=fps,
@@ -427,7 +491,9 @@ def window_path(
         pip=plan.get("pip") if cam else None,
         fontsdir=burn_fontsdir(ctx) if ass else None,
         colour=colour,
-        moves=load_moves(ctx),
+        moves=moves,
+        base_size=base_size,
+        post=post,
         dissolves=load_dissolves(ctx),
         framing=load_framing(ctx),
     )
@@ -718,6 +784,8 @@ def fast_path(ctx: Ctx, ing: dict, edl: dict, plan: dict, ass: Path | None, colo
     cam = bool(plan.get("pip") and ing.get("cam"))
     if cam:
         inputs.append(["-i", ing["cam"]])
+    moves = load_moves(ctx)
+    _, post = _portrait(ctx, ing, plan, pieces, moves, fps)
     graph = fastpath.video_graph(
         pieces,
         fps,
@@ -727,10 +795,11 @@ def fast_path(ctx: Ctx, ing: dict, edl: dict, plan: dict, ass: Path | None, colo
         cam,
         video_offset_s(ing, "main"),
         colour,
-        load_moves(ctx),
+        moves,
         load_dissolves(ctx),
         edge_fades(float(edl.get("fade_in_s") or 0), float(edl.get("fade_out_s") or 0), 0.0, float(edl["runtime"])),
         main_tail_clone=video_tail_clone_frames(ing, "main", fps),
+        portrait=post,
         cam_tail_clone=video_tail_clone_frames(ing, "cam", fps),
         mark=watermark.chain(mark, plan["width"], plan["height"]) if (mark := watermark.from_ctx(ctx)) else None,
     )
@@ -796,7 +865,14 @@ def in_source_order(pieces: list[dict]) -> bool:
     needs=[
         *(f"work/{f}" for f in ("edl.json", "picture.json", "captions.ass", "mix.wav", "ingest.json", "redact.json")),
         *(f"work/{f}" for f in ("audio.json", "broll.json", "scenes.json", "cards.json")),  # what was generated in it
-        *("work/words_out.json", "work/mezz.json", "work/mezz/**", "work/overlays/*.json", "work/pins/*.json"),
+        *(
+            "work/analysis.json",
+            "work/words_out.json",
+            "work/mezz.json",
+            "work/mezz/**",
+            "work/overlays/*.json",
+            "work/pins/*.json",
+        ),
         *(
             "work/camoverlay/**",
             "work/graphics/**",

@@ -47,7 +47,7 @@ With `shorts.fit = "reframe"` (the default), each Short is built from the master
 - The window finder is deterministic. Only with saved job choices (`llm.routing`) may a model pick the first of the valid windows ([models](../models.md#choosing-services-by-job)). The finder keeps only windows between `min_s` and `max_s` seconds of output time, skips windows that open with a connective ("and", "so", "but", "this"), ends on a sentence that finishes with `.` or `!`, and scores on opener strength, filler density, back-references ("as I said", "earlier") and closeness to the middle of the length range. Chosen windows do not overlap.
 - Rendering reuses the `render` window path and encoder, so the mezzanine, overlays, GPU encoder and CPU fallback behave the same way as for the master.
 - Running captions reuse the chunking rules from [captions](captions.md) in `highlight` style: one line in every fit, with aligned word colour. A line targets 18 characters and is never longer than the upright picture's own safe width allows, measured in the font, size and outline that draw it: a longer one becomes more captions, and a single word too wide for the line is drawn smaller. Emphasis Shorts reuse the selected records from `work/captions.json` instead of selecting a denser set.
-- The crop path is a small renderer of this stage's own: the renderer of the moves stage crops at the frame's own aspect, not 9:16.
+- Shorts and upright masters share the same 9:16 face crop. Camera moves use the recording's own shape.
 
 Alternatives:
 

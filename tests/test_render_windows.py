@@ -271,6 +271,62 @@ def _full_ctx(tmp_path: Path, **values) -> tuple[Ctx, dict]:
     return ctx, edl
 
 
+def test_every_upright_draft_counts_as_upright():
+    """A draft is 304 x 540 or 404 x 720, not exactly 9:16. It must follow the speaker like the finished video."""
+    from rushes.draft import HEIGHTS, draft_size
+    from rushes.stages.render import _upright
+
+    assert all(_upright(*draft_size(w, h, d)) for w, h in ((1080, 1920), (2160, 3840), (720, 1280)) for d in HEIGHTS)
+    assert not any(_upright(*size) for size in ((1920, 1080), (1080, 1080), (1080, 1350), (None, None)))
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("windows", [False, True])
+def test_portrait_master_follows_the_face_across_cuts(tmp_path, monkeypatch, windows):
+    from rushes.stages import render
+
+    ctx, edl = _full_ctx(tmp_path, **{"render.width": 90, "render.height": 160})
+    # A white column marks the speaker, first on the left, then on the right.
+    _ff(
+        "-f",
+        "lavfi",
+        "-i",
+        "color=black:s=320x180:r=30000/1001:d=4",
+        "-vf",
+        "drawbox=x=44:w=40:h=180:c=white:t=fill:enable='lt(t,1.06)',drawbox=x=236:w=40:h=180:c=white:t=fill:enable='gte(t,1.06)'",
+        "-c:v",
+        "libx264",
+        ctx.take / "take.mp4",
+    )
+    plan = {"layout": "single", "fit": "crop", "pre": [], "width": 90, "height": 160}
+    write_artifact(ctx.w("picture.json"), "picture", plan)
+    # The first frame of the new shot (1.0677 s) lands in the 1.0 s sample of the 5 fps proxy.
+    faces = [
+        {"t": t, "box": [x, 0.2, 0.125, 0.3], "frontal": True} for t, x in [(0.6, 44 / 320), (1.0, 236 / 320), (2, 236 / 320)]
+    ]
+    track = {
+        "rush": "take.mp4",
+        "offset": 0,
+        "samples": len(faces),
+        "face_engine": "fake",
+        "face_reason": None,
+        "faces": faces,
+        "face_stats": {"found": 1, "present": 1, "median_box": None},
+        "frontal": {"share": 1},
+        "activity": [],
+        "scenes": [{"frame": 32, "t": 1.0677, "score": 0.2}],
+    }
+    write_artifact(ctx.w("analysis.json"), "analysis", {"fps": 5, "width": 320, "rushes": {"main": track}})
+    if windows:
+        monkeypatch.setattr(render, "MAX_RUNS", 1)
+        monkeypatch.setattr(render, "in_source_order", lambda _: False)
+    render.render(ctx)
+    frames = _gray_frames(ctx.o("master.mp4"), 90, 160)
+    assert len(frames) == edl["pieces"][-1]["f1"]
+    assert frames[:, :, 35:55].min() > 220
+    assert frames[:, :, :15].max() < 30
+
+
 @ffmpeg_only
 @pytest.mark.parametrize(("mezz_codec", "bumpers"), [("ffv1", False), ("prores", True)])
 def test_no_double_encode_generation(tmp_path, monkeypatch, mezz_codec, bumpers):

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from '../../lib/app.svelte';
   import { hub } from '../../lib/hub.svelte';
+  import { downloads } from '../../lib/setupDownloads.svelte';
   import { captionFaces, setupTaste as taste } from '../../lib/setupTaste.svelte';
   import { shapeOf } from '../../lib/start';
   import { sayFacts, styleName, trouble } from '../../lib/styleWords';
@@ -31,6 +32,16 @@
   const webSaves = $derived(hub.libraryKind === 'saved' && hub.webSaves ? hub.library : null);
   const installed = (s: StyleCard) => Object.keys(hub.state?.profiles ?? {}).find((name) => hub.state?.profiles[name] === `${s.id}@${s.version}`);
   const setting = (key: string, fallback: string | number | boolean) => taste.options.set[key] ?? facts[key] ?? fallback;
+  const cutout = $derived(taste.options.answers.camoverlay_style === 'cutout' || setting('bokeh.enabled', false) === true);
+  const matte = $derived(downloads.advice?.rows.find(r => r.job === 'matte'));
+  const selected = $derived(matte?.options.length
+    ? downloads.rows.selected.find(r => r.job === 'matte')?.option ?? matte.current : undefined);
+  // The fastest automatic choice can be MediaPipe even on a computer that can run Best edge.
+  const edgeModel = $derived(!downloads.picks.matte && matte?.origin === 'automatic'
+    && selected?.computer === 'local' && selected.engine === 'matte/mediapipe'
+    ? matte.options.find(o => o.computer === 'local' && o.engine === 'matte/birefnet') : selected);
+  const edgeChoice = $derived(cutout && (!selected || edgeModel?.engine === 'matte/birefnet'));
+  const edge = $derived(!downloads.checking && edgeModel?.computer === 'local' ? edgeModel.edge : undefined);
 
   const vertical = ['shorts', 'reels', 'tiktok', 'shorts,tiktok,reels'];
   const target = $derived(String(setting('platforms', taste.chosen === 'short-vertical' ? 'shorts,tiktok,reels' : 'youtube')));
@@ -162,6 +173,11 @@
           <label>Camera shape<select class="input" bind:value={taste.options.answers.camoverlay_style}>
             <option value="rounded">Rounded</option><option value="circle">Circle</option><option value="cutout">Cutout</option>
           </select></label>
+          {#if edgeChoice}
+            <label>Cutout edge<select class="input" value={setting('matte.params.edge', 'standard')} onchange={(e) => (taste.options.set['matte.params.edge'] = e.currentTarget.value)}>
+              <option value="standard">Standard</option><option value="best">Best edge</option>
+            </select></label>
+          {/if}
           <label>When the shape changes<select class="input" value={setting('picture.fit', 'crop')} onchange={(e) => (taste.options.set['picture.fit'] = e.currentTarget.value)}>
             <option value="crop">Crop to fill</option><option value="pad">Keep the whole picture</option><option value="blur">Blur the edges</option>
           </select></label>
@@ -175,7 +191,19 @@
           <label><input type="checkbox" checked={setting('skin.enabled', false) === true} onchange={(e) => (taste.options.set['skin.enabled'] = e.currentTarget.checked)} />Smooth skin</label>
           <label><input type="checkbox" checked={setting('bokeh.enabled', false) === true} onchange={(e) => { taste.options.set['bokeh.enabled'] = e.currentTarget.checked; taste.options.set['matte.enabled'] = e.currentTarget.checked; }} />Blur background</label>
         </div>
-        {#if taste.options.set['bokeh.enabled'] || taste.options.answers.camoverlay_style === 'cutout'}<p>Rushes needs a model to separate you from the background.</p>{/if}
+        {#if edgeChoice}
+          <p>{#if edge?.suggest}Rushes suggests Best edge for this graphics card.{:else}Best edge uses BiRefNet to look more closely at hair and shoulders.{/if}
+            {#if edge?.ratio}
+              With {edgeModel?.name}, Best edge took {+edge.ratio.toPrecision(2)} times as long per picture as Standard on this computer.
+            {:else if edge?.extra}
+              On this computer, checking the edge took {+edge.extra.toPrecision(3)} seconds per picture.
+            {:else if edgeModel && edgeModel.computer !== 'local'}
+              Rushes has no time comparison for the other computer.
+            {:else}
+              Rushes can show the extra time after you try Best edge on a short clip here.
+            {/if}
+          </p>
+        {:else if cutout}<p>MediaPipe uses Standard. Best edge needs BiRefNet.</p>{/if}
       </details>
       <details name="setup-taste-options">
         <summary>Output and clips</summary>

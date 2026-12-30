@@ -78,6 +78,14 @@ def test_explicit_variant_and_disabled_video(ctx_factory):
     assert thumbnails._thumbnail_matte_params(other, matte)["cpu"]["mediapipe_model"] == "selfie"
 
 
+def test_video_edge_choice_leaves_the_independent_still_pass_alone(ctx_factory):
+    ctx = ctx_factory(**{"matte.params.model": "portrait", "matte.params.edge": "best"})
+    matte = BoundEngine(matte_birefnet.birefnet, ("cpu",))
+    assert matte.params(ctx)["edge"] == "best"
+    assert "edge" not in thumbnails._thumbnail_matte_params(ctx, matte)["cpu"]
+    assert "matte.params.edge" not in thumbnails._key_values(ctx, {"matte.params.edge": "best"})
+
+
 def test_changed_choice_is_not_replaced_and_revision_is_in_picture_key(ctx_factory, tmp_path):
     m = choose("thumbnail", "selfie")
     profile = {"thumbnails.count": 1, "thumbnails.style": "face"}

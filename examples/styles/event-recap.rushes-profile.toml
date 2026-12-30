@@ -1,0 +1,59 @@
+# A Rushes taste. Needs Rushes 0.4.0 or newer: rushes taste import <this file>
+description = "Crowd reactions play out over a steady pulse in this event recap. A full speech needs an uncut recording. A speech model helps keep a short toast intact."
+extends = "builtin:vlog"
+
+[share]
+format = 1
+id = ""
+version = 1
+schema = 1
+made_with = "0.4.4"
+licence = "CC0-1.0"
+values_sha256 = "b9b377575547657d374a422cdf350c8df684cb623327d33c5eff9a64655a76aa"
+
+[audio]
+breaths_db = 0.0
+denoise = "off"
+target_lufs = -16.0
+
+[brand_values]
+accent_color = "#FF92D1"
+font = "Abril Fatface"
+outline_color = "#220E29"
+
+[captions]
+animate = "rise"
+bold = false
+max_chars = 17
+position = 0.798
+size = 0.115
+
+[cut]
+engine = "highlights"
+on_beat = "off"
+shot_max_s = 5.5
+shot_min_s = 3.0
+
+[picture]
+eq = "contrast=1.13:saturation=1.18:gamma_r=1.13:gamma_b=1.19"
+fit = "pad"
+
+[screen]
+reframe = "off"
+
+[shorts]
+enabled = false
+
+[skin]
+enabled = false
+
+[sound]
+ambience = "none"
+music_gap_db = 11.0
+music_mood = "upbeat"
+music_under_db = 19.0
+sfx = "off"
+
+[thumbnails]
+poster.look = "outline"
+style = "poster"

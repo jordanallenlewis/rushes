@@ -49,8 +49,9 @@ def transcript(path: Path) -> list[dict] | None:
     return words if isinstance(words, list) else None
 
 
-def no_speech(source: list[dict] | None, edited: list) -> bool:
-    return source == [] and not edited
+def no_speech(source: list[dict] | None, edited: list, pieces: list[dict] | None) -> bool:
+    """Only a readable transcript can confirm that the recording or the cut has no words."""
+    return not edited and (source == [] or bool(source and pieces))
 
 
 def has_music(rep: dict) -> bool:

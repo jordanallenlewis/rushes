@@ -27,6 +27,8 @@ Engines: ``matte/birefnet`` (``matte_birefnet``) and ``matte/mediapipe`` (``matt
 
 Invariants:
 - Keep all frame queues within the effective byte budget or refuse the request. Test: tests/test_matte.py::test_matte_plan_fits_its_byte_budget_or_refuses
+- Best edge reserves space for blending and never queues another inference behind a close-up. Test: tests/test_best_edge.py::test_best_edge_budget_at_4k
+- With smoothing off, each picture gets its own close-ups. Test: tests/test_best_edge.py::test_zero_temporal_keeps_each_key_pictures_own_edge
 - Retained guides cannot occupy a lent frame budget. Test: tests/test_matte_finish.py::test_a_prefetched_piece_cannot_keep_the_next_pieces_frame_budget
 - Check the worker's low alpha before finishing. Test: tests/test_matte_finish.py::test_finish_checks_the_low_alpha_before_decoding
 - Remote stride reconstruction and refinement reuse the proxy pass. Test: tests/test_matte.py::test_remote_two_decodes_match_reference
@@ -48,7 +50,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PureWindowsPath
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 
@@ -62,6 +64,9 @@ from ..picture.strands import STRAND_VERSION, drop_strands
 from ..timeline import TAIL_CLONE
 from .face import display_size
 from .ports import EngineCtx, EngineError, FnEngine, Manifest, Port
+
+if TYPE_CHECKING:
+    from ..picture.best_edge import Crops
 
 ALPHA_PIX_FMT = "gray16le"
 FEATHER_PX_AT_1080P = 0.8  # Gaussian sigma in px at 1920 px wide; scaled to the rush width
@@ -612,6 +617,10 @@ class Timings:
 
 MATTE_FRAME_BUDGET = 384 * 2**20  # default bytes of frames all of a matte's queues may hold together
 MIN_FRAMES = 9  # the smallest pipeline: one frame in each queue, the decoder's and the post-processing's own
+# Best edge makes its local model calls on the stage thread. A native call can register its own stop hook.
+INFERENCE_HOOKS: contextvars.ContextVar[tuple[set, Callable[[], bool]] | None] = contextvars.ContextVar(
+    "rushes_matte_hooks", default=None
+)
 _FRAME_BUDGET: contextvars.ContextVar[int | None] = contextvars.ContextVar("rushes_matte_frame_budget", default=None)
 _FRAME_POOL: contextvars.ContextVar[ThreadPoolExecutor | None] = contextvars.ContextVar("rushes_matte_pool", default=None)
 
@@ -659,6 +668,7 @@ class Plan:
     post: int
     budget: int = MATTE_FRAME_BUDGET  # the bytes of frames it was sized for
     raised: bool = False  # the budget was raised to the smallest pipeline for this size (`_plan`)
+    blend: int = 0  # working space in RGB frame equivalents
 
     @property
     def frames(self) -> int:
@@ -666,10 +676,10 @@ class Plan:
         and the previous one the temporal filter keeps. Not counted: up to `rushes.picture.dropout.REACH` more (100 MB
         at 4K) that `recovered` holds only while it judges a frame whose subject just shrank, or
         `rushes.picture.pockets.AHEAD` (350 MB) where a half see-through patch begins."""
-        return self.decode + 1 + self.ahead + self.parallel + 1 + self.lift + self.post + 2
+        return self.decode + 1 + self.ahead + self.parallel + 1 + self.lift + self.post + 2 + self.blend
 
 
-def _plan(W: int, H: int, parallel: int, nthreads: int) -> Plan:
+def _plan(W: int, H: int, parallel: int, nthreads: int, *, best: bool = False) -> Plan:
     """Queue depths that keep every frame in flight within `matte_budget` (a 4K RGB frame is 25 MB: 16 of them at the
     default): the smallest pipeline (`MIN_FRAMES`) first, then more models in parallel, two-deep queues, and the
     preparation's look-ahead up to the threads + 2 that keep the pool busy. A size whose smallest pipeline does not
@@ -681,8 +691,10 @@ def _plan(W: int, H: int, parallel: int, nthreads: int) -> Plan:
     frame = max(1, W * H * 3)
     budget = matte_budget()
     raised = False
-    if budget // frame < MIN_FRAMES:  # a valid source must still run: the smallest pipeline, if memory allows
-        need = MIN_FRAMES * frame
+    # Three full-size float planes (four RGB frames), plus crop work, small predictions and filter strips.
+    blend = 7 if best else 0
+    if budget // frame < MIN_FRAMES + blend:  # the smallest pipeline, if memory allows
+        need = (MIN_FRAMES + blend) * frame
         safe = hardware.mem_headroom_bytes() // 4
         if need > safe:
             raise EngineError(
@@ -694,6 +706,8 @@ def _plan(W: int, H: int, parallel: int, nthreads: int) -> Plan:
         budget, raised = need, True
     cap = budget // frame
     d = {"decode": 1, "ahead": 1, "parallel": 1, "lift": 1, "post": 1}
+    if best:  # finish a picture's close-ups before feeding another to the model
+        return Plan(**d, budget=budget, raised=raised, blend=blend)
     spare = cap - MIN_FRAMES
     for key, top in (("parallel", max(1, parallel)), ("decode", 2), ("lift", 2), ("post", 2), ("ahead", nthreads + 2)):
         add = max(0, min(spare, top - d[key]))
@@ -927,6 +941,7 @@ def _finish(
     post_ahead: int = 2,
     pool_threads: int | None = None,
     encode_threads: int | None = None,
+    crops: Crops | None = None,
 ) -> MatteRes:
     """Lift, smooth, feather and encode the low-resolution alphas ``lows(pool, t)`` yields as ``(alpha_u16, frame RGB,
     luma_lo)`` per frame, in order."""
@@ -938,9 +953,8 @@ def _finish(
     n_thr = threads(pool_threads or ctx.threads)
     out = ctx.scratch / "alpha.mkv"
     with _frame_pool(n_thr) as pool:
-        post = MattePost(
-            (H, W), (lo[1], lo[0]), r, GUIDED_EPS, strength, px, pool, timings=t.d, chunks=2 * n_thr, near=FILL_NEAR, cpu=t.c
-        )
+        shape = (H, W) if crops else (lo[1], lo[0])
+        post = MattePost((H, W), shape, r, GUIDED_EPS, strength, px, pool, timings=t.d, chunks=2 * n_thr, near=FILL_NEAR, cpu=t.c)
 
         def prepared(item: tuple) -> tuple:
             a16, y, g = item
@@ -954,6 +968,29 @@ def _finish(
 
         def pushed() -> Iterator[tuple[np.ndarray, np.ndarray]]:
             whole = recovered(lows(pool, t), lambda i, _found: restored.append(i), settled.append, undecided.append)
+            if crops is not None:
+                from ..picture.best_edge import BestEdge  # noqa: PLC0415
+
+                edge = BestEdge(H, W)
+                stride = max(1, min(3, int(req.stride)))
+                for i, (a16, y, g) in enumerate(whole):
+                    reset = i == req.temporal_reset
+                    if reset or not strength:
+                        edge.previous.clear()
+                    with t.span("edge"):
+                        a = edge.refine(
+                            y,
+                            a16,
+                            crops,
+                            lambda: _cancelled(ctx),
+                            guide=g if stride > 1 and strength else None,
+                            refresh=reset or i % stride == 0,
+                        )
+                    _cancelled(ctx)
+                    q = post.push_guided(a, y, reset=reset)
+                    del a
+                    yield q, y
+                return
             for i, (y, pre) in enumerate(omap(pool, prepared, whole, post_ahead)):
                 yield post.push(None, y, prepared=pre, reset=i == req.temporal_reset), y  # type: ignore[arg-type]
 
@@ -966,7 +1003,7 @@ def _finish(
             yield from omap(pool, unstranded, pushed(), post_ahead)
 
         def written() -> Iterator[np.ndarray]:
-            it = prefetch(frames(), 2)
+            it = frames() if crops is not None else prefetch(frames(), 2)
             done = 0
             while True:
                 s = time.perf_counter()
@@ -977,6 +1014,8 @@ def _finish(
                 t.add("wait", time.perf_counter() - s)
                 done += 1
                 tick(done, image=y, alpha=q)  # consumer thread keeps the open Events.piece context
+                if crops is not None:
+                    _cancelled(ctx)
                 yield q
 
         s = time.perf_counter()
@@ -1003,6 +1042,10 @@ def _finish(
         ctx.log(f"settled a half see-through patch on {len(settled)} frame(s): "
                 + ", ".join(str(req.f0 + i) for i in settled[:20]) + (" ..." if len(settled) > 20 else ""))  # fmt: skip
     ctx.log(t.line(n, wall))
+    if ctx.take is not None and ctx.params.get("model"):
+        from ..edge_timing import record  # noqa: PLC0415
+
+        record(ctx, req, W, H, n, wall, t.d.get("edge"))
     return MatteRes(alpha=out, frames=n)
 
 
@@ -1072,7 +1115,8 @@ def run_matte(req: MatteReq, ctx: EngineCtx, infer: Infer | Model, work_width: i
     from ..compute import split  # noqa: PLC0415
 
     pool_threads, decode_threads, encode_threads = split((3, 1, 1), total=threads(ctx.threads))
-    plan = _plan(W, H, model.parallel, pool_threads)  # every queue within one byte budget (`matte_budget`)
+    best = ctx.params.get("edge") == "best"
+    plan = _plan(W, H, model.parallel, pool_threads, best=best)
     if plan.raised:
         ctx.log(f"warning: a {W}x{H} matte does not fit the {matte_budget() / 2**20:.0f} MiB frame budget; "
                 f"using {plan.budget / 2**20:.0f} MiB (the smallest pipeline) for this run")  # fmt: skip
@@ -1084,14 +1128,23 @@ def run_matte(req: MatteReq, ctx: EngineCtx, infer: Infer | Model, work_width: i
     def model_run(x: object) -> object:
         """The plain one-frame call also emits batch telemetry; long local jobs limit it to once per 20 seconds."""
         nonlocal last_telemetry
+        _cancelled(ctx)
         c0 = _clock()
         out = model.run(x)
+        _cancelled(ctx)
         c1 = _clock()
         with telemetry_lock:
             if last_telemetry is None or c1 - last_telemetry >= 20.0:
                 _log_batch_call(ctx, model, 1, lo, c1 - c0)
                 last_telemetry = c1
         return out
+
+    def crops(views: list[np.ndarray]) -> Iterator[np.ndarray]:
+        # The same session, on the same thread as the whole frames. Never queue a frame of model inputs.
+        for view in views:
+            _cancelled(ctx)
+            x = model.pre(prep(view, size))
+            yield _quant_lo(model.post(model_run(x)))
 
     def lows(pool, t: Timings) -> Iterator[tuple]:  # noqa: ANN001
         task = _luma_task(lo, size, t, None if stride > 1 else model.pre)
@@ -1204,6 +1257,7 @@ def run_matte(req: MatteReq, ctx: EngineCtx, infer: Infer | Model, work_width: i
         plan.post,
         pool_threads=pool_threads,
         encode_threads=encode_threads,
+        crops=crops if best else None,
     )
 
 
@@ -1530,7 +1584,7 @@ def matte_batch(ctx: EngineCtx) -> int:
 
 def _cancelled(ctx: EngineCtx) -> None:
     if ctx.cancelled():
-        raise EngineError("failed", "remote matte job was cancelled or its lease expired")
+        raise EngineError("failed", "The cut-out was cancelled or its lease expired.")
 
 
 def _run_matte_low_many(
@@ -1747,7 +1801,8 @@ def _remote_piece(
     from ..compute import split  # noqa: PLC0415
 
     nthreads, decode_threads, alpha_threads, encode_threads = split((3, 1, 1, 1), total=threads(ctx.threads))
-    plan = _plan(W, H, 1, nthreads)  # the proxy pass and the lift pass each within the byte budget
+    best = ctx.params.get("edge") == "best"
+    plan = _plan(W, H, 1, nthreads, best=best)
     if plan.raised:
         ctx.log(f"warning: a {W}x{H} matte does not fit the {matte_budget() / 2**20:.0f} MiB frame budget; "
                 f"using {plan.budget / 2**20:.0f} MiB (the smallest pipeline) for this run")  # fmt: skip
@@ -1790,6 +1845,7 @@ def _remote_piece(
         held = None
         total = 0
         for i, (x, g) in enumerate(frames):
+            _cancelled(ctx)
             total = i + 1
             if lumas is not None:
                 lumas.write(g)
@@ -1873,6 +1929,7 @@ def _remote_piece(
             left = (0, next(source)[1], next(key_alphas))
             middle: list[tuple[int, np.ndarray]] = []
             for i, g in source:
+                _cancelled(ctx)
                 if i not in wanted:
                     middle.append((i, g))
                     continue
@@ -1880,6 +1937,7 @@ def _remote_piece(
                 yield left[2]
                 width = right[0] - left[0]
                 for j, target_luma in middle:
+                    _cancelled(ctx)
                     with t.span("flow"):
                         alpha, disagreement = _flow_reconstruct(
                             left[2], right[2], left[1], target_luma, right[1], (j - left[0]) / width, dis
@@ -1905,11 +1963,15 @@ def _remote_piece(
 
             def refinements() -> Iterator[np.ndarray]:
                 if extras is None:
-                    chosen, count = set(refine_indices), itertools.count()
+                    chosen = set(refine_indices)
                     with pass_over(lambda rgb: rgb) as again:
-                        yield from (prep(rgb, size) for rgb in again if next(count) in chosen)
+                        for i, rgb in enumerate(again):
+                            _cancelled(ctx)
+                            if i in chosen:
+                                yield prep(rgb, size)
                     return
                 for i in refine_indices:
+                    _cancelled(ctx)
                     # Before this non-key are 1 + i // stride regular keys.
                     extras.seek((i - 1 - i // stride) * proxy_bytes)
                     yield np.frombuffer(extras.read(proxy_bytes), np.uint8).reshape(size[1], size[0], 3)
@@ -1964,6 +2026,33 @@ def _remote_piece(
             if replacements is not None:
                 replacements.close()
 
+    if best:
+        # A worker can reuse alpha-lo.mkv for every reply. Keep the whole-picture answers out of its way.
+        if stride == 1:
+            res = replace(res, alpha=Path(res.alpha).replace(ctx.scratch / "whole.mkv"))
+        if adaptive is not None:
+            adaptive = replace(adaptive, alpha=Path(adaptive.alpha).replace(ctx.scratch / "adaptive.mkv"))
+
+    def crops(views: list[np.ndarray]) -> Iterator[np.ndarray]:
+        # One bounded proxy per picture, using the same worker protocol. No source rush crosses the wire.
+        _cancelled(ctx)
+        path = ctx.scratch / "close.mkv"
+        try:
+            t.frames, _ = write_rgb(path, (prep(view, size) for view in views), req.fps, encode_threads)
+            t.bytes["upload"] += path.stat().st_size
+            _cancelled(ctx)
+            result = send(MatteLowReq(path, *size, req.fps, batch=1), t)
+        finally:
+            path.unlink(missing_ok=True)
+        try:
+            _cancelled(ctx)
+            if result.frames != len(views):
+                raise EngineError("failed", f"The worker returned {result.frames} cut-outs for {len(views)} close-ups.")
+            t.bytes["download"] += Path(result.alpha).stat().st_size
+            yield from read_alpha(result.alpha, raw=True, threads_=alpha_threads)
+        finally:
+            Path(result.alpha).unlink(missing_ok=True)
+
     while True:
         with FINISH_PLACE.get()() as there:
             if there is None:
@@ -1977,6 +2066,7 @@ def _remote_piece(
                     plan.post,
                     pool_threads=nthreads,
                     encode_threads=encode_threads,
+                    crops=crops if best else None,
                 )
             low = Path(res.alpha)
             if refine_indices:
