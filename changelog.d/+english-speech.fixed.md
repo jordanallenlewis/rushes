@@ -1,1 +1,0 @@
-The check of the finished video listens in the language found in the recording, so it notices a word that is said twice at a join. English is read by the English speech model when it is already on your computer.
