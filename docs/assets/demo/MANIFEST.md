@@ -68,12 +68,15 @@ the pictures.
 
 ## Maintainer approval
 
-On 2026-12-28 the maintainer approved the comparison for the README. Both films show an identifiable person in the
-NASA interview and fall under the exception to the usual requirement for a written release.
+On 2026-12-28 the maintainer approved the comparison for the README. The maintainer chose the interview for the film at
+the top on 2026-12-28 and described its content on 2026-12-29. It was published under the maintainer's standing order
+for finished work, without a separate approval of the finished cut. Both films show an identifiable person in the NASA
+interview and fall under the exception to the usual requirement for a written release.
 Gill's Jupiter image requires credit under CC BY and falls outside the repository's usual CC0 or
 public-domain rule. The [source](https://science.nasa.gov/photojournal/jupiter-marble/) gives no licence version.
 
-Each picture has a visible credit. Neither shows a NASA logo or identifies the speaker by name or title.
+Each picture has a visible credit. Neither shows a NASA logo or the speaker's title. In the film at the top, the studio
+shows a project and a file named after the speaker's first name. The next recording uses neutral names.
 Neither NASA nor the speaker endorses Rushes. Keep the speaker out of link previews and social cards.
 See [NASA's media guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/) and
 [JPL's image use policy](https://www.jpl.nasa.gov/jpl-image-use-policy/).
