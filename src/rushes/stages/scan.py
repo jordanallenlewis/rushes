@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 from collections.abc import Iterable
+from math import inf
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -31,7 +32,7 @@ from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
 from ..contract import RushesError
 from ..detect import PII, gitleaks, luhn, scan_text  # noqa: F401 - the text detectors, re-exported
-from ..media import fps_of, probe, video_stream
+from ..media import fps_of, last_seek, picture_start, probe, video_stream
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..privacy import transcript_digest
 from ..screen_samples import PROXY_FILTER, clock, decode_frames
@@ -84,6 +85,14 @@ def members(ctx: Ctx, edl: dict) -> list[tuple[str, str, float]]:
     if ing.get("cam"):
         out.append(("cam", str(ing["cam"]), video_offset_s(ing, "cam")))
     return out
+
+
+def stills(ctx: Ctx, role: str, src: str, offset: float) -> tuple[tuple[float, float], float | None]:
+    """Take times at which a rush shows a held picture: ``(from, to)`` for its first one, and from when on its last one
+    (None when ingest recorded no end of its picture: nothing is held there)."""
+    f_ing = ctx.w("ingest.json")
+    end = ((read_artifact(f_ing, "ingest") if f_ing.exists() else {}).get("picture_end") or {}).get(role)
+    return (-offset, picture_start(probe(src)) - offset), None if end is None else end - offset
 
 
 def sample_times(src0: float, src1: float, step: float, frame: float, scenes: Iterable[float] = ()) -> list[float]:
@@ -154,21 +163,25 @@ def ocr_frames(ctx: Ctx, edl: dict) -> tuple[list[dict], dict[str, str]]:
     scan_args = (bool(ctx.p("scan.secrets")), bool(ctx.p("scan.pii")), ctx.p("scan.words"))
     step, scene = ocr_settings(ctx)
     main_frame = 1.0 / float(edl.get("fps") or edl.get("out_fps") or 30.0)
+    out_fps = float(edl.get("out_fps") or edl.get("fps") or 30.0)
+    pieces = from_dicts(edl["pieces"], out_fps)
     hits = []
     coverage = {role: "sampled" for role, _, _ in rushes}
     for role, src, video_offset in rushes:  # the frame shown at Take time t is the rush's VIDEO time t + offset
         tag = "" if role == "main" else f"{role}-"
         frame = main_frame if role == "main" else 1.0 / fps_of(video_stream(probe(src)) or {})
+        last = stills(ctx, role, src, video_offset)[1]  # past its end the render holds the last picture: read that one there
+        final = inf if last is None else last_seek(src, last + video_offset)
         samples = []  # (frame file, take time, window, seek)
-        for i, p in enumerate(edl["pieces"]):
-            s0, s1 = float(p["src0"]), float(p["src1"])
+        for i, p in enumerate(redact_mod.with_shown(pieces, video_offset, out_fps)):
+            s0, s1 = p.src0, p.src1
             ts = sample_times(s0, s1, step, frame, scene_times(src, s0, s1, video_offset, scene))
             for t, lo, hi in hit_windows(ts, step):
                 f = d / f"{tag}f{i:04d}_{t:.3f}.png"
                 f.unlink(missing_ok=True)
                 # The first frame at or after the seek, halfway between frame timestamps so rounding a frame boundary
                 # up cannot skip the intended frame.
-                samples.append((f, t, (lo, hi), max(0.0, t + video_offset - frame / 2)))
+                samples.append((f, t, (lo, hi), max(0.0, min(final, t + video_offset - frame / 2))))
         if not samples:
             continue
         timing = clock(src)
@@ -354,10 +367,15 @@ def build_redactions(ctx: Ctx, edl: dict, hits: list[dict], blur_hits: bool) -> 
     boxes: list[dict] = []
 
     roles = members(ctx, edl)
+    shown = {role: redact_mod.with_shown(pieces, off, fps) for role, _, off in roles}
+    held = {role: stills(ctx, role, src, off) for role, src, off in roles if Path(src).is_file()}
 
     def add(span, box, rush="main", **extra):
         role = "main" if rush in redact_mod.MAIN_NAMES else rush
-        for a, b in redact_mod.to_output_windows(pieces, float(span[0]), float(span[1]), fps, role):
+        s0, s1 = float(span[0]), float(span[1])
+        if role in held:
+            s0, s1 = redact_mod.while_held((s0, s1), *held[role], fps)
+        for a, b in redact_mod.to_output_windows(shown.get(role, pieces), s0, s1, fps, role):
             boxes.append({"rush": rush, "t0": a, "t1": b, **box, **extra})
 
     for i, r in enumerate(ctx.edits().get("redact") or []):
@@ -487,6 +505,7 @@ def transcript_hits(ctx: Ctx, sentences: list[dict]) -> dict[int, list[dict]]:
     # ingest.json: OCR samples the main rush at its picture offset, so a changed video delay re-runs the scan
     inputs=["work/edl.json", "work/sentences.json", "work/ingest.json", TAKE_EDITS],
     outputs=["work/scan.json", "work/redact.json"],
+    version=2,  # 2: what is read and hidden follows the pictures shown before a recording begins and after it ends
     tool="ffmpeg",
     pins=["cut"],
     writes=[

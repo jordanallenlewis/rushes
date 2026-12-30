@@ -52,7 +52,7 @@ from ..exposure_match import grade, source_filter
 from ..generate import image as generate_image
 from ..generate import image_ready
 from ..hardware import decoder_args, max_memory_gb
-from ..media import NOT_FULL, cfr_filter, fps_of, probe, video_stream
+from ..media import NOT_FULL, cfr_filter, fps_of, frame_from, picture_start, probe, video_stream
 from ..models import degraded
 from ..phrases import NEUTRAL_TITLE, needs_context
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
@@ -321,13 +321,26 @@ def _peaks(pieces: list[dict], rush: dict) -> list[tuple[float, float]]:
     return spans
 
 
-def redaction_windows(ctx: Ctx, pieces: list[dict]) -> list[tuple[float, float]]:
+def redaction_windows(ctx: Ctx, pieces: list[dict], ingest: dict) -> list[tuple[float, float]]:
     """Source spans no candidate may come from: the blurred moments, and every prohibited span (a sentence the scan
-    dropped, a redaction), which the whole-take search would otherwise reach (INV-44)."""
+    dropped, a redaction), which the whole-take search would otherwise reach (INV-44). Before a recording begins a cover
+    shows its first frame (``_grab``), so where that one is private, all the time before it is too."""
     out: list[tuple[float, float]] = list(privacy.prohibited_spans(ctx))
+    files = [(ingest[role], video_offset_s(ingest, role)) for role in ("main", "cam") if ingest.get(role)]
+    starts = [(picture_start(probe(f)) if Path(f).is_file() else 0.0) - offset for f, offset in files]
+    out += [(0.0, t) for t in starts if t > 0 and any(start - 0.2 <= t <= end + 0.2 for start, end in out)]
     for box in redact.load(ctx):
         out += _out_windows_to_src(pieces, float(box["t0"]), float(box["t1"]))
     return out
+
+
+def private_at(t: float, redacted: list[tuple[float, float]], rush: Path, offset: float) -> bool:
+    """Whether the frame ``_grab`` gives for take time ``t`` is in a span no picture may come from, or a rounding away
+    from one. That frame can begin later than ``t`` (``media.frame_from``), so all the time it is on screen counts."""
+    if not redacted:
+        return False
+    first, to = (moment - offset for moment in frame_from(rush, t + offset))
+    return any((start - 0.05 <= t <= end + 0.05) or (first <= end and start < to) for start, end in redacted)
 
 
 def usable(t: float, pieces: list[dict], redacted: list[tuple[float, float]], margin: float = 0.2) -> bool:
@@ -1880,7 +1893,7 @@ def _elapsed(intervals: list[tuple[float, float]]) -> float:
 @stage(
     "thumbnails",
     edits=("thumbnail", "redact?"),
-    version=23,
+    version=24,
     mem_gb=4.0,
     reads=[
         "thumbnails",
@@ -1957,7 +1970,7 @@ def thumbnails(ctx: Ctx) -> None:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     ingest = read_artifact(ctx.w("ingest.json"), "ingest")
     raw_analysis = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else {}
-    redacted = redaction_windows(ctx, edl["pieces"])
+    redacted = redaction_windows(ctx, edl["pieces"], ingest)
     role = presenter_role(ctx, ingest, raw_analysis)
     analysis = candidate_analysis(ctx, edl, ingest, redacted, role, whole_take=True)
     presenter = analysis["rushes"][role]
@@ -2061,7 +2074,7 @@ def thumbnails(ctx: Ctx) -> None:
             why_not = "you chose another moment in Review"
         elif idea is None or asked["file"] not in own:
             why_not = f"thumbnails are made from {rush.name}, and the idea is a moment of {asked['file']}"
-        elif any(start <= float(idea) <= end for start, end in redacted):
+        elif private_at(float(idea), redacted, rush, offset):
             why_not = "something private is said or shown at that moment"
         elif still_candidates:
             why_not = "the taste gives its own picture (thumbnails.subject_still)"
@@ -2069,7 +2082,7 @@ def thumbnails(ctx: Ctx) -> None:
             manual = float(idea)
 
     damaged = take_spans(presenter)
-    if manual is not None and any(start <= float(manual) <= end for start, end in redacted):
+    if manual is not None and private_at(float(manual), redacted, rush, offset):
         manual = None
     if manual is not None and frames_wanted and "damaged" not in presenter:
         screen = any(start <= float(manual) <= end for start, end in screens)
@@ -2118,8 +2131,9 @@ def thumbnails(ctx: Ctx) -> None:
             private_lines=private_lines,
         )
     )
-    # A pause or a refined expression can move a face pick away from its original analysis sample.
-    rows = [row for row in rows if not broken(float(row["t"]) - offset)]
+    # A pause or a refined expression can move a face pick away from its original analysis sample: onto a damaged frame, or
+    # onto one that shows something private.
+    rows = [row for row in rows if not broken(at := float(row["t"]) - offset) and not private_at(at, redacted, rush, offset)]
     if manual is not None and frames_wanted > 0:
         rows.insert(0, {"t": float(manual) + offset, "manual": True, "limits": limits})
     # A supplied still that passed is a flattering face, so auto keeps the face-led design.
@@ -2131,7 +2145,7 @@ def thumbnails(ctx: Ctx) -> None:
         shots = [(a, b) for a, b in windows if not any(a - FACE_NEAR_S <= t <= b + FACE_NEAR_S for t in seen)]
         if pictures_only or faceless or not shots:
             return []
-        return pick_frame_scores(
+        found = pick_frame_scores(
             {"rushes": {role: {**presenter, "faces": []}}},
             rush,
             wanted,
@@ -2153,6 +2167,7 @@ def thumbnails(ctx: Ctx) -> None:
             unusable=unusable,
             private_lines=private_lines,
         )
+        return [row for row in found if not private_at(float(row["t"]) - offset, redacted, rush, offset)]
 
     # Manual and portrait picks do not carry the picture picker's screen flag.
     for row in rows:
@@ -2244,8 +2259,13 @@ def thumbnails(ctx: Ctx) -> None:
     context_analysis = candidate_analysis(ctx, {"pieces": screen_pieces}, ingest, redacted, "main")
     main_track = context_analysis["rushes"]["main"]
     context_times = context_frames(context_analysis, Path(ingest["main"]), max(3, count), words=words) if screen_pieces else []
+    main_offset = float(main_track.get("offset") or 0)
     context_times = [
-        t for t in context_times if t not in blocked and usable(t - float(main_track.get("offset") or 0), screen_pieces, redacted)
+        t
+        for t in context_times
+        if t not in blocked
+        and usable(t - main_offset, screen_pieces, redacted)
+        and not private_at(t - main_offset, redacted, Path(ingest["main"]), main_offset)
     ]
     context_paths = [
         _grab(str(ingest["main"]), at, work / f"context-{position}-{at:.3f}.png") for position, at in enumerate(context_times, 1)
@@ -2583,7 +2603,7 @@ def thumbnails(ctx: Ctx) -> None:
         rendered.image.save(output, quality=94, subsampling=0)
         output_hash = _phash(rendered.image)
         duplicate_distance = None  # decided in slot order, after rendering
-        picked_redacted = candidate["t"] is not None and any(start <= float(candidate["t"]) <= end for start, end in redacted)
+        picked_redacted = candidate["t"] is not None and private_at(float(candidate["t"]) - offset, redacted, rush, offset)
         gates = _gate_results(
             rendered.metrics,
             candidate["score"],

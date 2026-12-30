@@ -10,12 +10,14 @@ a blurred region (the blur is part of the picture, not a layer captions must avo
 
 from __future__ import annotations
 
-from math import ceil, floor
+from dataclasses import replace
+from math import ceil, floor, inf
 from typing import TYPE_CHECKING
 
 from .artifacts import read_artifact
 from .contract import RushesError
 from .holds import split
+from .media import source_frame
 
 if TYPE_CHECKING:
     from .pipeline import Ctx
@@ -66,6 +68,31 @@ def to_output_windows(
                 lo, hi = max(first, min(p.f0, p.f1 - 1)) / hold_fps, max(min(last, p.f1), p.f0 + 1) / hold_fps
             out.append((round(lo, 6), round(hi, 6)))
     return out
+
+
+def with_shown(pieces: list[Piece], offset: float, fps: float) -> list[Piece]:
+    """``pieces``, and once more, at the moments it shows, each piece that starts before its recording does: there the
+    render reads from the recording's first frame (``media.source_frame``), so its pictures come from later moments than
+    its place in the edit says. ``offset``: of that recording (``timeline.video_offset_s``)."""
+    out = list(pieces)
+    for p in pieces:
+        late = source_frame(p.src0, offset, fps) / fps - (p.src0 + offset)
+        if p.frames > 0 and late > 0.5 / fps:  # more than the rounding to a whole frame
+            out.append(replace(p, src0=p.src0 + late, src1=p.src1 + late))
+    return out
+
+
+def while_held(span: tuple[float, float], still: tuple[float, float], last: float | None, fps: float) -> tuple[float, float]:
+    """``span`` (take seconds), reaching on for as long as a picture it touches is held: the recording's first picture
+    over all of ``still`` (its sound began first), and its last one from ``last`` on (its picture ends there; None: not
+    known). Two frames of rounding on each side."""
+    a, b = span
+    near = 2 / fps
+    if a < still[1] + near and b > still[1] - near:
+        a = min(a, still[0])
+    if last is not None and a < last + near and b > last - near:
+        b = inf
+    return a, b
 
 
 def pixel_box(box: dict, w: int, h: int) -> tuple[int, int, int, int]:
