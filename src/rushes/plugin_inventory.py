@@ -337,8 +337,10 @@ def _runtime_problem(eid: str) -> str:
         return f"This plugin needs GNU C Library 2.{minor} or newer."
     # Minimal Linux systems often omit what Chrome Headless Shell and Skia load.
     needs = {
-        "graphics/hyperframes": (("libnspr4.so", "libnss3.so", "libnssutil3.so"),
-                                 "The HyperFrames browser needs the NSS and NSPR libraries."),
+        "graphics/hyperframes": (
+            ("libnspr4.so", "libnss3.so", "libnssutil3.so"),
+            "The HyperFrames browser needs the NSS and NSPR libraries.",
+        ),
         "graphics/cinetic": (("libEGL.so.1",), "Cinetic needs the EGL library. On Debian and Ubuntu install libegl1."),
     }
     if eid in needs:
