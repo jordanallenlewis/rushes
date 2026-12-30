@@ -172,12 +172,6 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#1274](https://github.com/jordanallenlewis/rushes/issues/1274) Thumbnails: never use a frame whose private text no crop can hide  
   _0.4: Steer the edit; bug_  
   A frame of a screen recording can show private text, such as a mail address, over its whole area.
-- [#1300](https://github.com/jordanallenlewis/rushes/issues/1300) The example project shows a real recording  
-  _0.4: Steer the edit_  
-  "Open the example" on the first page opens a moving yellow square with a computer voice.
-- [#1303](https://github.com/jordanallenlewis/rushes/issues/1303) A held last picture is sometimes the one before it  
-  _0.4: Steer the edit_  
-  A part that is held past the end of a screen recording can very rarely show the wrong picture: the second-to-last one of the recording inst…
 - [#147](https://github.com/jordanallenlewis/rushes/issues/147) Skin and background blur should use a free GPU worker instead of only the local CPU  
   _0.5: Short-form action reels; enhancement_  
   What happens
@@ -283,6 +277,27 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#1056](https://github.com/jordanallenlewis/rushes/issues/1056) Sound effects that belong together: one family per style, louder for big moments, silence on purpose  
   _no milestone; core: cut and sound_  
   The sounds of an edit feel designed, not sprinkled on: the same kind of moment has the same sound, a big moment sounds bigger than a small…
+- [#1312](https://github.com/jordanallenlewis/rushes/issues/1312) Plugins: install motion tools in the studio and get suggestions in the storyboard  
+  _no milestone; enhancement_  
+  Cinetic, HyperFrames and Bloodshot become plugins: one page to install, update and remove them inside the studio, each with a moving exampl…
+- [#1313](https://github.com/jordanallenlewis/rushes/issues/1313) Local models: suggestions for your computers, installed inside the studio  
+  _no milestone; enhancement_  
+  Pick, download and try local models inside the studio, with suggestions for this computer and the device mesh.
+- [#1314](https://github.com/jordanallenlewis/rushes/issues/1314) Studio: weak spots from the first file to the finished video  
+  _no milestone; enhancement_  
+  Weak spots found while recording the studio from the first file to the finished video.
+- [#1315](https://github.com/jordanallenlewis/rushes/issues/1315) Cleaner edges when cutting out the speaker  
+  _no milestone; enhancement_  
+  Cutting out the speaker loses detail at the edge, because the model sees the whole picture at 1024 pixels.
+- [#1325](https://github.com/jordanallenlewis/rushes/issues/1325) A short "so" is cut as if it were an "um"  
+  _no milestone; bug_  
+  On a 30-second test clip the check for hesitations marks a short "so" that runs into "we" (28.08 to 28.20 s) as a filler.
+- [#1326](https://github.com/jordanallenlewis/rushes/issues/1326) One detailed edit plan before any work starts, checked while the video is made  
+  _no milestone; enhancement; core: story_  
+  Rushes should understand everything in a project first, write one detailed plan for the edit, and only start the heavy work once you approv…
+- [#1328](https://github.com/jordanallenlewis/rushes/issues/1328) Cinetic and HyperFrames on Windows and Mac  
+  _no milestone_  
+  Settings → Plugins on Windows and Mac says "has no tested build for this system and processor" for Cinetic and HyperFrames.
 
 ## P2: Planned for an upcoming milestone.
 
@@ -454,6 +469,12 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#1090](https://github.com/jordanallenlewis/rushes/issues/1090) Name a style with # in the message box  
   _no milestone; enhancement_  
   In the message box a person can already ask for an edit in plain words.
+- [#1320](https://github.com/jordanallenlewis/rushes/issues/1320) Send an edit to somebody for review as one file  
+  _no milestone; enhancement_  
+  Somebody who has not installed Rushes should be able to look at an edit, strike words and send the changes back.
+- [#1321](https://github.com/jordanallenlewis/rushes/issues/1321) Match presentation slides to the recording  
+  _no milestone; enhancement_  
+  For courses and talks: give Rushes the slides, and it shows each one while it is talked about, with a chapter for each.
 
 ## P3: Later, or nice to have.
 
