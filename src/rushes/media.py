@@ -212,6 +212,39 @@ def picture_end(pr: dict, path: str | Path | None = None) -> float | None:
     return said if said is not None and said - end <= 0.5 * frame else end
 
 
+def picture_start(pr: dict) -> float:
+    """Seconds from the file's start to its first picture (above zero when its sound begins first)."""
+    start = _seconds((video_stream(pr) or {}).get("start_time")) or 0.0
+    return max(0.0, start - (_seconds((pr.get("format") or {}).get("start_time")) or 0.0))
+
+
+def frame_from(path: str | Path, at: float) -> tuple[float, float]:
+    """When the picture that ``-ss at`` gives is on screen, ``(from, to)`` in seconds from the file's start. FFmpeg says
+    which one it is, asked the way the cover asks: the first at or after ``at`` in most files, but the next key frame in a
+    transport stream, and a much later one where the screen stood still. ``to`` is where the next picture begins (``inf``
+    after the last)."""
+    at = max(0.0, at)
+    said = stderr_of(
+        ["ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-v", "info", "-copyts", "-ss", f"{at:.3f}", "-i", path]
+        + ["-map", "0:v:0", "-an", "-vf", "showinfo", "-frames:v", "1", "-f", "null", "-"]
+    )
+    unit, shown = re.search(r"config in time_base: *(\d+)/(\d+)", said), re.search(r"\] n: *0 pts: *(-?\d+)", said)
+    if not unit or not shown:
+        return at, math.inf
+    start = _seconds((probe(path).get("format") or {}).get("start_time")) or 0.0
+    first = int(shown[1]) * int(unit[1]) / int(unit[2]) - start  # ``pts_time`` is printed to six digits only
+    begin, last = f"{start + first:.6f}", f"{start + first + 30:.6f}"
+    # ffprobe can seek to a key frame after the time asked for: then read from the file's beginning.
+    for part in (f"{begin}%+1", f"{begin}%+30", f"%{last}", ""):
+        cmd = ["ffprobe", "-v", "error", *_NO_LISTS, "-select_streams", "v:0", *(["-read_intervals", part] if part else [])]
+        lines = out([*cmd, "-show_entries", "packet=pts_time", "-of", "csv=p=0", path]).split()
+        times = sorted({t - start for line in lines if (t := _seconds(line.strip(","))) is not None})
+        later = [t for t in times if t > first + 0.0015]
+        if later and (times[0] <= first + 0.0015 or part[:1] in ("%", "")):
+            break
+    return first, later[0] if later else math.inf
+
+
 TAIL_READ_S = 10.0  # the last pictures are looked for in this much of the file's end (and back to the keyframe before)
 
 
@@ -231,6 +264,16 @@ def last_picture(path: str | Path, pr: dict) -> float | None:
         if times:
             return max(times)
     return None
+
+
+def last_seek(path: str | Path, end: float) -> float:
+    """The ``-ss`` that gives a file's last picture, whose ``end`` ingest recorded. Asked of the picture itself: where frame
+    times are uneven, a distance counted in frames from the end is an earlier one."""
+    pr = probe(path)
+    last = last_picture(path, pr)
+    if last is None:
+        return max(0.0, end - 1.6 / fps_of(video_stream(pr) or {}))
+    return max(0.0, last - (_seconds((pr.get("format") or {}).get("start_time")) or 0.0) - 0.002)
 
 
 def _seconds(v: Any) -> float | None:
