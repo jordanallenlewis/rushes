@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rushes.edit-plan/1",
+  "title": "Edit plan for one take",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "context_sha256", "title", "through_line", "fps", "on_missing", "trims", "scenes", "items"],
+  "properties": {
+    "schema": {"const": "rushes.edit-plan/1"},
+    "context_sha256": {"$ref": "#/$defs/hash"},
+    "title": {"type": "string", "maxLength": 240},
+    "through_line": {"$ref": "#/$defs/text"},
+    "fps": {"$ref": "#/$defs/pair", "items": {"minimum": 1}},
+    "on_missing": {"enum": ["ask", "stop"]},
+    "trims": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/trim"}},
+    "scenes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/scene"}},
+    "items": {"type": "array", "items": {"$ref": "#/$defs/item"}}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}$"},
+    "ids": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+    "hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "text": {"type": "string", "minLength": 1, "maxLength": 500},
+    "pair": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 0}},
+    "asset": {
+      "type": "object", "additionalProperties": false, "required": ["id", "sha256"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "sha256": {"$ref": "#/$defs/hash"}}
+    },
+    "upstream": {
+      "type": "object", "additionalProperties": false, "required": ["id", "from_item", "output"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "from_item": {"$ref": "#/$defs/id"},
+        "output": {"$ref": "#/$defs/id"}
+      }
+    },
+    "trim": {
+      "type": "object", "additionalProperties": false, "required": ["words", "reason", "evidence"],
+      "properties": {
+        "words": {"$ref": "#/$defs/ids", "minItems": 1},
+        "reason": {"enum": ["hesitation", "repeat", "false_start"]},
+        "evidence": {"$ref": "#/$defs/ids", "minItems": 1}
+      }
+    },
+    "piece": {
+      "type": "object", "additionalProperties": false, "required": ["rush", "source_us", "frames", "words"],
+      "properties": {
+        "rush": {"$ref": "#/$defs/asset"},
+        "source_us": {"$ref": "#/$defs/pair"},
+        "frames": {"$ref": "#/$defs/pair"},
+        "words": {"$ref": "#/$defs/ids"}
+      }
+    },
+    "scene": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "purpose", "energy", "see", "hear", "footage", "chapter"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "purpose": {"$ref": "#/$defs/text"},
+        "energy": {"enum": ["calm", "steady", "active"]},
+        "see": {"$ref": "#/$defs/text"},
+        "hear": {"$ref": "#/$defs/text"},
+        "footage": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/piece"}},
+        "chapter": {"type": ["string", "null"], "minLength": 1, "maxLength": 160}
+      }
+    },
+    "item": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "scenes", "frames", "stage", "reason", "needs", "use", "instead"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "scenes": {"$ref": "#/$defs/ids", "minItems": 1},
+        "frames": {"$ref": "#/$defs/pair"},
+        "stage": {"$ref": "#/$defs/id"},
+        "reason": {"$ref": "#/$defs/text"},
+        "needs": {"$ref": "#/$defs/ids"},
+        "use": {"$ref": "#/$defs/choice"},
+        "instead": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/choice"}]}
+      }
+    },
+    "choice": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "id", "version", "digest", "licence", "job", "inputs", "expect", "device", "backend", "gpu",
+                   "threads", "ram_mib", "vram_mib", "estimate_ms"],
+      "properties": {
+        "kind": {"enum": ["tool", "plugin", "skill", "model"]},
+        "id": {"$ref": "#/$defs/id"},
+        "version": {"$ref": "#/$defs/id"},
+        "digest": {"$ref": "#/$defs/hash"},
+        "licence": {"$ref": "#/$defs/text"},
+        "job": {"$ref": "#/$defs/id"},
+        "inputs": {
+          "type": "array", "uniqueItems": true,
+          "items": {"oneOf": [{"$ref": "#/$defs/asset"}, {"$ref": "#/$defs/upstream"}]},
+          "contains": {"$ref": "#/$defs/asset", "properties": {"id": {"const": "request"}}},
+          "minContains": 1, "maxContains": 1
+        },
+        "expect": {
+          "type": "object", "additionalProperties": false, "required": ["effect", "output", "result", "check"],
+          "properties": {
+            "effect": {"enum": ["recording", "broll", "drawn", "title", "captions", "sound", "picture", "decision", "file"]},
+            "output": {"$ref": "#/$defs/id"},
+            "result": {"$ref": "#/$defs/text"},
+            "check": {"$ref": "#/$defs/id"},
+            "box_px": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "integer", "minimum": 0}}
+          }
+        },
+        "device": {"$ref": "#/$defs/id"},
+        "backend": {"$ref": "#/$defs/id"},
+        "gpu": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/id"}]},
+        "threads": {"type": "integer", "minimum": 1},
+        "ram_mib": {"type": "integer", "minimum": 1},
+        "vram_mib": {"type": "integer", "minimum": 0},
+        "estimate_ms": {"type": ["integer", "null"], "minimum": 0}
+      }
+    }
+  }
+}
