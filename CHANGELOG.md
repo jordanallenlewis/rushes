@@ -7,6 +7,24 @@ writes them in below.
 
 <!-- changelog fragments go below this line at release -->
 
+## [0.4.6] - 2026-12-30
+
+Rushes 0.4.6 cuts people out with cleaner edges, keeps faces in the frame of a Short, and starts you off with sixteen tastes.
+
+    pip install -U rushes
+
+### Added
+
+- You can choose Best edge with BiRefNet for cleaner hair and shoulders when cutting out a speaker. The studio compares times after both choices have run on your computer with matching settings.
+- You can choose from sixteen starter tastes, including a podcast clip for phones, a chart explainer and a quiet black and white scene. The guide compares them on the same recording.
+
+### Fixed
+
+- Rushes now uses the same spoken words to adjust the voice and check the finished sound. A loud passage without words can no longer trigger a false tone warning or hide a delay in the voice. ([#1282](https://github.com/jordanallenlewis/rushes/pull/1282))
+- The transcript and the tables of a review no longer write out sentences that the privacy scan left out.
+- When a wide recording fills a 9:16 video, Rushes now follows the speaker if it detects a face.
+
+
 ## [0.4.5] - 2026-12-29
 
 Rushes 0.4.5 sets itself up in eight short steps, lets you choose the local models, and draws scenes with Cinetic, Bloodshot and HyperFrames.
