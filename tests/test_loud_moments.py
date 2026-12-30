@@ -216,6 +216,7 @@ def test_the_same_end_without_the_moment_is_judged_by_what_can_be_heard(tmp_path
     """Sound runs on that no word accounts for. By its level alone it may be a voice: the cut stops at the word and the
     check says so. A detector that hears no voice in it leaves the ending its usual room. Never what is installed here."""
     monkeypatch.setattr("rushes.voice_activity.speech_spans", lambda _path: heard)
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda _path: heard)
     ctx, edl = _cut(tmp_path, [(31.5, 44.0)], duration=44.0, **{"cut.loud_moments": False})
     assert not edl["edges"]["end_free"]
     q = dict(min_tail_s=0.3, master_s=edl["runtime"], last_word_out_s=edl["runtime"] - edl["tail_s"])
