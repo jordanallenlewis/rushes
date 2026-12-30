@@ -142,7 +142,7 @@ class BestEdge:
         r = max(1, round(20 * a.shape[1] / 3840))
         contour[(a > 0.02) & (a < 0.98)] = 1
         band = cv2.dilate(contour, None, iterations=r).astype(np.float32)
-        band = cv2.resize(cv2.GaussianBlur(band, (0, 0), 0.6 * r), size)
+        band = cv2.resize(cv2.GaussianBlur(band, (0, 0), 0.6 * r), size, interpolation=cv2.INTER_LINEAR)
         delta *= band
         delta += global_alpha
         # Both box means in the guided filter need a radius of context. Keep only one strip's work arrays.

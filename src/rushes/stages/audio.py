@@ -43,7 +43,7 @@ from ..gatehelp import explain, failure, plain_detail, track_hint
 from ..pipeline import Ctx, StageFailed, stage
 from ..profiles import BUILTIN
 from ..storyboard import follow, pins
-from ..timeline import from_dicts, heard_pieces, intro_frame_range, loud_spans, output_fps, to_output
+from ..timeline import from_dicts, heard_pieces, heard_words, intro_frame_range, loud_spans, output_fps, to_output
 from ..util import cut_mark, filter_script_flag, find_deep_filter, log, put_in_place, run, stderr_of, which
 
 
@@ -416,9 +416,7 @@ def _spoken(source: list[dict], edl: dict) -> list[tuple[float, float]]:
 
 
 def _edit_times(source: list[dict] | None, edl: dict) -> list[tuple[float, float]]:
-    from .captions import output_words  # noqa: PLC0415
-
-    kept = output_words(source or [], edl["pieces"], set(edl.get("trimmed_words") or []))
+    kept = heard_words(source or [], edl["pieces"], set(edl.get("trimmed_words") or []))
     return word_spans([(a, b) for a, b, _ in kept], loud_spans(edl))
 
 
