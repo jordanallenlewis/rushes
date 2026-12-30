@@ -18,6 +18,7 @@ Invariants:
 - Both subtitle modes add the intro only to exported tracks. Test: tests/test_captions_edited_words.py::test_subtitle_tracks_follow_the_intro
 - A following cue waits for the large words to leave. Test: tests/test_spokentype_stage.py::test_a_different_caption_waits_for_the_large_words_to_leave
 - Spoken highlights can advance only within a pause in the same piece. Test: tests/test_captions_edited_words.py::test_highlight_follows_voice_after_pause_only
+- A mistaken filler does not start the next word early. Test: tests/test_outdoor_cuts.py::test_a_silent_uh_does_not_split_a_pause_or_lose_a_veto
 - One-line cues stay on one row across highlight changes. Test: tests/test_modern_captions.py::test_one_line
 - Preserve words with tied frame starts. Test: tests/test_captions_animate.py::test_word_mode_keeps_words_on_the_same_frame
 - Keep repeated words on opposite sides of an edit cut. Test: tests/test_captions_edited_words.py::test_clean_verbatim_keeps_repeat_across_an_edit_cut
@@ -637,7 +638,7 @@ def _cover_restarts(ow: list[list], src: list[int], ps: list[Piece], by_i: dict[
             original = token[0]
             while j - 1 in dropped:
                 j -= 1
-                if j in fillers or j not in by_i:
+                if j in fillers or j not in by_i or trims_mod.is_filler(by_i[j]["w"]):
                     continue
                 earlier = words_in_pieces([by_i[j]], ps)
                 if earlier and any(p.out0 <= earlier[0][0] <= token[0] < p.out1 for p in ps):

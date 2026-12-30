@@ -24,6 +24,14 @@ def test_same_input_same_bytes():
     assert json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
 
 
+def test_the_storyboard_keeps_speech_under_a_filler_mark():
+    look = spoken(["It works.", "Um.", "Um, we can do it.", "Uh, you can too."])
+    words = look["files"][0]["words"]
+    words[2]["word_under_filler"] = words[3]["word_under_filler"] = True
+    units = board.units_of(look, profile())
+    assert [i for u in units if not u["flag"] for i in u["idx"]] == [i for i in range(len(words)) if i != 8]
+
+
 def test_the_document_fits_its_schema(tmp_path, monkeypatch):
     from rushes.artifacts import read_artifact, write_artifact
 
