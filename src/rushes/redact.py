@@ -35,9 +35,9 @@ def pad_box(box: dict, pad: float) -> dict:
 
 def touched_frames(t0: float, t1: float, fps: float) -> tuple[int, int]:
     """Every frame ``[a, b)`` that ``[t0, t1)`` touches, never fewer: a frame left out would show what the box hides. The
-    margin of a thousandth of a frame keeps a time that was rounded for the file on its own frame."""
-    a = floor(t0 * fps + 1e-3)
-    return a, max(a + 1, ceil(t1 * fps - 1e-3))
+    margin is the microsecond to which the file rounds times, so a frame's own edge stays on that frame."""
+    a = floor((t0 + 1e-6) * fps)
+    return a, max(a + 1, ceil((t1 - 1e-6) * fps))
 
 
 def to_output_windows(

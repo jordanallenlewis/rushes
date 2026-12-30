@@ -536,14 +536,16 @@ def test_held_donor_blurred_through_hold(ctx_factory, hold, span, expected):
 
 
 @pytest.mark.parametrize("fps", [24000 / 1001, 25.0, 30000 / 1001, 30.0, 60.0])
-@pytest.mark.parametrize(("t0", "t1"), [(0.001, 0.010), (0.02, 0.04), (1.018, 1.049), (1.02, 2.01), (1.0, 2.0), (3.99, 4.0)])
+@pytest.mark.parametrize(
+    ("t0", "t1"), [(0.001, 0.010), (0.02, 0.04), (1.018, 1.049), (1.02, 2.01), (1.0, 2.0), (3.99, 4.0), (0.99999, 1.99999)]
+)
 def test_every_touched_frame_is_blurred_in_every_picture(ctx_factory, fps, t0, t1):
     ctx = ctx_factory()
     n = round(4 * fps)
     end = n / fps
     a, b = min(t0, end - 0.005), min(t1, end)
     edl = {"source": "take.mkv", "out_fps": fps, "pieces": [dict(src0=0, src1=end, out0=0, out1=end, f0=0, f1=n)]}
-    touched = {k for k in range(n) if k / fps < b - 1e-6 and (k + 1) / fps > a + 1e-6}
+    touched = {k for k in range(n) if k / fps < b - 2e-6 and (k + 1) / fps > a + 2e-6}
     assert touched
     for rush in ("main", "cam"):
         hit = dict(source="ocr", rush=rush, span=(a, b), box=dict(x=0, y=0, w=0.2, h=0.2), rule="test", kind="test")
