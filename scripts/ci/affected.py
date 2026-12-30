@@ -53,6 +53,7 @@ UI_INPUTS = (
     "scripts/ci/",
     "scripts/licence_check_js.mjs",
     "src/rushes/pipeline.py",
+    "src/rushes/data/plugin-samples/",
     "src/rushes/data/schema/profile.schema.json",
     "src/rushes/data/schema/artifacts/edit_log.json",
     "tests/data/",

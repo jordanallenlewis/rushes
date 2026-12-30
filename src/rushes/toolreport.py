@@ -526,11 +526,19 @@ def unexpected(rows: list[dict], cfg: Cfg) -> list[dict]:
     return [r for r in rows if r["status"] == "fallback" and (r.get("ask") or (r["job"], r["best"]) in wanted)]
 
 
+def settled(outdir: Path, ready: Ready) -> Ready:
+    """A run that has its words does not ask any more whether the recogniser could be fetched. That answer depends on who
+    asks (an agent may not download), and would check the same video again after the other one started it."""
+    if "faster-whisper" in ready and _load(outdir, "work/transcribe.json").get("engine") in ("sidecar", "faster-whisper"):
+        return {**ready, "faster-whisper": (True, "")}
+    return ready
+
+
 def collect(
     outdir: Path, cfg: Cfg, ready: Ready | None = None, section: Callable[[str], dict] | None = None, *, after_qa: bool = True
 ) -> list[dict]:
     """One row per job or approved graphics cue. QA must never read a concurrent or stale thumbnail artifact."""
-    have = machine(cfg, section) if ready is None else ready
+    have = settled(outdir, machine(cfg, section) if ready is None else ready)
     rows = []
     jobs = (*JOBS, _loudness) if cfg("audio.chain", "voice") == "simple" else JOBS
     for job in jobs:

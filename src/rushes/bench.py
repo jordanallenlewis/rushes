@@ -27,6 +27,7 @@ made and the share that validated on the first try (no repair round), the figure
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import multiprocessing
@@ -167,6 +168,10 @@ def _peak_rss_gb() -> float | None:
     on macOS), or None where it is not available (Windows). Called in the spawned child, so the figure is the engine's
     plus a fresh interpreter and its imports (about 0.05 GB), never pages inherited from the parent; ffmpeg
     subprocesses are not included."""
+    with contextlib.suppress(OSError, StopIteration):
+        # Linux counts what the parent held at the fork in ru_maxrss, also after the new program started. VmHWM does not.
+        status = Path("/proc/self/status").read_text(encoding="utf-8")
+        return int(next(row for row in status.splitlines() if row.startswith("VmHWM:")).split()[1]) * 1024 / 1e9
     try:
         import resource  # noqa: PLC0415
     except ImportError:

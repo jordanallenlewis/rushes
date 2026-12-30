@@ -72,6 +72,7 @@
     .project:has(:global([data-command='review.apply'])) a.c, .project:has(:global([data-command='review.apply'])) a.c + :global(svg) { display: none; }
   }
   @media (pointer: coarse) { .toolbar { height: auto; min-height: var(--w-toolbar); padding-top: var(--s-2); padding-bottom: var(--s-2); } }
+  @media (pointer: coarse) { .project:has(:global([data-command='review.apply'])) .trail { gap: var(--s-4); } }
   @media (max-width: 1099px) {
     /* no room for one row: where you are keeps a width that can be read, the buttons go under it when they no longer fit
        beside it, and the views have a row of their own */

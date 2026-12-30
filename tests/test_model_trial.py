@@ -1,6 +1,7 @@
 """Only complete passes of the bundled sample may contribute a speed."""
 
 import os
+import subprocess
 import sys
 import threading
 from dataclasses import replace
@@ -171,3 +172,11 @@ def test_no_start_for_a_cancelled_sample_or_stale_revision(monkeypatch):
     cancel.set()
     with pytest.raises(RushesError, match="cancelled"):
         model_trial.run(model(), "cpu", 1, timed=False, cancel=cancel)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux counts the parent's memory in ru_maxrss")
+def test_the_memory_of_a_sample_leaves_out_the_program_that_started_it():
+    held = bytearray(b"x") * (400 << 20)
+    code = "from rushes.bench import _peak_rss_gb; print(_peak_rss_gb())"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert len(held) and 0 < float(out) < 0.3

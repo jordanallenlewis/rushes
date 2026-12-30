@@ -5486,7 +5486,10 @@ def cleanup_after_pass(ctx: Ctx) -> None:
 
 def _qa_key_values(ctx: Ctx, values: dict) -> dict:
     """Recheck the master when tool readiness changes or a recogniser becomes available."""
-    values = {**values, "tool_ready": ctx._shared.get("tool_ready")}
+    from .. import toolreport  # noqa: PLC0415
+
+    ready = ctx._shared.get("tool_ready")
+    values = {**values, "tool_ready": toolreport.settled(ctx.outdir, ready) if ready else ready}
     if soundrun.on_beat_music(ctx) is None:
         values = {k: v for k, v in values.items() if k not in ("audio.music", "sound.library", "sound.music")}
     if not ctx.p("qa.retranscribe"):

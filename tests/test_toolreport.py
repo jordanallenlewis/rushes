@@ -657,3 +657,14 @@ def test_blurred_camera_needs_the_matching_layout_overlay(tmp_path):
     for overlay, status in (("other", "fallback"), ("face", "best")):
         _put(tmp_path, "out/master.json", {"overlay_ids": [overlay]})
         assert _rows(tmp_path, ALL, bokeh__enabled=True, matte__enabled=True)["background blur"]["status"] == status
+
+
+@pytest.mark.parametrize("engine", ["sidecar", "faster-whisper"])
+def test_a_run_with_its_words_does_not_ask_for_the_recogniser_again(tmp_path, engine):
+    """An agent may not download the speech model and the person's own run may: the same video keeps one answer."""
+    blocked = ALL | {"faster-whisper": (False, "choose a model")}
+    assert toolreport.settled(tmp_path, blocked) == blocked  # nothing transcribed yet
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / "transcribe.json").write_text(json.dumps({"engine": engine}), encoding="utf-8")
+    assert toolreport.settled(tmp_path, blocked) == toolreport.settled(tmp_path, ALL)
+    assert toolreport.settled(tmp_path, blocked)["faster-whisper"][0]
