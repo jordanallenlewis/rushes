@@ -1,5 +1,5 @@
 # A Rushes taste. Needs Rushes 0.4.0 or newer: rushes taste import <this file>
-description = "Upright and quick, for one idea in under a minute: capitals that pop, almost no pauses, energetic camera, a driving track"
+description = "Yellow capitals pop up under a speaker in a fast phone clip. Long pauses get shorter. A face detector keeps one speaker in view when the original is wide."
 extends = "builtin:short-vertical"
 
 [share]
@@ -7,20 +7,21 @@ format = 1
 id = ""
 version = 1
 schema = 1
-made_with = "0.4.0b2"
+made_with = "0.4.4"
 licence = "CC0-1.0"
-values_sha256 = "c4bf5514874c09560188198239069971bda3100802aa3be56595a06f9f1dcf67"
+values_sha256 = "9e2114b6e8a9409af34f92c82d6b825ff93f67093c2ca86496c9b8b084eb09bd"
 
 [brand_values]
 accent_color = "#FFE500"
+font = "Anton"
 
 [captions]
 animate = "pop"
 case = "upper"
-max_chars = 13
-outline = 0.09
-position = 0.68
-size = 0.052
+max_chars = 10
+outline = 0.068
+position = 0.705
+size = 0.075
 
 [cut]
 key_pause = 0.6

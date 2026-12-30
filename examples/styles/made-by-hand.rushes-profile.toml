@@ -1,5 +1,5 @@
 # A Rushes taste. Needs Rushes 0.4.0 or newer: rushes taste import <this file>
-description = "Hands at work on wood, food, clay or cloth: a still frame, captions at the top so the bench stays free, tool sounds instead of music"
+description = "High captions leave the bench clear and the tools set the pace. Silent work can disappear in a cut. A speech model can add captions to spoken instructions."
 extends = "builtin:vlog"
 
 [share]
@@ -7,9 +7,9 @@ format = 1
 id = ""
 version = 1
 schema = 1
-made_with = "0.4.0b1"
+made_with = "0.4.4"
 licence = "CC0-1.0"
-values_sha256 = "875079e0d0bcdd66d892e66b61ea5f58aa93962f0acd3efe62b243fe363d5bc9"
+values_sha256 = "8160bf2c208b37dadd85b85217a7c7bee1c106d338ee154662570d8e91b471fa"
 
 [audio]
 chain = "simple"
@@ -22,7 +22,9 @@ accent_color = "#8FE0A0"
 text_color = "#FFF9EC"
 
 [captions]
-position = 0.16
+max_chars = 12
+position = 0.107
+size = 0.084
 
 [cut]
 engine = "silence"
@@ -36,6 +38,9 @@ style = "off"
 [picture]
 denoise = "off"
 eq = "contrast=1.03:saturation=1.08:gamma=1.06:gamma_r=1.03:gamma_b=0.96"
+
+[render]
+width = 1440
 
 [screen]
 reframe = "off"

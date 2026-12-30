@@ -1,0 +1,59 @@
+# A Rushes taste. Needs Rushes 0.4.0 or newer: rushes taste import <this file>
+description = "A short news bulletin runs in a fixed shot above a line of red and white capitals. It leaves little room for discussion. A word aligner can tighten the read."
+extends = "builtin:news-explainer"
+
+[share]
+format = 1
+id = ""
+version = 1
+schema = 1
+made_with = "0.4.4"
+licence = "CC0-1.0"
+values_sha256 = "e66293ce0ae993ad843e4733e1379fe396028e9c4351fe4972750a1fe0fb71f2"
+
+[audio]
+breaths_db = 7.0
+level_lra = 3.0
+
+[brand_values]
+accent_color = "#FF7669"
+font = "Anton"
+outline_color = "#0B1628"
+
+[captions]
+bold = false
+case = "upper"
+max_chars = 22
+position = 0.89
+size = 0.12
+
+[chapters]
+strip = true
+strip_duration = 2.6
+
+[cut]
+key_pause = 0.55
+key_post = 0.32
+max_pause = 0.4
+min_piece = 1.0
+post_roll = 0.23
+pre_roll = 0.18
+
+[layout]
+enabled = false
+
+[moves]
+style = "off"
+
+[picture]
+eq = "contrast=1.12:saturation=0.85:gamma_b=1.07"
+fit = "pad"
+
+[screen]
+reframe = "off"
+
+[shorts]
+enabled = false
+
+[thumbnails]
+style = "band"

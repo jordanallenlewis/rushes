@@ -1,66 +1,64 @@
 # Made by hand
 
-A still frame, the sound of the tool, no music. Captions sit at the top, so the bench stays free.
+The words sit at the top of the picture, leaving the workbench clear below.
 
-File: [`made-by-hand.rushes-profile.toml`](../../examples/styles/made-by-hand.rushes-profile.toml). It builds on the built-in `vlog`; what the
-file does not name comes from there. [How to use a starter taste](README.md#use-one).
+[Made by hand](../../examples/styles/made-by-hand.rushes-profile.toml) builds on `vlog`.
+[How to use a starter taste](README.md#use-one) explains how to try it.
 
 ## What it is for
 
-- Wood, food, clay, sewing, repair. Camera on the hands.
-- Work that makes a sound.
+It suits a fixed view of someone carving wood, cutting dough or stitching cloth. The sound of the work sets the pace.
 
 ## What it is not for
 
-- **Silent work**, such as painting or knitting. The cut removes stretches quieter than -50 dB that last longer than 1.9 seconds. Set `cut.engine` to `none` in your own taste to keep everything.
-- Fast recipe clips with music: take [fast-upright-short](fast-upright-short.md).
-- Long stretches in which nothing can be heard but the room. The last check refuses them between two spoken lines. A tool that can be heard may run as long as it likes.
+A long, quiet brushstroke can look like a pause to Rushes. For a quick recipe with music,
+[Fast upright short](fast-upright-short.md) suits a spoken tip.
 
 ## What you need
 
-- Camera: fixed, from above or from the front, focus locked. Leave some room above the hands for the captions.
-- Microphone: near the work, not near the mouth.
-- Graphics memory: none. Everything here runs on the processor. A graphics card only makes speech recognition and the export faster.
-- Optional: `rushes[asr]` for the captions.
+A microphone near the work picks up small sounds. An overhead shot with the hands near the middle leaves room for captions above them.
+An optional speech model with `rushes[asr]` can pick up spoken instructions.
 
 ## When something is missing
 
-- No speech recognition: no captions. The cut works on sound here, so it stays the same.
-- No sound: nothing can be cut and the recording stays whole.
-- No face finder: the covers and the main video do not need one. The Short shows the middle of the picture, where the hands usually are.
+A [timed transcript](../stages/transcribe.md) saved as transcript.json beside the recording can supply the captions without a model.
+Automatic cuts need confirmed English, which the transcript can specify. Otherwise Rushes keeps the pauses.
+If the entire recording falls below the sound threshold, it stays whole.
 
 ## Why it looks and sounds like this
 
 | Setting | Reason |
 |---|---|
-| `cut.engine = "silence"` | Cuts by sound, not by words. Work without talking stays in. |
-| `cut.silence_db = -50.0` | Very low, so a soft plane or a knife still counts as sound. |
-| `cut.max_pause = 1.9` | Only real standstill goes. |
-| `cut.min_piece = 2.0` | A movement of the hand is seen to its end. |
-| `captions.position = 0.16` | **At the top.** The hands and the tool are in the middle and at the bottom. |
-| `brand_values.text_color = "#FFF9EC"` | Warm white, like the light over a bench. |
-| `brand_values.accent_color = "#8FE0A0"` | Soft green, which wood, dough and clay do not have. |
-| `picture.eq = "contrast=1.03:saturation=1.08:gamma=1.06:gamma_r=1.03:gamma_b=0.96"` | Lifts the shadows between the hands and warms the material. |
-| `picture.denoise = "off"` | Grain, crumbs and threads must stay sharp. |
-| `skin.enabled = false` | Working hands look like working hands. |
-| `screen.reframe = "off"` | A plan on a screen is shown whole. |
-| `moves.style = "off"` | The frame stands still. A zoom would push a hand out of the picture. |
-| `audio.chain = "simple"` | The short sound chain. The full one is built for a voice alone; with a tool running it made the sound sharper, and the last check refused it. The short chain plays no music, room tone or effects, so do not switch those on without the full one. |
-| `audio.compress = false` | Loud stays loud and soft stays soft. Levelling would lift the hiss of the tool. |
-| `audio.target_lufs = -16.0` | A little quieter than a talk, so a loud tool keeps its force. |
-| `audio.denoise = "off"` | The noise is the tool. |
-| `sound.music = "none"` | None. The work is the rhythm. |
-| `sound.ambience = "none"` | No added bed. The recording has its own room. |
-| `sound.sfx = "off"` | Added sounds beside real ones feel false. |
-| `thumbnails.style = "poster"` | The work itself, with words on it. |
-| `thumbnails.poster.position = "top"` | At the top, as in the video, clear of the hands. |
-| `thumbnails.poster.max_words = 2` | Two words are enough. The work explains itself. |
+| `cut.engine = "silence"` | Rushes listens for gaps between sounds, so the tool can carry a stretch without words. |
+| `cut.silence_db = -50.0` | A low threshold helps a soft scrape count as sound. |
+| `cut.max_pause = 1.9` | A shorter pause between strokes stays in. |
+| `cut.min_piece = 2.0` | Rushes extends short shots to two seconds where there is room. |
+| `captions.size = 0.084` | Short instructions fit between the top edge and the work below. |
+| `captions.max_chars = 12` | Short phrases leave room for larger letters. |
+| `captions.position = 0.107` | The line sits near the top, clear of the work surface below. |
+| `brand_values.text_color = "#FFF9EC"` | Warm white matches the light over the bench. |
+| `brand_values.accent_color = "#8FE0A0"` | The spoken word turns pale green against the warm picture. |
+| `render.width = 1440` | A 4:3 frame concentrates on the bench between the tools. |
+| `picture.eq = "contrast=1.03:saturation=1.08:gamma=1.06:gamma_r=1.03:gamma_b=0.96"` | The shadows between the hands lighten and the wood takes on a warmer tone. |
+| `picture.denoise = "off"` | Skipping smoothing preserves the texture of grain and thread. |
+| `skin.enabled = false` | Rushes leaves skin texture alone. |
+| `screen.reframe = "off"` | The camera does not zoom in on a plan shown on screen. |
+| `moves.style = "off"` | The framing stays still as the hands move. |
+| `audio.chain = "simple"` | The shorter sound treatment skips the extra processing for speech. |
+| `audio.compress = false` | The difference between a tap and a scrape stays unless a loud peak needs taming. |
+| `audio.target_lufs = -16.0` | A quieter mix leaves room for a hard knock. |
+| `audio.denoise = "off"` | A steady rasp can sound like background noise, so the noise filter stays off. |
+| `sound.music = "none"` | The strokes supply the rhythm. |
+| `sound.ambience = "none"` | The recording supplies the room sound. |
+| `sound.sfx = "off"` | No added effects compete with the tools. |
+| `thumbnails.style = "poster"` | The cover puts the title over a frame of the work. |
+| `thumbnails.poster.position = "top"` | The title leaves the bench visible below. |
+| `thumbnails.poster.max_words = 2` | Two words leave space for detail in the picture. |
 
 ## What it cannot do yet
 
-- Speed up a long, even stretch of work.
-- Show the finished piece first by itself.
+Rushes cannot tell from a quiet stretch whether the work has stopped. It also cannot speed up a repetitive task on its own.
 
 ## Best clip for a preview
 
-Hands planing wood, kneading dough or throwing clay from a fixed camera close by, with clear tool sounds, two standstills of three seconds and four spoken lines.
+A close view of a plane shaving wood works well when you can hear the blade, a pause to check the edge and a short explanation.

@@ -1,5 +1,5 @@
 # A Rushes taste. Needs Rushes 0.4.0 or newer: rushes taste import <this file>
-description = "Showing what a product does: brisk and bright, true colours, short captions that slide up, quick zooms into detail shots"
+description = "Short labels with green highlights rise under a bright product shot. The quick pace leaves little time for a full lesson. A word aligner helps trim hesitations around the demonstration."
 extends = "builtin:talking-head"
 
 [share]
@@ -7,9 +7,9 @@ format = 1
 id = ""
 version = 1
 schema = 1
-made_with = "0.4.0b1"
+made_with = "0.4.4"
 licence = "CC0-1.0"
-values_sha256 = "98193f153c94d1f59e797a56bc11be093454dd5a5fa8cb54b47bbbd597d2628f"
+values_sha256 = "668869f27a1ea1571a69aa436a6f92434d9e7ecafc1d59b3719b0e95736e432f"
 
 [brand_values]
 accent_color = "#5BF08F"
@@ -20,8 +20,9 @@ min_gap_s = 5.0
 
 [captions]
 animate = "rise"
-max_chars = 18
-position = 0.9
+case = "upper"
+max_chars = 11
+position = 0.835
 
 [chapters]
 strip = true
@@ -39,7 +40,10 @@ voice_lead_frames = 4
 flow = false
 
 [picture]
-eq = "contrast=1.06:gamma=1.08"
+eq = "contrast=1.08:gamma=1.26"
+
+[render]
+width = 1080
 
 [screen]
 reframe = "off"

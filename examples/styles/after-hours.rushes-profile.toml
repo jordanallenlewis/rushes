@@ -1,0 +1,59 @@
+# A Rushes taste. Needs Rushes 0.4.0 or newer: rushes taste import <this file>
+description = "A quiet black and white scene plays in real time with its original sounds. It will keep a long wait too. A speech model can add subtitles to sparse dialogue."
+extends = "builtin:vlog"
+
+[share]
+format = 1
+id = ""
+version = 1
+schema = 1
+made_with = "0.4.4"
+licence = "CC0-1.0"
+values_sha256 = "f83abe9891f92af1edbf208022d34fac27551993ad609390db59ecb058c5ac67"
+
+[audio]
+breaths_db = 0.0
+denoise = "off"
+expander = false
+target_lufs = -18.0
+
+[brand_values]
+accent_color = "#B7B3F2"
+font = "Instrument Serif"
+text_color = "#FCF9F4"
+
+[captions]
+animate = "fade"
+bold = false
+max_chars = 25
+position = 0.885
+size = 0.115
+
+[cut]
+engine = "none"
+min_piece = 2.5
+
+[moves]
+style = "off"
+
+[picture]
+eq = "saturation=0:contrast=1.09:gamma=0.97"
+exposure = "off"
+
+[screen]
+reframe = "off"
+
+[shorts]
+enabled = false
+
+[skin]
+enabled = false
+
+[sound]
+ambience = "none"
+music = "none"
+sfx = "off"
+
+[thumbnails]
+poster.look = "thin"
+style = "poster"

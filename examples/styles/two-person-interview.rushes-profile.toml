@@ -1,5 +1,5 @@
 # A Rushes taste. Needs Rushes 0.4.0 or newer: rushes taste import <this file>
-description = "Two people in conversation: nobody is cropped out, pauses stay human, modest captions, no music"
+description = "A wide interview holds on both people through each pause. It cannot switch cameras as they speak. A speech model can time the rose highlights if you have no transcript."
 extends = "builtin:podcast-2cam"
 
 [share]
@@ -7,17 +7,19 @@ format = 1
 id = ""
 version = 1
 schema = 1
-made_with = "0.4.0b1"
+made_with = "0.4.4"
 licence = "CC0-1.0"
-values_sha256 = "83fe34aa1dbea2f323db9c600a702715bba88d40b75aed19455f9017715233f1"
+values_sha256 = "e4cb80e9708bbb90a7e62dc261e94bba65803409a9f990236a7457fe92a57b67"
 
 [brand_values]
 accent_color = "#FF9FB8"
 text_color = "#FFF6E8"
 
 [captions]
-max_chars = 16
-size = 0.07
+bold = false
+max_chars = 11
+position = 0.84
+size = 0.098
 
 [cut]
 cold_open = "auto"
@@ -30,7 +32,7 @@ min_piece = 2.0
 style = "off"
 
 [picture]
-eq = "contrast=1.02:saturation=0.94:gamma_r=1.03:gamma_b=0.96"
+eq = "contrast=1.02:saturation=0.89:gamma_r=1.09:gamma_b=0.92"
 
 [screen]
 reframe = "off"

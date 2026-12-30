@@ -1,0 +1,60 @@
+# A Rushes taste. Needs Rushes 0.4.0 or newer: rushes taste import <this file>
+description = "A fast speaker gets a few bold words at a time and a closer view on key points. This pace can rush a reflective answer. A face model helps aim each move."
+extends = "builtin:talking-head"
+
+[share]
+format = 1
+id = ""
+version = 1
+schema = 1
+made_with = "0.4.4"
+licence = "CC0-1.0"
+values_sha256 = "c52a0a2e712554e889d21812605a5eb00c9cf860a0ffcdb5d02cd4a33269605d"
+
+[brand_values]
+accent_color = "#55E5FF"
+font = "Anton"
+outline_color = "#101631"
+
+[captions]
+animate = "pop"
+max_chars = 11
+outline = 0.07
+position = 0.723
+size = 0.145
+
+[cut]
+key_pause = 0.63
+key_post = 0.35
+lead_in = 0.15
+max_pause = 0.41
+min_piece = 1.0
+post_roll = 0.26
+pre_roll = 0.16
+
+[moves]
+close_up = 1.28
+flow = false
+style = "energetic"
+
+[picture]
+eq = "contrast=1.16:saturation=1.05:gamma=1.06:gamma_b=1.15"
+
+[render]
+width = 1620
+
+[screen]
+reframe = "off"
+
+[shorts]
+enabled = false
+
+[sound]
+ambience = "none"
+music_mood = "focus"
+music_under_db = 21.0
+sfx_on = ["moves"]
+
+[thumbnails]
+poster.crop = "detail"
+style = "poster"

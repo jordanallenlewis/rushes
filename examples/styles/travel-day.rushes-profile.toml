@@ -1,5 +1,5 @@
 # A Rushes taste. Needs Rushes 0.4.0 or newer: rushes taste import <this file>
-description = "A day somewhere else: warm light, lower-case captions, long looks between sentences, the sound of the place under warm keys"
+description = "A warm view lingers between lines of a narrated walk. A silent journey needs longer holds. A speech model can time captions and changes to views you supply."
 extends = "builtin:vlog"
 
 [share]
@@ -7,27 +7,28 @@ format = 1
 id = ""
 version = 1
 schema = 1
-made_with = "0.4.0b1"
+made_with = "0.4.4"
 licence = "CC0-1.0"
-values_sha256 = "9edce3ab417649e0d611f20789d66f7d662f0742c3e865c9cd60daf71973c5ac"
+values_sha256 = "28046459227d757ac50279d6e4a095f923cb122a7bee6c7cec8cbd46692b41a8"
 
 [brand_values]
 accent_color = "#FF8F70"
+font = "Instrument Serif"
 
 [captions]
 case = "lower"
-max_chars = 24
-position = 0.86
-size = 0.066
+max_chars = 17
+position = 0.785
+size = 0.136
 
 [cut]
 key_pause = 1.9
-max_pause = 1.6
+max_pause = 1.4
 min_piece = 1.5
 post_roll = 0.8
 
 [picture]
-eq = "contrast=1.05:saturation=1.2:gamma_r=1.05:gamma_b=0.94"
+eq = "contrast=1.08:saturation=1.28:gamma_r=1.16:gamma_b=0.86"
 
 [screen]
 reframe = "off"
