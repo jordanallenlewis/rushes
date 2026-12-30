@@ -340,6 +340,17 @@ def test_boom_match_leaves_a_bassy_source_unchanged():
     assert np.array_equal(x, y)
 
 
+def test_bass_after_the_words_cannot_trigger_a_voice_correction():
+    from rushes.audio.chain import boom_match
+
+    t = np.arange(3 * SR) / SR
+    bass = np.sin(2 * np.pi * 100 * t) * (t >= 1)
+    source = 0.1 * np.sin(2 * np.pi * 900 * t) + 0.05 * bass
+    voice = source + 0.03 * bass
+    y, info = boom_match(voice, SR, source, words=[(0.0, 1.0)])
+    assert info["shelf_db"] == 0 and y is voice
+
+
 def test_boom_match_leaves_audio_just_under_limit_unchanged():
     from rushes.audio.chain import boom_match
 

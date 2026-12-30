@@ -68,7 +68,8 @@ with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a cont
 Invariants:
 - Check disfluencies only where the cut knows how to remove them. Test: tests/test_keep_speech.py::test_keep_speech
 - Judge the delivered sound against the target used for the mix. Test: tests/test_audio_chain.py::test_limiter_fallback
-- Compare voice tone over the same kept words on both tracks. Test: tests/test_audio_harshness.py::test_tone_checks_only_the_words
+- Compare voice tone and timing over the same kept words on both tracks. Test: tests/test_audio_harshness.py::test_voice_checks_follow_the_words_through_a_cut_and_intro
+- Say when too little speech remains to measure. Test: tests/test_audio_harshness.py::test_too_little_voice_cannot_be_measured_from_the_loud_tail
 - Report a large crop as a notice even with camera moves off. Test: tests/test_canvas.py::test_qa_reports_the_planned_crop_without_moves
 - Check settled letters at phone width too. Test: tests/test_spokentype_stage.py::test_a_settled_frame_can_fail_only_on_a_phone
 - Confirm speech freezes on camera pixels outside burned captions. Test: tests/test_holds.py::test_caption_change_under_speech
@@ -125,7 +126,16 @@ from .. import voice_lead as VL
 from ..artifacts import artifact_names, read_artifact, write_artifact
 from ..audio import beats as beatlib
 from ..audio import sfxfamily, soundrun
-from ..audiolab import BOOM_SOURCE_RISE, dynamics_gates, lag_samples, measure, speech_dynamics, tone_ratios
+from ..audiolab import (
+    BOOM_SOURCE_RISE,
+    dynamics_gates,
+    lag_samples,
+    measure,
+    speech_dynamics,
+    tone_ratios,
+    word_samples,
+    word_spans,
+)
 from ..cache import read_text_shared
 from ..canvas import crop_notice
 from ..caption_band import Band
@@ -143,7 +153,16 @@ from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, cancelled, load_
 from ..render.camera import Seg, transform_at, unzoom_region
 from ..render.moves_io import load_dissolves, load_segments
 from ..screen import frame_gates, ocr_boxes
-from ..timeline import from_dicts, heard_pieces, loud_spans, master_offset_s, output_fps, video_delay_ms, video_offset_s
+from ..timeline import (
+    from_dicts,
+    heard_pieces,
+    loud_spans,
+    master_offset_s,
+    master_tail_s,
+    output_fps,
+    video_delay_ms,
+    video_offset_s,
+)
 from ..util import fhash, log, mmss, out, run, stderr_of
 from ..voice_activity import voice_envelope
 
@@ -205,6 +224,15 @@ class QARun:
             )
         return self._arts["speech"]
 
+    @functools.cached_property
+    def word_times(self) -> list[tuple[float, float]]:
+        return word_spans([(float(w[0]), float(w[1])) for w in self.speech_words], loud_spans(self.edl or {}))
+
+    @property
+    def no_speech(self) -> bool:
+        """An empty transcript or a cut that removed every word. Missing timings alone prove neither."""
+        return soundrun.no_speech(self.transcript, self.word_times, (self.edl or {}).get("pieces"))
+
     @property
     def fps(self) -> float:
         return output_fps(self.edl)
@@ -242,9 +270,10 @@ def master_gates(r: QARun) -> None:
 # ------------------------------------------------------------------------------------------------ sound
 
 
-def audio_offset_ms(ref: Path, delivered: Path, skip_s: float = 0.0) -> float | None:
-    """How late (ms; negative = early) ``delivered`` runs against ``ref``, by cross-correlation over the first 30 s.
-    ``skip_s`` seconds at the head of ``delivered`` (an intro) are left out first."""
+def audio_offset_ms(
+    ref: Path, delivered: Path, skip_s: float = 0.0, words: list[tuple[float, float]] | None = None
+) -> float | None:
+    """How late (ms; negative = early) the delivery runs, over up to 30 s of words after any intro."""
     import soundfile as sf  # noqa: PLC0415
 
     x, sr = sf.read(str(ref), dtype="float32", always_2d=True)
@@ -252,20 +281,17 @@ def audio_offset_ms(ref: Path, delivered: Path, skip_s: float = 0.0) -> float | 
     y = y[int(round(skip_s * sr2)) :]
     if sr != sr2 or not len(x) or not len(y):
         return None
-    return round(lag_samples(x.mean(1), y.mean(1), sr) * 1000 / sr, 2)
+    a, b = word_samples(x.mean(1), sr, words), word_samples(y.mean(1), sr, words)
+    if words and (min(len(a), len(b)) < sr * 0.05 or not a[: 30 * sr].any() or not b[: 30 * sr].any()):
+        return None
+    return round(lag_samples(a, b, sr) * 1000 / sr, 2)
 
 
-def audio_offset_skip(master_json: dict, fps: float) -> float | str:
-    """Seconds of intro at the head of the master (0 without bumpers), or why the offset cannot be measured."""
-    if master_json.get("intro_place") == "after_hook":
-        # the sting sits inside the edit's timeline (measured from the opening hook); what is in front of the edit is the
-        # held lead-in picture alone, silent, and it is always skipped
-        return int(master_json.get("intro_frames") or 0) / float(fps)
-    if not master_json.get("bumper_frames"):
-        return 0.0
-    if "intro_frames" not in master_json:
+def audio_offset_skip(master_json: dict, fps: float, edl: dict | None = None) -> float | str:
+    """Skip the same lead as the other delivered voice checks. An after-hook intro already sits in edit time."""
+    if master_json.get("bumper_frames") and "intro_frames" not in master_json and master_json.get("intro_place") != "after_hook":
         return "not checked (intro/outro joined by a render that did not record intro_frames; re-render)"
-    return int(master_json["intro_frames"]) / float(fps)
+    return master_offset_s(edl or {"fps": fps}, master_json)
 
 
 def silent_edit(r: QARun) -> bool:
@@ -283,10 +309,13 @@ def audio_offset_check(r: QARun, wav: Path) -> None:
         r.info["audio_offset_ms"] = "not checked (the edit has no sound)"
         return
     voice = r.ctx.w("voice_edit.wav")
-    if soundrun.no_speech(r.transcript, r.speech_words) and r.ctx.w("mix.wav").exists():
-        if soundrun.has_music(r.art("work/audio.json", "audio", {}) or {}):
+    if r.no_speech:
+        if r.ctx.w("mix.wav").exists() and soundrun.has_music(r.art("work/audio.json", "audio", {}) or {}):
             voice = r.ctx.w("mix.wav")
-    skip = audio_offset_skip(r.master_json, r.fps)
+        else:
+            r.info["audio_offset_ms"] = "not measured (no speech in this edit)"
+            return
+    skip = audio_offset_skip(r.master_json, r.fps, r.edl)
     if not voice.exists():
         r.info["audio_offset_ms"] = "not checked (no spliced voice)"
     elif isinstance(skip, str):
@@ -294,7 +323,18 @@ def audio_offset_check(r: QARun, wav: Path) -> None:
         r.notices.append(f"audio_offset: {skip}")
     else:
         # The delivered audio must line up with the spliced voice.
-        off = audio_offset_ms(voice, wav, skip_s=skip)
+        off = audio_offset_ms(voice, wav, skip_s=skip, words=r.word_times)
+        if off is None:
+            import soundfile as sf  # noqa: PLC0415
+
+            src, out = sf.info(voice), sf.info(wav)
+            if src.samplerate != out.samplerate or not src.frames or out.duration <= skip:
+                r.gates["audio_offset"] = False
+                r.info["audio_offset_ms"] = "not measured (missing sound or different sample rates)"
+                return
+            r.info["audio_offset_ms"] = "not measured (too little speech)"
+            r.notices.append("Voice timing was not measured. There was too little speech.")
+            return
         tol = min(float(r.Q["av_sync_ms"]), 500.0 / r.fps)
         r.info["audio_offset_ms"] = {"value": off, "tolerance": round(tol, 1), "after_intro_s": round(skip, 3)}
         if r.master_json.get("bumper_frames"):
@@ -303,7 +343,7 @@ def audio_offset_check(r: QARun, wav: Path) -> None:
                 if r.master_json.get("intro_place") == "after_hook"
                 else "measured on the edit after the intro; the intro and outro audio themselves are not checked"
             )
-        r.gates["audio_offset"] = off is not None and abs(off) <= tol
+        r.gates["audio_offset"] = abs(off) <= tol
 
 
 DULL_BELOW = -2.5  # dB: a voice this much darker above 5 kHz than its source gets a notice (never a failure)
@@ -355,20 +395,26 @@ def voice_dynamics_info(r: QARun) -> None:
     """Report speech-only voice LRA and the spread of p90 speech level across 30 s windows; never add a gate."""
     import soundfile as sf  # noqa: PLC0415
 
+    if r.no_speech:
+        r.info["voice_dynamics"] = "not measured (no speech in this edit)"
+        return
     voice = r.ctx.w("voice_bus.wav")
     if not voice.exists():
         r.info["voice_dynamics"] = "not measured (no voice bus)"
         return
     x, sr = sf.read(str(voice), dtype="float32", always_2d=True)
-    words = [(float(w[0]), float(w[1])) for w in r.speech_words]
+    words = r.word_times
     if not words:
         note = "not measured (no word timings; speech not confirmed)"
         r.info["voice_dynamics"] = note
         r.notices.append(f"voice dynamics: {note}")
         return
-    r.info["voice_dynamics"] = speech_dynamics(x, sr, words) | {
-        "note": "informational; timed speech phrases only, between-phrase pauses excluded"
-    }
+    levels = speech_dynamics(x, sr, words, words_only=True)
+    if not levels["speech_short_windows"]:
+        r.info["voice_dynamics"] = "not measured (too little speech)"
+        r.notices.append("Voice levels were not measured. There was too little speech.")
+        return
+    r.info["voice_dynamics"] = levels | {"note": "Only the words count toward these levels."}
 
 
 # A word or two. Measured on 214 clips of three voices: only ones with under 0.7 s of words stay too bright once corrected,
@@ -402,8 +448,7 @@ def harshness_check(r: QARun, wav: Path) -> None:
     with no spliced voice, no voice bus or too little speech they are recorded as not checked."""
     import soundfile as sf  # noqa: PLC0415
 
-    # A transcript and the cut can also confirm that every spoken word was removed.
-    if not r.speech_words and (r.transcript == [] or (r.transcript and (r.edl or {}).get("pieces"))):
+    if r.no_speech:
         r.info["harshness"] = r.info["tone"] = "not checked (no speech in this edit)"
         return
     voice, bus = r.ctx.w("voice_edit.wav"), r.ctx.w("voice_bus.wav")
@@ -412,19 +457,20 @@ def harshness_check(r: QARun, wav: Path) -> None:
         return
     x, sr = sf.read(str(voice), dtype="float32", always_2d=True)
     b, srb = sf.read(str(bus), dtype="float32", always_2d=True)
-    words = [(a, b) for a, b, *_ in r.speech_words]
+    words = r.word_times
     src, out = tone_ratios(x, sr, words), tone_ratios(b, srb, words)
     if src["hf_ratio"] is None or out["hf_ratio"] is None:
-        r.info["harshness"] = r.info["tone"] = "not checked (too little speech)"
+        r.info["harshness"] = r.info["tone"] = "not measured (too little speech)"
+        r.notices.append("Voice tone was not measured. There was too little speech.")
         return
     delta = {k: round(out[k] - src[k], 2) for k in src if out[k] is not None and src[k] is not None}
     lim = {k: float(r.Q.get(k, d)) for k, d in (("max_harshness", 1.0), ("max_lowmid", 3.0), ("max_boom", -6.0))}
     r.info["tone"] = {"source": src, "voice": out, "delta": delta, "limits": lim}
-    skip = audio_offset_skip(r.master_json, r.fps) if r.ctx.w("edl.json").exists() else 0.0
+    skip = audio_offset_skip(r.master_json, r.fps, r.edl) if r.edl else 0.0
     if not isinstance(skip, str):
         y, sr2 = sf.read(str(wav), dtype="float32", always_2d=True)
-        mix = tone_ratios(y[int(round(skip * sr2)) :], sr2)
-        r.info["tone"]["mix"] = mix | {"note": "delivered audio, music and SFX included: information only"}
+        mix = tone_ratios(y[int(round(skip * sr2)) :], sr2, words)
+        r.info["tone"]["mix"] = mix | {"note": "These levels include any music and effects under the words."}
     r.info["harshness"] = {
         "source_hf_ratio": src["hf_ratio"],
         "voice_hf_ratio": out["hf_ratio"],
@@ -567,12 +613,14 @@ def dialogue_change(master: np.ndarray, voice: np.ndarray, sr: int, words: list)
     """Measure delivered voice gain, projecting onto the clean bus to reject uncorrelated music and natural inflection."""
     if not words:
         return None
-    end = round(words[-1][1] * sr)
+    times = [(w[0], w[1]) for w in words]
+    voice, master = word_samples(voice, sr, times), word_samples(master, sr, times)
+    end = min(len(voice), len(master))
     step = round(0.1 * sr)
     gains = []
-    for a in range(max(0, end - 2 * sr), end - step + 1, step):
-        if not any(w[0] * sr <= a + step // 2 < w[1] * sr for w in words):
-            continue
+    # Include both ends even if the spoken samples do not fill an exact number of windows.
+    start = max(0, end - 2 * sr)
+    for a in np.linspace(start, end - step, (end - start) // step, dtype=int):
         x, y = voice[a : a + step], master[a : a + step]
         power = float(x @ x)
         if len(x) == len(y) == step and power > step * 1e-5:
@@ -649,11 +697,11 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
 
     head = round(offset * sr)
     voice = r.ctx.w("voice_bus.wav")
-    if words and voice.exists():
-        start = max(0, round(words[-1][1] * sr) - 2 * sr)
-        closing = [(w[0] - start / sr, w[1] - start / sr) for w in words if w[1] > start / sr]
+    if r.word_times and voice.exists():
+        start = max(0, round(r.word_times[-1][1] * sr) - 2 * sr)
+        closing = [(a - start / sr, b - start / sr) for a, b in r.word_times if b > start / sr]
         change = dialogue_change(mono(wav, head + start), mono(voice, start), sr, closing)
-        r.info["final_dialogue_change_db"] = change
+        r.info["final_dialogue_change_db"] = change if change is not None else "not measured (too little speech)"
         r.info["final_dialogue_music"] = soundrun.has_music(r.art("work/audio.json", "audio", {}) or {})
         if change is not None:
             r.gates["final_dialogue"] = abs(change) <= 3
@@ -682,8 +730,11 @@ def sound_gates(r: QARun) -> None:
     ctx, Q = r.ctx, r.Q
     wav = ctx.w("qa_audio.wav")
     run(["ffmpeg", "-v", "error", "-y", "-i", r.master, "-map", "0:a:0", "-c:a", "pcm_f32le", wav])
-    ow = r.speech_words
-    m = measure(wav, [(w[0], w[1]) for w in ow] or None, loud_spans(r.edl))
+    words = r.word_times if r.word_times or r.no_speech else None
+    loud = loud_spans(r.edl)
+    if master_tail_s(r.edl, r.master_json) and "runtime" in r.edl:
+        loud.append((r.edl["runtime"], math.inf))
+    m = measure(wav, words, loud, skip_s=master_offset_s(r.edl, r.master_json))
     audio_offset_check(r, wav)
     harshness_check(r, wav)
     voice_dynamics_info(r)
@@ -696,11 +747,17 @@ def sound_gates(r: QARun) -> None:
     wav.unlink()
     aj = r.art("work/audio.json", "audio", {}) or {}
     target = float(aj.get("target_lufs", ctx.p("audio.target_lufs")))
-    r.info["loudness"] = {k: m.get(k) for k in ("I", "TP", "LRA", "crest", "crest_med", "floor_pause", "clipped")} | {
-        "target": target
-    }
+    levels = r.info["loudness"] = {k: m.get(k) for k in ("I", "TP", "LRA", "clipped")} | {"target": target}
+    if r.no_speech:
+        levels["crest"] = levels["floor_pause"] = "not measured (no speech in this edit)"
+    else:
+        levels["crest"] = m.get("crest", "not measured (too little speech)")
+        levels["crest_med"] = (
+            m.get("crest_med") if m.get("crest_med") is not None else "not measured (no full 400 ms speech window)"
+        )
+        levels["floor_pause"] = m.get("floor_pause")
     if silent_edit(r):
-        r.info["loudness"]["note"] = "not checked (the edit has no sound)"
+        levels["note"] = "not checked (the edit has no sound)"
     else:
         r.gates["loudness"] = abs(m["I"] - target) <= float(Q["loudness_tolerance"])
     r.gates["true_peak"] = m["TP"] <= float(Q["max_true_peak"])
@@ -708,25 +765,24 @@ def sound_gates(r: QARun) -> None:
     if ctx.p("audio.chain") == "voice":  # the voice dynamics gates, on the delivered AAC
         share = aj.get("limiter_share")
         vf = aj.get("voice_floor_in_master")
-        if vf is not None:  # music or ambience beds fill the pauses by design: the voice's own floor is gated
-            r.info["loudness"]["floor_pause_master"] = m.get("floor_pause")
+        if vf is not None and not r.no_speech:  # Music or ambience fills the pauses. Check the voice's own floor.
+            levels["floor_pause_master"] = m.get("floor_pause")
             m = {**m, "floor_pause": vf}
-            r.info["loudness"]["floor_pause"] = vf
-        silent = soundrun.no_speech(r.transcript, r.speech_words)
+            levels["floor_pause"] = vf
         gates = dynamics_gates(m, share, float(Q["min_crest"]), float(Q["max_limiter_share"]), float(Q["max_pause_floor"]))
-        if silent:  # crest and pause floor judge a voice; the limiter share stays gated
+        if r.no_speech:  # crest and pause floor judge a voice; the limiter share stays gated
             gates = {"limiter": gates["limiter"]}
             r.info["voice_gates"] = "not checked (no speech in this edit)"
+        else:
+            levels["crest999"] = m.get("crest999")
+            if m.get("crest") is None:
+                r.notices.append("Voice peaks were not measured. There was too little speech.")
         r.gates |= gates
-        r.info["loudness"] |= {
-            "crest999": m.get("crest999"),
-            "limiter_share": "not measured (work/audio.json has no limiter_share)" if share is None else share,
-        }
-        if m.get("floor_pause") is None:
-            why = "not checked (no speech in this edit)" if silent else "not measured (no words in pauses)"
-            r.info["loudness"]["floor_pause"] = why
+        levels["limiter_share"] = "not measured (work/audio.json has no limiter_share)" if share is None else share
         if aj.get("pause_floor"):
-            r.info["loudness"]["pause_floor_note"] = aj["pause_floor"]
+            levels["pause_floor_note"] = aj["pause_floor"]
+    if levels["floor_pause"] is None:
+        levels["floor_pause"] = "not measured (too little room tone between words)"
 
 
 # ------------------------------------------------------------------------------------------------ picture detectors

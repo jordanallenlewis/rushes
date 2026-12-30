@@ -12,6 +12,8 @@ Invariants:
 - Only a built-in target may back off for the limiter alone. Test: tests/test_audio_chain.py::test_limiter_fallback
 - End the opening fade by the measured onset. Test: tests/test_edges.py::test_head_fade_stops_before_an_early_word
 - The simple chain gives the whole edit one gain; its limiter takes at most ``LIMIT_MOST`` dB. Test: tests/test_simple_chain_level.py::test_the_voice_keeps_one_gain
+- A loud passage kept for its sound never counts as room tone. Test: tests/test_simple_chain_level.py::test_a_loud_passage_cannot_supply_missing_room_tone
+- Both stages judge the same words, even when the edit removes them all. Test: tests/test_audio_harshness.py::test_audio_and_qa_follow_the_same_words
 - Levelling leaves the voice as bright as it was. Test: tests/test_simple_chain_level.py::test_levelling_leaves_the_voice_as_bright_as_it_was
 - Stop the intro tail at the first prohibited sample. Test: tests/test_declared_reads.py::test_the_intro_tail_stops_at_a_prohibited_span
 - Changing audio inside a dropped sentence must leave the splice unchanged. Test: tests/test_declared_reads.py::test_a_planted_signal_in_a_dropped_sentence_reaches_no_audio_output
@@ -34,14 +36,14 @@ from ..audio import chain as voice_chain
 from ..audio import soundscape as ss
 from ..audio.chain import room_tone
 from ..audio.dsp import TAIL_FADE_S
-from ..audiolab import SILENT_FLOOR, dynamics_gates, measure
+from ..audiolab import SILENT_FLOOR, dynamics_gates, measure, word_spans
 from ..edges import click_spans
 from ..failed_checks import check_summary, failed_checks
 from ..gatehelp import explain, failure, plain_detail, track_hint
 from ..pipeline import Ctx, StageFailed, stage
 from ..profiles import BUILTIN
 from ..storyboard import follow, pins
-from ..timeline import edited_words, from_dicts, heard_pieces, intro_frame_range, loud_spans, output_fps, to_output
+from ..timeline import from_dicts, heard_pieces, intro_frame_range, loud_spans, output_fps, to_output
 from ..util import cut_mark, filter_script_flag, find_deep_filter, log, put_in_place, run, stderr_of, which
 
 
@@ -324,7 +326,7 @@ LIMIT_MOST = 3.0  # dB: the most the simple chain's limiter takes off a peak to 
 PEAK_MARGIN = 0.2  # dB kept free under the true-peak ceiling by the limiter
 
 
-def level_voice(path: Path, over: float) -> dict:
+def level_voice(path: Path, over: float, words: list[tuple[float, float]]) -> dict:
     """Level the voice in ``path`` in place with the voice chain's own steps: the 2:1 leveller at the working level, lone
     peaks caught ``over`` dB over the loudness, and the treble both lift put back. The threshold follows the take's
     loudness: a fixed one squashes a hot recording and lifts its hiss."""
@@ -334,11 +336,14 @@ def level_voice(path: Path, over: float) -> dict:
     loud = voice_chain.integrated_loudness(x, sr)
     if loud <= -70:
         return {"skipped": "nothing to level (silence)"}
-    bright = voice_chain.speech_hf_ratio(x, sr)
+    bright = voice_chain.speech_hf_ratio(x, sr, words)
     x = (x * voice_chain.undb(voice_chain.WORK_LUFS - loud)).astype(np.float32)
     x, leveler = voice_chain.leveler(x, sr, voice_chain.WORK_LUFS)
     x, peaks = voice_chain.peak_catcher(x, sr, over)
-    x, tone = voice_chain.tone_match(x, sr, bright)  # last: catching the peaks of vowels lifts the treble too
+    x, tone = voice_chain.tone_match(x, sr, bright, words=words)
+    if tone["shelf_db"]:
+        # Cutting treble can lower the overall level more than the peaks. Keep the same headroom.
+        x, peaks["after_tone_match"] = voice_chain.peak_catcher(x, sr, over)
     sf.write(str(path), x, sr, subtype="FLOAT")
     return {"leveler": leveler, "peak_catcher": peaks, "tone_match": tone}
 
@@ -398,7 +403,7 @@ def loudnorm_2pass(src: Path, dst: Path, I: float, TP: float, pre: str = "") -> 
 
 
 def _words_out(ctx: Ctx, pieces: list[dict], trimmed: set[int] | frozenset[int] = frozenset()) -> list[tuple[float, float]]:
-    return _edit_times(soundrun.transcript(ctx.w("words.json")), pieces, trimmed)
+    return _edit_times(soundrun.transcript(ctx.w("words.json")), {"pieces": pieces, "trimmed_words": trimmed})
 
 
 def _spoken(source: list[dict], edl: dict) -> list[tuple[float, float]]:
@@ -410,8 +415,11 @@ def _spoken(source: list[dict], edl: dict) -> list[tuple[float, float]]:
     return [(a, ends.get((a, b), b)) for a, b in times]
 
 
-def _edit_times(source: list[dict] | None, pieces: list[dict], trimmed: set[int] | frozenset[int]) -> list[tuple[float, float]]:
-    return [(t0, t1) for t0, t1, _w in edited_words(source or [], pieces, trimmed)]
+def _edit_times(source: list[dict] | None, edl: dict) -> list[tuple[float, float]]:
+    from .captions import output_words  # noqa: PLC0415
+
+    kept = output_words(source or [], edl["pieces"], set(edl.get("trimmed_words") or []))
+    return word_spans([(a, b) for a, b, _ in kept], loud_spans(edl))
 
 
 _MAX_LAG = 8192  # samples: the most latency a denoiser may add
@@ -577,7 +585,11 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
             dm = dynamics_gates(floor_src, None, **lim)
             rep["gates"]["limiter"] = dv["limiter"]
             if not no_speech:  # both judge a voice; without one there is nothing for them to measure
-                rep["gates"].update(crest=dv["crest"], pause_floor=dm["pause_floor"])
+                rep["gates"]["pause_floor"] = dm["pause_floor"]
+                if "crest" in dv:
+                    rep["gates"]["crest"] = dv["crest"]
+                else:
+                    rep["crest"] = "not measured (too little speech)"
         rep["gates"]["no_clipping"] = fin["clipped"] == 0
         failed = [k for k, ok in rep["gates"].items() if not ok and k not in warn_only]
         if failed != ["limiter"] or target <= -18 or not _builtin_target(ctx):
@@ -607,28 +619,36 @@ def _voice(ctx: Ctx, A: dict, edit: Path, words: list[tuple[float, float]], edl:
         rep["tail"] = tail | {"music": music}
     if no_speech:
         rep["pause_floor"] = "not checked (no speech in this edit)"
-    elif fin.get("floor_pause") is None:
-        rep["pause_floor"] = "not measured (no words in pauses: transcribe the take, or a take without pauses)"
-    rep["notes"] = {k: rep[k] for k in ("pause_floor",) if k in rep}
+    elif floor_src.get("floor_pause") is None:
+        rep["pause_floor"] = "not measured (too little room tone between words)"
+    rep["notes"] = {k: rep[k] for k in ("pause_floor", "crest") if k in rep}
     rep["pass"] = not failed
     _record_versions(rep)
     rep["cut_hash"] = cut_mark(edl)
     write_artifact(ctx.w("audio.json"), "audio", rep)
     v = rep["voice"]
+    peaks = _crest_text(v) if not no_speech else "There is no speech in this edit."
+    floor = floor_src.get("floor_pause")
+    pause = f"Background noise is {floor} dBFS." if floor is not None else "Background noise was not measured."
     log(
-        f"audio (voice chain): {rep['in']['I']:.1f} -> {fin['I']:.1f} LUFS, TP {fin['TP']:.1f} dBTP, "
-        f"crest {v.get('crest')}/{v.get('crest_med')} dB, limiter {rep['limiter_share'] * 100:.2f} %, "
-        f"pause floor {fin.get('floor_pause')} dBFS"
+        f"Audio went from {rep['in']['I']:.1f} to {fin['I']:.1f} LUFS. The true peak is {fin['TP']:.1f} dBTP. "
+        f"{peaks} The limiter was active {rep['limiter_share'] * 100:.2f} % of the time. {pause}"
     )
     if failed:
         facts = {**fin, "target": target, "crest": v.get("crest"), "min_crest": lim["min_crest"]}
         facts.update(crest_med=v.get("crest_med"), limiter_share=rep["limiter_share"], floor_pause=floor_src.get("floor_pause"))
         facts["limiter"] = f"{rep['limiter_share'] * 100:.1f} %"
-        details = (
-            f"measured I={fin['I']}, TP={fin['TP']}, crest={v.get('crest')}/{v.get('crest_med')}, "
-            f"limiter={rep['limiter_share']}, pause floor={fin.get('floor_pause')}"
-        )
+        details = f"measured I={fin['I']}, TP={fin['TP']}, limiter={rep['limiter_share']}. {peaks} {pause}"
         raise _gate_failure(ctx, failed, facts, details)
+
+
+def _crest_text(levels: dict) -> str:
+    if levels.get("crest") is None:
+        return "Voice peaks were not measured. There was too little speech."
+    peak = f"Voice peaks are {levels['crest']} dB above average."
+    if levels.get("crest_med") is None:
+        return f"{peak} No 400 ms window contained continuous speech."
+    return f"{peak} The median over 400 ms is {levels['crest_med']} dB."
 
 
 def held_tail_s(edl: dict) -> float:
@@ -870,11 +890,12 @@ def _audio(ctx: Ctx) -> None:
             ctx.w("voice.wav"),
             privacy.prohibited_spans(ctx),
         )
-    words = _edit_times(source, edl["pieces"], set(edl.get("trimmed_words") or []))
-    no_speech = soundrun.no_speech(source, words)
+    words = _edit_times(source, edl)
+    no_speech = soundrun.no_speech(source, words, edl["pieces"])
     if no_speech or A.get("chain", "simple") == "voice":
         return _voice(ctx, A, edit, words, edl, no_speech=no_speech)
-    before = measure(edit, words, loud_spans(edl))
+    loud = loud_spans(edl)
+    before = measure(edit, words or None, loud)
     rep: dict = {"in": before, "steps": []}
     requested = [f"sound.{k}" for k in ("music", "ambience") if S.get(k, "none") != "none"]
     if requested:
@@ -933,7 +954,7 @@ def _audio(ctx: Ctx) -> None:
     target, tp = float(A["target_lufs"]), float(A["true_peak"])
     over = min(voice_chain.PEAK_OVER, tp - 0.6 - target + voice_chain.CENTRE_DB)
     if A["compress"]:
-        rep["levelling"] = level_voice(voice, over)
+        rep["levelling"] = level_voice(voice, over, words)
         rep["steps"].append("levelling 2:1, brightness kept, lone peaks caught")
     mp = Path(A["music"]).expanduser() if A["music"] else None
     if mp is None and str(A.get("music_generate") or "").strip():
@@ -949,7 +970,7 @@ def _audio(ctx: Ctx) -> None:
         why = (
             f"one gain to {target:g} LUFS would push the peaks {fit['limited_db']:g} dB into the limiter (at most {LIMIT_MOST:g})"
         )
-        rep["levelling"] = level_voice(voice, over) | {"why": why}
+        rep["levelling"] = level_voice(voice, over, words) | {"why": why}
         rep["steps"].append(f"levelling 2:1, brightness kept, lone peaks caught: {why}")
         mixed = lay_music(ctx, A, voice, mp, words, edl, rep, start)
         fit = fit_peaks(mixed, pre, target, tp, cap=True)
@@ -987,7 +1008,7 @@ def _audio(ctx: Ctx) -> None:
     else:
         rep["loudnorm"] = loudnorm_2pass(pre, ctx.w("mix.wav"), target, tp)
         rep["steps"].append("loudness: ffmpeg loudnorm two-pass (linear)")
-    fin = measure(ctx.w("mix.wav"), words)
+    fin = measure(ctx.w("mix.wav"), words or None, loud)
     rep["steps"].append("stereo, centred (-3 dB per channel, loudness kept)")
     tol, tpmax = float(ctx.p("qa.loudness_tolerance", 1.0)), float(ctx.p("qa.max_true_peak", -1.0))
     rep["out"] = fin
@@ -1001,7 +1022,8 @@ def _audio(ctx: Ctx) -> None:
     rep["cut_hash"] = cut_mark(edl)
     write_artifact(ctx.w("audio.json"), "audio", rep)
     log(
-        f"audio: {before['I']:.1f} -> {fin['I']:.1f} LUFS, TP {fin['TP']:.1f} dBTP, crest {fin.get('crest')} dB, steps {rep['steps']}"
+        f"Audio went from {before['I']:.1f} to {fin['I']:.1f} LUFS. The true peak is {fin['TP']:.1f} dBTP. "
+        f"{_crest_text(fin)} The processing steps are listed in work/audio.json."
     )
     if not rep["pass"]:
         failed = [k for k, ok in rep["gates"].items() if not ok]

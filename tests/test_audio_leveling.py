@@ -275,6 +275,57 @@ def test_qa_skips_voice_dynamics_without_word_timings(ctx_factory):
     assert any("speech not confirmed" in notice for notice in r.notices)
 
 
+def test_qa_voice_levels_exclude_sound_right_up_to_a_word(ctx_factory):
+    from rushes.stages import qa
+
+    ctx = ctx_factory()
+    words = [[0.31, 0.92, "one"], [1.21, 1.98, "two"]]
+    x = np.random.default_rng(3).normal(0, 0.02, SR * 3)
+
+    def levels():
+        sf.write(ctx.w("voice_bus.wav"), x, SR, subtype="FLOAT")
+        r = qa.QARun(ctx, {}, Path("unused.mp4"), {})
+        r._arts["work/words_out.json"] = words
+        qa.voice_dynamics_info(r)
+        return r.info["voice_dynamics"]
+
+    before = levels()
+    assert before["speech_short_windows"] == 13
+    x[round(0.92 * SR) : round(1.21 * SR)] *= 15
+    x[round(1.98 * SR) :] *= 15
+    assert levels() == before
+
+
+def test_closing_level_uses_only_the_parts_of_each_window_inside_words():
+    from rushes.stages.qa import dialogue_change
+
+    voice = np.full(SR, 0.1, np.float32)
+    delivered = np.zeros_like(voice)
+    words = [(0.0, 0.3), (0.63, 0.69), (0.73, 0.79), (0.83, 0.89), (0.93, 1.0)]
+    for a, b in words:
+        delivered[round(a * SR) : round(b * SR)] = 0.1
+    assert dialogue_change(delivered, voice, SR, words) == 0
+    delivered[SR // 2 :] *= 0.5
+    assert dialogue_change(delivered, voice, SR, words) == pytest.approx(-6.02, abs=0.01)
+
+
+def test_the_last_word_counts_even_when_it_ends_between_windows():
+    from rushes.stages.qa import dialogue_change
+
+    voice = np.full(SR, 0.1, np.float32)
+    delivered = voice.copy()
+    delivered[round(0.5 * SR) :] = 0
+    assert dialogue_change(delivered, voice, SR, [(0.0, 0.2), (0.5, 0.59)]) < -3
+
+
+def test_a_word_with_only_a_start_counts_alongside_a_timed_word():
+    from rushes.audiolab import word_samples
+
+    samples = np.arange(SR)
+    got = word_samples(samples, SR, [(0.0, 0.1), (0.5, 0.5)])
+    np.testing.assert_array_equal(got, np.r_[samples[: SR // 10], samples[SR // 2 : round(0.55 * SR)]])
+
+
 def test_profile_defaults_enable_level_only_for_spoken_formats_and_keep_beds_under_voice():
     from rushes.profiles import load, validate
 

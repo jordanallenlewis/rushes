@@ -260,6 +260,11 @@ def failed_checks(
         elif gate == "final_dialogue":  # without music there is no music to lower
             if _get(info, "final_dialogue_music"):
                 key, facts = "sound.music_under_db", {"closing_fix": LOWER_MUSIC}
+        elif gate == "pause_floor":
+            facts = {"floor_pause": value}
+            if value is None:
+                key = None
+                sentence = explain(gate, facts)[0]
         elif gate == "pauses":
             limit = limit if (planned := number("pauses.over.0.limit_s")) is None else planned
             facts = {"pause_where": pause_where(_get(data, "pauses.over.0"), offset)}

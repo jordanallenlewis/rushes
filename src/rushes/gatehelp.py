@@ -1325,6 +1325,13 @@ def explain(gate: str, facts: dict | None = None) -> tuple[str, str]:
         )
     if h.value_key and _nan(f.get(h.value_key)):
         return (h.nan_cause or h.cause).format_map(f), (h.nan_fix or h.fix).format_map(f)
+    if gate == "pause_floor" and not isinstance(f.get("floor_pause"), (int, float)):
+        return (
+            "Background noise was not measured. There was too little sound between words to check.",
+            "You can check the word times or keep a longer pause between words.",
+        )
+    if gate == "crest" and isinstance(f.get("crest_med"), (int, float)):
+        f["crest"] = min(f.get("crest", math.inf), f["crest_med"])
     return h.cause.format_map(f), h.fix.format_map(f)
 
 

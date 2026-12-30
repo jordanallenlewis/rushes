@@ -37,16 +37,23 @@ for skipping it. A provider failure or a silent file cannot establish that no so
 
 **VMAF is informational, not a gate.** With an ffmpeg built with libvmaf, qa scores each mezzanine piece against the same master frames (both at the master size) and records `info.vmaf` (`min`, `mean`, `pieces`, `threshold` = `qa.min_vmaf`, `below_threshold`, and the reason it is informational). The reference is the picture before the grade, overlays and captions, which the master carries, so a low score can mean those layers rather than encoding loss; the honest reference, the composed window before captions, is not kept. When the fit gives the master another shape than the mezzanine (pad, crop or blurred fill to another aspect ratio) the score would compare different pixels, so it is not measured (`info.vmaf` says why). Without libvmaf `info.vmaf` says "not available".
 
-**Voice tone.** When the [audio stage](audio.md) finds an empty transcript and no words in the edit,
-`info.tone` and `info.harshness` say `not checked (no speech in this edit)`. QA omits only the checks that judge a
-voice: `harshness`, `lowmid`, `boom`, `crest` and `pause_floor`. A missing or unreadable transcript never exempts an edit from these checks.
+**Voice checks.** Rushes follows each spoken word through the cuts, even with captions off. It compares the
+same words in the recording and the finished voice for changes in tone. It checks their timing and levels
+in the delivered sound after allowing for any intro. A loud passage kept for its sound, such as applause,
+does not count as speech or as background noise in a pause. The checks for overall loudness, peaks and
+clipping still cover the entire video.
+
+If there is too little speech for a measurement, the report says `not measured` and gives the reason.
+If the transcript is empty or the cut removed every word, `info.tone` and `info.harshness` say
+`not checked (no speech in this edit)`. A missing or unreadable transcript alone never exempts an edit
+from the voice checks. The [audio guide](audio.md#gates) lists the measurements and limits.
 If the simple chain skips requested soundscape beds, `out/qa.json` lists the reason in `notices`.
 
-**Voice consistency is informational, not a gate.** `info.voice_dynamics.voice_lra` is p95-p10 of K-weighted
-three-second timed-phrase windows; between-phrase pauses are excluded. `speech_p90_30s_lufs` lists that series' p90 in each
-30-second wall-clock window containing speech, and `speech_p90_spread_db` is the spread between those window values.
-Analysis frames are selected by overlap with timed phrases, including short and point-aligned words. With no word
-timings, voice consistency is reported as not measured and a notice says that speech was not confirmed.
+**Voice consistency.** These numbers describe how much the voice varies in volume. They cannot fail a run.
+`info.voice_dynamics.voice_lra` measures the difference between the 95th and 10th percentiles of three-second
+speech levels. Only time inside words counts toward those three seconds. `speech_p90_30s_lufs` gives the 90th
+percentile in each 30 seconds of the edit that contains speech. `speech_p90_spread_db` gives the difference
+between the highest and lowest of those values. Without word timings the report says `not measured`.
 
 **The bed's dip before the peak is informational, not a gate (yet).** With `sound.peak_dip_db` on and a music bed, `info.bed_dip_before_peak_db` is how much lower the bed sat (median 50 ms level) in the 1.5 s before the top-salience moment than in the 3 s before that, measured by the audio stage on the bed it mixed (`work/audio.json`). `info.bed_dip` names the moment (`t`, `sid`, `reason`), the planned `db` and `recovered_db`, the bed 1-2 s after the moment against that reference (speech under the moment ducks it, so it is a fact, not a target).
 
@@ -190,7 +197,7 @@ Every gate is a measurement against a number, so the same master always gets the
 | `bokeh_subject` | Only when bokeh ran: no stored sample of an alpha-1 pixel differs from the base in the delivered piece (outside the face-sharpen ellipse when that is on); skipped for a ProRes mezzanine. |
 | `subject_step` | Checks cuts within one known camera setup after correction. The limit is `qa.max_subject_step` (18 luma levels by default). With exposure off, violations warn. Under `auto`, a residual step at the correction cap also warns. An uncapped violation can still fail. `info.subject_step` gives the worst failing cut or, if none fails, the largest measured step. |
 | `subject_exposure` | Warn-only when the delivered master's camera subject remains low while its scene still has unused highlight range. `info.subject_exposure` records subject p75, scene p95/p99, sample count and the reason. A dark subject alone never fails this test. |
-| `audio_offset` | The delivered sound runs in step with the picture: at most half a frame off the spliced source voice. |
+| `audio_offset` | The delivered words are within half a frame of the same words in the cut recording, or within `qa.av_sync_ms` if that is smaller. |
 | `crest` | With the voice chain: the voice keeps at least `qa.min_crest` between its peaks and its average. |
 | `limiter` | With the voice chain: the master limiter takes more than 0.5 dB off for less than `qa.max_limiter_share` of the time. |
 | `pause_floor` | With the voice chain: the room tone between the words is at or under `qa.max_pause_floor`. A warning by default. |
