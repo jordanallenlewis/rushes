@@ -1,0 +1,594 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rushes.edit-plan/8",
+  "title": "Edit plan for one take",
+  "description": "The root is the approved plan. The other records packages B to F share are $defs/decision, draft, result and receipt.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "context_sha256", "title", "through_line", "format", "fps", "voice_map", "trims", "scenes", "items",
+    "decisions_sha256", "brief", "answers", "rules", "pauses", "exceptions", "required", "files"
+  ],
+  "properties": {
+    "schema": {"const": "rushes.edit-plan/8"},
+    "context_sha256": {"$ref": "#/$defs/hash"},
+    "title": {"$ref": "#/$defs/title"},
+    "through_line": {"$ref": "#/$defs/text"},
+    "format": {"$ref": "#/$defs/format"},
+    "decisions_sha256": {
+      "$ref": "#/$defs/hash",
+      "description": "The history of $defs/decision this plan was made from."
+    },
+    "brief": {"$ref": "#/$defs/brief"},
+    "answers": {"type": "array", "items": {"$ref": "#/$defs/answer"}},
+    "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}},
+    "pauses": {"type": "array", "items": {"$ref": "#/$defs/pause"}},
+    "exceptions": {"type": "array", "items": {"$ref": "#/$defs/exception"}},
+    "required": {
+      "$ref": "#/$defs/rows",
+      "description": "Written from the person's decisions alone, before any file list. The lists per file are filtered from it."
+    },
+    "files": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/file"}},
+    "fps": {"$ref": "#/$defs/pair", "items": {"minimum": 1}},
+    "voice_map": {"type": "array", "items": {"$ref": "#/$defs/voice"}},
+    "trims": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/trim"}},
+    "scenes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/scene"}},
+    "items": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/item"}}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}$"},
+    "ids": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+    "hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "text": {"type": "string", "minLength": 1, "maxLength": 500},
+    "pair": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 0}},
+    "box": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {"type": "integer", "minimum": 0},
+      "description": "x, y, positive width and height on this file's canvas."
+    },
+    "brief": {"type": "string", "maxLength": 20000, "description": "What the person wrote, unchanged. Empty: no wish."},
+    "title": {"type": "string", "maxLength": 240},
+    "format": {
+      "enum": [
+        "talking-head", "news-explainer", "tutorial", "essay", "vlog", "podcast", "gameplay", "travel", "product", "music",
+        "short-vertical"
+      ]
+    },
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "wish", "spans", "by", "person"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "wish": {"$ref": "#/$defs/hash", "description": "Hash of the brief these spans count in. Another brief: no answer."},
+        "spans": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/pair"},
+          "description": "Characters [start, end) of brief: only the words it names. Empty at the start of a sentence: chosen for it, names none of its words. A word in no span is an open question."
+        },
+        "by": {
+          "description": "Items, one rule for the whole film, guidance nobody checks, the item left out (null: nothing in the plan has this name; a kind is left out with its limit), or nothing more in these words. Nothing needs another answer in the same sentence.",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["items"],
+              "properties": {"items": {"$ref": "#/$defs/ids", "minItems": 1}}
+            },
+            {"type": "object", "additionalProperties": false, "required": ["rule"], "properties": {"rule": {"$ref": "#/$defs/id"}}},
+            {"type": "object", "additionalProperties": false, "required": ["guidance"], "properties": {"guidance": {"const": true}}},
+            {"type": "object", "additionalProperties": false, "required": ["left_out"], "properties": {"left_out": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]}}},
+            {"type": "object", "additionalProperties": false, "required": ["nothing"], "properties": {"nothing": {"const": true}}}
+          ]
+        },
+        "person": {"type": "boolean", "description": "False: proposed by Rushes. Then it holds only words that name its item."}
+      },
+      "if": {"properties": {"person": {"const": false}}},
+      "then": {"properties": {"by": {"required": ["items"]}}}
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "limit", "value"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "limit": {"enum": ["max_seconds", "max_changes_per_minute", "without"]},
+        "value": {}
+      },
+      "if": {"properties": {"limit": {"const": "without"}}},
+      "then": {"properties": {"value": {"$ref": "#/$defs/effect"}}},
+      "else": {"properties": {"value": {"type": "integer", "minimum": 1}}}
+    },
+    "effect": {
+      "enum": [
+        "recording", "broll", "drawn", "title", "captions", "voice", "music", "sound", "move", "transition", "watermark", "picture",
+        "subtitles", "file"
+      ],
+      "description": "captions are drawn into the picture, subtitles are a file of their own."
+    },
+    "pause": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "voice", "source_samples", "samples", "why"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "voice": {"$ref": "#/$defs/id"},
+        "source_samples": {"$ref": "#/$defs/pair"},
+        "samples": {"$ref": "#/$defs/pair", "description": "Resulting output interval at 48 kHz."},
+        "why": {"$ref": "#/$defs/text"}
+      }
+    },
+    "exception": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "rule", "frames", "why"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "rule": {"enum": ["pace", "still", "montage", "short_shots"], "description": "A suggested limit. Never a rule from the wish."},
+        "frames": {"$ref": "#/$defs/pair"},
+        "why": {"$ref": "#/$defs/text", "description": "The person's reason, or automatic run."}
+      }
+    },
+    "rows": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/placement"}},
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "rate", "canvas", "frames", "samples"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "kind": {"enum": ["master", "short", "thumbnail", "subtitles", "export", "metadata"]},
+        "rate": {"$ref": "#/$defs/pair", "items": {"minimum": 1}},
+        "canvas": {"$ref": "#/$defs/pair"},
+        "frames": {"type": "integer", "minimum": 0},
+        "samples": {"type": "integer", "minimum": 0},
+        "title": {"$ref": "#/$defs/title", "description": "The approved title of this file, kept word for word."}
+      },
+      "if": {"properties": {"kind": {"const": "short"}}},
+      "then": {"required": ["title"]}
+    },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "item", "branch", "occurrence", "span", "cue", "unit", "source_span", "layout"],
+      "properties": {
+        "file": {"$ref": "#/$defs/id"},
+        "occurrence": {"$ref": "#/$defs/id"},
+        "item": {"$ref": "#/$defs/id"},
+        "branch": {"enum": ["use", "instead"]},
+        "unit": {"enum": ["frame", "sample", "ms", "member", "file"]},
+        "span": {"$ref": "#/$defs/pair", "description": "Half-open, local to this file. A still occupies frame [0,1)."},
+        "source_span": {"$ref": "#/$defs/pair", "description": "Corresponding interval on the approved item clock."},
+        "cue": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/id"}]},
+        "text": {"$ref": "#/$defs/text"},
+        "layout": {"$ref": "#/$defs/id", "description": "Pinned recipe of this file: crop, stacking or mix settings. short-full fills the Short, so no face is under it."},
+        "box_px": {"$ref": "#/$defs/box"},
+        "hold_frames": {"$ref": "#/$defs/pair", "description": "Everything is there. Starts at the last part's frame or later."},
+        "parts": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/part"}, "description": "In the order they appear."}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"unit": {"const": "frame"}}},
+          "then": {"required": ["box_px"]},
+          "else": {"not": {"anyOf": [{"required": ["box_px"]}, {"required": ["hold_frames"]}, {"required": ["parts"]}]}}
+        },
+        {"if": {"properties": {"unit": {"const": "ms"}}}, "then": {"properties": {"cue": {"type": "string"}}}},
+        {"if": {"properties": {"cue": {"type": "string"}}}, "then": {"required": ["text"]}}
+      ]
+    },
+    "asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "sha256"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "sha256": {"$ref": "#/$defs/hash"},
+        "frames": {"type": "integer", "minimum": 1, "description": "Frames this source really has. A request may not ask for more."}
+      }
+    },
+    "upstream": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "from_item", "output"],
+      "properties": {"id": {"$ref": "#/$defs/id"}, "from_item": {"$ref": "#/$defs/id"}, "output": {"$ref": "#/$defs/id"}}
+    },
+    "trim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "words", "reason", "evidence"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "words": {"$ref": "#/$defs/ids", "minItems": 1},
+        "reason": {"enum": ["hesitation", "repeat", "false_start"]},
+        "evidence": {"$ref": "#/$defs/ids", "minItems": 1}
+      }
+    },
+    "voice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "recording", "stream", "channels", "sync_samples", "transcript", "protected_samples"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "recording": {"$ref": "#/$defs/asset"},
+        "stream": {"type": "integer", "minimum": 0},
+        "channels": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "integer", "minimum": 0}},
+        "sync_samples": {"type": "integer"},
+        "transcript": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/track"}]},
+        "protected_samples": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/pair"}}
+      }
+    },
+    "track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "recording_id", "sha256", "origin", "precision"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "recording_id": {"$ref": "#/$defs/id"},
+        "sha256": {"$ref": "#/$defs/hash"},
+        "origin": {"enum": ["embedded", "sidecar", "upload", "recognizer", "aligned"]},
+        "precision": {"enum": ["word", "line"]}
+      }
+    },
+    "piece": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rush", "source_frames", "frames", "source_samples", "samples", "voice", "join_samples", "words"],
+      "properties": {
+        "rush": {"$ref": "#/$defs/asset"},
+        "source_frames": {"$ref": "#/$defs/pair", "description": "Conformed picture selection for this output run."},
+        "source_samples": {"$ref": "#/$defs/pair", "description": "On the voice source after sync and split, in 48 kHz samples."},
+        "samples": {"$ref": "#/$defs/pair", "description": "Accumulated output extent of that sound."},
+        "frames": {"$ref": "#/$defs/pair"},
+        "voice": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "join_samples": {"type": "integer", "description": "Incoming shift already applied to sample extents. J negative, L positive."},
+        "words": {"$ref": "#/$defs/ids"}
+      }
+    },
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "purpose", "footage", "chapter"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "purpose": {"$ref": "#/$defs/text"},
+        "footage": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/piece"}},
+        "chapter": {"type": ["string", "null"], "minLength": 1, "maxLength": 160}
+      }
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Its times, boxes and parts stand in its rows of required, nowhere else. What it waits for comes from the stage graph.",
+      "required": ["id", "names", "stage", "reason", "use", "instead"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "names": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/text"},
+          "description": "Words for what this request shows, not for all the tool can draw. With its letters, all an answer may claim."
+        },
+        "stage": {"$ref": "#/$defs/id"},
+        "reason": {"$ref": "#/$defs/text"},
+        "use": {"$ref": "#/$defs/choice"},
+        "instead": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["choice", "loss", "consent", "drops"],
+              "properties": {
+                "choice": {"$ref": "#/$defs/choice"},
+                "consent": {"$ref": "#/$defs/id"},
+                "loss": {"$ref": "#/$defs/text", "description": "Explain what the viewer loses or how the same purpose is met."},
+                "drops": {"$ref": "#/$defs/ids", "description": "Items that leave with it. Then their rows are not required. loss names them."}
+              }
+            }
+          ]
+        }
+      }
+    },
+    "choice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind", "id", "version", "digest", "licence", "request", "inputs", "expect", "device", "backend", "gpu", "threads", "ram_mib",
+        "vram_mib", "estimate_ms"
+      ],
+      "properties": {
+        "kind": {"enum": ["tool", "plugin", "model"]},
+        "id": {"$ref": "#/$defs/id"},
+        "version": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+:-]{0,127}$"},
+        "digest": {"$ref": "#/$defs/hash"},
+        "licence": {"$ref": "#/$defs/text"},
+        "request": {"$ref": "#/$defs/request"},
+        "inputs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"oneOf": [{"$ref": "#/$defs/asset"}, {"$ref": "#/$defs/upstream"}]}
+        },
+        "expect": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["effect", "output", "check"],
+          "properties": {
+            "effect": {"$ref": "#/$defs/effect"},
+            "output": {"$ref": "#/$defs/id"},
+            "check": {"$ref": "#/$defs/id"},
+            "letters": {
+              "type": "array",
+              "minItems": 1,
+              "items": {"$ref": "#/$defs/letters"},
+              "description": "Every word and number that was asked for."
+            },
+            "parts": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {"$ref": "#/$defs/text"},
+              "description": "Named parts in the order the request asks for."
+            }
+          },
+          "allOf": [
+            {"if": {"properties": {"effect": {"const": "title"}}}, "then": {"required": ["letters"]}},
+            {"if": {"properties": {"effect": {"const": "drawn"}}}, "then": {"required": ["parts"]}}
+          ]
+        },
+        "device": {"$ref": "#/$defs/id"},
+        "backend": {"$ref": "#/$defs/id"},
+        "gpu": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/id"}]},
+        "threads": {"type": "integer", "minimum": 1},
+        "ram_mib": {"type": "integer", "minimum": 1},
+        "vram_mib": {"type": "integer", "minimum": 0},
+        "estimate_ms": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["job", "params"],
+      "description": "What the tool is asked to do, all of it. Whatever is not here, the tool may not add.",
+      "properties": {
+        "job": {"$ref": "#/$defs/id"},
+        "template": {"$ref": "#/$defs/id"},
+        "source_frames": {"$ref": "#/$defs/pair", "description": "Which frames of its first input it needs."},
+        "params": {"type": "object", "description": "Checked against the parameter schema the pinned tool version publishes."}
+      }
+    },
+    "letters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": {"$ref": "#/$defs/text"},
+        "source": {"$ref": "#/$defs/asset"},
+        "words": {"$ref": "#/$defs/ids", "minItems": 1},
+        "cell": {"$ref": "#/$defs/text", "description": "Row and column of the table, with its unit and period."},
+        "brief": {"const": true, "description": "It stands in the wish."},
+        "given": {
+          "enum": ["taste", "film", "chapter", "typed"],
+          "description": "Text the person gave: saved in the taste (source is the taste), the film title, a chapter, or typed by the person. Never a proposal of Rushes or a model: a proposed chapter title counts once the person saved it."
+        },
+        "where": {"$ref": "#/$defs/id", "description": "The field of this request the person typed it into."},
+        "person": {"const": true, "description": "A person typed it."}
+      },
+      "oneOf": [{"required": ["words", "source"]}, {"required": ["cell", "source"]}, {"required": ["brief"]}, {"required": ["given"]}],
+      "allOf": [
+        {"if": {"properties": {"given": {"const": "taste"}}, "required": ["given"]}, "then": {"required": ["source"]}},
+        {"if": {"properties": {"given": {"const": "typed"}}, "required": ["given"]}, "then": {"required": ["where", "person"]}}
+      ]
+    },
+    "part": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "frame", "box_px"],
+      "properties": {
+        "name": {"$ref": "#/$defs/text"},
+        "frame": {"type": "integer", "minimum": 0, "description": "Visible from this frame of the file on."},
+        "box_px": {"$ref": "#/$defs/box"}
+      }
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "key", "value"],
+      "description": "One entry of the history. The last entry of a key counts. A null value takes it back.",
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "key": {
+          "type": "string",
+          "pattern": "^(brief|film|(items|answers|rules|scenes|trims|pauses|files|exceptions)/[A-Za-z0-9][A-Za-z0-9_.:-]*)$"
+        },
+        "value": {}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"key": {"const": "brief"}}},
+          "then": {"properties": {"value": {"$ref": "#/$defs/brief"}}}
+        },
+        {
+          "if": {"properties": {"key": {"const": "film"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["title", "through_line", "format"],
+                "properties": {
+                  "title": {"$ref": "#/$defs/title"},
+                  "through_line": {"$ref": "#/$defs/text"},
+                  "format": {"$ref": "#/$defs/format"}
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"key": {"pattern": "^items/"}}},
+          "then": {
+            "properties": {
+              "value": {
+                "oneOf": [
+                  {"type": "null"},
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["item", "use", "instead"],
+                    "properties": {
+                      "item": {"$ref": "#/$defs/item"},
+                      "use": {"$ref": "#/$defs/places"},
+                      "instead": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/places"}]}
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {"properties": {"key": {"pattern": "^answers/"}}},
+          "then": {"properties": {"value": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/answer"}]}}}
+        },
+        {
+          "if": {"properties": {"key": {"pattern": "^rules/"}}},
+          "then": {"properties": {"value": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/rule"}]}}}
+        },
+        {
+          "if": {"properties": {"key": {"pattern": "^scenes/"}}},
+          "then": {"properties": {"value": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/scene"}]}}}
+        },
+        {
+          "if": {"properties": {"key": {"pattern": "^trims/"}}},
+          "then": {"properties": {"value": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/trim"}]}}}
+        },
+        {
+          "if": {"properties": {"key": {"pattern": "^pauses/"}}},
+          "then": {"properties": {"value": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/pause"}]}}}
+        },
+        {
+          "if": {"properties": {"key": {"pattern": "^files/"}}},
+          "then": {"properties": {"value": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/file"}]}}}
+        },
+        {
+          "if": {"properties": {"key": {"pattern": "^exceptions/"}}},
+          "then": {"properties": {"value": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/exception"}]}}}
+        }
+      ]
+    },
+    "places": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Where the person wants the item, one entry per appearance. The rows of required are written from these.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "occurrence", "unit", "span", "source_span", "layout"],
+        "properties": {
+          "file": {"$ref": "#/$defs/id"},
+          "occurrence": {"$ref": "#/$defs/id"},
+          "unit": {"enum": ["frame", "sample", "ms", "member", "file"]},
+          "span": {"$ref": "#/$defs/pair"},
+          "source_span": {"$ref": "#/$defs/pair"},
+          "layout": {"$ref": "#/$defs/id"},
+          "cue": {"$ref": "#/$defs/id"},
+          "text": {"$ref": "#/$defs/text"},
+          "box_px": {"$ref": "#/$defs/box"},
+          "hold_frames": {"$ref": "#/$defs/pair"},
+          "parts": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/part"}}
+        }
+      }
+    },
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["about", "why"],
+      "description": "Keeps approval closed.",
+      "properties": {
+        "about": {"oneOf": [{"$ref": "#/$defs/id"}, {"$ref": "#/$defs/pair"}], "description": "An item, voice or rule, or characters of brief."},
+        "why": {
+          "enum": [
+            "no_answer", "permission", "missing_words", "does_not_fit", "breaks_rule", "too_jumpy", "too_still", "changed_input"
+          ]
+        }
+      }
+    },
+    "draft": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "history", "open"],
+      "properties": {
+        "schema": {"const": "rushes.edit-draft/8"},
+        "history": {"type": "array", "items": {"$ref": "#/$defs/decision"}},
+        "open": {"type": "array", "items": {"$ref": "#/$defs/question"}, "description": "Computed again at every opening."}
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item", "branch", "file", "run", "attempt", "output_sha256", "frames", "words", "without"],
+      "description": "What a tool returns for one item and one file.",
+      "properties": {
+        "item": {"$ref": "#/$defs/id"},
+        "branch": {"enum": ["use", "instead"]},
+        "file": {"$ref": "#/$defs/id"},
+        "run": {"$ref": "#/$defs/id"},
+        "attempt": {"type": "integer", "minimum": 1},
+        "output_sha256": {"$ref": "#/$defs/hash"},
+        "frames": {"type": "integer", "minimum": 0},
+        "words": {
+          "type": "array",
+          "description": "Every word as it was laid out, shortened or not.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text", "box_px", "room_px"],
+            "properties": {
+              "text": {"$ref": "#/$defs/text"},
+              "box_px": {"$ref": "#/$defs/box", "description": "Full width of the word, also where the picture is clipped."},
+              "room_px": {"$ref": "#/$defs/box", "description": "The container that clips it."}
+            }
+          }
+        },
+        "without": {
+          "type": "array",
+          "description": "Stills of the same frame drawn without one thing.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["frame", "part", "sha256"],
+            "properties": {
+              "frame": {"type": "integer", "minimum": 0},
+              "part": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/text"}], "description": "The part that was left out. Null: the letters."},
+              "sha256": {"$ref": "#/$defs/hash"}
+            }
+          }
+        }
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["row", "tool", "version", "output_sha256", "made_from", "made_in", "attempt", "checked_in", "exceptions", "checks"],
+      "properties": {
+        "row": {"$ref": "#/$defs/hash", "description": "Hash of the row of required."},
+        "tool": {"$ref": "#/$defs/id"},
+        "version": {"type": "string", "minLength": 1},
+        "output_sha256": {"$ref": "#/$defs/hash"},
+        "made_from": {"type": "array", "items": {"$ref": "#/$defs/hash"}},
+        "made_in": {"$ref": "#/$defs/id", "description": "The run in which the tool ran. Earlier than checked_in when the output was kept."},
+        "attempt": {"type": "integer", "minimum": 1},
+        "checked_in": {"$ref": "#/$defs/id"},
+        "exceptions": {"$ref": "#/$defs/ids", "description": "On the row of a finished film: the suggested limits it goes over. Otherwise empty."},
+        "checks": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tool", "composition", "file"],
+          "properties": {"tool": {"const": true}, "composition": {"const": true}, "file": {"const": true}}
+        }
+      }
+    }
+  }
+}

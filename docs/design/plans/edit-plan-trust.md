@@ -1,0 +1,17 @@
+# Who is believed · [One edit plan](edit-plan.md)
+
+A plan may come from another person, a plugin may be wrong or hostile, and a model repeats what it read. These rules and tests belong to packages B to F.
+
+**Not covered yet:** a local plugin runs with the rights of the person and can read and write their files until the [isolation](plugins.md) is built. Until then hashing in the host is what protects a result.
+
+| Rule | Test, package |
+|---|---|
+| **The host says who acted**, from the way a decision arrived (`origin.who()`). A `person` in a request from a model, an agent tool or an imported file is dropped. An agent proposes. It never answers a wish, allows a plugin, types lettering or approves. That changes today's default, where it may approve projects it started (`agent_rights.py`). `auto` replaces only the click on **Approve**. | `claimed_person` (C): an agent call with `person: true` stays a proposal. The same with `auto` on |
+| **A plan from elsewhere is a draft.** Approval, permissions and the choice of `auto` are kept on this computer, outside the project, bound to project, plan hash and plugin digest. A copied or restored project opens without them. Its finished videos still leave, marked "checked on another computer". | `foreign_plan` (C): a copied project with an approved plan, an allowed plugin and `auto` starts nothing, its finished film can be saved |
+| **A plan from elsewhere over 64 MB is refused** before it is read in full. A draft made here always opens. | `long_draft` (C): three hours of podcast after 20 changed cuts opens, a foreign file over the limit is refused with the reason |
+| **An `id` is a name, never a path.** Files are named by hash. | `id_is_no_path` (C): `a/../../x`, `C:x` and `con` write nothing outside the folder of the run |
+| **`params` name no file or address to open.** Files are inputs, by hash, for a plugin copied or read-only. Lettering is only drawn: it may hold an address or a slash. | `path_in_params` (D): `file:///etc/passwd` as a picture and `../key` are refused. "example.org/docs" on a link card and "24/7" in a title pass |
+| **Only the host writes receipts and results.** Nothing found in a tool's folder is believed. Hashes are taken after the tool and its child processes ended, for a paired computer again here. | `forged_receipt` (E): a tool that writes a receipt and changes its file after closing is caught |
+| **Text from a plan, tool, plugin or model is shown as text**, also reasons, licences and errors. No markup, link or command is made from it. | `text_is_text` (F): `<img onerror>` and terminal control characters |
+| **A hidden area is hidden in every frame it touches**, in film, Shorts, thumbnail and B-roll of that recording. The finished region is compared with the blurred one, also when hardly anything changes. A changed area renews every output that shows it. | `blur_every_frame` (D): a secret for 10 ms, between two frames, at a cut and in 60 fps made into 30: no frame shows it. An area over an empty wall passes. `new_blur_renews` (E) |
+| **The plan stays private.** Wish, reasons and plan are in no exported video, package, shared taste or report, the transcript only as approved captions, subtitles and description. A receipt that leaves holds hashes, tool names and versions. Only a full copy of the project contains the plan. | `plan_stays_home` (F): a word that stands only in the wish is in no export |
