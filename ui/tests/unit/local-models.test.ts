@@ -13,6 +13,17 @@ const advice: Advice = { rows: [row], languages: ['en'], tools: [], devices: [
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+it('distinguishes a computer checking its models from an offline computer', async () => {
+  vi.spyOn(app.client, 'localModels').mockResolvedValue({ ...advice, rows: [{ ...row, saved: other, options: [here] }], devices: [
+    advice.devices[0], { ...advice.devices[1], name: 'the laptop', online: false, checking: true },
+    { id: 'quiet', name: 'Another computer', online: false, disk: 0 },
+  ] });
+  render(LocalModels);
+  expect(await screen.findByText(/Another computer is offline/)).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('The models available on the laptop are not known yet.');
+  expect(screen.getByText(/Your choice is/)).not.toHaveTextContent('missing');
+});
+
 it('shares one file across jobs and counts each destination separately', () => {
   const set = { ...advice, rows: [row, { ...row, job: 'second' }] };
   expect(totals(set, {}, [])[0]).toMatchObject({ extra: 486e6, space: 14e6 });

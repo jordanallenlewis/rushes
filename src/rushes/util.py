@@ -50,7 +50,7 @@ def retry_download(once: Callable[[], None], what: str) -> None:
             cause = e if passing_network_error(e) else e.__cause__ or e.__context__
             if not passing_network_error(cause):
                 raise
-            log(f"{what}: {cause}; trying again in {wait:.0f} s ({n} of {len(DOWNLOAD_WAITS_S)})")
+            log(f"Rushes will try {what} again in {wait:.0f} seconds ({n} of {len(DOWNLOAD_WAITS_S)}).")
         time.sleep(wait)
     return once()
 

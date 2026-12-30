@@ -202,7 +202,7 @@ export interface Preparation { state: string; manual?: boolean; current?: string
 export interface Readiness {
   message?: string; can_update?: boolean; step?: string; job?: Preparation; parts?: Part[];
   /** Whether it is ready to help, and with what, in one or two sentences. */
-  summary?: { state: 'ready' | 'partly' | 'not' | 'none'; text: string };
+  summary?: { state: 'ready' | 'partly' | 'not' | 'none' | 'checking'; text: string };
   /** Parts added here that can be taken away again. */
   added?: { id: string; name: string; size: number }[];
   tasks?: { id: string; name: string; state: string; missing: string[] }[];

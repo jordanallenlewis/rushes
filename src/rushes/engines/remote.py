@@ -11,7 +11,7 @@ The wire protocol mirrors the subprocess protocol (JSON lines, files for bulk da
     GET    /v1/ping                         -> {"ok": true}                          (no token: a liveness check)
     GET    /v1/health[?partial=1]           -> {"rushes_worker": 3, "rushes_worker_minor": 0, "version", "busy", "machine",
                                                 "engines": {id: {version, backends}}, "device_memory_gb": {backend: GB},
-                                                "checking" (partial only): [what it still looks up: "engines", "devices"]}
+                                                "checking" (partial only): [what it still looks up: "engines", "devices", "models"]}
     HEAD   /v1/blobs/<sha256>               -> 200 if the worker has the file (it then keeps it for the next request),
                                                 404 if not
     PUT    /v1/blobs/<sha256>?offset=N[&final=1]  body = the next chunk; final checks the sha256
@@ -1301,9 +1301,9 @@ def _write_private(f: Path, doc: dict, what: str) -> None:
 
 
 def checking(health: Mapping[str, Any]) -> list[str]:
-    """What the worker said it still looks up: ``engines`` (with their memory), ``devices`` (the names)."""
+    """The worker may still be checking its engines, device names or installed models."""
     said = health.get("checking")
-    return [c for c in said if c in ("engines", "devices")] if isinstance(said, list) else []
+    return [c for c in said if c in ("engines", "devices", "models")] if isinstance(said, list) else []
 
 
 def still_looking(health: Mapping[str, Any]) -> bool:
@@ -2993,7 +2993,7 @@ def doctor_probe_config(cfg: RemoteConfig, *, wake: bool = False, once: bool = F
         engines=engines,
         device_memory_gb={b: v for b, v in mem.items() if b in ENGINE_BACKENDS},
         mismatches=mismatches,
-        checking=still_looking(h) or ("devices" in checking(h) and not has_gpu_name(h) and not mem),
+        checking=still_looking(h) or ("devices" in checking(h) and not has_gpu_name(h)),
         client=client,
     )
     if st.checking:

@@ -22,7 +22,7 @@ export interface Advice {
   copies?: Copy[];
   work?: ModelWork[];
   rows: ModelRow[]; languages: string[];
-  devices: { id: string; name: string; online: boolean; disk: number }[];
+  devices: { id: string; name: string; online: boolean; checking?: boolean; disk: number }[];
   tools: { title: string; name: string; reason: string }[];
 }
 export type Intent = 'use' | 'measure' | 'install';
@@ -40,6 +40,10 @@ export type ModelAction =
   | { intent: Intent; picks: ReturnType<typeof pick>[] } | { control: 'cancel' | 'pause' | 'resume'; id: string }
   | { remove: string; revision: string; space: number } | { reset: string } | { languages: string[] };
 export type Picks = Record<string, string | undefined>;
+
+export function missingReading(d: Advice['devices'][number]) {
+  return d.checking ? `The models available on ${d.name} are not known yet.` : `${d.name} is offline. Its readings are out of date.`;
+}
 
 export const keyOf = (o: ModelOption) => [o.computer, o.model, o.revision].join('|');
 export function picked(row: ModelRow, choices: Picks): ModelOption | null {

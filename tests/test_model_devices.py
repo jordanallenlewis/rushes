@@ -119,6 +119,14 @@ def test_only_a_live_allowed_compatible_worker_can_offer_a_model(monkeypatch):
     assert result["name"] == "Desktop" and result["upload"] == 8e6
     assert result["engines"] == {eid: ["cuda"]} and result["installed"] == {choice.model: choice.revision}
     assert result["hub_models"]
+    raw = health["local_models"]
+    installed = raw.pop("installed")
+    raw["installed"] = {}
+    raw["remaining"] = {choice.model: 0}
+    assert read()["remaining"] == {choice.model: 0} and not read()["installed"]
+    raw["remaining"] = {choice.model: False}
+    assert not read()["remaining"]
+    raw["installed"] = installed
     meta["model_digests"][choice.model] = [choice.revision, "old"]
     assert not read()["installed"]
     del meta["model_digests"]
@@ -132,10 +140,13 @@ def test_only_a_live_allowed_compatible_worker_can_offer_a_model(monkeypatch):
     meta["version"] = "wrong"
     assert not read()["engines"]
     meta["version"] = version
+    inventory = health.pop("local_models")
+    assert read()["checking"] and not read()["online"] and not read()["engines"]
+    health["local_models"] = inventory
     health["version"] = "0.0.1"
     assert not read()["online"]
     monkeypatch.setattr(runplan, "paired", lambda **kw: [dict(id="paired", state="unavailable")])
-    assert not read()["online"] and not read()["engines"]
+    assert not read()["online"] and not read()["engines"] and not read()["checking"]
 
 
 @pytest.mark.parametrize("profile", [{"hardware.remote": "off"}, {"hardware.accel": "cpu"}, {}])

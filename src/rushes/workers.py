@@ -45,6 +45,8 @@ TIMEOUT_S = 10.0
 class PairError(Exception):
     """Pairing or removing did not work; ``str(e)`` is for the person."""
 
+    need = 0  # extra bytes a download needs, if the other computer said
+
 
 class NoAnswer(PairError):
     """The other device did not answer, or its answer broke off: what it did is not known."""
@@ -187,7 +189,12 @@ def _post(  # noqa: PLR0913
             said, err = {}, None
         if e.code == 401 and said.get("paired") is False:
             raise Unpaired("the other device does not know this pair any more: it was removed there") from e
-        raise PairError(err or f"the other computer answered {e.code}") from e
+        problem = PairError(err or f"the other computer answered {e.code}")
+        if isinstance(said.get("error"), dict):
+            need = said["error"].get("need")
+            if type(need) is int and 0 < need < 10**12:
+                problem.need = need
+        raise problem from e
     except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
         if isinstance(e, lan.CertificateChanged) or isinstance(getattr(e, "reason", None), lan.CertificateChanged):
             raise PairError("the other computer's certificate changed: remove it here and pair again") from e

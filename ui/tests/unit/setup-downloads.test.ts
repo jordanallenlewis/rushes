@@ -64,6 +64,12 @@ it('estimates unique remainders by device and includes a running desktop FFmpeg 
   expect(combined([first, first, { ...first, id: 'unknown', size: 0 }])).toMatchObject({ total: 486e6, unknown: true });
 });
 
+it('shows that the paired computer is still checking its models in the download estimate', () => {
+  downloads.accept({ ...advice, devices: [advice.devices[0], { ...advice.devices[1], online: false, checking: true }] });
+  render(Downloads, { speech: true });
+  expect(screen.getByText(/are not known yet/)).toBeInTheDocument();
+});
+
 it('does not send an installation request while offline or metered', async () => {
   const api = vi.spyOn(app.client, 'localModels');
   const queue = new SetupDownloads();

@@ -3,7 +3,7 @@
   import { app } from '../../lib/app.svelte';
   import { downloads as queue, modelSource } from '../../lib/setupDownloads.svelte';
   import { products } from '../../lib/logos';
-  import { amount } from '../../lib/localModels';
+  import { amount, missingReading } from '../../lib/localModels';
   import { managed } from '../../lib/managed.svelte';
   import { shell } from '../../lib/shell.svelte';
   import { tools } from '../../lib/tools.svelte';
@@ -38,7 +38,7 @@
 {#snippet devices()}
   {#each queue.rows.groups as d (d.id)}
     {#if !d.online}
-      <p>{d.name} is offline. Its readings are out of date.</p>
+      <p>{missingReading(d)}</p>
     {:else}
       <div class="group">
         <div class="line"><strong>{d.id === 'local' ? 'This computer' : d.name}</strong><span class="num">{amount(d.disk)} needed</span></div>

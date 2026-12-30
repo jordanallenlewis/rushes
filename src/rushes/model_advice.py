@@ -230,7 +230,9 @@ def advise(profile: Profile, devices: list[dict], preferences: dict | None = Non
         actual = next((o for o in options if _matches(o, pin)), None)
         reason = pin.get("reason", "")
         if not actual and on and not reason:
-            if pin.get("model"):
+            if any(d["id"] == pin.get("computer") and d.get("checking") for d in devices):
+                reason = "The models available on that computer are not known yet."
+            elif pin.get("model"):
                 reason = "This choice is unavailable. Check the computer and language or choose another model."
             else:
                 reason = "Check the available space and tools in Hardware or choose another computer."
@@ -250,7 +252,10 @@ def advise(profile: Profile, devices: list[dict], preferences: dict | None = Non
     return {
         "rows": rows,
         "languages": list(languages),
-        "devices": [dict(id=d["id"], name=d["name"], online=d in fresh, disk=d.get("disk", 0)) for d in devices],
+        "devices": [
+            dict(id=d["id"], name=d["name"], online=d in fresh, checking=d.get("checking", False), disk=d.get("disk", 0))
+            for d in devices
+        ],
         "tools": [
             dict(title=title, name=name, reason=model_origins.resolve(profile, job).get("reason", ""))
             for job, (title, name) in model_choices.TOOLS.items()

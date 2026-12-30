@@ -20,9 +20,11 @@ progress events.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import importlib
 import os
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -32,9 +34,9 @@ from http.client import HTTPException, IncompleteRead
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .cache import atomic_write, file_lock
+from .cache import atomic_write, file_lock, replace_shared
 from .contract import RushesError
-from .util import log, retry_download, user_cache_dir
+from .util import link_into_place, log, retry_download, user_cache_dir
 
 if TYPE_CHECKING:
     from .pipeline import Ctx
@@ -105,6 +107,25 @@ def _safe(p: Path, root: Path | None = None) -> bool:
         return False
 
 
+def _part(dest: Path) -> Path:
+    return dest.with_name(dest.name + ".part")
+
+
+def _restart(part: Path) -> Path:
+    return part.with_name(part.name + ".restart")
+
+
+def _keep_longer(part: Path, held: int) -> None:
+    """A conflicting reply shares the part's identity. A failed move leaves both for the next try."""
+    other = _restart(part)
+    if other.is_file():
+        if other.stat().st_size > held:
+            replace_shared(other, part)
+        else:
+            other.unlink()
+    _identity(other).unlink(missing_ok=True)
+
+
 def _identity(part: Path) -> Path:
     return part.with_name(part.name + ".identity")
 
@@ -114,11 +135,18 @@ def _pin(m: dict, f: dict) -> str:
     return pin + "|" + f["git"] if f.get("git") else pin
 
 
+def _shared_id(pin: str) -> str:
+    return pin.removeprefix("mediapipe-") if pin.startswith("mediapipe-face-landmarker|") else pin
+
+
 def _held(part: Path, identity: str) -> int:
     try:
-        if part.is_file() and _identity(part).read_text(encoding="utf-8") == identity:
-            return part.stat().st_size
-    except (OSError, UnicodeError):
+        if part.is_file():
+            saved = _identity(part).read_text(encoding="utf-8")
+            # Both landmarker names share one file. Older downloads recorded either name.
+            if _shared_id(saved) == _shared_id(identity):
+                return part.stat().st_size
+    except (FileNotFoundError, UnicodeError):
         pass
     return 0
 
@@ -171,9 +199,9 @@ def _sha256(p: Path) -> str:
     return h.hexdigest()
 
 
-def status(m: dict) -> str:
+def status(m: dict, *, deep: bool = False) -> str:
     """``fetched`` (all bytes verified), ``unavailable`` (upstream removed it) or ``missing``."""
-    if all(_intact(p, f, deep=False) for p, f in zip(_files(m), m["files"], strict=True)):
+    if all(_intact(p, f, deep=deep) for p, f in zip(_files(m), m["files"], strict=True)):
         return "fetched"
     return "unavailable" if m.get("unavailable") else "missing"
 
@@ -210,13 +238,24 @@ def model_path(id: str, *, registry: list[dict] | None = None) -> Path:
 def remaining(id: str, *, registry: list[dict] | None = None) -> int:
     """Bytes of a model that still have to arrive: without its finished files and what is kept of a broken download."""
     m = _entry(id, registry)
-    left = 0
-    for p, f in zip(_files(m), m["files"], strict=True):
-        if not _intact(p, f, deep=False):
-            part = p.with_name(p.name + ".part")
-            held = _held(part, _pin(m, f))
-            left += f["size"] - (held if held <= f["size"] else 0)
-    return left
+    return sum(_left(p, m, f) for p, f in zip(_files(m), m["files"], strict=True))
+
+
+def _left(dest: Path, m: dict, f: dict, *, deep: bool = False) -> int:
+    # A rename or a stamp may still be due, even when all the bytes are here.
+    if "_installed" in m:
+        return 0 if _intact(dest, f, deep=deep) else f["size"]
+    part = _part(dest)
+    other = _restart(part)
+    identity = _pin(m, f)
+    repair = _held(other, identity) if _safe(other) and _safe(_identity(other)) else 0
+    for path in (dest, part, other) if repair else (dest, part):
+        if path.is_file() and _safe(path) and path.stat().st_size == f["size"]:
+            if (_sha256(path) if deep else digest(path)) == f["sha256"] and _git_matches(path, f):
+                return 0
+    held = _held(part, identity) if _safe(part) and _safe(_identity(part)) else 0
+    held = max(held, repair)
+    return f["size"] - held if held < f["size"] else f["size"]
 
 
 def drop_partial(id: str, *, registry: list[dict] | None = None) -> None:
@@ -231,7 +270,11 @@ def drop_partial(id: str, *, registry: list[dict] | None = None) -> None:
     with contextlib.suppress(Going), _one_at_a_time(id, going):
         for p in _files(_entry(id, registry)):
             with contextlib.suppress(OSError):
-                part = p.with_name(p.name + ".part")
+                part = _part(p)
+                other = _restart(part)
+                if _safe(other) and _safe(_identity(other)) and _identity(other).is_file():
+                    other.unlink(missing_ok=True)
+                    _identity(other).unlink()
                 if _safe(part) and _safe(_identity(part)):
                     part.unlink(missing_ok=True)
                     _identity(part).unlink(missing_ok=True)
@@ -250,7 +293,7 @@ def _check_url(url: str) -> None:
     u = urllib.parse.urlparse(url)
     loopback = u.hostname in {"127.0.0.1", "localhost", "::1"}
     if u.scheme != "https" and not (u.scheme == "http" and loopback):
-        raise RushesError("usage", f"refusing non-https model url {url}", fix="registry urls must be https")
+        raise RushesError("usage", "The model address is not secure.", fix="You can use an HTTPS address.")
 
 
 class _HttpsOnly(urllib.request.HTTPRedirectHandler):
@@ -265,24 +308,51 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
 def _partial(part: Path) -> Iterator[Path]:
     """Like `atomic_write`, but what arrived stays in ``part`` when the connection drops, for the next try."""
     part.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        yield part
-    except RushesError as e:
-        if not isinstance(e.__cause__, HTTPException):  # wrong content: nothing of it is worth keeping
-            part.unlink(missing_ok=True)
-        raise
+    yield part
 
 
 def _publish(dest: Path, f: dict) -> None:
-    """The last stamp makes the whole set visible to model_path."""
-    part = dest.with_name(dest.name + ".part")
+    """Only move verified bytes. If the move or stamp fails, the next try can finish offline."""
+    part = _part(dest)
     if part.is_file():
-        os.replace(part, dest)
+        with part.open("r+b") as saved:
+            os.fsync(saved.fileno())
+        # A different revision may still work. Leave it in place until the whole download has passed.
+        bad = None
+        if dest.exists():
+            bad = dest.with_name(dest.name + ".damaged")
+            number = 0
+            while os.path.lexists(bad):
+                number += 1
+                bad = dest.with_name(f"{dest.name}.damaged-{number}")
+            if not _stamp(dest).is_file() or not _safe(bad, dest.parent):
+                raise RushesError("usage", "An existing file is in the way.", fix="You can choose another model folder.")
+            link_into_place(dest, bad)
+        try:
+            replace_shared(part, dest)
+        except OSError:
+            if bad is not None:
+                bad.unlink()
+            raise
     _identity(part).unlink(missing_ok=True)
     with atomic_write(_stamp(dest)) as stamp:
         stamp.write_text(f["sha256"] + "\n", encoding="utf-8")
 
 
+@contextlib.contextmanager
+def _file_errors() -> Iterator[None]:
+    """Keep paths out of notices and the original error number available to the setup screen."""
+    try:
+        yield
+    except OSError as e:
+        if e.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+            raise RushesError("missing_tool", "The disk is full.", fix="You can free some space and try again.") from e
+        raise RushesError(
+            "missing_tool", "Rushes could not read or save the model.", fix="You can check the folder and try again."
+        ) from e
+
+
+@_file_errors()
 def _download(
     f: dict, dest: Path, mid: str, progress: Progress | None = None, *, resume: bool = False, offline: bool = False
 ) -> None:
@@ -308,32 +378,31 @@ def _download_part(
     """``resume`` keeps an interrupted download as ``<dest>.part`` and goes on from there."""
     _check_url(f["url"])
     headers = {"user-agent": "rushes-models"}
-    part = dest.with_name(dest.name + ".part")
-    if not all(_safe(p, root) for p in (dest, part, _identity(part), _stamp(dest))):
+    part = _part(dest)
+    other = _restart(part)
+    if not all(_safe(p, root) for p in (dest, part, other, _identity(part), _identity(other), _stamp(dest))):
         raise RushesError(
-            "usage", "The model folder contains a link or an unexpected file.", fix="Choose a separate model folder."
+            "usage", "The model folder contains a link or an unexpected file.", fix="You can choose a separate model folder."
         )
-    held = _held(part, identity) if resume else 0
+    held = 0
     if resume:
+        if _held(other, identity):
+            _keep_longer(part, part.stat().st_size if part.is_file() else 0)
+        held = _held(part, identity)
         # A full disk can interrupt either the last progress check or the stamp after the rename.
         for path in (dest, part):
             if path.is_file() and path.stat().st_size == f["size"] and _sha256(path) == f["sha256"]:
                 if not _git_matches(path, f):
-                    raise RushesError("stage_failed", "The Git file changed.", fix="Check the revision again.")
+                    raise RushesError("stage_failed", "The Git file changed.", fix="You can check the revision again.")
                 if path == dest:
                     part.unlink(missing_ok=True)
                 elif dest.exists() and not _stamp(dest).is_file():
-                    raise RushesError("usage", "A file here does not belong to Rushes.", fix="Choose a separate model folder.")
+                    raise RushesError(
+                        "usage", "A file here does not belong to Rushes.", fix="You can choose a separate model folder."
+                    )
                 return
-        if dest.exists():
-            if not _stamp(dest).is_file():
-                raise RushesError("usage", "A file here does not belong to Rushes.", fix="Choose a separate model folder.")
-            # Keep a damaged managed file out of the loader's folder. Never replace a personal file.
-            bad = dest.with_name(dest.name + ".damaged")
-            if not _safe(bad) or bad.exists():
-                raise RushesError("usage", "A damaged copy is already here.", fix="Move the damaged copy and try again.")
-            os.replace(dest, bad)
-            _stamp(dest).unlink()
+        if dest.exists() and not _stamp(dest).is_file():
+            raise RushesError("usage", "A file here does not belong to Rushes.", fix="You can choose another model folder.")
         if part.exists() and not held:
             part.unlink()
     if offline:
@@ -341,90 +410,167 @@ def _download_part(
     if held >= f["size"]:
         part.unlink()
         held = 0
-    if held:
-        headers["range"] = f"bytes={held}-"
-    req = urllib.request.Request(f["url"], headers=headers)
-    if authorize:
-        authorize(req)
-    try:
-        with (
-            urllib.request.build_opener(_HttpsOnly).open(req, timeout=TIMEOUT_S) as r,
-            _partial(part) if resume else atomic_write(dest) as tmp,
-        ):
-            if response:
-                response(r)
-            if resume and not held:
-                with atomic_write(_identity(part)) as marker:
-                    marker.write_text(identity, encoding="utf-8")
-            h, n = hashlib.sha256(), 0
-            promised = str((getattr(r, "headers", None) or {}).get("content-length") or "")
-            if held and r.status == 206:
-                with open(tmp, "rb") as there:
-                    while chunk := there.read(CHUNK):
-                        h.update(chunk)
-                n = held
-            with open(tmp, "ab" if n else "wb") as out:
-                while chunk := (r.read1(CHUNK) if response else r.read(CHUNK)):
-                    h.update(chunk)
-                    n += len(chunk)
-                    out.write(chunk)
-                    if n > f["size"]:
-                        break
-                    if progress is not None:
-                        progress(mid, f["name"], n, f["size"])
-            all_sent = promised.isdecimal() and int(promised) == n - (held if held and r.status == 206 else 0)
-            if resume and n < f["size"] and not all_sent:  # the connection broke; a file that is shorter there is wrong
-                raise RushesError("stage_failed", f"{mid}: {f['name']} stopped at {n} of {f['size']} bytes", fix="retry") from (
-                    IncompleteRead(b"", f["size"] - n)
-                )
-            if n != f["size"]:
-                raise RushesError(
-                    "stage_failed",
-                    f"{mid}: {f['name']} is {'more than ' if n > f['size'] else ''}{n} bytes, the registry pins {f['size']}; nothing stored",
-                    fix=f"retry `rushes models fetch {mid}`; if it persists upstream changed the file, run `rushes deps check`",
-                )
-            if not _git_matches(tmp, f):
-                raise RushesError("stage_failed", "The Git file changed.", fix="Check the revision again.")
-            if h.hexdigest() != f["sha256"]:
-                raise RushesError(
-                    "stage_failed",
-                    f"{mid}: {f['name']} sha256 {h.hexdigest()} does not match the pinned {f['sha256']}; nothing stored",
-                    fix="retry; if it persists upstream replaced the file, so the registry pin needs a reviewed update",
-                )
-    except RushesError:
-        raise
-    except urllib.error.HTTPError as e:
-        if e.code in (404, 410):
+    # A server may decline a range. Ask for the whole file once, still keeping the saved prefix.
+    for offset in [held, 0] if held else [0]:
+        if offset:
+            headers["range"] = f"bytes={offset}-"
+        else:
+            headers.pop("range", None)
+        req = urllib.request.Request(f["url"], headers=headers)
+        if authorize:
+            authorize(req)
+        try:
+            with (
+                urllib.request.build_opener(_HttpsOnly).open(req, timeout=TIMEOUT_S) as r,
+                _partial(part) if resume else atomic_write(dest) as tmp,
+            ):
+                if response:
+                    response(r)
+                if resume and not held:
+                    with atomic_write(_identity(part)) as marker:
+                        marker.write_text(identity, encoding="utf-8")
+                start = offset if getattr(r, "status", 200) == 206 else 0
+                said = getattr(r, "headers", None) or {}
+                if "text/html" in str(said.get("content-type", "")).lower():
+                    raise RushesError(
+                        "stage_failed",
+                        "A web page arrived instead of the model.",
+                        fix="You can check the connection and try again.",
+                    )
+                span = said.get("content-range")
+                if span and span != f"bytes {start}-{f['size'] - 1}/{f['size']}":
+                    if offset:
+                        continue
+                    raise RushesError("stage_failed", "The server sent the wrong part of this file.")
+                if _receive(r, tmp, f, mid, progress, start, held):
+                    return
+                # The saved beginning or the new tail was wrong. Compare with a full response.
+        except urllib.error.HTTPError as e:
+            if offset and e.code in (400, 403, 405, 416):
+                continue
+            gone = e.code in (404, 410)
             raise RushesError(
-                "engine_unavailable",
-                f"{mid}: upstream no longer serves {f['url']} (HTTP {e.code})",
-                fix="the registry entry is unavailable; use another model or the cpu fallback engine",
+                "engine_unavailable" if gone else "stage_failed",
+                f"The model download failed (HTTP {e.code}).",
+                fix="You can choose another model." if gone else "You can try again later.",
             ) from e
-        raise RushesError("stage_failed", f"{mid}: download failed, HTTP {e.code}", fix="retry later") from e
-    except (urllib.error.URLError, HTTPException, TimeoutError, OSError) as e:
-        raise RushesError("stage_failed", f"{mid}: download failed: {e}", fix="check the network and retry") from e
+        except (urllib.error.URLError, HTTPException, ConnectionError, TimeoutError) as e:
+            raise RushesError("stage_failed", "The model download stopped.", fix="You can try again later.") from e
+        finally:
+            if response:
+                response(None)
+            if resume and not part.exists():
+                _identity(part).unlink(missing_ok=True)
 
+
+def _prefix(path: Path, read: Callable[[int], bytes], held: int) -> Path:
+    """Skip a repeated beginning. Only a conflicting reply needs space for a second copy."""
+    with path.open("rb") as saved:
+        pos = 0
+        while pos < held:
+            chunk = read(min(CHUNK, held - pos))
+            if not chunk:
+                raise IncompleteRead(b"", held - pos)
+            if saved.read(len(chunk)) != chunk:
+                target = _restart(path)
+                if target.exists():
+                    raise RushesError("usage", "An existing file is in the way.", fix="You can choose another model folder.")
+                with atomic_write(target) as tmp, tmp.open("wb") as changed:
+                    with atomic_write(_identity(target)) as marker:
+                        marker.write_bytes(_identity(path).read_bytes())
+                    saved.seek(0)
+                    while pos:
+                        same = saved.read(min(pos, CHUNK))
+                        if not same:
+                            raise OSError("The saved part changed during the download.")
+                        changed.write(same)
+                        pos -= len(same)
+                    changed.write(chunk)
+                return target
+            pos += len(chunk)
+    return path
+
+
+def _receive(r: Any, path: Path, f: dict, mid: str, progress: Progress | None, start: int, held: int) -> bool:
+    """Append only new bytes, even if the server starts at zero. Never truncate a longer part."""
+    size = f["size"]
+    length = (getattr(r, "headers", None) or {}).get("content-length")
+    if length is not None:
+        if not re.fullmatch(r"[0-9]{1,20}", str(length)):
+            raise RushesError("stage_failed", "The server sent an invalid file length.")
+        if start + int(length) != size:
+            how = "more than" if start + int(length) > size else "less than"
+            raise RushesError("stage_failed", f"The server offered {how} the expected {size} bytes.")
+    read = getattr(r, "read1", r.read)
+    target = _prefix(path, read, held) if held and not start else path
+    try:
+        with open(target, "ab") as out:
+            n = out.tell()
+            while chunk := read(CHUNK):
+                n += len(chunk)
+                if n > size:
+                    raise RushesError("stage_failed", f"The server sent more than the expected {size} bytes.")
+                out.write(chunk)
+                if progress and n < size:
+                    out.flush()  # setup checks the file size before deciding how much room is still needed
+                    progress(mid, f["name"], n, size)
+        if n < size:
+            raise IncompleteRead(b"", size - n)
+        if _sha256(target) != f["sha256"]:
+            if not held or target != path:
+                target.unlink()
+            else:
+                with path.open("r+b") as out:
+                    out.truncate(held)
+            if start:
+                return False
+            raise RushesError(
+                "stage_failed",
+                "The downloaded file failed its content check (sha256).",
+                fix="You can try again or choose another model.",
+            )
+        if not _git_matches(target, f):
+            target.unlink()
+            raise RushesError("stage_failed", "The Git file changed.", fix="You can check the revision again.")
+        if progress:
+            progress(mid, f["name"], size, size)
+        return True
     finally:
-        if response:
-            response(None)
-        if resume and not part.exists():
-            _identity(part).unlink(missing_ok=True)
+        if target != path:
+            _keep_longer(path, held)
+
+
+def available(need: int = 0) -> int:
+    """For large requests include any shortfall in the reserve. A small file can use the last MiB."""
+    disk_room = importlib.import_module(".copies", __package__).disk_room
+    root = models_dir()
+    here = next((p for p in (root, *root.parents) if p.exists()), None)
+    if here is None:
+        raise RushesError("missing_tool", "The model folder is unavailable.", fix="You can reconnect the drive.")
+    free, keep = disk_room(here)
+    if need > 1 << 20:
+        return free - keep
+    return max(min(free, 1 << 20), free - keep)
+
+
+def amount(n: int) -> str:
+    if n < 1000:
+        return f"{n} byte" if n == 1 else f"{n} bytes"
+    if n < 10**6:
+        return f"{n / 1000:.1f} kB"
+    return f"{n / 1e6:.1f} MB" if n < 10**9 else f"{n / 1e9:.1f} GB"
 
 
 def _room(left: int) -> None:
-    # Free-space policy affects installation, not a stage's output fingerprint.
-    disk_room = importlib.import_module(".copies", __package__).disk_room
-
-    root = models_dir()
-    free, keep = disk_room(next(p for p in (root, *root.parents) if p.exists()))
-    if left > max(0, free - keep):
-        import errno  # noqa: PLC0415
-
+    if left and left > (room := available(left)):
         raise RushesError(
-            "missing_tool", "There is not enough space to install this model.", fix="Free some space and try again."
+            "missing_tool",
+            f"There is not enough space. The download needs {amount(left)}. Another {amount(left - room)} would let it continue.",
+            fix="You can free some space or choose another disk.",
         ) from OSError(errno.ENOSPC, "Disk full")
 
 
+@_file_errors()
 def fetch(
     id: str,
     *,
@@ -447,33 +593,22 @@ def fetch(
         raise RushesError(
             "engine_unavailable", f"{id}: upstream removed this file; the registry marks it unavailable", fix="use another model"
         )
-    if not all(_intact(p, f, deep=True) for p, f in zip(_files(m), m["files"], strict=True)):
+    if status(m, deep=True) != "fetched":
         if m.get("_installed"):
             raise RushesError("missing_tool", "This model has changed. Restore the previous version in Settings, Updates.")
         with _one_at_a_time(id, lambda: progress(id, "", 0, 0) if progress else None):
-            verified = []
-            for p, f in zip(_files(m), m["files"], strict=True):
-                if not _intact(p, f, deep=True):
-                    download = partial(
-                        _download_part,
-                        f,
-                        p,
-                        id,
-                        progress,
-                        resume=True,
-                        response=response,
-                        identity=_pin(m, f),
-                        authorize=authorize,
-                    )
+            files = zip(_files(m), m["files"], strict=True)
+            pending = [(p, f) for p, f in files if not _intact(p, f, deep=True)]
 
-                    def once(run: Callable = download) -> None:
-                        _room(remaining(id, registry=[m]))
-                        run()
+            def once(i: int) -> None:
+                _room(sum(_left(p, m, f, deep=True) for p, f in pending[i:]))
+                p, f = pending[i]
+                _download_part(f, p, id, progress, resume=True, response=response, identity=_pin(m, f), authorize=authorize)
 
-                    (retry or retry_download)(once, f"{id}: {f['name']}")
-                    verified.append((p, f))
+            for i, (_, f) in enumerate(pending):
+                (retry or retry_download)(partial(once, i), f"{id}: {f['name']}")
             # Keep even complete helpers as resumable parts until all pins have passed.
-            for p, f in verified:
+            for p, f in pending:
                 _publish(p, f)
     return model_path(id, registry=registry)
 
@@ -491,10 +626,15 @@ def missing_core(registry: list[dict] | None = None) -> list[str]:
     return [i for i in core_ids(reg) if status(_entry(i, reg)) != "fetched"]
 
 
+@_file_errors()
 def fetch_core(*, registry: list[dict] | None = None, progress: Progress | None = None) -> list[dict]:
     """Fetch every missing core-set model (verified, as `fetch`); ``[{id, path}]`` of what was fetched."""
     reg = load() if registry is None else registry
-    return [{"id": i, "path": str(fetch(i, registry=reg, progress=progress))} for i in missing_core(reg)]
+    core = set(core_ids(reg))
+    todo = [m for m in reg if m["id"] in core and status(m, deep=True) != "fetched"]
+    sizes = {p: _left(p, m, f, deep=True) for m in todo for p, f in zip(_files(m), m["files"], strict=True)}
+    _room(sum(sizes.values()))
+    return [{"id": m["id"], "path": str(fetch(m["id"], registry=reg, progress=progress))} for m in todo]
 
 
 def fix_for(ids: list[str], registry: list[dict] | None = None) -> str:

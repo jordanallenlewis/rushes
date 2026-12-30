@@ -350,9 +350,19 @@ def test_a_full_disk_says_how_much_room_it_needs(monkeypatch, server):
     fetch = S.Fetch()
     fetch.start(EN)
     view = _ended(fetch)
-    assert view["reason"] == "disk" and "It needs 3 MB. Free at least 2 MB" in view["message"]
+    assert view["reason"] == "disk" and "It needs 3 MB. You can free at least 2 MB" in view["message"]
     assert not server.ask and not server.small
     _plain(view["message"])
+
+
+def test_speech_reports_the_space_needed_for_a_small_remainder(monkeypatch):
+    monkeypatch.setattr(copies, "disk_room", lambda _: (400, 2000))
+    assert "100 bytes" in S._no_room(500)
+
+
+def test_a_full_disk_is_recognised_without_quota_support(monkeypatch):
+    monkeypatch.delattr(errno, "EDQUOT", raising=False)
+    assert S._why(OSError(errno.ENOSPC, "full")) == "disk"
 
 
 # ---------------------------------------------------------------------------------------------------- where it is needed

@@ -78,16 +78,15 @@ def _cmd(args: list[str], timeout: int = 10) -> str:
     if args[0] == "nvidia-smi":
         return _NVIDIA.query(args, min(timeout, CHECK_S)) or ""
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
+        r = procs.run_group(args, timeout=timeout, encoding="utf-8", errors="replace")
         return r.stdout + r.stderr
     except (OSError, subprocess.TimeoutExpired):
         return ""
 
 
 def _cmd_bounded(args: list[str], timeout: int = 10) -> str:
-    """`_cmd` that returns after ``timeout`` (plus a second) whatever happens: `subprocess.run` waits for a killed
-    process to end, and a tool stuck in the kernel (nvidia-smi on a wedged driver) never does. The stuck call is left
-    in a daemon thread; the caller gets ``""``."""
+    """Run `_cmd` in a daemon thread. Return ``""`` after ``timeout`` plus a second even if a killed process
+    is still stuck in the kernel (nvidia-smi on a wedged driver)."""
     out: list[str] = []
     t = threading.Thread(target=lambda: out.append(_cmd(args, timeout)), name="rushes-cmd", daemon=True)
     t.start()
@@ -134,7 +133,7 @@ class Check:
             return None
         try:
             r = procs.run_group(command, timeout=timeout, encoding="utf-8", errors="replace")
-            return r.stdout if r.returncode == 0 else None
+            return r.stdout if r.returncode == 0 and r.stdout.strip() else None
         except subprocess.TimeoutExpired:
             self._late = time.monotonic()
             log(f"hardware: {command[0]} timed out after {timeout:g} s")
@@ -296,8 +295,7 @@ def detect(probe_encoders: bool = True, accel: str = "auto") -> dict:
             version, hw, enc, filters = pool.map(lambda ask: _cmd(["ffmpeg", *ask]), asks)
         ff["version"] = version.splitlines()[0] if version else "?"
         ff["hwaccels"] = [h for h in hw.split() if h not in ("Hardware", "acceleration", "methods:")]
-        all_enc = {e for accel in ENCODERS.values() for e in accel.values()}
-        ff["encoders"] = sorted(e for e in all_enc if re.search(rf"\s{e}\s", enc))
+        ff["encoders"] = _listed_encoders(enc)
         ff["filters"] = {f: bool(re.search(rf"\s{f}\s", filters)) for f in ("ass", "loudnorm", "ebur128", "libvmaf", "lut3d")}
         ff["working_encoders"] = working_encoders(ff["encoders"]) if probe_encoders else {}
 
@@ -481,6 +479,11 @@ def _probe_key(ver: list[str], listed: list[str]) -> str:
     return json.dumps([ver, listed, render_node(), devs, _group_ids()])
 
 
+def _listed_encoders(output: str) -> list[str]:
+    all_enc = {e for accel in ENCODERS.values() for e in accel.values()}
+    return sorted(e for e in all_enc if re.search(rf"\s{e}\s", output))
+
+
 def _encoder_works(enc: str) -> bool:
     """A 0.2 s test encode with ``enc``."""
     accel = next(a for a, m in ENCODERS.items() if enc in m.values())
@@ -488,7 +491,7 @@ def _encoder_works(enc: str) -> bool:
     source = ["-f", "lavfi", "-i", "testsrc2=s=256x144:d=0.2:r=30", "-vf", ",".join(["format=yuv420p"] + vf)]
     cmd = ["ffmpeg", "-v", "error", *pre, *source, "-c:v", enc, "-f", "null", "-"]
     try:
-        return subprocess.run(cmd, capture_output=True, timeout=30).returncode == 0
+        return procs.run_group(cmd, text=False, timeout=30).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -496,11 +499,15 @@ def _encoder_works(enc: str) -> bool:
 _PROBING = threading.Lock()
 
 
-def working_encoders(listed: list[str]) -> dict[str, bool]:
+def working_encoders(listed: list[str] | None = None) -> dict[str, bool]:
     """Probe each listed hardware encoder with a 0.2 s test encode (listing != working). Cached per ffmpeg build, GPU
     device access and group ids (`_probe_key`), for at most `PROBE_TTL_S`. Two callers at once share one probe. The
     encoders of one kind of device are tried one after the other, and the kinds side by side: starting ffmpeg a dozen
     times in a row takes most of a minute on a computer whose virus scanner reads it for the first time."""
+    if listed is None:  # the worker needs only ffmpeg, even while the graphics driver is still being checked
+        if not which("ffmpeg"):
+            return {}
+        listed = _listed_encoders(_cmd(["ffmpeg", "-hide_banner", "-encoders"]))
     with _PROBING:
         ver = _cmd(["ffmpeg", "-version"]).splitlines()[:1]
         key = _probe_key(ver, listed)

@@ -15,7 +15,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from rushes import __version__, lan, models, readiness, worker, workers
+from rushes import __version__, copies, lan, models, readiness, worker, workers
 from rushes.contract import RushesError
 
 MODEL = "birefnet-general-lite"
@@ -26,7 +26,7 @@ def parts(tmp_path, monkeypatch):
     monkeypatch.setenv("RUSHES_MODELS", str(tmp_path / "models"))
     monkeypatch.setattr(readiness, "installed", lambda module: False)
     monkeypatch.setattr(readiness, "probe", lambda: ({"matte/birefnet": ["cuda"]}, {"nvidia": {}}, {}))
-    monkeypatch.setattr(readiness, "available", lambda: 10**10)
+    monkeypatch.setattr(readiness, "available", lambda *_: 10**10)
     return readiness.Preparation()
 
 
@@ -71,10 +71,10 @@ def test_only_known_models(parts, ids):
 
 
 def test_disk_and_hash(parts, monkeypatch):
-    monkeypatch.setattr(readiness, "available", lambda: 0)
-    with pytest.raises(ValueError, match="space"):
+    monkeypatch.setattr(readiness, "available", lambda *_: 0)
+    with pytest.raises(ValueError, match="224.0 MB more disk space"):
         parts.request([MODEL])
-    monkeypatch.setattr(readiness, "available", lambda: 10**10)
+    monkeypatch.setattr(readiness, "available", lambda *_: 10**10)
     reg = models.load()
     next(m for m in reg if m["id"] == MODEL)["files"][0]["size"] = 3
     monkeypatch.setattr(models, "load", lambda: reg)
@@ -84,6 +84,15 @@ def test_disk_and_hash(parts, monkeypatch):
     parts.request([MODEL])
     assert finish(parts)["state"] == "failed"
     assert not any(models.models_dir().rglob("*.sha256"))
+
+
+def test_setup_includes_the_reserve_in_the_shortfall(tmp_path, monkeypatch):
+    monkeypatch.setenv("RUSHES_MODELS", str(tmp_path))
+    monkeypatch.setattr(copies, "disk_room", lambda _: (80_000_000, 100_000_000))
+    parts = readiness.Preparation()
+    monkeypatch.setattr(parts, "_left", lambda: 10_000_000)
+    parts.job.update(ids=[MODEL], parts=[{"id": MODEL}])
+    assert parts._lacking() == 30_000_000
 
 
 def test_two_workers(parts, tmp_path, monkeypatch):
@@ -132,6 +141,11 @@ def test_two_workers(parts, tmp_path, monkeypatch):
         fetch.assert_not_called()
         second = servers[1][0]
         second.preparation.automatic = True
+        with monkeypatch.context() as mp:
+            mp.setattr(readiness, "available", lambda *_: 224005000)
+            status, result = post(1, body)
+            assert status == 400 and result["error"]["need"] == 88
+            second.preparation.last.clear()
         assert post(1, body)[0] == 200
         assert finish(second.preparation)["state"] == "done"
         fetch.assert_called_once()
@@ -147,6 +161,36 @@ def test_disconnect(parts, monkeypatch):
     monkeypatch.setattr(workers, "_checked", lambda url: [url])
     monkeypatch.setattr(workers, "_post", Mock(side_effect=workers.PairError("offline")))
     assert "offline" in readiness.check("one", parts)["message"].lower()
+
+
+def test_a_paired_readiness_check_does_not_wait_for_graphics(parts, peer, monkeypatch):
+    go = threading.Event()
+    probe = readiness.probe
+
+    def delayed():
+        go.wait(3)
+        return probe()
+
+    monkeypatch.setattr(readiness, "probe", delayed)
+    remote = readiness.Preparation(SimpleNamespace())
+    peer.side_effect = lambda *a, **kw: remote.poll("one")
+    try:
+        report = readiness.check("one", parts)
+        assert report["summary"]["state"] == "checking" and "not known yet" in report["summary"]["text"]
+    finally:
+        go.set()
+    assert readiness.check("one", parts)["tasks"]
+
+
+def test_a_paired_disk_reports_only_its_shortfall(parts, monkeypatch):
+    monkeypatch.setattr(workers, "find", lambda _: {"url": "https://example.com", "pin": "p", "token": "t"})
+    monkeypatch.setattr(workers, "_checked", lambda url: [url])
+    body = io.BytesIO(json.dumps({"error": {"message": "private", "need": 88}}).encode())
+    refused = urllib.error.HTTPError("", 400, "", {}, body)
+    monkeypatch.setattr(lan, "opener", lambda *_: Mock(open=Mock(side_effect=refused)))
+    with pytest.raises(readiness.Full, match="88 bytes") as err:
+        readiness.check("one", parts)
+    assert "private" not in str(err.value)
 
 
 def test_cli(parts, monkeypatch, capsys):
@@ -306,7 +350,12 @@ def test_probe_and_nvidia_instructions(tmp_path, monkeypatch):
     monkeypatch.setenv("RUSHES_DESKTOP", "cpu")
     monkeypatch.setenv("RUSHES_MANAGED", "1")
     monkeypatch.setenv("RUSHES_GRAPHICS_MB", "2000")
-    monkeypatch.setattr(readiness.hardware, "detect", lambda: {"gpus": {"nvidia": {}}, "ffmpeg": {"present": True}})
+
+    def detect(accel="auto"):
+        assert accel == "cpu", "checking missing parts should not wait for Vulkan"
+        return {"gpus": {"nvidia": {}}, "ffmpeg": {"present": True}}
+
+    monkeypatch.setattr(readiness.hardware, "detect", detect)
     original = worker.worker_engines
 
     def engines(ids):
@@ -530,7 +579,7 @@ def until(parts, *states):
 
 def test_a_full_disk_pauses_and_goes_on(parts, upstream, monkeypatch):
     room = [10**10]
-    monkeypatch.setattr(readiness, "available", lambda: room[0])
+    monkeypatch.setattr(readiness, "available", lambda *_: room[0])
     write = models._partial
 
     @contextlib.contextmanager
@@ -555,6 +604,31 @@ def test_a_full_disk_pauses_and_goes_on(parts, upstream, monkeypatch):
     assert models.model_path(MODEL).read_bytes() == CONTENT and not list(models.models_dir().rglob("*.part"))
 
 
+def test_disk_fills_during_the_final_move(parts, upstream, monkeypatch):
+    move = models.replace_shared
+    blocked = threading.Event()
+    blocked.set()
+
+    def replace(src, dst):
+        if blocked.is_set():
+            raise OSError(errno.ENOSPC, "full")
+        move(src, dst)
+
+    monkeypatch.setattr(models, "replace_shared", replace)
+    monkeypatch.setattr(readiness, "PAUSE_S", (10,))
+    parts.request([MODEL])
+    try:
+        assert until(parts, "paused", "failed")["state"] == "paused"
+        job = parts.report()["job"]
+        assert "disk is full" in job["message"]
+        assert "disk is full" in readiness.remote_job(job)["message"]
+    finally:
+        blocked.clear()
+        parts.wake.set()
+    assert until(parts, "done", "failed")["state"] == "done"
+    assert upstream == [None]
+
+
 def test_disk_fills_at_the_end_of_the_first_model(parts, monkeypatch):
     ids = [MODEL, "mediapipe-face-landmarker"]
     reg = models.load()
@@ -565,11 +639,11 @@ def test_disk_fills_at_the_end_of_the_first_model(parts, monkeypatch):
     opened = Mock(side_effect=lambda *a, **kw: io.BytesIO(CONTENT))
     monkeypatch.setattr(models.urllib.request, "build_opener", lambda *_: SimpleNamespace(open=opened))
     monkeypatch.setattr(readiness, "LOOK_S", 0.0)
-    monkeypatch.setattr(readiness, "available", lambda: 0 if parts.job["done"] == len(CONTENT) else 10**10)
+    monkeypatch.setattr(readiness, "available", lambda *_: 0 if parts.job["done"] == len(CONTENT) else 10**10)
     parts.request(ids)
     assert until(parts, "paused", "failed")["state"] == "paused"
     assert models.remaining(MODEL) == 0
-    monkeypatch.setattr(readiness, "available", lambda: 10**10)
+    monkeypatch.setattr(readiness, "available", lambda *_: 10**10)
     parts.wake.set()
     assert until(parts, "done", "failed")["state"] == "done"
     assert opened.call_count == 2
@@ -594,7 +668,7 @@ def test_a_disk_that_says_no_pauses_too(parts, upstream, monkeypatch):
 def test_retry_looks_at_the_disk_now(parts, upstream, monkeypatch):
     monkeypatch.setattr(readiness, "PAUSE_S", (60.0,))
     room = [10**10]
-    monkeypatch.setattr(readiness, "available", lambda: room[0])
+    monkeypatch.setattr(readiness, "available", lambda *_: room[0])
     fetch = models.fetch
 
     def begins(mid, progress):
@@ -848,7 +922,7 @@ def test_a_choice_that_cannot_be_saved_is_said(parts, shared, tmp_path, monkeypa
 
 def test_an_edit_that_starts_during_the_pause_comes_first(parts, shared, upstream, monkeypatch):
     room = [10**10]
-    monkeypatch.setattr(readiness, "available", lambda: room[0])
+    monkeypatch.setattr(readiness, "available", lambda *_: room[0])
     parts.allow_all(True)
     fetch = models.fetch
     monkeypatch.setattr(models, "fetch", Mock(side_effect=OSError(errno.ENOSPC, "full")))

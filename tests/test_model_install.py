@@ -17,7 +17,7 @@ from .test_model_advice import device
 @pytest.fixture
 def parts(monkeypatch):
     monkeypatch.setattr(model_work, "POLL_S", 0.01)
-    monkeypatch.setattr(readiness, "available", lambda: 10**10)
+    monkeypatch.setattr(readiness, "available", lambda *_: 10**10)
     monkeypatch.delenv("RUSHES_AGENT_GUARD", raising=False)
     monkeypatch.setattr(readiness, "inventory", lambda local: dict(parts=[]))
     return readiness.Preparation()
@@ -137,7 +137,7 @@ def test_shared_uses_one_download_but_separate_samples(parts, monkeypatch):
 
 def test_recheck_the_total_before_sending_any_request(parts):
     speech, face = model("small"), model("yunet")
-    with pytest.raises(RushesError, match="space"):
+    with pytest.raises(RushesError, match="232.6 kB more disk space"):
         request(model_work.Work(parts), [device(disk=speech.size)], (speech, "local"), (face, "local"))
     assert not parts.job
 
