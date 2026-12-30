@@ -74,6 +74,9 @@ def test_setup_runtime(monkeypatch, tmp_path):
     for name in ("libnspr4.so", "libnss3.so", "libnssutil3.so"):
         (tmp_path / name).touch()
     assert not plugin_inventory._runtime_problem("graphics/hyperframes")
+    assert "libegl1" in plugin_inventory._runtime_problem("graphics/cinetic")
+    (tmp_path / "libEGL.so.1").touch()
+    assert not plugin_inventory._runtime_problem("graphics/cinetic")
 
 
 def test_keeps_personal_files(studio, tmp_path, monkeypatch):

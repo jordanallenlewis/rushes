@@ -88,7 +88,10 @@ jobs:
         with: {persist-credentials: false}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: {python-version: "3.13", enable-cache: false}
-      - run: command -v ffmpeg || .github/scripts/apt-install.sh ffmpeg
+      - name: FFmpeg, and libEGL for Cinetic
+        run: |
+          command -v ffmpeg || .github/scripts/apt-install.sh ffmpeg
+          ldconfig -p | grep -q 'libEGL\.so\.1' || .github/scripts/apt-install.sh libegl1
       - name: Install from the Linux pins and keep the installer films
         env: {RUSHES_TEST_PLUGIN_SYSTEM: linux-x64}
         run: |

@@ -335,13 +335,18 @@ def _runtime_problem(eid: str) -> str:
     version = re.match(r"glibc (\d+)\.(\d+)", libc)
     if not version or tuple(map(int, version.groups())) < (2, minor):
         return f"This plugin needs GNU C Library 2.{minor} or newer."
-    if eid == "graphics/hyperframes":
-        # Minimal Linux systems often omit the libraries required by Chrome Headless Shell.
+    # Minimal Linux systems often omit what Chrome Headless Shell and Skia load.
+    needs = {
+        "graphics/hyperframes": (("libnspr4.so", "libnss3.so", "libnssutil3.so"),
+                                 "The HyperFrames browser needs the NSS and NSPR libraries."),
+        "graphics/cinetic": (("libEGL.so.1",), "Cinetic needs the EGL library. On Debian and Ubuntu install libegl1."),
+    }
+    if eid in needs:
+        names, problem = needs[eid]
         paths = [p for p in os.environ.get("LD_LIBRARY_PATH", "").split(os.pathsep) if os.path.isabs(p)]
         paths += ["/lib", "/lib64", "/usr/lib", "/usr/lib64", "/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu"]
-        for name in ("libnspr4.so", "libnss3.so", "libnssutil3.so"):
-            if not any((Path(path) / name).is_file() for path in paths):
-                return "The HyperFrames browser needs the NSS and NSPR libraries."
+        if not all(any((Path(path) / name).is_file() for path in paths) for name in names):
+            return problem
     return ""
 
 
