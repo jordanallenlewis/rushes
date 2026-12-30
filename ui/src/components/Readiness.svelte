@@ -96,8 +96,9 @@
     return () => { if (here && active && job) void suggestions.download(null, job); };
   });
   $effect(() => {
-    if (problem || (!active && !report?.message)) return;
-    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, active ? 1200 : 14400);
+    const checking = report?.summary?.state === 'checking';
+    if (problem || (!active && !checking && !report?.message)) return;
+    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, active || checking ? 1200 : 14400);
     return () => clearInterval(timer);
   });
 </script>

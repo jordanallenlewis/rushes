@@ -173,8 +173,9 @@ class Work:
             m = next(m for m in choices if m.job == job and m.model == mid)
             d = next(d for d in devices if d["id"] == wid)
             disk.setdefault(wid, {})[m.revision] = option["disk"]
-            if sum(disk[wid].values()) > d["disk"] - d.get("edit_bytes", 0):
-                raise RushesError("locked", "These models need more space together.", fix="Skip a job or free some space.")
+            short = sum(disk[wid].values()) - (d["disk"] - d.get("edit_bytes", 0))
+            if short > 0:
+                raise RushesError("locked", str(readiness.Full(short)), fix="You can also skip a job.")
             action_for_job = intent
             if intent == "setup":
                 # A partial file vanished or the target changed after the summary was shown.
@@ -249,7 +250,7 @@ class Work:
             except Exception as exc:  # noqa: BLE001 - never send a peer's reply or paths to the page
                 error = (
                     str(exc)
-                    if str(exc) in readiness.SAY.values()
+                    if isinstance(exc, readiness.Full) or str(exc) in readiness.SAY.values()
                     else "The installation stopped. Check the computer and try again."
                 )
             with self.lock:

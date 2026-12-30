@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any
 from . import __version__, deps, filters, hardware, models, workers
 from .cache import RunLock
 from .contract import RushesError
+from .models import available
 from .util import log
 
 if TYPE_CHECKING:
@@ -95,6 +96,7 @@ QUIET_S = 600.0  # after Not now, this long before the same computer may ask aga
 LOOK_S = 2.0  # while files arrive, the free space is looked at this often
 # Every sentence about a request that goes from one computer to the other. The one that receives it shows only these.
 SAY = {
+    "checking": "The available tasks are not known yet. You can try again shortly.",
     "wait": "Too many checks. Try again shortly.",
     "soon": "Please wait five seconds before trying again.",
     "choose": "Choose only missing models for this computer.",
@@ -132,7 +134,7 @@ def _probe(minute: int) -> tuple[dict, dict, dict]:
 
     filters.sync()
     engines = worker_engines(list(TASKS))
-    caps = hardware.detect()
+    caps = hardware.detect(accel="cpu")  # the encoder and vendor lists do not need Vulkan
     working = caps["ffmpeg"].get("working_encoders", {})
     backends = {eid: [b for b in e.manifest.backends if e.probe(b)] for eid, e in engines.items() if eid != "encode/ffmpeg"}
     backends["encode/ffmpeg"] = [b for b, encoders in hardware.ENCODERS.items() if any(working.get(e) for e in encoders.values())]
@@ -467,14 +469,6 @@ def summary(tasks: list[dict], parts: list[dict]) -> dict:
     return dict(state="none", text="It cannot help with these steps: its hardware does not run them.")
 
 
-def available() -> int:
-    from .worker import disk_room  # noqa: PLC0415
-
-    path = models.models_dir()
-    free, keep = disk_room(next(p for p in (path, *path.parents) if p.exists()))
-    return max(0, free - keep)
-
-
 def _ids(ids: Any) -> None:
     if (
         not isinstance(ids, list)
@@ -510,14 +504,16 @@ def _choices(ids: Any, *, paired: bool) -> dict[str, Model]:
     return {mid: known[mid] for mid in ids}
 
 
-def _choice_parts(ids: list[str], worker: Any) -> list[dict]:
+def _choice_parts(ids: list[str], owner: Preparation) -> list[dict]:
     """Use the destination's own engine offers, memory allowance and verified files. No address travels."""
     from . import model_advice, model_choices, model_devices, origin, settings  # noqa: PLC0415
 
     if origin.guarded():
         raise ValueError(SAY["unknown"])
-    selected = _choices(ids, paired=worker is not None)
-    device = model_devices.worker_reading(worker.health()["engines"]) if worker else model_devices.local(settings.read())
+    selected = _choices(ids, paired=owner.worker is not None)
+    device = owner.model_reading(owner.worker.health()) if owner.worker else model_devices.local(settings.read())
+    if not device:
+        raise ValueError(SAY["checking"])
     parts = []
     for mid, m in selected.items():
         backends = [b for b in device.get("engines", {}).get(m.engine, []) if model_advice.fits(m, device, b)]
@@ -561,13 +557,13 @@ class Full(Refused):
     """The disk has no room for the rest: ``need`` more bytes."""
 
     def __init__(self, need: int):
-        super().__init__(SAY["full"])
+        super().__init__(f"The download needs {models.amount(need)} more disk space. You can free some space and try again.")
         self.need = need
 
 
 def paused(need: int, where: str) -> str:
-    more = f"{need / 1e9:.1f} GB" if need >= 10**9 else f"{max(1, -(-need // 10**6))} MB"
-    return f"Paused: the disk is full. Free {more} more on {where} computer, and it goes on by itself."
+    more = f"{models.amount(need)} more" if need else "more"
+    return f"The disk is full. The download will resume when {more} space is free on {where} computer."
 
 
 def disk_full(e: BaseException) -> bool:
@@ -580,7 +576,11 @@ class Preparation:
     the pairs). A request that was allowed and did not finish may be asked again without a second question."""
 
     def __init__(self, worker: Any = None, *, activate_if_idle: Any = None):
+        from .worker import _Reading  # noqa: PLC0415
+
         self.worker = worker
+        self._inventory = _Reading()
+        self._models = _Reading()
         self.activate_if_idle = activate_if_idle
         self.lock = threading.RLock()
         self.automatic = False
@@ -680,8 +680,22 @@ class Preparation:
             self.reads[pair] = (start, count + 1)
         return self.report(pair)
 
+    def model_reading(self, health: dict) -> dict:
+        from . import model_devices  # noqa: PLC0415
+
+        offered = health["engines"]
+        if not offered or "models" in health.get("checking", ()):
+            return {}
+        return self._models.get(offered, lambda: model_devices.worker_reading(offered))
+
+    def _parts(self, pair: str) -> dict:
+        if pair and self.worker is not None:
+            return self._inventory.get({}, lambda: inventory(False))
+        return inventory(self.worker is None)
+
     def report(self, pair: str = "") -> dict:
-        result = inventory(self.worker is None)
+        # Only the public inventory can be shared. Attach the requesting pair's current job below.
+        result: dict = self._parts(pair).copy() or dict(version=__version__, checking=True, tasks=[], parts=[], summary={})
         if pair:
             for part in result["parts"]:
                 part.pop("fix", None)
@@ -759,7 +773,7 @@ class Preparation:
         """How many bytes more must be free for the rest of this request."""
         added = filters.need() - filters.room() if self._adds_filters() else 0
         left = self._left() + sum(p.get("workspace", 0) for p in self.job["parts"])
-        return max(0, added, left - available() if left else 0)
+        return max(0, added, left - available(left) if left else 0)
 
     def request(self, ids: list[str], pair: str = "", *, choices: bool = False) -> dict:
         with self.lock:
@@ -770,12 +784,14 @@ class Preparation:
         if choices:
             if bool(pair) != (self.worker is not None):
                 raise ValueError(SAY["gone"])
-            parts = _choice_parts(ids, self.worker)
+            parts = _choice_parts(ids, self)
         else:
             validate(ids)
             if pair and filters.ID in ids:
                 raise ValueError(SAY["here"])
-            parts = [p for p in inventory(self.worker is None)["parts"] if p["download"] and p["id"] in ids]
+            if not (report := self._parts(pair)):
+                raise ValueError(SAY["checking"])
+            parts = [p for p in report["parts"] if p["download"] and p["id"] in ids]
         with self.lock:
             if (
                 self.job.get("state") == "paused"
@@ -798,12 +814,12 @@ class Preparation:
                 self.job.update(choices=True, files=dict.fromkeys(ids, 0))
             try:
                 self._check(queue=True)
-                if self._lacking():
+                if short := self._lacking():
                     if filters.ID in ids:
                         need, room = filters.need(), filters.room()
                         said = f"{need / 1e9:.1f} GB of free disk space while they are added, and {room / 1e9:.1f} GB are free"
                         raise Refused(f"The graphics filters need {said}. Free some space and try again.")
-                    raise Refused(SAY["full"])
+                    raise Full(short)
             except ValueError:
                 self.job = {}
                 raise
@@ -971,7 +987,7 @@ class Preparation:
                     if isinstance(e, Full):
                         need = e.need
                     elif disk_full(e):
-                        need = self._lacking() or self._left()
+                        need = self._lacking() or self._left() or None  # even the final move can run out of space
                     elif isinstance(e, Busy) and (waits or self.job.get("choices")):
                         need = 0
                     elif isinstance(e, RushesError) and e.kind == "locked" and waits:
@@ -1042,11 +1058,12 @@ class Preparation:
                     if self.worker._probed:
                         self.worker._probed = (float("-inf"), self.worker._probed[1])
 
-    def _pause(self, need: int, wait: float) -> None:
+    def _pause(self, need: int | None, wait: float) -> None:
         """Hold the download until there is room again and no edit runs here. Nothing is locked meanwhile: jobs of paired
         computers run, and another program may use the models."""
-        if self.job["state"] != "paused" or need != self.job["need"]:
-            self._state("paused", paused(need, "this") if need else AFTER, need)
+        message = AFTER if need == 0 else paused(need or 0, "this")
+        if self.job["state"] != "paused" or message != self.job["message"] or need != self.job["need"]:
+            self._state("paused", message, need or 0)
         end = time.monotonic() + wait
         while not self._stopped() and time.monotonic() < end:
             if self.wake.wait(max(0.0, end - time.monotonic())):
@@ -1074,7 +1091,7 @@ def check(wid: str, local: Preparation, ids: list[str] | None = None, *, choices
         raise ValueError("Choose a paired computer.")
     if ids is not None and not choices:
         before = check(wid, local)
-        if before.get("message"):
+        if before.get("message") or before.get("summary", {}).get("state") == "checking":
             return before
         if not set(ids) <= {p["id"] for p in before["parts"] if p["download"]}:
             raise ValueError("Check again and select missing parts.")
@@ -1100,6 +1117,8 @@ def check(wid: str, local: Preparation, ids: list[str] | None = None, *, choices
                 return {"message": "Update Rushes there.", "step": "Install the latest Rushes release there and reopen Hardware."}
             if cause.code == 401:
                 return {"message": "Pairing removed. Pair again."}
+            if isinstance(e, workers.PairError) and e.need:
+                raise Full(e.need) from e
             raise ValueError(str(e) if str(e) in SAY.values() else UNSAID) from e
         if entry.get("sharing") is False:
             return {"message": "Not shared now.", "step": "Switch on Others may use this device there, under Hardware."}
@@ -1187,6 +1206,8 @@ def remote_report(result: dict) -> dict:
                 )
         tasks.append(dict(id=eid, name=TASKS[eid], state=state, missing=missing))
     report = dict(version=__version__, tasks=tasks, parts=list(parts.values()), summary=summary(tasks, list(parts.values())))
+    if result.get("checking") is True and not tasks:
+        report["summary"] = dict(state="checking", text="The available tasks are not known yet.")
     if job := result.get("job"):
         report["job"] = remote_job(job)
         if job["state"] == "failed" and "ids" in job and "key" not in report["job"]:
@@ -1205,7 +1226,7 @@ def remote_job(job: dict) -> dict:
     if state not in (*ACTIVE, *ENDED) or not all(type(n) is int and 0 <= n < 10**12 for n in (done, total, need)) or done > total:
         raise ValueError
     if state == "paused":
-        text = paused(need, "that") if need else AFTER.replace("this", "that")
+        text = paused(need, "that") if need or said == paused(0, "this") else AFTER.replace("this", "that")
     else:
         text = said if said in SAY.values() else UNSAID if state in ("failed", "declined") else ""
     view = dict(state=state, message=text, done=done, total=total, need=need)
@@ -1225,7 +1246,7 @@ def remote_job(job: dict) -> dict:
 
 
 def amount(n: int | None) -> str:
-    return "size varies" if not n else f"{n / 1e9:.1f} GB" if n >= 10**9 else f"{n / 1e6:.1f} MB"
+    return models.amount(n) if n else "size varies"
 
 
 def describe(reports: dict) -> str:

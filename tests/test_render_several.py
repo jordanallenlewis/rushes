@@ -422,7 +422,7 @@ def test_a_failed_piece_stops_the_others(ctx, tmp_path, monkeypatch):
         if w.f0 == 30:
             time.sleep(0.1)
             raise StageFailed("window 30-60: wrote 29 frames, the plan needs 30", kind="gate_failed")
-        subprocess.run(LONG, check=True)
+        subprocess.run(LONG, check=True, timeout=10)
 
     fake = Fake(monkeypatch, act)
     t = time.monotonic()
@@ -432,7 +432,7 @@ def test_a_failed_piece_stops_the_others(ctx, tmp_path, monkeypatch):
 
 
 def test_an_interrupted_run_stops_every_piece(ctx, tmp_path, monkeypatch):
-    fake = Fake(monkeypatch, lambda w: subprocess.run(LONG, check=True))
+    fake = Fake(monkeypatch, lambda w: subprocess.run(LONG, check=True, timeout=10))
     children, failed = procs.Children(), []
 
     def stage():
@@ -442,16 +442,19 @@ def test_an_interrupted_run_stops_every_piece(ctx, tmp_path, monkeypatch):
         except Exception as e:  # noqa: BLE001
             failed.append(e)
 
+    def pieces():
+        return [p for p in children.alive() if p.args == LONG]  # the memory checks also run programs on macOS
+
     t = threading.Thread(target=stage, daemon=True)
     t.start()
     end = time.monotonic() + 20
-    while fake.now < 4 and t.is_alive() and time.monotonic() < end:
+    while len(pieces()) < 4 and t.is_alive() and time.monotonic() < end:
         time.sleep(0.01)
-    up = fake.now
-    time.sleep(0.1)
+    up = pieces()
     children.cancel()
     t.join(5)
-    assert up == 4 and not t.is_alive() and failed and len(fake.order) <= 8
+    assert len(up) == 4 and all(p.poll() is not None for p in up)
+    assert not t.is_alive() and failed and len(fake.order) <= 8
 
 
 def test_the_runner_tells_the_render_what_the_other_steps_leave(ctx):

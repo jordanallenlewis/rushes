@@ -27,6 +27,7 @@ jobs, closes its connections and starts no new GPU process. Work of a paired dev
 does that work itself, at once.
 
 Invariants:
+- A paired computer offers work while it checks device names. Test: tests/test_worker_answers.py::test_a_paired_worker_offers_work_before_it_has_a_name
 - A pinned request runs only after checking its files again. Test: tests/test_model_worker.py::test_worker_rechecks_files_and_request
 - A device's own edit comes first, and a refused device does not wait. Test: tests/test_mesh_work.py::test_the_own_edit_comes_first_and_nobody_waits
 - Work that came from another device is never sent on. Test: tests/test_mesh_work.py::test_work_from_another_device_is_never_sent_on
@@ -61,6 +62,7 @@ import time
 import typing
 import urllib.parse
 from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import Future
 from dataclasses import dataclass, field, is_dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -739,6 +741,44 @@ class keep_awake:  # noqa: N801 - used as a context manager
             _log(f"SetThreadExecutionState failed: {e}")
 
 
+class _Reading:
+    """One optional check at a time. A late answer is for the next poll of the same engines only."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.pending: Future[tuple[float, dict, dict]] | None = None
+
+    def get(self, engines: dict, read: Callable[[], dict]) -> dict:
+        with self.lock:
+            if self.pending is not None and self.pending.done():
+                at, offered, data = self.pending.result()
+                self.pending = None
+                if engines == offered and time.monotonic() - at <= 5:
+                    return data
+            if self.pending is None:
+                result = self.pending = Future()
+
+                def sample() -> None:
+                    try:
+                        data = read()
+                    except Exception as e:  # noqa: BLE001 - a missing reading stays blank
+                        _log(f"reading devices: {type(e).__name__}")
+                        data = {}
+                    result.set_result((time.monotonic(), engines, data))
+
+                threading.Thread(target=sample, daemon=True, name="rushes-reading").start()
+            else:
+                result = self.pending
+        try:
+            _, offered, data = result.result(timeout=0.3)
+        except TimeoutError:
+            return {}
+        with self.lock:
+            if self.pending is result:
+                self.pending = None
+        return data if engines == offered else {}
+
+
 class Worker:
     """The worker's state; `make_server` puts it behind HTTP. ``engines``: ids to offer (None = every in-process engine
     of Rushes' core ports)."""
@@ -823,6 +863,7 @@ class Worker:
         self.running = 0
         self.stats = {"runs": 0, "chunks": 0}
         self._pieces, self._piece_at = 0, float("-inf")  # of footage that arrive now, and when the last one had
+        self._pins = _Reading()
         self._probe_lock = threading.Lock()
         self._probed: tuple[float, dict] | None = None
         self._whole: dict | None = None  # last completed check, for clients that require a full reply
@@ -890,23 +931,20 @@ class Worker:
                         materials[backend] = material
                 if materials:
                     info[eid]["cache_material"] = materials
-            lacking = ""
-            if not any(b != "cpu" for eid in filters.ENGINES for b in (info.get(eid) or {}).get("backends", ())):
-                try:
-                    lacking = filters.lacking(hardware.graphics()[0])
-                except Exception:  # noqa: BLE001 - only a hint
-                    pass
             from . import devices  # noqa: PLC0415
 
             if self._probed is not None:
                 self._machine = None
-            answer = {"engines": info, "device_memory_gb": mem, "graphics_filters": lacking, "machine": self.machine()}
-            answer["checking"] = ["devices"]
+            answer = {"engines": info, "device_memory_gb": mem, "machine": self._machine or "", "checking": ["devices"]}
             self._probed = (time.monotonic(), answer)
             try:
+                answer["machine"] = self.machine()
                 caps = hardware.detect(probe_encoders=False)
                 components = devices.worker_components(list(mem), caps)
                 checking = ["devices"] if caps.get("not_known") else []
+                if not any(b != "cpu" for eid in filters.ENGINES for b in (info.get(eid) or {}).get("backends", ())):
+                    with contextlib.suppress(Exception):  # only a hint
+                        answer["graphics_filters"] = filters.lacking(caps.get("gpus", {}))
             except Exception as e:  # noqa: BLE001 - missing hardware details must not prevent work
                 _log(f"naming the devices: {type(e).__name__}: {e}")
                 components, checking = [], ["devices"]
@@ -914,14 +952,14 @@ class Worker:
             self._whole = answer
 
     def health(self, wait_s: float | None = None) -> dict:
-        """Only callers that set a wait limit accept a partial answer."""
+        """A shared computer never waits on its graphics check, even on the first request."""
         seen = self._probed
-        if wait_s is None and (self.pairing is None or self._whole is None):
+        if wait_s is None and self.pairing is None:
             self._probe_engines()
         elif seen is None or time.monotonic() - seen[0] > PROBE_S:
             if not self._probe_lock.locked():
                 threading.Thread(target=self._probe_engines, daemon=True, name="rushes-probe").start()
-            end = time.monotonic() + (wait_s or 0)
+            end = time.monotonic() + (0 if self.pairing is not None else wait_s or 0)
             while self._probed is seen and time.monotonic() < end:
                 time.sleep(0.02)
         from . import workers  # noqa: PLC0415
@@ -938,18 +976,14 @@ class Worker:
                 "machine": (self._machine or "") if current is None else "",
                 "checking": ["engines", "devices"],
             }
-        machine = probed["machine"]
-        # A model can be installed or removed while the runtime probes are cached. Reuse content
-        # checks only for unchanged files. Keep the cached probe untouched during concurrent calls.
-        from .engines.ports import manifest_models  # noqa: PLC0415
-        from .speech_files import MODEL_REVISIONS
-
-        engines = dict(probed["engines"])
-        for eid, eng in self.engines().items() if engines else ():
-            declared = tuple(MODEL_REVISIONS) if eid == model_pin.ASR else manifest_models(eng.manifest)
-            if declared and eid in engines:
-                pins = model_pin.installed(eid, declared)
-                engines[eid] = dict(engines[eid], models=list(pins), model_digests=pins)
+        machine, checking = probed["machine"], probed["checking"]
+        offered = probed["engines"]
+        if self.pairing is not None and offered:
+            engines = self._pins.get(offered, lambda: self._models(offered))
+            if not engines:
+                engines, checking = offered, [*checking, "models"]
+        else:
+            engines = self._models(offered)
         return {
             "rushes_worker": PROTOCOL,
             "rushes_worker_minor": PROTOCOL_MINOR,
@@ -958,12 +992,26 @@ class Worker:
             "machine": machine,
             "computer": workers.local_name(machine),
             "components": probed.get("components", []),
-            "checking": probed["checking"],
+            "checking": checking,
             "graphics_filters": probed.get("graphics_filters", ""),
             "engines": engines,
             "device_memory_gb": probed["device_memory_gb"],
             "cpu_jobs": self.cpu_jobs,
         }
+
+    def _models(self, offered: dict) -> dict:
+        # A model can be installed or removed while the runtime probes are cached. Reuse content
+        # checks only for unchanged files. Keep the cached probe untouched during concurrent calls.
+        from .engines.ports import manifest_models  # noqa: PLC0415
+        from .speech_files import MODEL_REVISIONS
+
+        engines = dict(offered)
+        for eid, eng in self.engines().items() if engines else ():
+            declared = tuple(MODEL_REVISIONS) if eid == model_pin.ASR else manifest_models(eng.manifest)
+            if declared and eid in engines:
+                pins = model_pin.installed(eid, declared)
+                engines[eid] = dict(engines[eid], models=list(pins), model_digests=pins)
+        return engines
 
     def _device_memory(self, backends: list[str]) -> dict[str, float | None]:
         """Total GPU memory per offered GPU backend (None: unknown), so a client resolves ``model = "auto"`` for this
@@ -1835,6 +1883,7 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
     handshake happens in the request's own thread, so a client that never finishes it holds up no other."""
 
     shared = worker.pairing is not None
+    sampling = _Reading()
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "rushes-worker"
@@ -1906,6 +1955,8 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             self._json(401, doc)
 
         def _prepare(self, body: dict | None = None, path: str = "") -> None:
+            from .readiness import SAY, Full  # noqa: PLC0415
+
             if not self.pair_id or not worker.lan_only or not lan.private(self.client_address[0]):
                 return self._err(403, EngineError("unavailable", "Pair on this network first."))
             if path == paired_hub.PATH:
@@ -1937,6 +1988,8 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
                 return self._json(200, worker.preparation.report(self.pair_id))
             except TimeoutError as e:
                 return self._err(429, EngineError("unavailable", str(e)))
+            except Full as e:
+                return self._json(400, {"error": {"kind": "bad_input", "message": SAY["full"], "need": e.need}})
             except ValueError as e:
                 return self._err(400, EngineError("bad_input", str(e)))
 
@@ -2015,21 +2068,21 @@ def make_server(worker: Worker, host: str, port: int, tls: ssl.SSLContext | None
             if path == "/v1/health":
                 partial = query.get("partial") == ["1"]
                 health = worker.health(ANSWER_WAIT_S if partial else None)
-                if not partial:
-                    health.pop("checking", None)
                 if query.get("live") == ["1"]:
                     from .devices import meter_id  # noqa: PLC0415
                     from .utilization import meters  # noqa: PLC0415
 
                     health["busy"] = health["busy"] or worker.running > 0
-                    sample = meters()
+                    sample = sampling.get({}, meters)
                     backends = {b for e in health["engines"].values() for b in e.get("backends", [])}
                     health["meters"] = {b: sample.get(meter_id(b), {}) for b in backends | {"cpu"}}
                 if query.get("models") == ["1"]:
-                    from . import model_devices  # noqa: PLC0415
-
-                    health["local_models"] = model_devices.worker_reading(health["engines"])
+                    health["local_models"] = worker.preparation.model_reading(health)
+                    if health["engines"] and not health["local_models"] and "models" not in health["checking"]:
+                        health["checking"] = [*health["checking"], "models"]
                     health["hub_models"] = worker.lan_only and worker.pairing is not None and not origin.guarded()
+                if not partial:
+                    health.pop("checking", None)
                 return self._json(200, health)
             m = re.fullmatch(r"/v1/jobs/([0-9a-f]{32})/files/(.+)", path)
             if not m:

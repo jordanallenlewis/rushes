@@ -26,7 +26,7 @@ def _model(name):
 @pytest.fixture
 def destination(monkeypatch):
     monkeypatch.delenv("RUSHES_AGENT_GUARD", raising=False)
-    monkeypatch.setattr(readiness, "available", lambda: 20 * GIB)
+    monkeypatch.setattr(readiness, "available", lambda *_: 20 * GIB)
     monkeypatch.setattr(readiness, "PAUSE_S", (0.02,))
     monkeypatch.setattr(
         readiness, "inventory", lambda local: dict(version=__version__, method="python", parts=[], tasks=[], summary={})
@@ -54,6 +54,30 @@ def destination(monkeypatch):
     owner = readiness.Preparation(worker)
     owner.notify = Mock()
     return owner
+
+
+@pytest.mark.parametrize("choices", [False, True])
+def test_a_paired_download_request_does_not_wait_for_graphics(destination, monkeypatch, choices):
+    mid = "birefnet-portrait"
+    go = threading.Event()
+    device = model_devices.local.return_value
+
+    def delayed(*_):
+        go.wait(3)
+        return device if choices else {"parts": [dict(id=mid, name="Portrait", licence="MIT", download=True, size=1)]}
+
+    if choices:
+        monkeypatch.setattr(model_devices, "worker_reading", delayed)
+    else:
+        monkeypatch.setattr(readiness, "inventory", delayed)
+    try:
+        with pytest.raises(ValueError, match="not known yet"):
+            destination.request([mid], "one", choices=choices)
+    finally:
+        go.set()
+    assert not destination.job
+    destination.last.clear()
+    assert destination.request([mid], "one", choices=choices)["state"] == "waiting"
 
 
 def test_approval_waits_for_the_destination(destination):
@@ -98,7 +122,7 @@ def test_the_destination_can_refuse_even_with_standing_permission(destination, m
     elif reason == "installed":
         device["installed"] = {m.model: m.revision}
     elif reason == "space":
-        monkeypatch.setattr(readiness, "available", lambda: m.size)  # its CUDA copy needs room too
+        monkeypatch.setattr(readiness, "available", lambda *_: m.size)  # its CUDA copy needs room too
     else:
         monkeypatch.setenv("RUSHES_AGENT_GUARD", "1")
     destination.allow_all(True)
@@ -255,7 +279,7 @@ def test_local_speech_runs_the_verified_installer_and_only_counts_missing_bytes(
     kept.write_bytes(bodies["config.json"])
     models._identity(kept).write_text(models._pin(entry, entry["files"][0]))
     remaining = speech_model.remaining(m.model)
-    monkeypatch.setattr(readiness, "available", lambda: remaining)
+    monkeypatch.setattr(readiness, "available", lambda *_: remaining)
 
     def fetch(req, timeout):
         name = req.full_url.rsplit("/", 1)[1]

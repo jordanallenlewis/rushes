@@ -103,6 +103,10 @@ rushes models path <id>             # the verified local file; exit "missing_too
 
 Store: `$RUSHES_MODELS`, else `<user cache>/models/<id>/` (`$XDG_CACHE_HOME/rushes/models` on Linux).
 
+If a download stops, you can repeat the same command. Rushes checks the files already there, including
+the whole set with `--core`, and checks how much space the rest needs before downloading. It continues
+from the saved beginning when the server allows it. If that beginning is damaged, only that file starts over.
+
 ## The core set
 
 A fresh install has no models. The **core set** (`core_set: true` in the registry) is the permissively licensed

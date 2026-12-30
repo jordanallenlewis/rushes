@@ -166,6 +166,8 @@ class Export:
             graphics=0,
             free_after=0,
         )
+        if d.get("checking"):
+            return dict(row, mark="Not known yet", reason="Rushes is checking this computer.")
         if not d["online"] or abs(time.time() - d["at"]) > model_advice.STALE:
             return dict(row, reason="This computer is offline or its readings are out of date.")
         if not local and (not d.get("paired") or not d.get("hub_models") or not m.family):

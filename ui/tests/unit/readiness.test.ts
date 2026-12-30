@@ -5,6 +5,20 @@ import { app } from '../../src/lib/app.svelte';
 
 afterEach(cleanup);
 
+it('checks again while a paired computer looks up its graphics card', async () => {
+  const request = vi.spyOn(app.client, 'readiness')
+    .mockResolvedValueOnce({ summary: { state: 'checking', text: 'The available tasks are not known yet.' } })
+    .mockResolvedValue({ summary: { state: 'ready', text: 'Ready to help.' } });
+  vi.useFakeTimers();
+  try {
+    render(Readiness, { id: 'one', expanded: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen.getByRole('status')).toHaveTextContent('not known yet');
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(screen.getByRole('status')).toHaveTextContent('Ready to edit.');
+  } finally { vi.useRealTimers(); request.mockRestore(); }
+});
+
 it('sends only selected ids and explains owner approval', async () => {
   const parts = ['Face', 'Depth'].map((name, i) => ({ name, id: String(i), size: 1050000000, download: true, licence: 'MIT' }));
   const report = { parts, tasks: [] };

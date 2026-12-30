@@ -4,7 +4,7 @@
   import { app } from '../lib/app.svelte';
   import { downloads, modelSource } from '../lib/setupDownloads.svelte';
   import { products } from '../lib/logos';
-  import { amount, keyOf, pick, picked, selection, totals, type Advice, type ModelRow, type ModelAction, type Picks } from '../lib/localModels';
+  import { amount, keyOf, missingReading, pick, picked, selection, totals, type Advice, type ModelRow, type ModelAction, type Picks } from '../lib/localModels';
   import ThinBar from './ThinBar.svelte';
   import ModelHub from './ModelHub.svelte';
   import Icon from './Icon.svelte';
@@ -163,7 +163,8 @@
         {#if row.origin === 'RUSHES_WHISPER_MODEL'}<p>Your choice comes from RUSHES_WHISPER_MODEL.</p>
         {:else if !['automatic', 'manual'].includes(row.origin) && row.current}<p>This profile uses {row.current.name}.</p>{/if}
         {#if row.saved.model}
-          <p>Your choice is {manual?.name ?? row.saved.model}{manual ? ' on ' + manual.where : ''}.{!manual || !manual.installed ? ' This model is missing.' : ''}</p>
+          {@const checking = advice.devices.some(d => d.id === row.saved.computer && d.checking)}
+          <p>Your choice is {manual?.name ?? row.saved.model}{manual ? ' on ' + manual.where : ''}.{!checking && !manual?.installed ? ' This model is missing.' : ''}</p>
         {/if}
         {#if row.suggested && (!o || keyOf(o) !== keyOf(row.suggested))}<p>Rushes suggests {row.suggested.name} on {row.suggested.where}.</p>{/if}
         {#if open === row.job}
@@ -217,7 +218,7 @@
     <div role="status" aria-live="polite" class="totals">
       {#if !computers.some(d => d.online)}<p>No jobs are selected.</p>{/if}
       {#each computers as d (d.id)}
-        {#if !d.online}<p>{d.name} is offline. Its readings are out of date.</p>
+        {#if !d.online}<p>{missingReading(d)}</p>
         {:else}
           <p class:warning={d.space < 0}><strong>{d.name}</strong> · {amount(d.extra)} to download. {d.space < 0 ? 'Free another ' + amount(-d.space) + '.' : amount(d.space) + ' will be available afterwards.'}</p>
         {/if}

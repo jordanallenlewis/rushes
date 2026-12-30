@@ -77,6 +77,16 @@ def test_queue_transfer_and_load_change_the_winner():
     assert row(peer, local, overrides=["hardware.remote=off"])["suggested"]["computer"] == "local"
 
 
+def test_a_pending_inventory_is_visible_but_cannot_be_chosen():
+    peer = device("peer", online=False, checking=True)
+    result = advise(profiles.load("base"), [peer], {})
+    assert result["devices"][0]["checking"]
+    assert not any(r["options"] for r in result["rows"])
+    saved = next(m for m in model_choices.catalogue() if m.model == "small.en").choice("peer")
+    choice = row(peer, prefs={"choices": {"speech": saved}, "languages": ["en"]})
+    assert "not known yet" in choice["reason"]
+
+
 def test_ties_and_slow_models():
     a, b = (device(k, timings=timed(100, backend="cuda")) for k in ("alpha", "beta"))
     assert row(b, a)["suggested"] == row(a, b)["suggested"]

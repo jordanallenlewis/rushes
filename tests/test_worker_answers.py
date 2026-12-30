@@ -111,6 +111,94 @@ def test_the_worker_answers_and_works_while_vulkaninfo_hangs(worker_factory, stu
     assert check._running is not None
 
 
+def test_a_paired_worker_offers_work_before_it_has_a_name(worker_factory, monkeypatch):  # noqa: F811
+    w = worker_factory(device_memory=lambda b: 16.0)
+    naming, go = threading.Event(), threading.Event()
+
+    def name():
+        naming.set()
+        go.wait(5)
+        return "Card A"
+
+    monkeypatch.setattr(w.worker, "_read_machine", name)
+    monkeypatch.setattr(hardware, "detect", lambda **kw: {})
+    monkeypatch.setattr(w.worker, "pairing", object())
+    try:
+        w.worker.health(0)
+        assert naming.wait(3)
+        row = workers.row(cfg(w.url))
+        assert row["state"] == "ok" and row["checking"] and row["why"] == rm.NOT_KNOWN
+        assert any(d["memory_gb"] == 16 for d in row["devices"])
+        assert w.worker.health()["checking"] == ["devices"]
+    finally:
+        go.set()
+    assert soon(lambda: w.worker.health()["machine"] == "Card A")
+
+
+@pytest.mark.parametrize("models", [False, True])
+def test_a_slow_reading_never_hides_a_live_worker(worker_factory, monkeypatch, models):  # noqa: F811
+    from rushes import model_devices
+
+    w = worker_factory(device_memory=lambda b: 16.0)
+    monkeypatch.setattr(hardware, "detect", lambda **kw: {})
+    w.worker.health()
+    client = rm.Client(cfg(w.url, probe_timeout=1.5))
+    go = threading.Event()
+
+    def delayed(*args):
+        go.wait(5)
+        return {"at": 123} if models else {"cpu": {"util": 23}}
+
+    reading = Mock(side_effect=delayed)
+    monkeypatch.setattr(utilization, "meters", (lambda: {}) if models else reading)
+    if models:
+        monkeypatch.setattr(model_devices, "worker_reading", reading)
+    try:
+        ask = client.model_health if models else client.live_health
+        first = ask()
+        assert first["engines"] and ask()["engines"]
+        if models:
+            assert not first["local_models"] and "models" in rm.checking(first)
+        assert reading.call_count == 1
+    finally:
+        go.set()
+    answer = ask()
+    if models:
+        assert answer["local_models"]["at"] == 123
+    else:
+        assert answer["meters"]["cpu"]["util"] == 23
+    assert reading.call_count == 1
+
+
+def test_a_late_poll_starts_a_fresh_reading():
+    reading = worker_mod._Reading()
+    reading.pending = worker_mod.Future()
+    reading.pending.set_result((time.monotonic() - 60, {}, {"old": True}))
+    assert reading.get({}, lambda: {"new": True}) == {"new": True}
+
+
+def test_a_paired_worker_answers_during_a_model_check(worker_factory, monkeypatch):  # noqa: F811
+    from rushes import model_devices
+    from rushes.engines import ports
+
+    w = worker_factory(device_memory=lambda b: 16.0)
+    worker = w.worker
+    monkeypatch.setattr(hardware, "detect", lambda **kw: {})
+    monkeypatch.setattr(utilization, "meters", lambda: {})
+    monkeypatch.setattr(model_devices, "worker_reading", lambda engines: {"at": 123})
+    worker.health()
+    monkeypatch.setattr(worker, "pairing", object())
+    monkeypatch.setattr(ports, "manifest_models", lambda m: ("small",))
+    go = threading.Event()
+    monkeypatch.setattr(worker_mod.model_pin, "installed", lambda *_: go.wait(3) and {"small": ["a", "b"]} or {})
+    try:
+        answer = rm.Client(cfg(w.url, probe_timeout=1.5)).model_health()
+        assert answer["engines"] and not answer["local_models"] and "models" in rm.checking(answer)
+    finally:
+        go.set()
+    assert soon(lambda: worker.health(0)["engines"]["remotetest/copy"].get("models") == ["small"])
+
+
 def slow_look(monkeypatch, w):
     """The look at the engines ends only when the returned event is set."""
     go, look = threading.Event(), worker_mod.Worker._probe_engines

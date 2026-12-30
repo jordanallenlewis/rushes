@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -371,6 +372,8 @@ def test_a_wedged_vulkan_driver_never_blocks_detection_and_cpu_never_asks_it(mon
     asked, release = [], threading.Event()
 
     def held(command, **kw):
+        if command[0] != "vulkaninfo":
+            raise OSError
         asked.append(command[0])
         release.wait(30)  # the end of a killed process in state D never comes
         raise OSError
@@ -388,6 +391,43 @@ def test_a_wedged_vulkan_driver_never_blocks_detection_and_cpu_never_asks_it(mon
         assert hardware.detect(probe_encoders=False, accel="cpu")["not_known"] == [] and not asked
     finally:
         release.set()
+
+
+def test_an_empty_graphics_check_keeps_the_previous_answer(monkeypatch):
+    check = hardware.Check("vulkaninfo", "--summary")
+    answers = iter(["", "deviceName = Card", "  \n"])
+    monkeypatch.setattr(hardware.procs, "run_group", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, next(answers), ""))
+    assert check.ask() is None
+    assert check.ask() == check.ask() == "deviceName = Card"
+
+
+def test_graphics_memory_and_encoder_checks_bound_the_whole_process_tree(monkeypatch):
+    asked = []
+
+    def timeout(cmd, **kw):
+        asked.append(cmd[0])
+        raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+
+    monkeypatch.setattr(hardware, "which", lambda name: name)
+    monkeypatch.setattr(hardware.procs, "run_group", timeout)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("a child could outlive this check"))
+    assert hardware.gpu_vram_gb("rocm") is None
+    assert not hardware._cmd(["ffmpeg", "-hide_banner", "-encoders"])
+    assert not hardware._encoder_works("h264_nvenc")
+    assert asked == ["rocm-smi", "ffmpeg", "ffmpeg"]
+
+
+def test_the_worker_checks_its_encoder_without_asking_the_graphics_driver(probe_env, monkeypatch):
+    from rushes.engines import encode
+
+    monkeypatch.setattr(hardware, "which", lambda name: name)
+    monkeypatch.setattr(hardware, "graphics", lambda: pytest.fail("device names can wait"))
+    monkeypatch.setattr(hardware, "_cmd", lambda args: " V..... h264_nvenc " if "-encoders" in args else "ffmpeg")
+    probe_env["access"][str(probe_env["node"])] = True
+    assert encode.delivery.probe("cuda")
+    assert encode.encoder_choice("cuda", "h264", 20).encoder == "h264_nvenc"
+    assert not encode.delivery.probe("amf")
+    assert probe_env["probes"] == 1
 
 
 def test_a_run_tells_detection_its_accel(ctx_factory, monkeypatch):
@@ -456,7 +496,7 @@ def probe_env(tmp_path, monkeypatch):
         ok = state["access"][str(node)]
         return types.SimpleNamespace(returncode=0 if ok else 1)
 
-    monkeypatch.setattr(hardware.subprocess, "run", fake_run)
+    monkeypatch.setattr(hardware.procs, "run_group", fake_run)
     state["node"] = node
     state["dev"] = dev
     return state

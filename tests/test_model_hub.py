@@ -134,6 +134,9 @@ def test_fit_only_on_the_paired_computer(hub):
     row = model_hub.search(profile, [device(free=GIB), peer], "matte", "portrait")["results"][0]
     assert [t["can_install"] for t in row["targets"]] == [False, True]
     assert row["targets"][1]["graphics"] == 9 * GIB
+    pending = device("pending", online=False, checking=True)
+    target = model_hub.search(profile, [peer, pending], "matte", "portrait")["results"][0]["targets"][1]
+    assert not target["can_install"] and target["mark"] == "Not known yet" and "offline" not in target["reason"]
     peer["hub_models"] = False
     assert not model_hub.search(profile, [peer], "matte", "portrait")["results"]
 

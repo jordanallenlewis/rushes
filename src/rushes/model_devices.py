@@ -213,7 +213,9 @@ def offer(health: Any) -> dict:
                 if raw["installed"].get(m.model) == m.revision and model_pin.matches(health["engines"][m.engine], m.choice()):
                     info["installed"][m.model] = m.revision
                     info["remaining"][m.model] = 0
-                elif 0 < (left := _number(raw["remaining"].get(m.model))) <= m.size:
+                elif (
+                    type(left := raw["remaining"].get(m.model)) is int and 0 <= left <= m.size and m.model not in raw["installed"]
+                ):
                     info["remaining"][m.model] = left
     except (KeyError, TypeError, AttributeError):
         return {}
@@ -274,6 +276,7 @@ def readings(profile: Any) -> list[dict]:
                 id=wid,
                 name=name,
                 online=ok,
+                checking=not data and row["state"] in ("ok", "busy"),
                 at=data.get("at", 0),
                 paired=paired,
                 hub_models=bool(paired and ok and data.get("hub_models")),

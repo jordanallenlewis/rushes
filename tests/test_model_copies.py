@@ -55,7 +55,7 @@ def test_moved_revision_never_appends_and_disk_is_checked_again(package, monkeyp
     entry["pinned_version"] = "new"
     assert models.remaining(entry["id"]) == 13
     with monkeypatch.context() as mp:
-        mp.setattr(copies, "disk_room", lambda p: (112, 100))
+        mp.setattr(copies, "disk_room", lambda p: (12, 100))
         with pytest.raises(RushesError, match="space") as err:
             models.fetch(entry["id"])
         assert readiness.disk_full(err.value)

@@ -329,7 +329,7 @@ def _chain(e: BaseException | None) -> list[BaseException]:
 def _why(e: BaseException) -> str:
     """``disk``, ``network``, ``other`` (the hub refused for another reason), or "" when it was no download that failed."""
     seen = _chain(e)
-    if any(getattr(x, "errno", None) in (errno.ENOSPC, errno.EDQUOT) for x in seen):
+    if any(getattr(x, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)) for x in seen):
         return "disk"
     home = [(type(x).__module__.partition(".")[0], type(x).__name__) for x in seen]
     if any(name in ("RepositoryNotFoundError", "RevisionNotFoundError", "RemoteEntryNotFoundError") for _, name in home):
@@ -356,25 +356,16 @@ def _in_the_hub(e: BaseException) -> bool:
     return False
 
 
-def _mb(n: float) -> str:
-    return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{math.ceil(n / 1e6)} MB"
-
-
-def _room() -> int:
-    """Bytes a download may fill, with the room left for the owner that every download leaves."""
-    from .copies import disk_room  # noqa: PLC0415
-
-    root = models.models_dir()
-    free, keep = disk_room(next(p for p in (root, *root.parents) if p.exists()))
-    return max(0, free - keep)
+def _mb(n: int) -> str:
+    return f"{math.ceil(n / 1e6)} MB" if 10**6 <= n < 10**9 else models.amount(n)
 
 
 def _no_room(need: int | None) -> str:
     said = "There is not enough room for the speech model."
-    short = (need or 0) - _room()
+    short = need - models.available(need) if need else 0
     if need and short > 0:
-        return f"{said} It needs {_mb(need)}. Free at least {_mb(short)} on this disk and try again. {SAFE}"
-    return f"{said}{f' It needs {_mb(need)}.' if need else ''} Free some space on this disk and try again. {SAFE}"
+        return f"{said} It needs {_mb(need)}. You can free at least {_mb(short)} on this disk and try again. {SAFE}"
+    return f"{said}{f' It needs {_mb(need)}.' if need else ''} You can free some space on this disk and try again. {SAFE}"
 
 
 def unavailable(e: BaseException, model: str) -> EngineError | None:

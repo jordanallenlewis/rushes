@@ -188,7 +188,7 @@ def test_a_stranger_cannot_write_to_the_terminal(share, capsys):
 def test_a_shared_computer_answers_at_once_while_it_looks_at_its_devices_again(share, monkeypatch):
     s = share()
     w = s.worker
-    assert _soon(lambda: w._probed is not None)  # it looked by itself when sharing started
+    assert _soon(lambda: w._whole is not None)  # finish the first check before expiring it
     slow, looked = threading.Event(), threading.Event()
 
     def memory(backends):  # noqa: ANN001, ANN202

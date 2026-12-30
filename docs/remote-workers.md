@@ -27,6 +27,9 @@ its own registry, reserves free space on the model disk and verifies file sizes 
 A running worker job blocks preparation. A download blocks new worker jobs, except while it is paused for disk space. Setup never changes the Python
 environment. Older workers can still answer health checks without supporting preparation.
 
+While the computer checks its hardware, it can already answer a readiness request. The studio shows that
+the available tasks are not known yet and checks again automatically.
+
 In [**Settings → Local models**](models.md#local-models), the studio sends `POST /v1/prepare-models` with only the
 identifiers of missing, reviewed models. The paired computer checks its own list and downloads the files itself.
 Its owner has five minutes to choose **Allow** or **Not now** unless **Paired devices may add missing Rushes parts**
@@ -280,8 +283,9 @@ health requests skip sampling, and live samples never enter the worker health ca
 `remote:<backend>` rows (never a host name or address). It also includes `device_memory_gb`, the total memory of the
 GPU per backend it offers (`null` when unknown), which the client uses to resolve `"auto"` parameters (below).
 
-With `partial=1`, the worker waits up to about half a second for the engines. Its reply lists missing details in
-`checking` (`engines` for capabilities and memory, `devices` for names). Older clients get the usual full reply.
+A paired computer answers with what it knows while it checks its graphics card. Other workers wait up to half
+a second for the engines with `partial=1`. The reply lists missing details in `checking` (`engines` for capabilities
+and memory, `devices` for names, `models` for installed files). Older clients receive the last complete reply when available.
 
 A run asks again while the worker checks its engines, up to the probe timeout. After a wake command it uses
 the remaining wake time instead. If the engines are still unknown, Rushes can use an answer from the same
