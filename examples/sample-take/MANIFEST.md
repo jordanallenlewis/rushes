@@ -13,6 +13,6 @@ talk to the editor ("Oops, let me say that again.") and long pauses, so every wo
 The transcript is labelled as English and committed so tests and CI run without an ASR model; delete it to make Rushes transcribe the take itself.
 
 Use only CC0 or public-domain media, record the source in a MANIFEST.md like this one and get a written release
-for anyone identifiable. The maintainer approved both README clips on 2026-12-28. Their
-[manifest](../../docs/assets/demo/MANIFEST.md#maintainer-approval) covers the exception for the NASA interview
-and the CC BY credit for the Jupiter image.
+for anyone identifiable. The [manifest of the README films](../../docs/assets/demo/MANIFEST.md#maintainer-approval)
+says what the maintainer approved. It also covers the exception for the NASA interview and the CC BY credit for the
+Jupiter image.
