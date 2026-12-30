@@ -141,7 +141,7 @@ The [registry](../../components/registry.yaml) lists the reviewed versions and t
 - **Bloodshot 0.1.0** draws three layers and an orbit on the processor with NumPy and OpenCV.
   The [reviewed Linux x64 film](../reference/bloodshot.md#reproduce-the-linux-release) needs glibc 2.27 or newer.
   The Windows x64 package passed the [picture comparison](../reference/bloodshot.md#check-both-scenes-on-each-system)
-  on a Windows 11 PC and awaits release. The Mac package needs Apple silicon and macOS 13 or newer.
+  on a Windows 11 PC. The Mac package needs Apple silicon and macOS 13 or newer.
   It still needs a test on a hosted Mac.
   There’s no package for Linux or Windows on ARM, or for Intel Macs.
 

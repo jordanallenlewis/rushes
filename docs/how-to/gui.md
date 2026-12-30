@@ -52,8 +52,7 @@ to speech over a moonlit landscape and Bloodshot draw an orbit in 3D. These [sil
 work offline. They start with a still and play while in view. **Pause examples** stops all three.
 With reduced motion, the stills stay in place until you choose **Play examples**.
 
-Bloodshot draws an orbit or three layers on the processor. The Linux x64 package has passed review.
-The Windows x64 package passed its Windows 11 check and awaits release.
+Bloodshot draws an orbit or three layers on the processor. It is ready for Linux x64 and Windows x64.
 The package for Macs with Apple silicon still needs a [test on a hosted Mac](../reference/bloodshot.md).
 If there’s no package for this computer, the plugin’s entry explains why.
 

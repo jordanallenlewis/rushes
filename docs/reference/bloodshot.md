@@ -8,7 +8,7 @@ a local model or a compiler on the editing computer.
 | System | ZIP file | Bytes | Release check |
 | --- | --- | ---: | --- |
 | Linux x64 with glibc 2.27 or newer | `bloodshot-scenes-linux-x64.zip` | 706,661 | Reviewed |
-| Windows x64 | `bloodshot-scenes-windows-x64.zip` | 774,498 | Passed on Windows 11 and awaiting release |
+| Windows x64 | `bloodshot-scenes-windows-x64.zip` | 774,498 | Reviewed on Windows 11 |
 | Mac with Apple silicon and macOS 13 or newer | `bloodshot-scenes-macos-arm64.zip` | 602,533 | Waiting for a hosted Mac run |
 
 Settings explains when a package is awaiting release or missing for this computer. There is no package

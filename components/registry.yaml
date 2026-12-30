@@ -1455,7 +1455,7 @@ components:
         notices_sha256: d6342fb0f26915dc6c3852b44931fb8f1583f3235ca66305a847d942820a5038
       win-x64:
         name: bloodshot-scenes-windows-x64.zip
-        reviewed: false
+        reviewed: true
         download_bytes: 774498
         installed_estimate_bytes: 774174
         archive_sha256: c35a7cbface9c242536a30e076bd013d1ab4a6976a6cb610b4c5f5be31bfae51

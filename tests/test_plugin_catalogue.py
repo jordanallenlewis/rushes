@@ -44,7 +44,7 @@ def test_bloodshot_packages(monkeypatch, os_name, machine, target, size, sha256)
     spec = plugin_catalogue.plugin("graphics/bloodshot")
     package = plugin_catalogue.bloodshot_packages()[system]
     pins = spec["files"]
-    assert pins["reviewed"] is package["reviewed"] is (system in {"linux-x64"})
+    assert pins["reviewed"] is package["reviewed"] is (system in {"linux-x64", "win-x64"})
     assert pins["name"] == package["name"] == f"bloodshot-scenes-{target}.zip"
     assert spec["download_bytes"] == package["download_bytes"] == size
     assert spec["installed_estimate_bytes"] == package["installed_estimate_bytes"]
