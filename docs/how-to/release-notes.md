@@ -54,3 +54,16 @@ Thanks to @handle, @handle and @handle for their first contributions.
 - Official Rushes material only: the Rushes name and its own look, no personal branding.
 - The film is a release asset (keeps the repository small), made with Rushes itself. Leave the line out if there is
   no film for this release.
+
+## Desktop downloads
+
+The Release workflow publishes to PyPI and creates the GitHub release with `--latest=false`.
+It watches for a delayed switch and restores the previous release only if GitHub selects the unfinished tag.
+Leave Latest alone while [Desktop release](../desktop.md#5-try-it-then-release) checks the public downloads.
+Only a newer final tag can become Latest. Alpha, beta and release candidates stay pre-releases.
+
+If the Mac build still fails after retries, the steward can announce the missing Mac app in the notes
+and explicitly release Linux and Windows with `gh workflow run desktop-release.yml --ref vX.Y.Z -f without_mac=true`.
+This skips the Mac build and keeps all other checks. There is no Mac update for this version.
+After either route, check that `gh release view --json tagName` shows the expected tag and that
+`releases/latest/download/latest.json` names that version and the systems shipped.

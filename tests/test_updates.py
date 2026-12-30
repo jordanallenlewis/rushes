@@ -516,3 +516,45 @@ def test_failed_bytes_stay_blocked_after_a_note_change(hub, installed, monkeypat
     hub.sign(2, [installed[0] | {"notes": "Updated description."}])
     catalogue.check()
     assert not items()[PLUGIN]["update"]
+
+
+def test_publish_catalogue(hub, monkeypatch, tmp_path):
+    from scripts import publish_catalogue as publisher
+
+    monkeypatch.chdir(tmp_path)
+    archive, signed = tmp_path / "bloodshot-scenes-linux-x64.zip", tmp_path / "catalog.json"
+    envelope = hub.sign()
+    util.jsave(tmp_path / "components" / "update-list.json", envelope["catalogue"])
+    film = SimpleNamespace(version="0.1.0", download_bytes=4, files={"archive_sha256": sha(b"film")})
+    monkeypatch.setattr(publisher, "manifest", lambda _: film)
+    calls = []
+    existing = {}
+
+    def gh(cmd, **kwargs):
+        calls.append(cmd)
+        missing = cmd[2] == "view" and cmd[3] not in existing
+        return SimpleNamespace(returncode=int(missing), stdout=json.dumps(existing.get(cmd[3])))
+
+    monkeypatch.setattr(publisher, "run", gh)
+    for size, data in ((3, b"film"), (4, b"fake")):
+        film.download_bytes = size
+        archive.write_bytes(data)
+        with pytest.raises(SystemExit, match="SHA-256"):
+            publisher.publish(archive, signed)
+    archive.write_bytes(b"film")
+    util.jsave(signed, envelope | {"signature": "bad"})
+    with pytest.raises(RushesError, match="verify"):
+        publisher.publish(archive, signed)
+    assert not calls
+    util.jsave(signed, envelope)
+    publisher.publish(archive, signed)
+    created = [cmd for cmd in calls if cmd[2] == "create"]
+    assert [cmd[3] for cmd in created] == ["bloodshot-0.1.0", "catalog-v1"]
+    assert all("--prerelease" in cmd and "--latest=false" in cmd for cmd in created)
+
+    existing["bloodshot-0.1.0"] = {"isPrerelease": True, "isDraft": False, "assets": [{"name": "layers.zip"}]}
+    publisher.upload("bloodshot-0.1.0", archive)
+    assert calls[-1][2] == "upload" and "--clobber" not in calls[-1]
+    existing["bloodshot-0.1.0"]["isPrerelease"] = False
+    with pytest.raises(SystemExit, match="pre-release"):
+        publisher.upload("bloodshot-0.1.0", archive)

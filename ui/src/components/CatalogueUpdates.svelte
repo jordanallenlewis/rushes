@@ -12,6 +12,8 @@
   const count = $derived(updates.offers.length);
   const size = $derived(updates.offers.reduce((sum, row) => sum + row.download_bytes, 0));
   const issue = $derived(updates.problem || list?.why);
+  // The engine saves only the message. Keep signature and expiry warnings visible.
+  const unavailable = $derived(issue === 'Rushes could not get the signed list. You can keep working.');
   const busy = $derived(updates.checkingCatalogue || updates.changing || tools.busy || updates.installingPart);
   // Model versions are often full file hashes. Keep them available while showing a short prefix.
   const hash = (v: string | null) => !!v && /^[a-f0-9]{40,64}$/i.test(v);
@@ -20,13 +22,15 @@
   onMount(() => { if (updates.catalogue && !tools.busy) void updates.refreshCatalogue(); });
 </script>
 
-{#if issue}<p class="issue" role="status">{issue}</p>{/if}
+{#if issue && !unavailable}<p class="issue" role="status">{issue}</p>{/if}
 {#if list}
   {@const revision = list.revision}
   <div class="summary set-row">
     <div class="set-what" role="status">
       <strong>{count ? count === 1 ? '1 update available' : `${count} updates available` : 'Installed on this computer'}{size ? ` · ${bytes(size)}` : ''}</strong>
-      <small>{list.checked ? `Last verified list · ${new Date(list.checked * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : 'No verified list yet.'}</small>
+      {#if unavailable}<small>The update list is unavailable right now. You can keep editing and check again later.</small>{/if}
+      {#if list.checked}<small>Last verified list · {new Date(list.checked * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</small>
+      {:else if !unavailable}<small>No verified list yet.</small>{/if}
       {#if !list.owner}<small>Only the owner can change these versions.</small>
       {:else if list.items.length}<small>Approved videos keep their versions.</small>{/if}
     </div>

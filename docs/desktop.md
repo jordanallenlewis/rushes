@@ -10,13 +10,13 @@ computer of yours, a hosted AI service or an upload ([the full list](../SECURITY
 ## Install
 
 These links give the newest finished version, from Rushes 0.4 on. Every version, with its notes and checksums, is on the
-[releases page](https://github.com/jordanallenlewis/rushes/releases). If a link finds nothing, take the file of the same
-name from the newest version there.
+[releases page](https://github.com/jordanallenlewis/rushes/releases). If a link fails, look for the same
+filename on the release marked **Latest**.
 
 | Computer | Download | How |
 |---|---|---|
 | Windows 10 or 11 | [Rushes-windows-x64.msi](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-windows-x64.msi) | Open it and press Install. It installs for you only and asks for no administrator |
-| Mac with Apple silicon, macOS 15 or newer | Follows shortly | Until then use the [command line install](how-to/install.md#macos). It works on a Mac now, with the same studio in your browser |
+| Mac with Apple silicon, macOS 15 or newer | Look for `Rushes-macos-arm64.dmg` on the [releases page](https://github.com/jordanallenlewis/rushes/releases) | If the release has no Mac app, use the [command line install](how-to/install.md#macos) |
 | Linux from 2022 or newer (glibc 2.35) | [Rushes-linux-x86_64.AppImage](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-linux-x86_64.AppImage) | Allow it to run (see below), then double-click it. Updates itself |
 | Debian, Ubuntu | [Rushes-linux-x86_64.deb](https://github.com/jordanallenlewis/rushes/releases/latest/download/Rushes-linux-x86_64.deb) | Double-click it. Does not update itself |
 
@@ -47,8 +47,6 @@ You need no terminal on any system.
 You can [check that a file is the one this project built](#what-is-signed-and-how-to-check-it) first.
 
 ### On a Mac
-
-The Mac app follows shortly. These are the steps once it is there.
 
 The same steps with pictures: [rushes.cloud/install/mac](https://rushes.cloud/install/mac).
 
@@ -398,11 +396,15 @@ Signing is the cheapest, has no key that can be stolen, and keeps its reputation
    new updates to it; computers that already have it go back by themselves only if it does not start, so publish a fixed
    version as well.
 
-If a desktop release fails, the rest of the release is not affected. Start it again alone:
-`gh workflow run desktop-release.yml --ref vX.Y.Z`.
+**When a version becomes current.** PyPI and the version's GitHub page can be ready before the apps.
+The website and installed apps both use `releases/latest/download/`. They stay on the previous version
+while Linux and Windows are staged and the Mac finishes. The workflow checks the public links for all
+the tagged files before it writes `latest.json`. The last step checks the release has all four installers,
+the Mac update archive, the signed checksums and a reachable manifest before it moves Latest forward.
+Reruns keep the rollout percentage, including 0.
 
-**The Mac app may come later.** GitHub often has no Mac free, and cancels the job after about 25 minutes. The release does
-not wait: Linux and Windows go out when both are built, and `latest.json` names only them. The run then asks for the Mac
-part again by itself, up to four times in about three hours ([no-runner-retry.yml](../.github/workflows/no-runner-retry.yml)).
-After that, run the failed jobs of that same run again: `gh run rerun ID --failed`. That works for 14 days. It adds the
-`.dmg` and the Mac's entry, and the share of computers stays as it is. Until then an installed Mac app offers no update.
+If GitHub has no Mac available, [automatic retries](../.github/workflows/no-runner-retry.yml) run up to four times.
+Retry failed jobs with `gh run rerun ID --failed` within 14 days, or start a fresh build with
+`gh workflow run desktop-release.yml --ref vX.Y.Z`. If the Mac build cannot be fixed for this version,
+the steward can [release without Mac](how-to/release-notes.md#desktop-downloads) with `without_mac=true`.
+Mac users then keep their current app. Rerunning a version already marked Latest leaves its files alone.

@@ -1,10 +1,13 @@
+import { render } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import CatalogueUpdates from '../../src/components/CatalogueUpdates.svelte';
 import { app } from '../../src/lib/app.svelte';
 import { notices } from '../../src/lib/notices.svelte';
 import { shell } from '../../src/lib/shell.svelte';
 import { tools } from '../../src/lib/tools.svelte';
 import type { Catalogue, Told, VersionState } from '../../src/lib/updateModel';
-import { Updates } from '../../src/lib/updates.svelte';
+import { Updates, updates } from '../../src/lib/updates.svelte';
 
 const day = 86_400_000;
 const here: VersionState = {
@@ -21,6 +24,24 @@ const studio = () => {
   u.go = vi.fn();
   return u;
 };
+
+it('shows an unavailable list as a status and still flags a rejected list', async () => {
+  updates.catalogue = { ...saved, items: [], why: 'Rushes could not get the signed list. You can keep working.' };
+  const view = render(CatalogueUpdates);
+  try {
+    expect(view.getByText(/unavailable right now/)).not.toHaveClass('issue');
+    expect(view.queryByText(/No verified list yet/)).toBeNull();
+    updates.catalogue = { ...updates.catalogue, checked: 1 };
+    await tick();
+    expect(view.getByText(/Last verified list/)).toBeVisible();
+    updates.catalogue = { ...saved, items: [], why: 'Rushes could not verify the signed list.' };
+    await tick();
+    expect(view.getByText(/could not verify/)).toHaveClass('issue');
+  } finally {
+    view.unmount();
+    updates.catalogue = null;
+  }
+});
 
 describe('one signed list per day in the open studio', () => {
   let stop: () => void;

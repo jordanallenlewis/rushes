@@ -51,10 +51,9 @@ python -m pytest -q -rs tests/contracts/test_bloodshot.py tests/test_bloodshot.p
 The ZIP is 706,661 bytes with SHA-256 `7e598f09c5f975383aaf2a081d16c14a7e5e55ef4e9dfa91ad630ee06ece40ed`.
 The [registry](../../components/registry.yaml) pins that digest as well as each file's digest.
 Review the licence, notices, linked libraries and [example](../../src/rushes/data/plugin-samples/MANIFEST.md)
-on each rebuild. To enable first installs over the network, publish these exact bytes as
-`bloodshot-scenes-linux-x64.zip` on the Rushes release tagged `bloodshot-0.1.0`. Keep the previous layers-only
-ZIP in place for older versions of Rushes. The local recipe above uses the
-same installer with a verified download cache. Publishing is a separate steward step.
+on each rebuild. The local recipe uses the verified download cache. For network installs, follow the
+[steward's publication and clean install steps](updates.md#first-publication) with this exact ZIP.
+The `bloodshot-0.1.0` pre-release must keep the previous layers-only ZIP for older versions of Rushes.
 
 ## Film input and output
 

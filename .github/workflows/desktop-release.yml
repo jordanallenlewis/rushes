@@ -5,8 +5,8 @@ name: Desktop release
 # back PyPI, and it can be run again alone: `gh workflow run desktop-release.yml --ref vX.Y.Z`. The engine inside the
 # app is the very wheel of that release, downloaded and checked, with the studio that is in it: no second build.
 #
-# The Mac app does not hold the others back: GitHub has few Macs, and after some 25 minutes without one it cancels the job.
-# `publish` waits for Linux and Windows only. `publish-mac` adds the Mac app as soon as `mac` has built it. Without a Mac, `again`
+# Stage Linux and Windows first. Only publish-mac moves latest, unless the steward explicitly skips the Mac.
+# GitHub sometimes cancels the Mac job for lack of a runner. In that case the last job
 # has the failed jobs of this run started again, up to four times. After that do it by hand: `gh run rerun ID --failed`, within
 # 14 days, while the other files are still kept.
 #
@@ -22,6 +22,10 @@ on:
         description: "Share of installed apps that are offered this version at first (0 to 100)"
         type: number
         default: 10
+      without_mac:
+        description: "After Mac retries fail, make only Windows and Linux current"
+        type: boolean
+        default: false
 permissions: {}
 concurrency:
   group: desktop-release-${{ github.ref }}
@@ -277,8 +281,8 @@ jobs:
         with: {name: desktop-window-macos-15, path: window/, if-no-files-found: error, retention-days: 14}
 
   mac:
-    # `app` for the Mac, a job of its own so that nothing else waits for a Mac
     name: App (${{ matrix.triple }})
+    if: github.ref_type != 'tag' || !inputs.without_mac
     needs: [plan, wheel]
     runs-on: ${{ matrix.os }}
     permissions: {contents: read, id-token: write}
@@ -321,6 +325,7 @@ jobs:
 
   publish:
     name: Put it on the release
+    concurrency: {group: release-latest, cancel-in-progress: false}
     # Linux and Windows or nothing, and never without the update key: that app could not be updated.
     if: github.ref_type == 'tag' && needs.plan.outputs.updates == 'true'
     needs: [plan, app]
@@ -345,9 +350,17 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_JOB" == publish-mac && ! -s out/Rushes-macos-arm64.dmg ]]; then
+            echo "::error::The Mac installer is missing."
+            exit 1
+          fi
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.name) \(.digest)"' > have.txt
           go=true
-          if grep -q '^Rushes-macos-arm64\.dmg ' have.txt && [ ! -f out/Rushes-macos-arm64.dmg ]; then
+          current=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [[ "$current" == "$TAG" ]] && grep -q '^latest\.json ' have.txt; then
+            go=false
+            echo "Already latest. Leaving the live downloads alone." >> "$GITHUB_STEP_SUMMARY"
+          elif grep -q '^Rushes-macos-arm64\.dmg ' have.txt && [ ! -f out/Rushes-macos-arm64.dmg ]; then
             go=false
             echo "The release has a Mac app and this run has none yet: nothing changed. The job that adds the Mac app replaces all files together." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
@@ -373,20 +386,31 @@ jobs:
             out/*.deb
             out/*.dmg
             out/*.msi
-      - name: Upload, the manifest last (from then on apps see the update)
+      - name: Check the public downloads before publishing the update manifest
         if: steps.before.outputs.go == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           PERCENT: ${{ inputs.percent }}
+          WITHOUT_MAC: ${{ inputs.without_mac }}
         run: |
           set -euo pipefail
+          check_download() {
+            echo "Checking $1"
+            curl --fail --silent --show-error --head --location --output /dev/null \
+              --retry 5 --retry-all-errors --retry-delay 3 --max-time 30 --write-out '%{http_code}' \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$1" | grep -qx 200
+          }
           for file in out/*; do
             name="${file##*/}"
             # a file that is there already stays, so its download never breaks
-            if grep -qxF "$name sha256:$(sha256sum "$file" | cut -d' ' -f1)" have.txt; then continue; fi
-            gh release upload "$TAG" "$file" --repo "$GITHUB_REPOSITORY" --clobber
+            if ! grep -qxF "$name sha256:$(sha256sum "$file" | cut -d' ' -f1)" have.txt; then
+              gh release upload "$TAG" "$file" --repo "$GITHUB_REPOSITORY" --clobber
+            fi
+            check_download "$name"
           done
+          # Publish one manifest, once all the platforms it will name are ready.
+          if [[ "$GITHUB_JOB" == publish && "$WITHOUT_MAC" != true ]]; then exit 0; fi
           before=()
           if grep -q '^latest\.json ' have.txt; then
             gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --output before.json
@@ -395,10 +419,46 @@ jobs:
           python3 scripts/desktop_manifest.py make out --tag "$TAG" --percent "$PERCENT" "${before[@]}"
           mv out/latest.json latest.json
           gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber
-          jq -r '"Offered to \(.rollout.percent)% of installed apps: \(.platforms | keys | join(", ")). Widen it with desktop-rollout.yml."' latest.json >> "$GITHUB_STEP_SUMMARY"
+          check_download latest.json
+          jq -r '"Staged for \(.rollout.percent)% of installed apps: \(.platforms | keys | join(", "))."' latest.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Make a finished release latest
+        if: steps.before.outputs.go == 'true' && (github.job == 'publish-mac' || inputs.without_mac)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          WITHOUT_MAC: ${{ inputs.without_mac }}
+        run: |
+          set -euo pipefail
+          final='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          if [[ ! "$TAG" =~ $final ]]; then exit 0; fi
+          required=(Rushes-linux-x86_64.AppImage Rushes-linux-x86_64.deb Rushes-windows-x64.msi
+                    SHA256SUMS-desktop.txt SHA256SUMS-desktop.txt.minisig latest.json)
+          if [[ "$WITHOUT_MAC" == true ]]; then
+            echo "::warning::The steward chose to release without the Mac app."
+          else
+            required+=(Rushes-macos-arm64.dmg Rushes-macos-arm64.app.tar.gz)
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets |
+            jq -e --args '.isDraft == false and .isPrerelease == false and
+              ($ARGS.positional - [.assets[] | select(.state == "uploaded" and .size > 0) | .name] == [])' "${required[@]}"
+          # A newer tag may have finished first. Compare numbers (v0.4.10 follows v0.4.9).
+          current=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$current" =~ $final ]]
+          if printf '%s\n' "$current" "$TAG" | sort -V -u -C; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --latest
+            # Hold the shared lock until another run can see the change.
+            for delay in 1 2 3 5 10; do
+              sleep "$delay"
+              latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+              if [[ "$latest" == "$TAG" ]]; then exit 0; fi
+            done
+            echo "::error::GitHub did not confirm $TAG as latest."
+            exit 1
+          fi
 
   publish-mac:
     name: Add the Mac app to the release
+    concurrency: {group: release-latest, cancel-in-progress: false}
     # The same steps with the files of all three systems; what is on the release already is not uploaded again
     if: github.ref_type == 'tag' && needs.plan.outputs.updates == 'true'
     needs: [plan, app, mac, publish]

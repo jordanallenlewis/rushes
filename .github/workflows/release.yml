@@ -124,6 +124,8 @@ jobs:
   github-release:
     name: GitHub Release
     needs: pypi
+    # Share the lock with desktop-release.yml across all tags, including reruns.
+    concurrency: {group: release-latest, cancel-in-progress: false}
     runs-on: ${{ (github.repository_id != '1489458432' || vars.CI_HOSTED == 'true') && 'ubuntu-latest' || fromJSON('["self-hosted","linux","x64","box-release"]') }}
     permissions: {contents: write}
     steps:
@@ -136,19 +138,41 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          set -euo pipefail
           python3 scripts/release_notes.py notes "$TAG" > notes.md
           version="$(python3 scripts/release_notes.py version "$TAG")"
           pre=()
           case "$version" in *a[0-9]*|*b[0-9]*|*rc[0-9]*) pre=(--prerelease);; esac
           (cd dist && sha256sum -- * > SHA256SUMS)
-          # Re-runnable: a release left by an earlier attempt gets its notes and files replaced.
+          latest() { gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name; }
+          final='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          previous=$(latest)
+          [[ "$previous" =~ $final ]]
+          # Never demote a finished release on a rerun.
+          if [[ "$previous" == "$TAG" ]]; then exit 0; fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Rushes $version" --notes-file notes.md "${pre[@]}"
-            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --latest=false \
+              --title "Rushes $version" --notes-file notes.md "${pre[@]}"
           else
-            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            # Upload separately so gh sets --latest=false on publication, without an intermediate draft.
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
               --title "Rushes $version" --notes-file notes.md "${pre[@]}"
           fi
+          # GitHub can change latest several seconds later. Repair only a switch to our own tag.
+          if (( ${#pre[@]} == 0 )); then
+            for delay in 1 2 3 5 10; do
+              sleep "$delay"
+              current=$(latest)
+              if [[ "$current" == "$TAG" ]]; then
+                gh release edit "$previous" --repo "$GITHUB_REPOSITORY" --latest
+              elif [[ "$current" =~ $final ]] && printf '%s\n' "$previous" "$current" | sort -V -u -C; then
+                previous=$current  # never undo a newer selection if GitHub flips again
+              fi
+            done
+            current=$(latest)
+            [[ "$current" != "$TAG" ]] || { echo "::error::$TAG became latest before the desktop release"; exit 1; }
+          fi
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
 
   desktop:
     name: Start the desktop release

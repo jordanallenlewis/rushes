@@ -21,6 +21,7 @@ from .test_desktop_scripts import KEY, _minisign  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE = (WORKFLOWS / "desktop-release.yml").read_text(encoding="utf-8")
 JOBS = yaml.safe_load(RELEASE)["jobs"]
+GITHUB_RELEASE = yaml.safe_load((WORKFLOWS / "release.yml").read_text(encoding="utf-8"))["jobs"]["github-release"]
 EVERYTHING = {f"HAS_{n}": "true" for names in signing.GROUPS.values() for n in names}
 
 
@@ -99,12 +100,19 @@ def test_every_installer_is_installed_and_started_before_it_is_released():
     assert "app" in JOBS["publish"]["needs"] and JOBS["mac"]["steps"] == JOBS["app"]["steps"]
 
 
-def test_the_release_does_not_wait_for_a_mac():
+def test_staging_does_not_wait_for_a_mac_but_latest_does():
     systems = {job: {i["os"] for i in JOBS[job]["strategy"]["matrix"]["include"]} for job in ("app", "mac")}
     assert systems == {"app": {"ubuntu-22.04", "windows-latest"}, "mac": {"macos-15"}}
     assert JOBS["publish"]["needs"] == ["plan", "app"], "Linux and Windows are required, the Mac is not"
     assert set(JOBS["publish-mac"]["needs"]) == {"plan", "app", "mac", "publish"}
     assert JOBS["publish-mac"]["steps"] == JOBS["publish"]["steps"]
+    assert "--latest=false" in GITHUB_RELEASE["steps"][-1]["run"]
+    for job in ("publish", "publish-mac"):
+        assert JOBS[job]["concurrency"] == GITHUB_RELEASE["concurrency"]
+        promote = JOBS[job]["steps"][-1]
+        assert "github.job == 'publish-mac' || inputs.without_mac" in promote["if"]
+        assert "gh release edit" in promote["run"] and "--latest" in promote["run"]
+    assert yaml.safe_load(RELEASE)[True]["workflow_dispatch"]["inputs"]["without_mac"]["default"] is False
 
 
 MANIFEST = (
@@ -113,7 +121,7 @@ MANIFEST = (
 )
 
 
-def _publish(tmp_path, have: dict[str, str], ours: dict[str, str], before: str = "", manifest: str = MANIFEST):
+def _publish(tmp_path, have, ours, before="", manifest=MANIFEST, *, mac=False, without_mac=False, **options):
     """Run the shell steps of `publish` against a release with the files ``have``; returns what was uploaded, in order."""
     out, bin_ = tmp_path / "out", tmp_path / "bin"
     out.mkdir()
@@ -125,10 +133,29 @@ def _publish(tmp_path, have: dict[str, str], ours: dict[str, str], before: str =
     assets = "".join(f"{n} sha256:{hashlib.sha256(t.encode()).hexdigest()}\n" for n, t in have.items())
     (tmp_path / "assets").write_text(assets)
     (tmp_path / "old.json").write_text(before)
-    (bin_ / "gh").write_text(
-        '#!/bin/bash\ncase "$2" in view) cat assets;; upload) echo "${4##*/}" >> uploads;;'
-        ' download) cp old.json "${@: -1}";; *) exit 9;; esac\n'
-    )
+    (bin_ / "gh").write_text("""#!/bin/bash
+if [[ "$1" == api ]]; then
+  if [[ -f promoted ]]; then cat promoted; else echo "$CURRENT"; fi
+  exit
+fi
+case "$2" in
+  view)
+    if [[ "${@: -1}" != isDraft,* ]]; then cat assets; exit; fi
+    (cut -d' ' -f1 assets; cat uploads) | jq -Rn --arg missing "$MISSING" '
+      {isDraft:false, isPrerelease:false, assets:[inputs | select(. != $missing) | {name:.,state:"uploaded",size:1}]}';;
+  upload) echo "${4##*/}" >> uploads; echo "upload ${4##*/}" >> events;;
+  download) cp old.json "${@: -1}";;
+  edit) echo "$3 ${@: -1}" >> events; echo "$3" > promoted;;
+  *) exit 9;;
+esac
+""")
+    (bin_ / "sleep").write_text("#!/bin/bash\nexit 0\n")
+    (bin_ / "curl").write_text("""#!/bin/bash
+url="${@: -1}"
+[[ "$url" == "https://github.com/a/b/releases/download/$TAG/"* ]] || exit 1
+echo "probe ${url##*/}" >> events
+[[ "${url##*/}" != "$UNREACHABLE" ]] && echo 200
+""")
     (bin_ / "node").write_text('#!/bin/bash\necho c2ln > "${@: -1}.sig"\n')
     for tool in bin_.iterdir():
         tool.chmod(0o755)
@@ -136,6 +163,10 @@ def _publish(tmp_path, have: dict[str, str], ours: dict[str, str], before: str =
     env = {
         "PATH": f"{bin_}:{os.environ['PATH']}",
         "TAG": "v1.2.3",
+        "CURRENT": "v1.2.2",
+        "GITHUB_JOB": "publish-mac" if mac else "publish",
+        "WITHOUT_MAC": str(without_mac).lower(),
+        **options,
         "PERCENT": "10",
         "GITHUB_REPOSITORY": "a/b",
         "GITHUB_OUTPUT": str(tmp_path / "output"),
@@ -143,6 +174,8 @@ def _publish(tmp_path, have: dict[str, str], ours: dict[str, str], before: str =
     }
     steps = [s for s in JOBS["publish"]["steps"] if s.get("id") == "before" or "steps.before" in s.get("if", "")]
     for step in steps:
+        if "github.job" in step.get("if", "") and not (mac or without_mac):
+            continue
         if "if" in step and "go=true" not in (tmp_path / "output").read_text():
             continue
         if "run" in step:
@@ -156,19 +189,99 @@ bash = pytest.mark.skipif(sys.platform != "linux", reason="the steps run on Linu
 
 
 @bash
-def test_without_the_mac_the_checksums_and_the_upload_work(tmp_path):
+@pytest.mark.parametrize(
+    "previous,later,restore",
+    [
+        ("v1.2.2", "v1.2.3", "v1.2.2"),
+        ("v1.2.2", "v1.2.10", None),
+        ("v1.2.2", "v1.2.10\nv1.2.3", "v1.2.10"),
+        ("v1.2.3", "v1.2.3", None),
+        ("v1.2.10", "v1.2.10", None),
+    ],
+)
+def test_only_an_unexpected_switch_to_our_tag_is_repaired(tmp_path, previous, later, restore):
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist/rushes.whl").touch()
+    (tmp_path / "scripts").symlink_to(ROOT / "scripts")
+    (tmp_path / "CHANGELOG.md").write_text("## [1.2.3] - x\n\nNew.\n")
+    (tmp_path / "latest").write_text(f"{previous}\n{previous}\n{later}\n")
+    (tmp_path / "commands").touch()
+    # A delayed flip happens after the first check. Simulate an existing tag on reruns.
+    fake = """sleep() { :; }
+gh() {
+  if [[ "$1" == api ]]; then
+    if [[ -s latest ]]; then head -1 latest; sed -i '1d' latest; else echo "$PREVIOUS"; fi
+  elif [[ "$2" == view ]]; then [[ "$PREVIOUS" != v1.2.2 ]]
+  else echo "$*" >> commands; fi
+}
+"""
+    env = os.environ | {"TAG": "v1.2.3", "GITHUB_REPOSITORY": "a/b", "PREVIOUS": previous}
+    subprocess.run(["bash", "-ec", fake + GITHUB_RELEASE["steps"][-1]["run"]], cwd=tmp_path, env=env, check=True)
+    calls = (tmp_path / "commands").read_text().splitlines()
+    if previous == "v1.2.3":
+        assert not calls
+        return
+    action = "create" if previous == "v1.2.2" else "edit"
+    assert calls[0].startswith(f"release {action} v1.2.3 ") and "--latest=false" in calls[0]
+    edits = [line for line in calls if line.endswith(" --latest")]
+    assert edits == ([f"release edit {restore} --repo a/b --latest"] if restore else [])
+
+
+@bash
+def test_without_the_mac_the_checksums_and_installers_wait_on_the_tag(tmp_path):
     done = _publish(tmp_path, {"rushes-1.2.3.tar.gz": "x"}, WINDOWS_LINUX)
-    assert done[-1] == "latest.json" and set(WINDOWS_LINUX) < set(done)
+    assert "latest.json" not in done and set(WINDOWS_LINUX) < set(done)
     sums = (tmp_path / "out" / "SHA256SUMS-desktop.txt").read_text().splitlines()
     assert [line.split()[1] for line in sums] == sorted(WINDOWS_LINUX)
+    assert "--latest" not in (tmp_path / "events").read_text()
+
+
+@bash
+@pytest.mark.parametrize("failure", ["Rushes-windows-x64.msi", "SHA256SUMS-desktop.txt.minisig", "latest.json"])
+def test_a_dead_download_blocks_latest_even_in_the_manual_release(tmp_path, failure):
+    with pytest.raises(subprocess.CalledProcessError):
+        _publish(tmp_path, WINDOWS_LINUX, WINDOWS_LINUX, without_mac=True, UNREACHABLE=failure)
+    events = (tmp_path / "events").read_text()
+    assert f"probe {failure}" in events and "--latest" not in events
+    assert ("upload latest.json" in events) == (failure == "latest.json")
+
+
+@bash
+@pytest.mark.parametrize("tag", ["v1.2.10-alpha.1", "v1.2.10-beta.1", "v1.2.10-rc.1", "v1.2.3", "v1.2.10"])
+def test_manual_exception_only_promotes_a_newer_final(tmp_path, tag):
+    _publish(tmp_path, {}, WINDOWS_LINUX, without_mac=True, TAG=tag, CURRENT="v1.2.9")
+    events = (tmp_path / "events").read_text()
+    assert ("--latest" in events) == (tag == "v1.2.10")
     assert "--before" not in (tmp_path / "args").read_text()
+
+
+@bash
+def test_a_missing_release_asset_blocks_latest_even_if_the_url_works(tmp_path):
+    with pytest.raises(subprocess.CalledProcessError):
+        _publish(tmp_path, {}, WINDOWS_LINUX, without_mac=True, MISSING="Rushes-linux-x86_64.deb")
+    assert "--latest" not in (tmp_path / "events").read_text()
+
+
+@bash
+def test_a_rerun_of_the_current_release_leaves_downloads_in_place(tmp_path):
+    have = WINDOWS_LINUX | {"latest.json": "{}"}
+    assert _publish(tmp_path, have, WINDOWS_LINUX, without_mac=True, CURRENT="v1.2.3") == []
+
+
+@bash
+def test_the_final_job_cannot_silently_omit_the_mac(tmp_path):
+    with pytest.raises(subprocess.CalledProcessError):
+        _publish(tmp_path, {}, WINDOWS_LINUX, mac=True)
+    assert not (tmp_path / "uploads").exists()
 
 
 @bash
 def test_the_mac_later_adds_its_file_and_leaves_the_others(tmp_path):
     there = {**WINDOWS_LINUX, "SHA256SUMS-desktop.txt": "old", "latest.json": "{}"}
-    done = _publish(tmp_path, there, {**WINDOWS_LINUX, "Rushes-macos-arm64.dmg": "m"}, "{}")
+    mac = {"Rushes-macos-arm64.dmg": "m", "Rushes-macos-arm64.app.tar.gz": "t"}
+    done = _publish(tmp_path, there, WINDOWS_LINUX | mac, "{}", mac=True)
     assert done == [
+        "Rushes-macos-arm64.app.tar.gz",
         "Rushes-macos-arm64.dmg",
         "SHA256SUMS-desktop.txt",
         "SHA256SUMS-desktop.txt.minisig",
@@ -235,7 +348,13 @@ def test_the_second_publishing_job_adds_the_mac_and_nothing_else(tmp_path, share
     before = json.dumps({"version": "1.2.3", "rollout": {"percent": share}, "platforms": {}})
     there = {**first, "SHA256SUMS-desktop.txt": "old", "latest.json": before}
     script = (ROOT / "scripts" / "desktop_manifest.py").read_text(encoding="utf-8")
-    done = _publish(tmp_path, there, first | mac, before, script)
+    done = _publish(tmp_path, there, first | mac, before, script, mac=True)
     assert set(done) == set(mac) | {"SHA256SUMS-desktop.txt", "SHA256SUMS-desktop.txt.minisig", "latest.json"}
     now = json.loads((tmp_path / "latest.json").read_text())
     assert now["rollout"] == {"percent": share} and len(now["platforms"]) == 3
+    events = (tmp_path / "events").read_text().splitlines()
+    assert events[-3:] == ["upload latest.json", "probe latest.json", "v1.2.3 --latest"]
+    assert {e.split()[1] for e in events[:-3] if e.startswith("probe ")} == set(first) | set(mac) | {
+        "SHA256SUMS-desktop.txt",
+        "SHA256SUMS-desktop.txt.minisig",
+    }

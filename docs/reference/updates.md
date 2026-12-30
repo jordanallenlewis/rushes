@@ -7,31 +7,64 @@ checks. An edit, opening a project, reading the list and looking for a renderer 
 
 The release steward maintains one public asset, `catalog.json` on the Rushes release tagged `catalog-v1`.
 The [reader](../../src/rushes/update_catalogue.py) uses the same address for every system. Keep it a
-prerelease so it cannot displace the desktop app's latest release. The list and the
-[Bloodshot archive](bloodshot.md#reproduce-the-linux-release) need separate publication. Until then a
-check may report that it could not get the list. Existing installations and offline examples keep working.
+pre-release so it cannot displace the desktop app's latest release.
+[Serial 1](../../components/update-list.json) offers no upgrades and has no withdrawals. It expires at 00:00 UTC
+on 1 April 2027. Publish a higher serial before then.
 
 1. Wait seven days after discovery. Review the upstream changes, licences, permissions, fees, helpers
    and lockfiles. Get a clean install and a comparison against the accepted example on each listed
    system. Record the results in the release pull request. Keep a changed licence or runtime out of
    automatic eligibility until the studio supports its terms and the owner accepts them.
-2. Prepare a reviewed JSON document matching the table below. Use a higher serial even when only
+2. Update `components/update-list.json` using the table below. Use a higher serial even when only
    extending the expiry. Carry forward withdrawals. List each exact upgrade path separately.
    Publish the tested files before offering them. Download links must be public HTTPS links.
 3. After review and merge, prepare and sign the bytes in the release environment. Use the existing
    [desktop update key](../desktop.md#what-is-signed-and-how-to-check-it) with the standard prehashed
    minisign format. Keep the private key in the signing environment. The packaging step verifies the
    detached signature using the public key that ships with Rushes.
+4. Publish only the verified envelope. Check a clean installation and a machine with a previous list.
+   For a withdrawal, give the reason and the safe replacement. Include a tested route away from the withdrawn version.
+
+## First publication
+
+From the merged checkout with the development environment active, point `SIGNING_KEY_FILE` at the
+desktop update key in minisign format and `RUSHES_TEST_BLOODSHOT` at the [reviewed ZIP](bloodshot.md#reproduce-the-linux-release).
+Run the following in Bash with `minisign` and an authenticated `gh`. Only the steward signs.
 
 ```bash
-python scripts/update_catalogue.py reviewed.json payload
-minisign -S -s "$SIGNING_KEY_FILE" -m payload
-python scripts/update_catalogue.py payload catalog.json --signature payload.minisig
+set -euo pipefail
+work=$(mktemp -d)
+python scripts/update_catalogue.py components/update-list.json "$work/payload"
+minisign -S -s "$SIGNING_KEY_FILE" -m "$work/payload"
+python scripts/update_catalogue.py "$work/payload" "$work/catalog.json" --signature "$work/payload.minisig"
+python scripts/publish_catalogue.py "$RUSHES_TEST_BLOODSHOT" "$work/catalog.json"
 ```
 
-4. Publish only the verified envelope. Check `rushes updates check --json` on a clean installation and
-   a machine with a previous list. Refresh signatures before expiry. For a withdrawal, give the reason
-   and the safe replacement. Include a tested route away from the withdrawn version.
+The [publisher](../../scripts/publish_catalogue.py) checks the ZIP size and SHA-256 against the
+installer's catalogue and verifies the signed list against `components/update-list.json` before contacting GitHub.
+It publishes the ZIP on `bloodshot-0.1.0`, then `catalog.json` on `catalog-v1`. Both are pre-releases
+with `--latest=false`. It leaves existing files alone. For later reviewed lists, repeat the signing
+steps and replace only the envelope with `gh release upload catalog-v1 "$work/catalog.json" --clobber`.
+
+## Check a clean install
+
+After 0.4.5 reaches PyPI, use Linux x64 with FFmpeg, ffprobe and jq. Empty data and cache folders
+force both downloads. Check the result even when the command succeeds. A failed check also returns JSON.
+
+```bash
+set -euo pipefail
+clean=$(mktemp -d)
+python3 -m venv "$clean/venv"
+source "$clean/venv/bin/activate"
+python -m pip install 'rushes[serve]==0.4.5'
+export RUSHES_DATA="$clean/data" RUSHES_CACHE="$clean/cache"
+rushes updates check --json | jq -e '.ok and .data.checked != null and .data.why == null and all(.data.items[]; .update == false)'
+jq -e '.serial == 1' "$RUSHES_DATA/updates/catalogue.json"
+rushes plugins install graphics/bloodshot --yes
+rushes plugins list --json | jq -e '.data.plugins[] | select(.id == "graphics/bloodshot") | .ready and .installed_version == "0.1.0"'
+```
+
+All three checks should print `true`. A ready film has passed its sample render.
 
 ## File format
 
