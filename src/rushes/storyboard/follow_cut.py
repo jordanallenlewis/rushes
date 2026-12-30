@@ -164,6 +164,8 @@ class Board:
             asked, got = [c["title"] for c in self.chapters["chapters"]], [c["title"] for c in edl["chapters"]]
             if got == asked:
                 done.append(pins.row(self.chapters))
+            elif not ctx.p("plan.chapters", True):
+                done.append(pins.row(self.chapters, "not_possible", "Chapters are turned off for this video."))
             else:
                 lost = [t for t in asked if t not in got]
                 why = "the video is too short for chapters, or they are too close together" if not got else (

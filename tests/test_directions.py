@@ -140,6 +140,7 @@ def test_cli_parse_without_a_model_says_it_was_not_applied(tmp_path, capsys):
     d = env["data"]
     assert rc == 0 and not d["understood"] and d["via"] is None and d["changes"] == []
     assert "NOT applied" in d["message"] and "no language model" in d["message"]
+    assert d["message"].count(".") == 1 and "Add captions" in d["message"]
 
 
 @pytest.mark.parametrize("args", [["--at", "nan"], ["--at", "inf"], ["--at", "-2"], ["--text", "x" * 3000]])

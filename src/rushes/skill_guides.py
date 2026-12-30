@@ -4,6 +4,7 @@ Invariants:
 - Measured exclusions always leave a job with skills. Test: tests/test_skills_kept.py::test_exclusions_cannot_empty_a_job
 - A model server named in the settings and started a moment ago is asked for its size, though nobody answered there before. Test: tests/test_model_wake.py::test_a_model_started_after_a_look_in_vain_is_asked_for_its_size
 - The house rules (skills/rushes/HOUSE.md) come after the last skill of every job and override it. Test: tests/test_skill_guides.py::test_house_rules_override_every_skill
+- A typed direction leaves room for a correction and an answer in the loaded window. Test: tests/test_skill_guides.py::test_a_direction_leaves_room_for_the_correction_and_a_complete_answer
 """
 
 from __future__ import annotations
@@ -237,15 +238,10 @@ def context(cfg: dict) -> int | None:
         return 0  # nobody listens there
     answer = reply_cache._props(base, llm.detect_timeout(cfg))
     props = answer or {}
-    for data in (props.get("default_generation_settings"), props):
-        if isinstance(data, dict):
-            for key in ("n_ctx", "context_length", "max_model_len"):
-                size = data.get(key)
-                if type(size) is int and size > 0:
-                    return size
     if answer is not None:  # it was busy at the last look and answers now: its list of models may say the size
         llm.forget_down(base)
-    return llm.model_window(cfg)
+    limits = llm.context_limit(props.get("default_generation_settings"), props), llm.model_window(cfg)
+    return min((size for size in limits if size), default=0)
 
 
 def _tokens(cfg: dict, text: str) -> int:
@@ -268,7 +264,8 @@ def _tokens(cfg: dict, text: str) -> int:
 
 def _free(cfg: dict, size: int) -> int:
     """Tokens for the request itself: the reply, the chat framing and the image patches are taken off first."""
-    return size - int(cfg.get("max_tokens", 1500)) - 128 - 1024 * len(cfg.get("images") or [])
+    correction = 64 if cfg.get("direction") and not cfg.get("repair") else 0
+    return size - int(cfg.get("max_tokens", 1500)) - 128 - 1024 * len(cfg.get("images") or []) - correction
 
 
 def _request(system: str, block: str, user: str, schema: dict | None) -> str:
@@ -295,8 +292,8 @@ def select(cfg: dict, system: str, user: str, schema: dict | None, *, anew: bool
         if free > 0 and need <= free:
             return block, rows
     if cfg.get("direction"):
-        # The configured answer length is a ceiling. Keep the short guidance whole and allow a brief correction.
-        available = free + int(cfg.get("max_tokens", 1500)) - need - 64
+        # The configured answer length is a ceiling. Keep the short guidance whole.
+        available = free + int(cfg.get("max_tokens", 1500)) - need
         if available >= 128:
             cfg["max_tokens"] = available
             return block, rows

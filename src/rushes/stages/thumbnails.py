@@ -10,7 +10,11 @@ Invariants:
 - Words that would cover a face get another edge, place or frame, else no words. Test: tests/test_thumbs_layouts.py::test_words_over_the_face_move_or_go
 - No picture is written twice; every card says when the take has fewer than asked for. Test: tests/test_thumbs_pictures.py::test_a_still_take_gives_one_card_and_says_so
 - Without a presenter, portraits and other pictures compete on one scale, outside every exclusion window. Test: tests/test_thumbs_without_face.py::test_a_strong_portrait_beside_the_edit_comes_first_and_never_from_an_excluded_span
-- A thumbnail far weaker than the best is left out, never the person's own usable choice, and one is always made. Test: tests/test_thumbs_fewer.py::test_a_weak_picture_is_left_out_and_the_result_says_so
+- A thumbnail far weaker than the best is left out, never the person's own usable choice. Test: tests/test_thumbs_fewer.py::test_a_weak_picture_is_left_out_and_the_result_says_so
+- A screen with no crop clear of private text cannot be picked or tried as a spare. Test: tests/test_thumbs_fewer.py::test_a_private_screen_is_neither_a_first_choice_nor_a_spare
+- When privacy leaves no frame, write no thumbnail and say why. Test: tests/test_thumbs_fewer.py::test_no_thumbnail_when_every_crop_shows_private_text
+- Private text found while scoring a picture must be located before using it. Test: tests/test_thumbs_fewer.py::test_private_text_seen_by_the_picker_is_not_forgotten
+- A face layout may show the whole source frame, so a private screen cannot supply its portrait. Test: tests/test_thumbs_fewer.py::test_a_private_screen_cannot_be_the_presenter_picture
 - Footage nobody presents fills the thumbnail in every style, and a line of words is on one thumbnail only. Test: tests/test_thumbs_burned.py::test_footage_nobody_presents_fills_three_different_covers_without_a_model
 - Words never lie over text burned into the footage. Test: tests/test_thumbs_burned.py::test_words_that_would_lie_over_burned_in_text_are_left_out
 - A drawn background only when no frame is usable; each missing thumbnail has its reason. Test: tests/test_thumbs_without_face.py::test_footage_with_no_usable_frame_says_why_it_got_a_drawn_cover
@@ -25,6 +29,7 @@ import json
 import shutil
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from copy import copy as shallow_copy
@@ -486,9 +491,10 @@ def _distinct_frames(
 ) -> list[dict]:
     """Check distinctness on a small preview. Extract only the winners at full resolution."""
     selected: list[dict] = []
+    blocked = set()
     for row in flattering_first(rows):
         at = float(row["t"])
-        if "shot" not in row and any(abs(at - old["t"]) < 0.45 for old in selected):
+        if at in blocked or ("shot" not in row and any(abs(at - old["t"]) < 0.45 for old in selected)):
             continue
         path = work / f"candidate-{len(selected) + 1}-{at:.3f}.png"
         value = None
@@ -503,6 +509,13 @@ def _distinct_frames(
                 path.unlink(missing_ok=True)
                 continue
         _grab(str(rush), at, path, exposure)
+        if row.get("screen"):
+            lines = ocr_lines(Image.open(path).convert("RGB"))
+            if any(is_private(text) for text, _, _ in lines or []):
+                blocked.add(at)
+                row["blocked"] = True
+                path.unlink()
+                continue
         selected.append({"t": at, "path": path, "phash": value, "score": row})
         if len(selected) >= count:
             break
@@ -914,24 +927,18 @@ def _band_frames(
     count: int,
     minimum: int,
     more: Callable[[int], list[dict]] | None = None,
-    prepare: Callable[[dict], None] = lambda _item: None,
+    prepare: Callable[[dict], bool] = lambda _item: True,
 ) -> tuple[list[dict], list[dict]]:
     """Up to ``count`` real frames for band thumbnails, presenter and footage alternating (presenter first) so the
     candidates differ in idea: flattering presenter picks at least ``MIN_GAP_S`` apart, then the edit's strongest
     B-roll frames that pass the plate gate, kept apart by perceptual hash. When those are too few, ``more(count)`` gives
-    ranked frames of the edit's other shots. ``prepare(item)`` measures a frame (``item["worth"]``): one far weaker than the
-    best gives its place to the next, and is returned in the second list."""
-    spare = count + SPARE_FRAMES if count > 1 else count
-    presenter: list[dict] = []
+    ranked frames of the edit's other shots. ``prepare(item)`` rejects unsafe frames and measures the rest (``item["worth"]``).
+    A frame far weaker than the best gives its place to the next and is returned in the second list."""
     flattering = [row for row in rows if frame_flattering(row)[0]]
     if any("shot" in row for row in rows):  # pictures have no measured expression: beside the person's own frame they stay
         flattering = [row for row in rows if row.get("manual") or "shot" in row]
-    for row in flattering or ([] if any(row.get("eye_open") is not None for row in rows) else rows):
-        at = float(row["t"])
-        if "shot" in row or all(abs(at - old["t"]) >= MIN_GAP_S for old in presenter):
-            presenter.append({"t": at, "row": row, "kind": "presenter"})
-        if len(presenter) >= spare:
-            break
+    candidates = flattering or ([] if any(row.get("eye_open") is not None for row in rows) else rows)
+    presenter = [{"t": float(row["t"]), "row": row, "kind": "presenter"} for row in candidates]
     footage: list[dict] = []
     hashes: list[int] = []
     for position, row in enumerate(broll, 1):
@@ -954,19 +961,25 @@ def _band_frames(
             yield from ({"t": float(row["t"]), "row": row, "kind": "presenter"} for row in more(count - len(picked)))
 
     own = None  # the person's own frame: a picture nearly the same as it is no second choice
-    for tried, item in enumerate(itertools.islice(pool(), spare), 1):
+    times: list[float] = []
+    for tried, item in enumerate(pool(), 1):
         if item["kind"] == "presenter":
+            if "shot" not in item["row"] and any(abs(item["t"] - t) < MIN_GAP_S for t in times):
+                continue
             item["path"] = _grab(str(rush), item["t"], work / f"band-{tried}-{item['t']:.3f}.png", exposure)
             if own is not None and "shot" in item["row"] and alike(own, _preview(item["path"]), minimum):
                 continue
-            if item["row"].get("manual"):
-                own = _preview(item["path"])
-        prepare(item)
+        if not prepare(item):
+            continue
+        if item["kind"] == "presenter":
+            times.append(item["t"])
+        if (item.get("row") or {}).get("manual"):
+            own = _preview(item["path"])
         picked.append(item)
         marks = offer.weak_rows([x.get("worth") or {} for x in picked], [x["worth"] for x in left_out])
         left_out += [x for x, weak in zip(picked, marks, strict=True) if weak]
         picked = [x for x, weak in zip(picked, marks, strict=True) if not weak]
-        if len(picked) >= count:
+        if len(picked) >= count or len(picked) + len(left_out) >= count + SPARE_FRAMES:
             break
     return picked, left_out
 
@@ -995,15 +1008,19 @@ FEW_PICTURES = "the rest of the edit is nearly the same picture, blurred, or too
 FEW_PORTRAITS = "no other frame has a sharp face with open eyes, and no shot without a face gives a usable picture"
 
 
-SCREEN_UNREAD = "the whole screen is shown: no text reader is installed to check a closer part for private words (ocr extra)"
-SCREEN_PRIVATE = "the screen shows text that looks private: check it before you publish"
+SCREEN_UNREAD = "Rushes could not check the screen for private words with a text reader, so it did not zoom in."
 
 
-def _missing(ctx: Ctx, cards: list[dict], count: int, why: str, weak: list[str] | None = None) -> dict:
+def _missing(ctx: Ctx, cards: list[dict], count: int, why: str, weak: list[str] | None = None, *, private: bool = False) -> dict:
     """What the artifact says about fewer thumbnails than asked for: ``missing`` (one plain reason each) and ``summary`` (the
     result in one line, which the studio shows; empty when none is missing). ``weak``: what was wrong with each picture
     that was left out as too weak. Also the stage's notice."""
     wanted = range(len(cards) + 1, count + 1)
+    if private and wanted:
+        result = "fewer thumbnails" if cards else "no thumbnail"
+        summary = f"Rushes made {result} because it could not crop out private text."
+        ctx.events.notice("warning", summary, stage="thumbnails")
+        return {"missing": [{"candidate": i, "reason": summary} for i in wanted], "summary": summary}
     reasons = [f"left out, too weak beside the best one: {what}" for what in weak or []][: len(wanted)]
     if weak:
         why = offer.too_weak(len(wanted))
@@ -1083,6 +1100,7 @@ def _band_thumbnails(
     ctx: Ctx,
     *,
     rows: list[dict],
+    private_lines: dict[float, Counter[str]],
     rush: Path,
     exposure: str | dict,
     presenter: dict,
@@ -1103,12 +1121,12 @@ def _band_thumbnails(
     unusable: list[dict] | None = None,
     pictures: bool = False,
     title_works: bool = True,
-) -> tuple[list[dict], float, list[str]]:
+) -> tuple[list[dict], float, dict]:
     """The headline-band style (`rushes.thumbs.band`): one real frame per candidate, one band, one line; or, with
     ``style = "poster"``, the same frames with one to three big words straight on the picture (`rushes.thumbs.poster`).
     ``position`` and ``words_share``: where the headline may go and how far it reaches. ``pictures``: nobody presents the
     video, so a line must be clear without them; ``title_works``: whether the title is such a line. Returns the cards, the seconds spent
-    drawing, and what was wrong with each picture left out as too weak."""
+    drawing, and the reasons for any missing thumbnails."""
     from ..thumbs.band import headline_words, render_band  # noqa: PLC0415
     from ..thumbs.cutout import detect_faces  # noqa: PLC0415
     from ..thumbs.poster import render_poster, resolve_font  # noqa: PLC0415
@@ -1154,37 +1172,56 @@ def _band_thumbnails(
             found_text[item["path"]] = burned.text_boxes(np.asarray(image, np.uint8))
         return found_text[item["path"]]
 
-    def prepare(item: dict) -> None:
+    blocked: set[float] = set()
+
+    def prepare(item: dict) -> bool:
         """Measure a frame on the one scale of pictures, and show the best part of a recorded screen."""
         row = item.get("row") or {}
-        if row.get("screen") or "strength" not in row:
-            image = Image.open(item["path"]).convert("RGB")
-            rgb = np.asarray(image, np.uint8)
-            faces = faces_of(item, image)
+        if item["t"] in blocked:
+            return False
+        if not row.get("screen") and "strength" in row:
+            item["worth"] = row
+            return True
+        image = Image.open(item["path"]).convert("RGB")
+        rgb = np.asarray(image, np.uint8)
+        faces = faces_of(item, image)
+        if row.get("screen"):
             tallest = max((face[3] for face in faces), default=0) / image.height
             subject = max((tallest - SMALL_FACE) / (FULL_FACE - SMALL_FACE), row.get("portrait") or 0)
-            if row.get("screen") and subject > 0.5:  # more a person than a screen: judged and framed as a picture of them
-                item["row"] = row = {k: v for k, v in row.items() if k not in ("screen", "strength", "scene")}
-        if row.get("screen"):
             lines = ocr_lines(image)
-            parts = screen_part(rgb, lines, canvas, places, quality, height_share=words_share, private=is_private, faces=faces)
-            if lines is None:
+            private = Counter(text for text, _, _ in lines or [] if is_private(text))
+            if item["t"] in private_lines and not private_lines[item["t"]] <= private:
+                blocked.add(item["t"])
+                return False
+            if subject > 0.5 and not private:
+                item["row"] = row = {k: v for k, v in row.items() if k not in ("screen", "strength", "scene")}
+            elif lines is None:
                 item["note"] = SCREEN_UNREAD
-            elif not parts:
-                item["private"] = SCREEN_PRIVATE
-            if parts:
+                box = _cover_view(rgb, canvas, False)
+                whole = offer.measure(rgb, box, position, faces, quality, height_share=words_share, screen=True)
+                item["row"] = row = {**row, **whole}
+            else:
+                parts = screen_part(
+                    rgb, lines, canvas, places, quality, height_share=words_share, private=is_private, faces=faces
+                )
+                if not parts:
+                    blocked.add(item["t"])
+                    return False
                 item["row"] = row = {**row, **parts[0]}
                 item["parts"] = parts[1:]
         if "strength" not in row:
             shown = _cover_view(rgb, canvas, closeup, faces)
             row = {**offer.measure(rgb, shown, position, faces, quality, height_share=words_share), "manual": row.get("manual")}
         item["worth"] = row
+        return True
 
     # a screen is judged on the part that shows, which takes reading it: not here
-    faint = offer.weak_rows([{} if row.get("screen") else row for row in rows], rows)
+    faint = offer.weak_rows([{} if row.get("screen") else row for row in rows])
     faint_rows = [row for row, weak in zip(rows, faint, strict=True) if weak]
     rows = [row for row, weak in zip(rows, faint, strict=True) if not weak]
     frames, left_out = _band_frames(rows, rush, exposure, broll, work, count, minimum, more, prepare)
+    if not frames and blocked:
+        return [], 0.0, _missing(ctx, [], count, why_few, private=True)
     if frames:  # without any, a drawn background and its own reason
         left_out += [{"t": row["t"], "worth": row} for row in [*faint_rows, *(unusable or [])]]
     notes: list[str] = []
@@ -1268,14 +1305,17 @@ def _band_thumbnails(
         spare = [
             r
             for r in flattering_first(rows)
-            if all(abs(float(r["t"]) - t) >= (0.001 if "shot" in r else MIN_GAP_S) for t in shown)
+            if float(r["t"]) not in blocked
+            and all(abs(float(r["t"]) - t) >= (0.001 if "shot" in r else MIN_GAP_S) for t in shown)
         ]
         for row in spare[:SPARE_FRAMES]:
             at = round(float(row["t"]), 3)
             if at not in grabbed:
                 path = _grab(str(rush), row["t"], work / f"alternate-{at:.3f}.png", exposure)
-                grabbed[at] = {"row": row, "kind": "presenter", "t": row["t"], "path": path}
-                prepare(grabbed[at])
+                item = {"row": row, "kind": "presenter", "t": row["t"], "path": path}
+                if not prepare(item):
+                    continue
+                grabbed[at] = item
             if not offer.weak_rows([grabbed[at]["worth"]], [f.get("worth") or {} for f in frames])[0]:
                 yield grabbed[at]
 
@@ -1465,8 +1505,6 @@ def _band_thumbnails(
             reasons.append(NO_MODEL)
         if changed and changed.startswith("no words"):
             reasons.append(changed)
-        if item.get("private"):
-            reasons.append(item["private"])
         if item["kind"] == "procedural":
             reasons.append("no real frame: a drawn background was used")
         cards.append(
@@ -1507,7 +1545,7 @@ def _band_thumbnails(
                 "frame_scores": {**(item.get("worth") or {}), **(item.get("row") or {})},
             }
         )
-    return cards, render_seconds, said_weak
+    return cards, render_seconds, _missing(ctx, cards, count, why_few, said_weak, private=bool(blocked))
 
 
 NO_FACE_CHECK = "no face detector to check the generated scene (install it with `rushes models fetch --core`)"
@@ -1904,7 +1942,7 @@ def thumbnails(ctx: Ctx) -> None:
         pins.record(ctx, "thumbnails", rows)
 
     if count <= 0:
-        follow("this taste makes no thumbnails (thumbnails.count)")
+        follow("This profile has thumbnails turned off.")
         write_artifact(
             ctx.o("thumbnails.json"),
             "thumbnails",
@@ -2006,9 +2044,8 @@ def thumbnails(ctx: Ctx) -> None:
 
     unusable: list[dict] = []  # shots whose best picture is black, washed out or blurred
     # Pictures come from the main recording: which of its pieces show a screen decides how they are framed and judged.
-    screens = (
-        [(p["src0"], p["src1"]) for p in _screen_pieces(ctx, edl, ingest)] if role == "main" and style_setting != "face" else []
-    )
+    screen_pieces = _screen_pieces(ctx, edl, ingest) if role == "main" or style_setting in ("face", "auto") else []
+    screens = [(p["src0"], p["src1"]) for p in screen_pieces] if role == "main" else []
     manual = edit.get("frame")
     why_not = ""
     if asked:
@@ -2047,6 +2084,7 @@ def thumbnails(ctx: Ctx) -> None:
     if asked:
         follow(why_not, **({} if why_not else {"source_t": round(float(asked["at"]) + offset, 3)}))
 
+    private_lines: dict[float, Counter[str]] = {}
     rows = (
         []
         if frames_wanted <= 0
@@ -2075,6 +2113,7 @@ def thumbnails(ctx: Ctx) -> None:
             headline=cover_words,
             screens=screens,
             unusable=unusable,
+            private_lines=private_lines,
         )
     )
     # A pause or a refined expression can move a face pick away from its original analysis sample.
@@ -2110,14 +2149,20 @@ def thumbnails(ctx: Ctx) -> None:
             headline=cover_words,
             screens=screens,
             unusable=unusable,
+            private_lines=private_lines,
         )
 
+    # Manual and portrait picks do not carry the picture picker's screen flag.
+    for row in rows:
+        if row["t"] in private_lines or any(a <= float(row["t"]) - offset <= b for a, b in screens):
+            row["screen"] = True
     if style in ("band", "poster"):
         report(PICK_SHARE, f"picked frames for the {'headline band' if style == 'band' else 'poster'}")
         band_started = time.monotonic()
-        cards, render_seconds, weak = _band_thumbnails(
+        cards, render_seconds, fewer = _band_thumbnails(
             ctx,
             rows=rows,
+            private_lines=private_lines,
             rush=rush,
             exposure=exposure,
             presenter=presenter,
@@ -2139,7 +2184,8 @@ def thumbnails(ctx: Ctx) -> None:
             pictures=pictures_only,
             title_works=title_works,
         )
-        fewer = _missing(ctx, cards, count, FEW_PICTURES if pictures_only else FEW_PORTRAITS, weak)
+        if asked and not why_not and not any(card["frame_scores"].get("manual") for card in cards):
+            follow("Rushes could not crop private text out of the chosen frame.")
         timings = {
             "pick": band_started - pick_started + (time.monotonic() - band_started - render_seconds),
             "score": 0.0,
@@ -2167,6 +2213,14 @@ def thumbnails(ctx: Ctx) -> None:
         ),
     ]
     distinct_count = len(candidates)
+    blocked = {row["t"] for row in rows if row.get("blocked")}
+    if asked and not why_not and manual is not None and manual + offset in blocked:
+        follow("Rushes could not crop private text out of the chosen frame.")
+    if blocked and not candidates:
+        timings = {"pick": time.monotonic() - pick_started, "score": 0.0, "cutout": 0.0, "render": 0.0}
+        fewer = _missing(ctx, [], count, FEW_PORTRAITS, private=True)
+        write_artifact(ctx.o("thumbnails.json"), "thumbnails", {"items": [], "lane": "cpu", "timings": timings, **fewer})
+        return
     if len(candidates) < count:
         log(f"WARNING: thumbnails: only {len(candidates)} distinct usable frame(s) for {count} requested candidates")
         if distinct_count:  # a generated scene makes a new picture around the same cut-out; a real frame shows once
@@ -2185,11 +2239,12 @@ def thumbnails(ctx: Ctx) -> None:
     report(PICK_SHARE, f"picked {distinct_count} distinct candidate frames")
 
     # Screen panels must come from confirmed pieces, even when a mixed take also has a presenter.
-    screens = _screen_pieces(ctx, edl, ingest)
-    context_analysis = candidate_analysis(ctx, {"pieces": screens}, ingest, redacted, "main")
+    context_analysis = candidate_analysis(ctx, {"pieces": screen_pieces}, ingest, redacted, "main")
     main_track = context_analysis["rushes"]["main"]
-    context_times = context_frames(context_analysis, Path(ingest["main"]), max(3, count), words=words) if screens else []
-    context_times = [t for t in context_times if usable(t - float(main_track.get("offset") or 0), screens, redacted)]
+    context_times = context_frames(context_analysis, Path(ingest["main"]), max(3, count), words=words) if screen_pieces else []
+    context_times = [
+        t for t in context_times if t not in blocked and usable(t - float(main_track.get("offset") or 0), screen_pieces, redacted)
+    ]
     context_paths = [
         _grab(str(ingest["main"]), at, work / f"context-{position}-{at:.3f}.png") for position, at in enumerate(context_times, 1)
     ]
@@ -2706,7 +2761,7 @@ def thumbnails(ctx: Ctx) -> None:
             "subject_stills": still_records,
             "staged": staged_record,
             "judge": verdict,
-            **_missing(ctx, cards, count, FEW_PICTURES if faceless else FEW_PORTRAITS, weak),
+            **_missing(ctx, cards, count, FEW_PICTURES if faceless else FEW_PORTRAITS, weak, private=bool(blocked)),
         },
     )
 

@@ -287,10 +287,12 @@ def named(approved: dict, meta: dict | None, thumbs: list[dict] | None, said: di
         got = str((meta.get("snippet") or {}).get("title") or "")
         same = got.casefold() == approved["title"].casefold()
         add("The title", "package", "" if same else f'it is "{got}", not "{approved["title"]}"')
-    if approved.get("thumbnail") and thumbs is not None and not thumbs:
-        out["how"].append({"what": "The thumbnail idea", "how": "not used: this taste makes no thumbnails", "seen": False})
-    elif approved.get("thumbnail") and thumbs is not None:
+    if approved.get("thumbnail") and thumbs is not None:
         row = next(iter(said.get("thumbnails") or []), {})
+        if not thumbs:
+            why = row.get("why") or "Rushes made no thumbnail"
+            out["how"].append({"what": "The thumbnail idea", "how": why.rstrip(".") + ".", "seen": False})
+            return out
         shown = [i.get("source_t") for i in thumbs]
         there = row.get("source_t") is not None and any(t is not None and abs(t - row["source_t"]) < 0.1 for t in shown)
         add("The thumbnail idea", "thumbnails", "" if there else "no thumbnail shows that moment")

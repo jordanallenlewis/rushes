@@ -51,9 +51,10 @@ def test_private_text_is_never_enlarged(canvas, secret):
     assert _parts(image, None, canvas) == [], "no text reader: the screen stays whole"
 
 
-def test_a_screen_full_of_private_text_has_no_part():
+@pytest.mark.parametrize("box", [(0.0, 0.0, 1920.0, 1080.0), None])
+def test_a_screen_full_of_private_text_has_no_part(box):
     image, _lines = scenes.desktop()
-    assert _parts(image, [("password: hunter2", 0.9, (0.0, 0.0, 1920.0, 1080.0))]) == []
+    assert _parts(image, [("password", 0.9, box)]) == []
 
 
 def test_the_other_parts_show_something_else():

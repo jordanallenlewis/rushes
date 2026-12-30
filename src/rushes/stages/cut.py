@@ -12,6 +12,7 @@ The words validator requires whole sentences and word boundaries. Other engines 
 so the scan covers every sentence overlapping a final piece.
 
 Invariants:
+- Turning chapters off also hides approved storyboard chapters. Test: tests/test_storyboard_bind.py::test_chapters_are_where_the_storyboard_has_them
 - Without confirmed English keep the whole recording, except for privacy and manual edits. Test: tests/test_keep_speech.py::test_manual_and_private
 - Give a whole opening word room at the recording boundary. Test: tests/test_edges.py::test_recording_head_has_room_for_finished_bus
 - Play chosen scripted takes in script order. Test: tests/test_script_takes.py::test_cut_plays_the_five_chosen_takes_in_script_order
@@ -2735,7 +2736,9 @@ def build_edl(
             confidence=1.0,
         )
     approved = board or whole_board
-    if approved is not None and approved.chapters:
+    if not ctx.p("plan.chapters", True):
+        plan = {**plan, "chapters": []}
+    elif approved is not None and approved.chapters:
         plan = {**plan, "chapters": approved.chapter_rows(words)}
     chs, ch_probs = chapters_out(plan, pieces, every, kept, total, ctx) if plan.get("chapters") else ([], [])
     if ch_probs:
@@ -3057,6 +3060,7 @@ def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
         "captions.clean_repeats",
         "audio.joins",
         "audio.crossfade_ms",
+        "plan.chapters",
         "plan.chapter_min_gap",
         "plan.min_chapters",
         "intro.place",

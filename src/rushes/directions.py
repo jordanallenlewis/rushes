@@ -33,6 +33,7 @@ MAX_TEXT = sentence_ref.MAX_TEXT
 NOT_APPLIED = "NOT applied"
 KEPT = "It stays a note for whoever drives Rushes."
 TRY_CHANGE = "I can't change that yet, but you can try “Add captions”."
+NO_ROOM = "The editing skills do not fit in this model, but you can try “Add captions”."
 # where the captions' last line usually sits (captions.position, a share of the height from the top) for a named place;
 # on a real edit `caption_faces.settle` takes the nearest line there that stays clear of faces
 CAPTION_PLACES = {"top": 0.2, "middle": 0.55, "bottom": 0.879}
@@ -348,11 +349,20 @@ def parse(
         entry = {"id": selected, "rev": item["rev"], "action": "reject"}
         change = _change(entry, sec, text, item.get("out0"), item)
         return {"understood": True, "changes": [change], "message": text}
-    captions = r"(?:the )?(?:captions|subtitles)"
-    if re.fullmatch(rf"(?:add|enable|show|turn on) {captions}|(?:turn )?{captions} on", s):
-        s = "captions: every sentence"
-    elif re.fullmatch(rf"(?:no|remove|disable|turn off) {captions}|(?:turn )?{captions} off", s):
-        s = "captions: off"
+    for noun in ("chapters", "captions", "subtitles"):
+        target = rf"(?:the )?{noun}"
+        if re.fullmatch(rf"(?:add|enable|show|turn on) {target}|(?:turn )?{target} on", s):
+            enabled = True
+        elif re.fullmatch(rf"(?:no|remove|disable|turn off) {target}|(?:turn )?{target} off", s):
+            enabled = False
+        else:
+            continue
+        if noun != "chapters":
+            s = "captions: every sentence" if enabled else "captions: off"
+            break
+        say = "Add chapters" if enabled else "Remove chapters"
+        change = {"profile": {"plan.chapters": enabled}, "say": say, "stage": "plan", "t": None}
+        return {"understood": True, "changes": [change], "message": say}
     sound = r"(?:the )?(music|sound effects|sfx)"
     if match := re.fullmatch(rf"(?:turn off|disable|mute) {sound}|(?:turn )?{sound} off", s):
         music = (match[1] or match[2]) == "music"
@@ -756,9 +766,9 @@ def parse_to_run(
     from . import disclosure, job_report, keep_style, review_pack  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
     from .contract import RushesError  # noqa: PLC0415
-    from .llm import Provider  # noqa: PLC0415
+    from .llm import LLMError, NoRoom, Provider  # noqa: PLC0415
     from .overlays import live  # noqa: PLC0415
-    from .profiles import with_take_values  # noqa: PLC0415
+    from .profiles import take_locks, with_take_values  # noqa: PLC0415
     from .standing import standing  # noqa: PLC0415
 
     if len(text) > MAX_TEXT:
@@ -786,10 +796,17 @@ def parse_to_run(
         sentences=list(read_artifact(sp, "sentences")) if sp.exists() else None,
         meant=meant,
     )
+    if r.get("unavailable"):
+        msg = "That choice is no longer available, but you can pick another one."
+        return {**r, "refused": True, "via": "rules", "text": text, "message": msg}
     if r.get("options"):  # The question already says how far the setting reaches.
         return {**r, "via": "rules", "text": text}
     if r["understood"]:
+        locked = take_locks(base_profile.get("locks"))
         for c in r["changes"]:  # this take's own answer: its cut may not read the music
+            if locked.intersection(c.get("profile", {})):
+                msg = "This setting is locked, but you can change it with another profile."
+                return {"understood": False, "refused": True, "changes": [], "message": msg, "via": "rules", "text": text}
             if fb._section(str((c.get("decision") or {}).get("id", ""))) == "sound":
                 c["stage"] = stage_of("sound", _index(pack).get(c["decision"]["id"], ("", {}))[1], ctx)
         return {**r, "via": "rules", "text": text}
@@ -802,24 +819,29 @@ def parse_to_run(
     # edits.json never picks where notes go.
     provider = Provider({**base_profile.section("llm"), "job": "notes", "direction": True})
     if not getattr(provider, "enabled", False):
-        msg = f"{NOT_APPLIED}: {why}. There is no language model set up ([llm] in the profile) to read it. {KEPT}"
+        msg = f"This was {NOT_APPLIED} because no language model is available, but you can try “Add captions”."
         return {**r, "via": None, "text": text, "message": msg}
     ep = take / "edits.json"
     take_prof = with_take_values(
         base_profile, (read_artifact(ep, "edits") if ep.exists() else {}).get("profile") or {}, "edits.json"
     )
     t = float(at or 0.0)
-    for_agent = {"notes": [{"t": t, "text": text, "near": fb._near(pack, t)}], "text": None, "unmapped": []}
+    near = [selected] if selected and selected in _index(pack) else fb._near(pack, t)
+    for_agent = {"notes": [{"t": t, "text": text, "near": near}], "text": None, "unmapped": []}
     context = standing(take, run, pack, base_profile, messages, structure_only=structure_only)
     if structure_only:
         # Automatic directions expose only validated references and times to the proposer.
         # Keep the real pack for validation and human-readable explanations.
         for_agent["structure_only"] = True
-        if selected and selected in _index(pack):
-            for_agent["notes"][0]["near"] = [selected]
     try:
         with disclosure.bound(ctx):
             props, prof, warns = fb.propose(provider, pack, for_agent, take_prof, context)
+    except NoRoom:
+        if structure_only:
+            raise
+        return {**r, "via": None, "text": text, "message": NO_ROOM, "warnings": [NO_ROOM]}
+    except LLMError:
+        return {**r, "via": None, "text": text, "message": TRY_CHANGE}
     finally:
         job_report.keep_notes(ctx)
     changes = []

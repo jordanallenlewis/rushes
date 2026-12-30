@@ -670,6 +670,52 @@ def test_model_list_context_and_tokenizer(monkeypatch):
         llm.reset_probes()
 
 
+@pytest.mark.parametrize("source", ["models", "props", "cache", "local"])
+def test_a_direction_leaves_room_for_the_correction_and_a_complete_answer(monkeypatch, source):
+    from rushes import skill_guides
+
+    cfg = dict(provider="openai-compatible", base_url=llm.DEFAULT_LOCAL_URLS[0], job="notes", direction=True, max_tokens=1500)
+    if source == "local":
+        cfg["model"] = "local"
+    schema = {"type": "object"}
+    user = "Keep only the ice age comparison."
+    size = 16_384
+    block = skill_guides.guidance("notes")[0]
+    # A server reports both its maximum capacity and the smaller window actually loaded.
+    extra = size - 128 - 192 - len(skill_guides._request("s", block, user, schema).encode())
+    user += " " * extra
+    limits = []
+
+    def reply(req, **kw):
+        if req.full_url.endswith("/models"):
+            if source == "models":
+                return BytesIO(b'{"data":[{"id":"demo","context_length":65536,"max_model_len":16384}]}')
+            return BytesIO(b'{"data":[{"id":"demo","max_model_len":65536,"n_ctx":16384}]}')
+        if req.full_url.endswith("/props") and source == "props":
+            return BytesIO(b'{"context_length":65536,"max_model_len":16384}')
+        if req.full_url.endswith("/props") and source == "local":
+            return BytesIO(b'{"context_length":65536}')
+        if not req.full_url.endswith("/chat/completions"):
+            return BytesIO(b"{}")
+        body = json.loads(req.data)
+        used = sum(len(m["content"].encode()) for m in body["messages"]) + len(json.dumps(schema))
+        limits.append(body["max_tokens"])
+        assert 128 <= limits[-1] <= size - used - 128
+        content = '{"decisions": [' if len(limits) == 1 else '{"decisions": []}'
+        return BytesIO(json.dumps({"choices": [{"message": {"content": content}}]}).encode())
+
+    monkeypatch.setattr(llm._DIRECT, "open", reply)
+    llm.reset_probes()
+    try:
+        if source == "cache":
+            reply_cache._guidance_key(cfg, ("s", user, schema))
+        answer = llm.ask_json(llm.Provider(cfg), "s", user, schema)
+        assert answer == {"decisions": []} and len(limits) == 2
+        assert cfg["max_tokens"] == 1500
+    finally:
+        llm.reset_probes()
+
+
 def test_signed_in_full(tmp_path, monkeypatch):
     from rushes import skill_guides
     from tests.test_plan_package_text import _sentences
