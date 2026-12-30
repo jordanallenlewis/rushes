@@ -97,6 +97,11 @@ def test_crashing_child_is_an_engine_error(tmp_path):
     assert found.value.kind == "failed"
 
 
+def test_a_child_that_ends_slowly_still_tells_its_exit_code(tmp_path):
+    with pytest.raises(EngineError, match="exited with code 23"):
+        _run(_worker(tmp_path), "d", WorkerIsolationReq("slow_crash", 2.5))
+
+
 def test_cross_process_infer_lock_serializes_split_style_inference(tmp_path):
     worker = _worker(tmp_path)
     got: list[WorkerIsolationRes] = []
