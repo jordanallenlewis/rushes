@@ -7,6 +7,17 @@ writes them in below.
 
 <!-- changelog fragments go below this line at release -->
 
+## [0.4.7] - 2026-12-30
+
+Rushes 0.4.7 is a small fix release. We recommend it to everyone.
+
+    pip install -U rushes
+
+### Fixed
+
+- Recordings whose picture begins later or ends earlier than the take are now checked at every moment the edit shows them, the cover included.
+
+
 ## [0.4.6] - 2026-12-30
 
 Rushes 0.4.6 cuts people out with cleaner edges, keeps faces in the frame of a Short, and starts you off with sixteen tastes.

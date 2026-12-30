@@ -43,7 +43,7 @@ def test_thumbnail_candidates_never_come_from_a_scan_drop(tmp_path):
     ctx = _cut_ctx(tmp_path, TAKE, VOICE, 12.0)
     ctx.w("scan.json").write_text(json.dumps({"enabled": True, "hits": [], "review": [], "prohibited": [[*DROP, "scan"]]}))
     edl = build_edl(ctx)
-    assert any(a <= DROP[0] and b >= DROP[1] for a, b in redaction_windows(ctx, edl["pieces"]))
+    assert any(a <= DROP[0] and b >= DROP[1] for a, b in redaction_windows(ctx, edl["pieces"], {}))
 
 
 def test_a_planted_signal_in_a_dropped_sentence_reaches_no_audio_output(tmp_path):
