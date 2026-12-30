@@ -257,7 +257,10 @@ def test_clean_install(tmp_path_factory, monkeypatch, name):
         assert Path(util.jload(root / tools.MANIFEST)["node"]).samefile(private)
         check_browser_children(data, str(private))
     expected = np.fromfile(reference, np.uint8).reshape(films[0].shape)
-    _compare(name + " scene", pictures, np.fromfile(full, np.uint8).reshape(pictures.shape))
+    linux = np.fromfile(full, np.uint8).reshape(pictures.shape)
+    # When the comparison fails, the workflow keeps every 30th picture of both systems.
+    np.savez_compressed(reference.with_suffix(f".{SYSTEM}.npz"), linux=linux[29::30], here=pictures[29::30])
+    _compare(name + " scene", pictures, linux)
     _compare(name, films[0], expected)
     path = data / "plugin.zip"
     _cache_update(monkeypatch, _release(installed, root, path), path)

@@ -130,6 +130,9 @@ jobs:
           uv run --frozen --extra serve python -m pytest -q -s --basetemp=plugin-tmp \
             tests/test_text_plugin_systems.py::test_clean_install tests/test_plugins_studio.py::test_windows_install_has_no_console \
             tests/test_plugin_launcher.py::test_cancel_stops_children tests/test_plugin_launcher.py::test_windows_hides_adapter_and_film
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with: {name: "text-plugin-difference-${{ matrix.target }}", path: plugin-films/*.npz, retention-days: 3}
 
   text-and-commands:
     name: windows text and commands
