@@ -174,6 +174,24 @@ def test_the_studios_job_sees_only_what_it_says_it_reads():
     )
 
 
+def test_the_studio_job_gets_every_file_the_studio_names():
+    """A file the checkout leaves out is only a warning in the build: its picture or film is then missing in a test."""
+    named = set()
+    for f in (ROOT / "ui").rglob("*"):
+        rel = f.relative_to(ROOT)
+        if f.suffix not in (".svelte", ".ts", ".mjs", ".css") or {"node_modules", "dist"} & set(rel.parts):
+            continue
+        text = f.read_text(encoding="utf-8")
+        named |= {
+            os.path.normpath(rel.parent / m).replace(os.sep, "/")
+            for m in re.findall(r"""['"(]((?:\.\./)+[\w@./-]+)['")]""", text)
+        }
+        named |= {"/".join(re.findall(r"'([^']+)'", m)) for m in re.findall(r"path\.join\(REPO,([^)]*)\)", text)}
+    files = {n for n in named if not n.startswith(("ui/", "..")) and (ROOT / n).is_file()}
+    assert "examples/example-interview/setup.mp4" in files
+    assert not [n for n in sorted(files) if not any(n == p or (p.endswith("/") and n.startswith(p)) for p in affected.UI_INPUTS)]
+
+
 @pytest.mark.parametrize(
     ("workflow", "job", "condition"),
     [
