@@ -1,4 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/svelte';
+import PluginChoice from '../../src/components/PluginChoice.svelte';
+import PluginSettings from '../../src/components/PluginSettings.svelte';
+import { app } from '../../src/lib/app.svelte';
 import { planPlugins } from '../../src/lib/setupPlugins';
 import { SetupDownloads } from '../../src/lib/setupDownloads.svelte';
 import { tools } from '../../src/lib/tools.svelte';
@@ -13,7 +17,39 @@ const other = { ...fresh, id: 'graphics/hyperframes' };
 const storage = { ram: 16, desktop: true, disks: [{ label: 'Models', path: '', disk: 1, free: 200, ok: true }] };
 const online = { offline: false, metered: false };
 
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it.each([true, false])('shows the processor film and its size only where available (installable %s)', async installable => {
+  const film = {
+    ...fresh, id: 'graphics/bloodshot', name: 'Bloodshot', systems: ['linux-x64', 'win-x64', 'darwin-arm64'],
+    dependencies: ['NumPy'], backends: ['cpu'], installable,
+    installed_estimate_bytes: installable ? 706345 : 0, download_bytes: installable ? 706661 : 0,
+    reason: installable ? '' : 'Bloodshot has no package for this system and processor.',
+  };
+  vi.spyOn(app.client, 'plugins').mockResolvedValue({ owner: true, plugins: [film] });
+  render(PluginSettings);
+  const row = await screen.findByRole('region', { name: 'Bloodshot' });
+  expect(row).toHaveTextContent('Linux x64, Windows x64, Mac with Apple silicon');
+  expect(row).toHaveTextContent('This plugin runs on the processor without a graphics card.');
+  if (installable) {
+    expect(row).toHaveTextContent('About 707 KB to download');
+    expect(screen.getByRole('button', { name: 'Install' })).toBeVisible();
+  } else {
+    expect(row).toHaveTextContent(film.reason);
+    expect(row).not.toHaveTextContent('after installation');
+    expect(screen.queryByRole('button', { name: 'Install' })).toBeNull();
+  }
+});
+
+it('keeps the package size in kilobytes on the storyboard when a chosen film is missing', () => {
+  const film = { id: 'graphics/bloodshot', name: 'Bloodshot', params: {}, installable: true, download_bytes: 706661 };
+  const b = {
+    answer: { plugins: { scene: film }, plugin_owner: true },
+    entries: { 'beats/scene/plugin': { id: film.id, decision: 'use' } }, settled: true, poster: () => null,
+  };
+  render(PluginChoice, { b: b as never, id: 'scene', readOnly: false });
+  expect(screen.getByRole('button', { name: 'Install here · 707 KB' })).toBeEnabled();
+});
 
 it('includes installed plugins without charging for their files and preserves an empty selection', () => {
   const rows = [fresh, ready];

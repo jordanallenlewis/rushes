@@ -5,6 +5,7 @@ Invariants:
 - Cinetic and Bloodshot bind their glow effects to the installed OpenCV build. Test: tests/test_plugin_inventory.py::test_glow_helpers
 - A personal copy is never a managed install. Test: tests/test_plugin_inventory.py::test_personal
 - Setup suggests only reviewed CPU builds that fit together. Test: tests/test_plugin_inventory.py::test_setup_space
+- A missing Bloodshot package never falls back to another system. Test: tests/test_bloodshot.py::test_no_package
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import stat
@@ -113,7 +115,7 @@ def _pinned(spec: dict, files: dict, root: Path) -> bool:
         if not FILES <= files.keys() or not os.access(root / PROGRAM, os.X_OK):
             return False
         if "tree_sha256" not in pins:
-            return files == pins["contents"]
+            return files == pins.get("contents")
     if "tree_sha256" in pins:
         if spec["id"] == "graphics/cinetic" and not {"scripts/kinetic.py", "scripts/lettering.py", "LICENSE"} <= files.keys():
             return False
@@ -238,7 +240,22 @@ def _room(path: Path) -> tuple[int, int]:
 
 
 def _why(spec: dict, root: Path, ready: bool, work: Path | None) -> str:
-    if tools._platform() not in spec["systems"]:
+    system = tools._platform()
+    if spec["id"] == "graphics/bloodshot" and system == "darwin-arm64":
+        major = platform.mac_ver()[0].partition(".")[0]
+        if major.isdigit() and int(major) < 13:
+            return "Bloodshot needs macOS 13 or newer."
+    pins = spec["files"]
+    if spec["id"] == "graphics/bloodshot" and not ready and "tree_sha256" not in pins and pins.get("reviewed") is not True:
+        from .engines import bloodshot
+
+        try:
+            bloodshot.package_path(spec)
+        except RushesError as exc:
+            return exc.message
+        except OSError:
+            return "Rushes could not read the Bloodshot package on this computer."
+    if system not in spec["systems"]:
         return f"{spec['name']} has no tested build for this system and processor."
     if not _safe_root(root):
         return "The plugin folder is a link. Choose a local folder for Rushes."

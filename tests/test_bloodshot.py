@@ -3,7 +3,9 @@
 import hashlib
 import io
 import os
+import platform
 import shutil
+import struct
 import zipfile
 from dataclasses import replace
 from pathlib import Path
@@ -14,6 +16,7 @@ import pytest
 
 from rushes import (
     models,
+    newest,
     plugin_catalogue,
     plugin_install,
     plugin_inventory,
@@ -21,6 +24,8 @@ from rushes import (
     plugin_render,
     plugin_samples,
     templates,
+    toolreport,
+    tools,
     util,
     versions,
 )
@@ -34,10 +39,78 @@ from rushes.templates.lint import lint_template
 EID = "graphics/bloodshot"
 
 
-def test_install(tmp_path, monkeypatch):
+def test_release_commands():
+    from scripts.bloodshot.build import TARGETS
+
+    assert set(TARGETS) == {p["name"] for p in plugin_catalogue.bloodshot_packages().values()}
+    check = (Path(__file__).parents[1] / "scripts/bloodshot/check-windows.ps1").read_text(encoding="utf-8")
+    for scene, template, params in (
+        ("layers", "three-layers/clean", {"order": "123", "spacing": 0.45}),
+        ("orbit", "orbit/clean", {}),
+    ):
+        req = GraphicsReq(templates.resolve(template), params, 1, 12, 320, 180)
+        numbers = bloodshot.command(Path("."), "cpu", req)[-1]
+        assert f"Test-BloodshotScene {scene} '{numbers}'" in check
+
+
+def _check_mac_signature(film):
+    """Read Zig's single ad hoc CodeDirectory and check every signed page without running the Mac film."""
+    magic, cpu, _, _, count = struct.unpack_from("<5I", film)
+    assert (magic, cpu) == (0xFEEDFACF, 0x0100000C)  # 64-bit Mach-O, arm64
+    offset = 32
+    for _ in range(count):
+        command, size = struct.unpack_from("<II", film, offset)
+        if command == 0x1D:  # LC_CODE_SIGNATURE
+            start, length = struct.unpack_from("<II", film, offset + 8)
+            signature = film[start : start + length]
+            magic, total, entries, slot, directory = struct.unpack_from(">5I", signature)
+            assert magic == 0xFADE0CC0 and total <= len(signature) and (entries, slot) == (1, 0)
+            magic, _, _, flags, table, _, _, pages, limit = struct.unpack_from(">9I", signature, directory)
+            assert magic == 0xFADE0C02 and flags & 2 and limit == start  # CS_ADHOC
+            width, kind, _, shift = struct.unpack_from(">4B", signature, directory + 36)
+            assert (width, kind) == (32, 2)  # SHA-256
+            step = 1 << shift
+            hashes = b"".join(hashlib.sha256(film[i : min(i + step, limit)]).digest() for i in range(0, limit, step))
+            assert signature[directory + table : directory + table + pages * width] == hashes
+            return
+        offset += size
+    pytest.fail("The Mac film has no code signature.")
+
+
+@pytest.mark.smoke
+def test_release_packages(monkeypatch):
+    if not (folder := os.getenv("RUSHES_TEST_BLOODSHOT_PACKAGES")):
+        pytest.skip("needs all three processor ZIPs from the release build")
+    for system, package in plugin_catalogue.bloodshot_packages().items():
+        monkeypatch.setattr(tools, "_platform", lambda system=system: system)
+        spec = plugin_catalogue.plugin(EID)
+        archive = Path(folder) / package["name"]
+        assert archive.stat().st_size == spec["download_bytes"]
+        assert plugin_catalogue.digest(archive) == spec["files"]["archive_sha256"]
+        with zipfile.ZipFile(archive) as release:
+            assert release.namelist() == list(spec["files"]["contents"])
+            assert sum(i.file_size for i in release.infolist()) == spec["installed_estimate_bytes"]
+            for info in release.infolist():
+                assert info.date_time == (1980, 1, 1, 0, 0, 0)
+                data = release.read(info)
+                assert hashlib.sha256(data).hexdigest() == spec["files"]["contents"][info.filename]
+            if system == "darwin-arm64":
+                _check_mac_signature(release.read("film"))
+            elif system == "win-x64":
+                film = release.read("film.exe")
+                assert film.startswith(b"MZ") and b"_setmode\0" in film
+                assert b"winpthread" not in film.lower()
+
+
+@pytest.mark.parametrize("system", ["linux-x64", "win-x64", "darwin-arm64"])
+def test_install(tmp_path, monkeypatch, system):
     """A cached archive still needs both notices and all three file hashes."""
+    monkeypatch.setattr(tools, "_platform", lambda: system)
+    program = "film.exe" if system == "win-x64" else "film"
+    monkeypatch.setattr(bloodshot, "PROGRAM", program)
+    monkeypatch.setattr(bloodshot, "FILES", {program, "LICENSE", "THIRD-PARTY-NOTICES.md"})
     spec = plugin_catalogue.plugin(EID)
-    archive = util.user_data_dir() / "downloads/bloodshot/bloodshot-scenes-linux-x64.zip"
+    archive = util.user_data_dir() / "downloads/bloodshot" / spec["files"]["name"]
     archive.parent.mkdir(parents=True)
     monkeypatch.setattr(models, "_download", lambda *_a, **_kw: pytest.fail("unexpected network access"))
 
@@ -66,6 +139,81 @@ def test_install(tmp_path, monkeypatch):
     assert plugin_inventory._pinned(spec, files, root)
     (root / bloodshot.PROGRAM).write_bytes(b"different film")
     assert not plugin_inventory._pinned(spec, plugin_inventory._files(root)[0], root)
+
+
+@pytest.mark.parametrize("system", ["linux-arm64", "win-arm64", "darwin-x64", "other-x64"])
+def test_no_package(tmp_path, monkeypatch, system):
+    monkeypatch.setattr(tools, "_platform", lambda: system)
+    monkeypatch.setattr(models, "_download", lambda *_a, **_kw: pytest.fail("unexpected network access"))
+    offer = plugin_inventory.status(EID)
+    assert not offer["ready"] and not offer["installable"] and not offer["files"]
+    assert offer["download_bytes"] == offer["installed_estimate_bytes"] == 0
+    assert offer["reason"] == "Bloodshot has no package for this system and processor."
+    with pytest.raises(RushesError, match="no package"):
+        plugin_install.install(EID)
+    with pytest.raises(RushesError, match="no package"):
+        bloodshot.install(plugin_catalogue.plugin(EID), tmp_path / "files")
+
+
+def test_package_for_another_system(tmp_path, monkeypatch):
+    # Both archives use the name "film". A Linux manifest must not enable a Mac download.
+    monkeypatch.setattr(tools, "_platform", lambda: "linux-x64")
+    linux = plugin_catalogue.plugin(EID)
+    monkeypatch.setattr(tools, "_platform", lambda: "darwin-arm64")
+    monkeypatch.setattr(models, "_download", lambda *_a, **_kw: pytest.fail("wrong download"))
+    with pytest.raises(RushesError, match="no package"):
+        bloodshot.install(linux, tmp_path / "files")
+
+
+def test_old_mac(monkeypatch):
+    monkeypatch.setattr(tools, "_platform", lambda *_: "darwin-arm64")
+    monkeypatch.setattr(platform, "mac_ver", lambda: ("12.7.6", (), "arm64"))
+    offer = plugin_inventory.status(EID)
+    assert not offer["installable"] and "macOS 13" in offer["reason"]
+    assert toolreport.machine(lambda _, default=None: default)["Bloodshot"] == (False, offer["reason"])
+
+
+@pytest.mark.parametrize("system", ["win-x64", "darwin-arm64"])
+def test_pending_release(tmp_path, monkeypatch, system):
+    monkeypatch.setattr(tools, "_platform", lambda: system)
+    monkeypatch.setattr(models, "_download", lambda *_a, **_kw: pytest.fail("unexpected network access"))
+    spec = plugin_catalogue.plugin(EID)
+    spec["files"]["reviewed"] = False
+    monkeypatch.setattr(plugin_inventory, "plugin", lambda _: spec)
+    offer = plugin_inventory.status(EID)
+    assert not offer["installable"] and "still being tested" in offer["reason"]
+    archive = util.user_data_dir() / "downloads/bloodshot" / spec["files"]["name"]
+    archive.parent.mkdir(parents=True)
+    archive.write_bytes(bytes(spec["download_bytes"]))
+    with pytest.raises(RushesError, match="still being tested"):
+        bloodshot.install(spec, tmp_path / "files")
+
+    def unreadable(_):
+        raise PermissionError
+
+    monkeypatch.setattr(models, "digest", unreadable)
+    assert "could not read" in plugin_inventory.status(EID)["reason"]
+
+
+@pytest.mark.parametrize("system", ["linux-x64", "win-x64", "darwin-arm64"])
+def test_download(tmp_path, monkeypatch, system):
+    monkeypatch.setattr(tools, "_platform", lambda: system)
+    spec = plugin_catalogue.plugin(EID)
+    spec["files"]["reviewed"] = True
+    pin = plugin_catalogue.bloodshot_packages()[system]
+
+    def download(package, target, name, *, resume):
+        assert resume and name == "Bloodshot"
+        assert package["name"] == pin["name"] == target.name
+        assert package["url"] == f"{newest.RELEASES}/download/bloodshot-{spec['version']}/{pin['name']}"
+        assert package["size"] == pin["download_bytes"] and package["sha256"] == pin["archive_sha256"]
+        target.parent.mkdir(parents=True)
+        target.write_bytes(bytes(package["size"]))  # Right size, wrong digest.
+
+    monkeypatch.setattr(models, "_download", download)
+    with pytest.raises(RushesError, match="does not match the reviewed release"):
+        bloodshot.install(spec, tmp_path / "files")
+    assert not (tmp_path / "files").exists()
 
 
 def test_straight_alpha():
@@ -202,8 +350,8 @@ def test_cpu_film(tmp_path, monkeypatch):
 
     archive = os.getenv("RUSHES_TEST_BLOODSHOT")
     if not archive:
-        pytest.skip("needs the reviewed Linux film archive")
-    target = util.user_data_dir() / "downloads/bloodshot/bloodshot-scenes-linux-x64.zip"
+        pytest.skip("needs the film archive for this system")
+    target = util.user_data_dir() / "downloads/bloodshot" / plugin_catalogue.plugin(EID)["files"]["name"]
     target.parent.mkdir(parents=True)
     shutil.copyfile(archive, target)
     monkeypatch.setattr(models, "_download", lambda *_a, **_kw: pytest.fail("unexpected network access"))

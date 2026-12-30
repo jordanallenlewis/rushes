@@ -121,8 +121,8 @@ def test_plugins_in_one_approved_edit(tmp_path, monkeypatch, capsys, plugins, sc
 
     if BLOODSHOT in plugins:
         if not (film := os.getenv("RUSHES_TEST_BLOODSHOT")):
-            pytest.skip("needs the reviewed Linux film archive")
-        cached = util.user_data_dir() / "downloads/bloodshot/bloodshot-scenes-linux-x64.zip"
+            pytest.skip("needs the film archive for this system")
+        cached = util.user_data_dir() / "downloads/bloodshot" / status(BLOODSHOT)["files"]["name"]
         cached.parent.mkdir(parents=True)
         shutil.copyfile(film, cached)
     elif not all(status(eid)["ready"] for eid in plugins):

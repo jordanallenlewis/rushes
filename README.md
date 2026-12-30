@@ -51,7 +51,9 @@ video with Shorts and thumbnails. For English speech it can also cut silences, r
   made again.
 - **Choose a plugin for a scene.** Setup selects compatible plugins for new projects. [Compare examples](docs/how-to/plugins.md)
   of Cinetic title waves, HyperFrames words timed to speech over a moonlit landscape and a Bloodshot orbit in 3D.
-  Untick any you don’t want.
+  Bloodshot draws the orbit and three layers on the processor. The Linux x64 package has passed review.
+  The packages for Windows x64 and Macs with Apple silicon still need [release checks](docs/reference/bloodshot.md).
+  You can untick any plugin you don’t want.
   The storyboard asks before using one on a scene. Built-in tools work offline.
   Review shows which version drew it. [Settings → Updates](docs/how-to/plugins.md#check-for-updates)
   keeps approved videos on the versions you chose.

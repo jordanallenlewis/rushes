@@ -22,6 +22,7 @@ Invariants:
 - Refuse a managed program unless its whole manifest agrees. Test: tests/test_plugin_launcher.py::test_mismatched_manifest
 - A managed plugin grant never runs a program found on PATH. Test: tests/test_plugin_selection.py::test_no_path_substitute
 - Stop the job and its children on cancellation. Test: tests/test_plugin_launcher.py::test_cancel_stops_children
+- Managed plugins start without a console. Test: tests/test_plugin_launcher.py::test_windows_hides_adapter_and_film
 """
 
 from __future__ import annotations
@@ -313,7 +314,7 @@ class SubprocessEngine:
                         encoding="utf-8",
                         errors="replace",
                         start_new_session=POSIX,
-                        creationflags=procs.start_flags(),  # Windows: suspended until it is in its Job Object
+                        creationflags=procs.start_flags() | (getattr(subprocess, "CREATE_NO_WINDOW", 0) if managed else 0),
                     )
                     try:
                         limits = (self.limits.processes, self.limits.memory) if managed else None

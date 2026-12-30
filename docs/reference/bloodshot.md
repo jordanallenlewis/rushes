@@ -2,9 +2,17 @@
 
 The [storyboard](../how-to/plugins.md) can suggest two scenes. Ask for a 3D orbit to see satellites circle a planet
 against a moving star field. Ask for three layers to see three rings separate, pause and fit together over the
-recording. Both scenes wait for approval. The reviewed build uses the processor on Linux x64 with glibc 2.27 or newer.
-It works offscreen without a graphics card, a display, a local model or a compiler on the editing computer.
-Windows, Mac and accelerated films still need release checks.
+recording. Both scenes wait for approval. The processor builds work offscreen without a graphics card, a display,
+a local model or a compiler on the editing computer.
+
+| System | ZIP file | Bytes | Release check |
+| --- | --- | ---: | --- |
+| Linux x64 with glibc 2.27 or newer | `bloodshot-scenes-linux-x64.zip` | 706,661 | Reviewed |
+| Windows x64 | `bloodshot-scenes-windows-x64.zip` | 774,498 | Waiting for the steward's Windows 11 run |
+| Mac with Apple silicon and macOS 13 or newer | `bloodshot-scenes-macos-arm64.zip` | 602,533 | Waiting for a hosted Mac run |
+
+Settings explains when a package is still being tested or missing for this computer. There is no package
+for Linux or Windows on ARM or for Intel Macs. The graphics card build has separate checks below.
 
 ## What ships
 
@@ -27,6 +35,19 @@ Windows, Mac and accelerated films still need release checks.
   the result with ffprobe. Review every linked dependency before distributing a new build. Keep GPL programs
   in separate processes. Exclude the upstream Windows development build with GPL DLLs. If a film must link
   FFmpeg 8, use a reviewed LGPL build and include its corresponding notices and redistribution materials.
+- The Windows film uses [Bloodshot's own Windows code](https://github.com/anomalyco/bloodshot/blob/c39a3753b79a424d3648876a668f4be4cad7d021/src/win/rows.c)
+  for worker threads and per-thread memory. It writes binary
+  output through a pipe. Rushes starts the adapter and film without opening a console. Zig links the MinGW-w64
+  support code statically and the ZIP includes its licence in the notices. The only imports are KERNEL32
+  and the Windows Universal C Runtime. There are no DLLs to install.
+- The Mac film links only `libSystem.B.dylib`. It uses the same POSIX threads and memory allocation as Linux.
+  The only missing thread barrier belongs to the fire simulation in `fire/clock.c`. Neither scene has fire.
+  The Mac build omits that file and reports an error if anything asks for the simulation.
+- Zig signs the Mac executable locally. The [release test](../../tests/test_bloodshot.py) reads
+  `LC_CODE_SIGNATURE`, checks the ad hoc flag and verifies the SHA-256 of each page. This signature provides
+  no publisher identity. The trusted installer downloads bytes directly with Python, checks the ZIP and
+  writes fresh files with `zipfile` and `Path.write_bytes`. No browser marks the download with
+  `com.apple.quarantine`, and the installer neither copies extended attributes nor removes quarantine marks.
 
 ## Reproduce the Linux release
 
@@ -41,19 +62,55 @@ mkdir -p "$RUSHES_DATA/downloads/bloodshot"
 source_file="$RUSHES_DATA/bloodshot.tar.gz"
 export RUSHES_TEST_BLOODSHOT="$RUSHES_DATA/downloads/bloodshot/bloodshot-scenes-linux-x64.zip"
 curl --fail --location "https://codeload.github.com/anomalyco/bloodshot/tar.gz/$revision" -o "$source_file"
-python scripts/bloodshot/build.py "$source_file" "$RUSHES_TEST_BLOODSHOT"
-sha256sum "$RUSHES_TEST_BLOODSHOT"
+export RUSHES_TEST_BLOODSHOT_PACKAGES="$RUSHES_DATA/downloads/bloodshot"
+python scripts/bloodshot/build.py "$source_file" "$RUSHES_TEST_BLOODSHOT_PACKAGES" --all
+sha256sum "$RUSHES_TEST_BLOODSHOT_PACKAGES"/*.zip
 rushes plugins install graphics/bloodshot --yes
 rushes plugins list
 python -m pytest -q -rs tests/contracts/test_bloodshot.py tests/test_bloodshot.py tests/test_managed_graphics.py -k 'bloodshot or layers or orbit'
 ```
 
-The ZIP is 706,661 bytes with SHA-256 `7e598f09c5f975383aaf2a081d16c14a7e5e55ef4e9dfa91ad630ee06ece40ed`.
-The [registry](../../components/registry.yaml) pins that digest as well as each file's digest.
+For a single build you can use the full ZIP path from the table as the destination and omit `--all`.
+The Linux ZIP retains SHA-256 `7e598f09c5f975383aaf2a081d16c14a7e5e55ef4e9dfa91ad630ee06ece40ed`.
+The [registry](../../components/registry.yaml) pins all three digests and each file inside the ZIPs.
 Review the licence, notices, linked libraries and [example](../../src/rushes/data/plugin-samples/MANIFEST.md)
 on each rebuild. The local recipe uses the verified download cache. For network installs, follow the
 [steward's publication and clean install steps](updates.md#first-publication) with this exact ZIP.
 The `bloodshot-0.1.0` pre-release must keep the previous layers-only ZIP for older versions of Rushes.
+
+## Check both scenes on each system
+
+On Windows 11 the steward can unpack the ZIP into a folder called `unpacked` beside
+[check-windows.ps1](../../scripts/bloodshot/check-windows.ps1). Windows PowerShell includes everything needed.
+
+```powershell
+powershell.exe -NoProfile -File .\check-windows.ps1 .\unpacked
+```
+
+The check runs these two commands in order and saves the complete byte streams as `layers.bin` and
+`orbit.bin`. It reads the pipe directly because Windows PowerShell can change binary data on redirection.
+
+```text
+film.exe --backend cpu --params-json [320,180,12,0.45,16764792,14018029,3957390]
+film.exe --backend cpu --params-json [320,180,12,10735359,13296383,15070207]
+```
+
+Each output has 11,059,204 bytes including the four-byte `cpu\n` header. All 12 pictures must have finite
+values and a mask with clear, solid and partially covered pixels. The script prints elapsed time and
+SHA-256 for each scene. A failed check returns a nonzero exit code.
+
+With the two Linux files in a separate folder, adding `-Reference .\packages` compares every pixel.
+The maximum mean absolute difference per picture is **0.001 for each linear colour channel** and
+**0.0001 for coverage**. Averaging within a picture allows a ray to fall on the other side of an edge
+when two processors round slightly differently. Output hashes alone cannot establish picture agreement.
+
+The [Windows workflow](../../.github/workflows/windows.yml) builds all three ZIPs on Linux, checks their
+digests and draws the reference pictures. Windows and Mac runners unpack those builds and run the same
+comparison. The Mac runner also checks the signature with `codesign`. Before publication, the installer can
+test a matching ZIP placed in `downloads/bloodshot` under the Rushes data folder. It makes no download for
+a package awaiting review. After the required run in the table passes for that exact ZIP, the steward can
+set that package's `reviewed` field to `true` and follow the [publication steps](updates.md#first-publication).
+The hosted Windows check does not replace the steward's run.
 
 ## Film input and output
 
@@ -139,5 +196,5 @@ release digests alongside screenshots and receipts.
 - [ ] Run a real storyboard choice, refusal and approved fallback. Check the final composite, QA evidence,
       device and version. Update and repeat an approved edit. Force a failed install check and verify the
       previous release is still usable. Confirm that plugging in a card changes the appropriate cache key.
-- [ ] Only after these checks, add the Windows package and platform to the reviewed installer and registry.
+- [ ] Only after these checks, add the Windows graphics card build to the reviewed installer and registry.
       Publish a signed update with the mask marker only for a build that passed both paths.

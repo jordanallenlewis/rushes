@@ -1,4 +1,4 @@
-"""Build the reviewed release archive. Never invoked by the studio or an editing job."""
+"""Build one Bloodshot ZIP by name or all processor ZIPs in a directory. Only for release builds."""
 
 from __future__ import annotations
 
@@ -12,6 +12,12 @@ import zipfile
 from pathlib import Path
 
 from rushes.plugin_catalogue import digest, plugin
+
+TARGETS = {
+    "bloodshot-scenes-linux-x64.zip": "x86_64-linux-gnu.2.27",
+    "bloodshot-scenes-windows-x64.zip": "x86_64-windows-gnu",
+    "bloodshot-scenes-macos-arm64.zip": "aarch64-macos",
+}
 
 
 def extend_tracer(gpu: Path) -> None:
@@ -80,6 +86,12 @@ def wgpu_candidate(root: Path, sdk: Path, zig: str) -> list[str]:
 
 def build(source: Path, dest: Path, zig: str, sdk: Path | None = None) -> None:
     spec = plugin("graphics/bloodshot")
+    target = TARGETS["bloodshot-scenes-linux-x64.zip" if sdk else dest.name]
+    windows = "windows" in target
+    mac = "macos" in target
+    program = "film.exe" if windows else "film"
+    # Compilation changes working directory. Resolve a relative compiler path before entering it.
+    zig = str(Path(shutil.which(zig) or zig).resolve())
     if subprocess.check_output([zig, "version"], text=True).strip() != "0.15.2":
         raise ValueError("Use Zig 0.15.2 for this film")
     with tempfile.TemporaryDirectory() as folder, source.open("rb") as archive:
@@ -106,31 +118,40 @@ def build(source: Path, dest: Path, zig: str, sdk: Path | None = None) -> None:
         maps.with_name("no-textures.c").write_text(code, encoding="utf-8")
         shutil.copyfile(Path(__file__).with_name("layers.c"), root / "layers.c")
         shutil.copyfile(Path(__file__).with_name("orbit.h"), root / "orbit.h")
+        if windows:
+            copying = Path(zig).parent / "lib/libc/mingw/COPYING"
+            if digest(copying) != "99a69660981156c21336fdb5661f89341b013c94e4bf9e1c7467b4745718397f":
+                raise ValueError("Expected the MinGW-w64 licence supplied with Zig 0.15.2")
+            with (root / "THIRD-PARTY-NOTICES.md").open("ab") as notices:
+                notices.write(b"\n## MinGW-w64 runtime\n\n" + copying.read_bytes())
         sources = sorted(
-            str(p.relative_to(root))
+            p.relative_to(root).as_posix()
             for p in (root / trace).rglob("*.c")
             if "gpu" not in p.relative_to(root).parts and p.name not in ("maps.c", "aov.c")
+            and not (mac and p == root / trace / "fire/clock.c")
         )
         subprocess.run(
             [
                 zig,
                 "cc",
                 "-target",
-                "x86_64-linux-gnu.2.27",
+                target,
                 "-std=gnu23",
                 "-O3",
                 "-ffunction-sections",
-                "-Wl,--gc-sections",
+                "-Wl,-dead_strip" if mac else "-Wl,--gc-sections",
                 "-s",
                 f"-I{trace}",
-                "-pthread",
+                "-static" if windows else "-pthread",
+                # Keep separate rounding for multiply and add, as in the reviewed x64 build.
+                *(["-ffp-contract=off"] if mac else []),
                 "layers.c",
-                "src/linux/rows.c",
+                "src/win/rows.c" if windows else "src/linux/rows.c",
                 *sources,
                 *(wgpu_candidate(root, sdk, zig) if sdk else []),
                 "-lm",
                 "-o",
-                "film",
+                program,
             ],
             cwd=root,
             check=True,
@@ -142,10 +163,11 @@ def build(source: Path, dest: Path, zig: str, sdk: Path | None = None) -> None:
                 shutil.copy(root / name, dest / name)
             return
         with zipfile.ZipFile(dest, "w") as release:
-            for name in ("film", "LICENSE", "THIRD-PARTY-NOTICES.md"):
+            for name in (program, "LICENSE", "THIRD-PARTY-NOTICES.md"):
                 data = (root / name).read_bytes()
                 info = zipfile.ZipInfo(name)
-                info.external_attr = (0o100755 if name == "film" else 0o100644) << 16
+                info.create_system = 3
+                info.external_attr = (0o100755 if name == program else 0o100644) << 16
                 release.writestr(info, data)
                 print(name, len(data), hashlib.sha256(data).hexdigest())
         print(dest.name, dest.stat().st_size, hashlib.sha256(dest.read_bytes()).hexdigest())
@@ -156,6 +178,15 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("dest", type=Path)
     parser.add_argument("--zig", default="zig")
-    parser.add_argument("--wgpu-sdk", type=Path, help="Build a card test directory instead of a release archive")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--wgpu-sdk", type=Path, help="Build a card test directory instead of a release archive")
+    mode.add_argument("--all", action="store_true", help="Build all processor packages in the destination directory")
     args = parser.parse_args()
-    build(args.source, args.dest, args.zig, args.wgpu_sdk)
+    if args.all:
+        args.dest.mkdir(parents=True, exist_ok=True)
+        for name in TARGETS:
+            build(args.source, args.dest / name, args.zig)
+    elif args.wgpu_sdk or args.dest.name in TARGETS:
+        build(args.source, args.dest, args.zig, args.wgpu_sdk)
+    else:
+        parser.error("Choose a package name (" + ", ".join(TARGETS) + ") or a directory with --all.")

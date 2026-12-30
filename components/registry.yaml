@@ -1437,19 +1437,39 @@ components:
     description: Add a 3D planet with orbiting rings and satellites.
     jobs: {3d-scene: three-layers/clean, 3d-orbit: orbit/clean}
     adapter: 1
-    systems: [linux-x64]
     mem_gb: 1.0
-    download_bytes: 706661
-    installed_estimate_bytes: 706345
     temp_bytes: 250000000
-    dependencies: [GNU C Library 2.27+, Python, NumPy, OpenCV, FFmpeg]
+    dependencies: [Python, NumPy, OpenCV, FFmpeg]
     revision: c39a3753b79a424d3648876a668f4be4cad7d021
-    files:
-      archive_sha256: 7e598f09c5f975383aaf2a081d16c14a7e5e55ef4e9dfa91ad630ee06ece40ed
-      contents:
-        film: 9dac533ed9f83499f853f1a9f7541ccf92da959119e9b6cbbaefa1de37210bc8
-        LICENSE: b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021
-        THIRD-PARTY-NOTICES.md: d6342fb0f26915dc6c3852b44931fb8f1583f3235ca66305a847d942820a5038
+    licence_sha256: b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021
+    # Only a successful native run can clear a package for publication and download.
+    packages:
+      linux-x64:
+        name: bloodshot-scenes-linux-x64.zip
+        reviewed: true
+        dependencies: [GNU C Library 2.27+]
+        download_bytes: 706661
+        installed_estimate_bytes: 706345
+        archive_sha256: 7e598f09c5f975383aaf2a081d16c14a7e5e55ef4e9dfa91ad630ee06ece40ed
+        program_sha256: 9dac533ed9f83499f853f1a9f7541ccf92da959119e9b6cbbaefa1de37210bc8
+        notices_sha256: d6342fb0f26915dc6c3852b44931fb8f1583f3235ca66305a847d942820a5038
+      win-x64:
+        name: bloodshot-scenes-windows-x64.zip
+        reviewed: false
+        download_bytes: 774498
+        installed_estimate_bytes: 774174
+        archive_sha256: c35a7cbface9c242536a30e076bd013d1ab4a6976a6cb610b4c5f5be31bfae51
+        program_sha256: 43d32e167089654a7b20559170929faf6029b0226b862947d665e998f134e5e8
+        notices_sha256: 614745c03346d738e3157102c2179fd3de8f21300d1e5e9226f8dc32589615b3
+      darwin-arm64:
+        name: bloodshot-scenes-macos-arm64.zip
+        reviewed: false
+        dependencies: [macOS 13+]
+        download_bytes: 602533
+        installed_estimate_bytes: 602217
+        archive_sha256: 57328ade5a251f8505a7a4b0e934147bcb8b66895835b8efeeb0b206bcc58003
+        program_sha256: 022a83a16d941c4a32c3384f0ec51c338359b5a601181dd455f6ac2793670cbb
+        notices_sha256: d6342fb0f26915dc6c3852b44931fb8f1583f3235ca66305a847d942820a5038
     terms: Keep the MIT licence, copyright and third-party notices with copies of the software.
   stage: motion
   name: Bloodshot (optional layers and orbit film, graphics/bloodshot)
