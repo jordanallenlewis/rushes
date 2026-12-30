@@ -234,6 +234,7 @@ def test_a_length_that_was_chosen_is_not_asked_again():
 @pytest.fixture
 def quiet(monkeypatch):
     monkeypatch.setattr("rushes.voice_activity.speech_spans", lambda path: None)
+    monkeypatch.setattr("rushes.stages.cut.speech_spans", lambda path: None)
 
 
 def test_the_selector_does_not_cut_an_approved_storyboard_again(tmp_path, quiet):
