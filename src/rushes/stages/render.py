@@ -210,7 +210,7 @@ def load_framing(ctx: Ctx) -> list[Framing]:
 
 def _inputs(ctx: Ctx) -> list[Path]:
     fixed = ["edl.json", "picture.json", "captions.ass", "ingest.json", "redact.json"]
-    if ctx.p("render.width") * 16 == ctx.p("render.height") * 9:
+    if (ctx.p("render.width") or 0) * 16 == (ctx.p("render.height") or 1) * 9:  # unset means the recording's own size
         fixed.append("analysis.json")
     master = master_audio(ctx, strict=False)  # sfx.json keys the render only when it carries SFX (mix_sfx.wav)
     audio = [master] + ([ctx.w("sfx.json")] if master != ctx.w("mix.wav") else [])
