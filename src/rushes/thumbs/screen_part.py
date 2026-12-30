@@ -7,6 +7,7 @@ headline, few lines too small to read, and none that matters cut off at the edge
 
 Invariants:
 - A closer part never shows a line that looks private, and without a text reader the screen stays whole. Test: tests/test_thumbs_screen_part.py::test_private_text_is_never_enlarged
+- A private line that cannot be located rules out every crop. Test: tests/test_thumbs_screen_part.py::test_a_screen_full_of_private_text_has_no_part
 - A face on the screen (a camera picture in a corner) is shown whole and clear of the headline, or not at all. Test: tests/test_thumbs_screen_part.py::test_a_face_on_the_screen_is_not_cut_off
 - Larger words win over more words. Test: tests/test_thumbs_screen_part.py::test_the_part_shows_the_largest_words_whole
 """
@@ -96,6 +97,8 @@ def screen_part(
     hidden, words = [], []
     for text, confidence, box in lines:
         if box is None:
+            if private(text):
+                return []
             continue
         doubtful = confidence < UNSURE and (box[2] - box[0]) * (box[3] - box[1]) >= UNSURE_AREA * width * height
         if private(text) or doubtful:

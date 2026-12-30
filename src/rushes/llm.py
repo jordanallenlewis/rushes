@@ -335,7 +335,7 @@ class Provider:
         calls = msg.get("tool_calls") or []
         if self.constraint["mode"] == "tool" and calls:
             content = ((calls[0] or {}).get("function") or {}).get("arguments") or content
-        if self.cfg.get("direction") and not isinstance(content, str):
+        if self.cfg.get("direction") and (not isinstance(content, str) or not content.strip()):
             return ""
         if not content.strip() and msg.get("reasoning_content"):
             raise LLMError(
@@ -387,6 +387,8 @@ class Provider:
             raise LLMError(f"anthropic request failed: {e}") from e
         if msg.stop_reason == "refusal":
             raise LLMError("anthropic declined the request (stop_reason=refusal)")
+        if self.cfg.get("direction") and msg.stop_reason == "max_tokens":
+            return ""
         for b in msg.content:
             if getattr(b, "type", "") == "tool_use" and getattr(b, "name", "") == REPLY_TOOL:
                 return json.dumps(b.input)
@@ -516,6 +518,8 @@ def _stopped(cfg: dict[str, Any], error: NoRoom) -> str:
     from .skill_guides import stopped  # noqa: PLC0415
 
     record(cfg, "rules", "stopped", skills=error.rows)
+    if cfg.get("direction"):  # The thread gives one answer with a request the rules understand.
+        return str(error)
     return stopped(cfg["job"], error)
 
 
@@ -525,8 +529,16 @@ def ask_json_detail(
     """``ask_json`` with how it went: the number of tries and the constraint used."""
     asks = [user]
     last: list[str] = []
+    cfg = getattr(provider, "cfg", {})
     for attempt in range(retries + 1):
-        txt = _first_that_fits(provider, system, asks, schema, last)
+        if cfg.get("direction"):
+            # Budget each attempt independently, leaving space for a short correction on the first.
+            provider.cfg = {**cfg, "repair": bool(attempt)}
+        try:
+            txt = _first_that_fits(provider, system, asks, schema, last)
+        finally:
+            if cfg.get("direction"):
+                provider.cfg = cfg
         try:
             data = extract_json(txt)
             problems = schema_problems(data, schema)
@@ -541,21 +553,26 @@ def ask_json_detail(
             data = None
         if not problems:
             return JsonAnswer(data, attempt + 1, dict(getattr(provider, "constraint", None) or {"mode": "none", "why": ""}))
-        last = problems
-        log(f"llm: reply failed validation (attempt {attempt + 1}): {problems[:3]}")
-        if getattr(provider, "cfg", {}).get("direction"):
+        if cfg.get("direction"):
             if not txt:
                 hint = "The answer was empty or too long. Give only compact JSON."
             elif data is None:
-                hint = "Invalid JSON. Give one complete JSON object."
+                hint = "JSON was invalid or cut off. Give one short, complete object."
             elif any(p.startswith("unknown decision id") for p in problems):
                 hint = "Use only listed decision ids."
+            elif "repeated decision id" in problems:
+                hint = "Use each decision id only once."
+            elif any(p.startswith("decision cut:") for p in problems):
+                hint = "Give valid cut edges (src0 or src1) or reject the piece."
             elif any(p.startswith("profile") for p in problems):
                 hint = "Use a listed setting and a valid value."
             else:
                 hint = "Each change needs a valid new value for that decision."
+            last = [hint]
             asks = [f"{user}\n{hint}"]
             continue
+        last = problems
+        log(f"llm: reply failed validation (attempt {attempt + 1}): {problems[:3]}")
         fix = "\n\nFix these and reply with JSON only:\n- " + "\n- ".join(problems[:10])
         rejected = "\n\nYour previous reply was rejected by the validator"
         asks = [f"{user}{rejected}:\n{txt.strip()[:4000]}{fix}", f"{user}{rejected}.{fix}"]
@@ -615,6 +632,12 @@ def reset_probes() -> None:
     wake.reset()
 
 
+def context_limit(*records: dict | None) -> int:
+    """A model's published maximum may be larger than the window loaded by the server."""
+    sizes = (row.get(key) for row in records if isinstance(row, dict) for key in ("n_ctx", "context_length", "max_model_len"))
+    return min((size for size in sizes if type(size) is int and size > 0), default=0)
+
+
 def probe(base_url: str, timeout: float, *, strict: bool, wake: float = 0) -> tuple[bool, str | None]:
     """(up, first model id) for an OpenAI-compatible base URL: one ``GET <base>/models``, cached for ``PROBE_TTL_S``.
     ``strict`` (detection): only a well-formed OpenAI-compatible model list counts (``{"data": [{"id": "<str>"},
@@ -644,12 +667,8 @@ def probe(base_url: str, timeout: float, *, strict: bool, wake: float = 0) -> tu
             items = data if isinstance(data, list) else []
             ids = [m["id"] for m in items if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]]
             for item in items:
-                if isinstance(item, dict) and isinstance(item.get("id"), str):
-                    for attr in ("max_model_len", "context_length", "n_ctx"):
-                        size = item.get(attr)
-                        if type(size) is int and size > 0:
-                            windows[item["id"]] = size
-                            break
+                if isinstance(item, dict) and isinstance(item.get("id"), str) and (size := context_limit(item)):
+                    windows[item["id"]] = size
             well_formed = bool(items) and len(ids) == len(items)
             up, model = (well_formed or not strict), (ids[0] if ids else None)
         except ValueError:
@@ -727,7 +746,11 @@ def model_window(cfg: dict) -> int:
     base = cfg["base_url"].rstrip("/")
     _, first = probe(base, detect_timeout(cfg), strict=False)
     with _PROBE_LOCK:
-        return _MODEL_WINDOWS.get(base, {}).get(cfg.get("model") or first, 0)
+        windows = _MODEL_WINDOWS.get(base, {})
+        model = cfg.get("model") or first
+        if model == "local" and model not in windows:
+            model = first
+        return windows.get(model, 0)
 
 
 def detect_timeout(cfg: dict[str, Any]) -> float:
@@ -934,7 +957,8 @@ def ask_tiers(
                 gone = e
                 attempts.append({"tier": t.name, "why": t.why, "ok": False, "error": str(e)})
                 record(cfg, t.why, "unavailable")
-                log(f"{label}: {t.name} tier skipped ({e})")
+                if not cfg.get("direction"):
+                    log(f"{label}: {t.name} tier skipped ({e})")
                 continue
             finally:
                 if budget:  # loading is not the time to think: the question keeps its own
@@ -944,7 +968,8 @@ def ask_tiers(
                 gone = gone or ConnectionError()
                 attempts.append({"tier": t.name, "why": t.why, "ok": False, "error": f"endpoint down at {t.url}"})
                 record(cfg, t.why, "unavailable")
-                log(f"{label}: {t.name} tier skipped (endpoint down at {t.url})")
+                if not cfg.get("direction"):
+                    log(f"{label}: {t.name} tier skipped (endpoint down at {t.url})")
                 continue
             if model and t.provider.cfg.get("model") in (None, "", "local"):
                 t.provider.cfg = {**t.provider.cfg, "model": model}
@@ -963,7 +988,8 @@ def ask_tiers(
                 budget.remaining += 1  # nothing was asked
             record(cfg, t.why, "no room", t.provider.sent, t.provider.version, e.rows, model)
             attempts.append({"tier": t.name, "why": t.why, "ok": False, "error": str(e)[:300], "url": t.url, "model": model})
-            log(f"{label}: {t.name} tier passed over ({e})")
+            if not cfg.get("direction"):
+                log(f"{label}: {t.name} tier passed over ({e})")
             continue
         except (LLMError, TimeoutError, OSError, ValueError, TypeError, AttributeError, KeyError) as e:
             if not isinstance(e, LLMError) and not cfg.get("routing"):
@@ -991,7 +1017,8 @@ def ask_tiers(
                     "constraint": dict(t.provider.constraint),
                 }  # fmt: skip
             )
-            log(f"{label}: {t.name} tier proposal rejected ({msg}; constraint {t.provider.constraint['mode']})")
+            if not cfg.get("direction"):
+                log(f"{label}: {t.name} tier proposal rejected ({msg}; constraint {t.provider.constraint['mode']})")
             continue
         attempts.append(
             {

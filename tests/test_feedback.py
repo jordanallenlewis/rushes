@@ -393,34 +393,79 @@ def test_proposal_format_only_offers_complete_changes_to_listed_decisions():
 
     pack, _ = _fixed()
     caption, graphic = pack["captions"][0]["id"], pack["graphics"][0]["id"]
+    cut = pack["cuts"][0]["id"]
+    move, cover, stale = "move:abcdef01", "cover:abcdef02", "move:abcdef03"
+    pack["moves"] = [{"id": move}, {"id": cover}, {"id": stale, "stale": True}]
     sent = {}
 
     class Model:
         enabled = True
 
         def complete(self, system, user, schema):
+            assert stale not in user
             sent.update(schema)
             return '{"decisions":[]}'
 
-    fb.propose(Model(), pack, {"text": "shorter caption"})
+    fb.propose(Model(), pack, {"notes": [{"t": 0, "text": "shorter caption", "near": [caption, stale]}]})
 
     def problems(key, action="change", **fields):
         return schema_problems({"decisions": [{"id": key, "action": action, **fields}]}, sent)
 
     assert problems("caption:deadbeef", "reject")
+    assert problems(stale, "reject")
     assert problems(caption, why="shorter")
     assert problems(caption, hold=2)
     assert problems(graphic, params={})
+    assert problems(cut, edges={})
+    assert problems(cut, words={"out": ["word:unknown"]})
+    assert problems(cover, params={"scale": 1.5})
+    assert problems(move, params={"text": "Hello"})
+    assert problems(move, params={"centre": [0.5]})
+    assert not problems(move, params={"scale": 1.5, "centre": [0.2, 0.5]})
+    assert not problems(cover, "reject")
+    assert not problems(cut, edges={"src1": 2})
     assert problems(caption, "approve", text="Oops")
     assert not problems(caption, text="Hello")
     assert not problems(graphic, hold=2, place="center")
     assert not problems(caption, "reject")
 
 
+def test_direction_narrows_to_the_selection_and_checks_only_the_ids_it_sent(monkeypatch):
+    from rushes import llm, skill_guides
+
+    cuts = [{"id": f"cut:{i:08x}", "out0": i, "text": "word " * 200} for i in range(18)]
+    selected, omitted = cuts[-1]["id"], cuts[-2]["id"]
+    note = {"t": 0, "text": "Keep only the ice age comparison.", "near": [selected]}
+    sent = []
+
+    def answer(self, system, user, provider, schema, mode):
+        sent.append(user)
+        assert selected in user and omitted not in user
+        assert not llm.schema_problems({"decisions": [{"id": selected, "action": "approve"}]}, schema)
+        assert llm.schema_problems({"decisions": [{"id": omitted, "action": "reject"}]}, schema)
+        key = omitted if len(sent) == 1 else selected
+        return json.dumps({"decisions": [{"id": key, "action": "approve"}]})
+
+    monkeypatch.setattr(llm, "_awake", lambda provider: None)
+    monkeypatch.setattr(llm.Provider, "_openai", answer)
+    monkeypatch.setattr(skill_guides, "context", lambda cfg: 16_384)
+    monkeypatch.setattr(skill_guides, "_tokens", lambda cfg, text: len(text.encode()))
+    provider = llm.Provider({"provider": "openai-compatible", "base_url": llm.DEFAULT_LOCAL_URLS[0], "direction": True})
+    proposals, _, warnings = fb.propose(provider, {"cuts": cuts}, {"notes": [note]})
+    assert not warnings and proposals == [{"id": selected, "action": "approve", "proposed": True}]
+    assert len(sent) == 2 and "listed decision ids" in sent[1].removeprefix(sent[0])
+
+
 def _take_profile(tmp_path):
     from rushes.profiles import load
 
     return load("talking-head")
+
+
+def test_model_cannot_change_subtitles_when_either_setting_is_locked(tmp_path):
+    prof = _take_profile(tmp_path)
+    prof.values["locks"] = ["captions.burn"]
+    assert not {"captions.burn", "captions.mode"}.intersection(fb.model_keys(prof))
 
 
 def test_propose_turns_a_style_note_into_a_checked_profile_proposal(tmp_path):

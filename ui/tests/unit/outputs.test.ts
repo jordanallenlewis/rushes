@@ -150,6 +150,18 @@ it('names the folder of an output without the folders of the person around it', 
   expect(folderName(null, 'out/master.mp4')).toBe('out');
 });
 
+it('explains why there is no thumbnail even when the gallery is missing', async () => {
+  try {
+    const files = [RUN[1], f('out/thumbnails.json', 150, 'json')];
+    const summary = 'Rushes made no thumbnail because it could not crop out private text.';
+    vi.spyOn(app.client, 'get').mockResolvedValue({ files, running: false });
+    vi.spyOn(app.client, 'qa').mockResolvedValue({} as never);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ items: [], summary })));
+    render(OutputsView, { s: { take: 'demo', profile: 'talking-head' } as never, runs: { row: () => null } as never });
+    expect(await screen.findByText(summary)).toBeVisible();
+  } finally { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); }
+});
+
 it('shows only the credit text from the current listing, even if an earlier read finishes late', async () => {
   vi.useFakeTimers();
   try {

@@ -283,7 +283,7 @@ def turn(
                     if parsed["understood"]:
                         note = None
                 except NoRoom:
-                    reply.update(status="noted", text="The editing skills do not fit in this model, so try “Add captions”.")
+                    reply.update(status="noted", text=directions.NO_ROOM)
             files = _files(ctx)
             before = {k: _read(p, k) for k, p in files.items()}
             scoped = thread._merge({}, parsed, note)

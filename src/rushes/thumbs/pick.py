@@ -54,6 +54,7 @@ import math
 import os
 import subprocess
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from fractions import Fraction
 from pathlib import Path
@@ -1309,6 +1310,7 @@ def pick_frame_scores(
     screens: list[tuple[float, float]] | None = None,
     unusable: list[dict] | None = None,
     loud: list[tuple[float, float]] | None = None,
+    private_lines: dict[float, Counter[str]] | None = None,
 ) -> list[dict]:
     """The same picks as :func:`pick_frames`, with the auditable components used to rank every returned frame.
     For pictures, ``windows`` (edit shots), ``moments`` (story beats) and ``excluded`` (privacy) are take-time spans.
@@ -1319,6 +1321,7 @@ def pick_frame_scores(
     ``loud``: the take-time spans the cut kept for their sound, only noted. ``screens``: the ones that show a recorded screen. Every picture's ``strength`` is its score before what the
     edit prefers (a story moment, a shot the video shows), and ``scene`` the same without what a portrait adds.
     ``unusable`` receives the best record of each shot without a usable picture.
+    ``private_lines`` keeps detected words in memory for the crop check, outside the saved scores.
     ``limits``: ``min_eye_open``, ``max_pucker``, ``min_face_sharpness``, ``max_mouth_open`` (``LIMITS`` by default).
     ``need``: how many picks must meet the limits (default ``n``); when fewer do, the limits relax step by step
     (`relax_steps`) and every record carries the ``limits`` and ``relax_step`` it was chosen under. ``threads``: the
@@ -1473,12 +1476,19 @@ def pick_frame_scores(
     ]
 
     def words_factor(row: dict) -> float:
-        from .assemble import _ocr_rows  # noqa: PLC0415 - the one OCR wrapper; optional engine
+        from .assemble import _ocr_rows, is_private  # noqa: PLC0415
 
         part = Image.open(io.BytesIO(shown[row["t"]])).convert("RGB")
         x, y, w, h = row["view"]
         part = part.crop([round(at * side) for at, side in zip((x, y, x + w, y + h), part.size * 2, strict=True)])
-        return pictures.words_in_picture(_ocr_rows(part), part.size, headline or [], bool(row.get("screen")))
+        read = _ocr_rows(part)
+        # Judge a private picture on its safe crop later. Penalising it here can push an unread
+        # copy of the same picture ahead of it when the picker runs out of reads.
+        if private_lines is not None and (private := Counter(text for text, _, _ in read or [] if is_private(text))):
+            private_lines[row["t"]] = private
+            row["screen"] = True
+            return 1.0
+        return pictures.words_in_picture(read, part.size, headline or [], bool(row.get("screen")))
 
     picked = pictures.distinct(rows, previews, n, minimum, words_factor if pictures_only else None, unusable, whole)
     for row in rows:

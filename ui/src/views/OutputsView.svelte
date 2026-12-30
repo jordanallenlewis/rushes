@@ -415,6 +415,9 @@
             </ul>
           {/if}
         {/each}
+        {#if fewer && !items.some((i) => i.kind === 'thumbnails')}
+          <p class="dim pad" data-testid="thumbnail-summary">{fewer}</p>
+        {/if}
         {#if !items.length && live}<p class="dim pad">The master appears here when the render writes it.</p>{/if}
         {#if missingText.length}
           <section class="older" aria-label="Files in the output folder">

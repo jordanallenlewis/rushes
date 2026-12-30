@@ -330,6 +330,8 @@ Signed-in programs and hosted APIs receive full skill texts with interactive ste
 removed. For a local server Rushes checks the context window, budgets the request and reply, then tries
 the full set followed by the short set. It uses the local tokenizer when available and otherwise budgets
 one token per UTF-8 byte. It reserves 128 tokens for chat formatting and 1,024 per attached image.
+For typed changes, Rushes also leaves room for a short correction. If the edit is too long, it keeps the
+selected decision or those at the playhead and leaves out more distant decisions first.
 An unknown window defaults to short. Rushes never clips a skill to fit and never lets a job run without its skills.
 If neither set fits beside a request, Rushes tries these in order:
 

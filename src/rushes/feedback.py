@@ -1241,12 +1241,20 @@ def proposal_schema(shown: dict[str, str] | None = None) -> dict:
             values = {"id": {"enum": ids}, "action": {"enum": actions}, "why": props["why"]}
             for name in fields:
                 values[name] = {k: v for k, v in props[name].items() if k != "description"}
+            if "params" in fields and shown[ids[0]] == "moves":
+                framing = _schema("edits")["properties"]["moves"]["items"]["properties"]
+                values["params"].update(
+                    properties={k: {a: b for a, b in framing[k].items() if a != "description"} for k in MOVE_PARAMS},
+                    additionalProperties=False,
+                )
             required = ["id", "action", *fields[:1]]
             return {"type": "object", "properties": values, "required": required, "additionalProperties": False}
 
         forms = [form(list(shown), ["approve", "reject"])] if shown else []
         for sec in dict.fromkeys(shown.values()):
-            ids = [key for key, kind in shown.items() if kind == sec]
+            ids = [key for key, kind in shown.items() if kind == sec and not key.startswith("cover:")]
+            if not ids:  # A cover at a cut can be removed, but has no framing to change.
+                continue
             # Sentence ids and word refs are not listed. A multi-field edit must supply at least its first field.
             fields = tuple(f for f in CHANGE_FIELDS[sec] if f not in ("sid", "words"))
             forms.extend(form(ids, ["change"], fields[i:]) for i in range(len(fields)))
@@ -1280,7 +1288,7 @@ def model_keys(profile: Any) -> list[str]:
         choose -= {"sound.sfx_family"}  # there are no effects to belong together
     if not (profile.get("audio.music") or profile.get("audio.music_generate")):
         choose -= {"audio.music_start_s", "audio.music_end"}  # a place in a track of one's own: there is none
-    return sorted((choose & set(SAFE_SET_KEYS)) - set(profile.get("locks") or []))
+    return sorted((choose & set(SAFE_SET_KEYS)) - take_locks(profile.get("locks")))
 
 
 def notes_provider(provider: Any) -> Any:
@@ -1305,7 +1313,7 @@ def propose(
     notes ("fewer zooms", "bigger captions"): only ``SAFE_SET_KEYS`` (``profile_errors``) with values the profile schema
     takes (``with_take_values``); values equal to the current ones are left out. Never applied. ``standing``
     (``rushes.standing``): the person's rules, what is decided and the talk so far. Returns (proposals, profile
-    proposal, warnings). Without a provider, or when no reply validates: nothing and the reason."""
+    proposal, warnings). A typed direction handles model failures in its own reply. Batch notes get a warning."""
     from .llm import LLMError, NoRoom, ask_json, halves  # noqa: PLC0415
 
     if not (for_agent.get("notes") or for_agent.get("text")):
@@ -1319,6 +1327,8 @@ def propose(
     lines: list[tuple[float, str, str]] = []
     for sec in CHANGE_FIELDS:  # trims have no feedback action
         for e in pack.get(sec) or []:
+            if e.get("stale"):
+                continue
             what = e.get("text") or e.get("title") or e.get("params") or e.get("owner") or ""
             t = e.get("t0", e.get("out0", e.get("t", e.get("src0"))))
             if structure_only:
@@ -1329,16 +1339,18 @@ def propose(
             lines.append((float(t or 0.0), e["id"], line))
 
     lines.sort(key=lambda row: row[0])
+    current = {key for _, key, _ in lines}
+    notes = [{**n, "near": [key for key in n["near"] if key in current]} for n in for_agent.get("notes") or []]
 
     def drawn(m: dict | None) -> str:  # a note drawn on the frame (#601): the shape and where, in frame fractions
         if not m:
             return ""
-        on = f" on {m['decisions'][0]}" if m.get("decisions") else ""
+        on = f" on {m['decisions'][0]}" if m.get("decisions") and m["decisions"][0] in current else ""
         return f"; drawn: a {m['shape']} from ({m['x0']:.2f}, {m['y0']:.2f}) to ({m['x1']:.2f}, {m['y1']:.2f}){on}"
 
     asks: list[tuple[float | None, str]] = [
         (float(n["t"]), f"note at {n['t']} s (on screen: {', '.join(n['near'])}{drawn(n.get('mark'))}): {n['text']}")
-        for n in for_agent.get("notes") or []
+        for n in notes
     ]
     if for_agent.get("text"):
         asks.append((None, f"free text: {for_agent['text']}"))
@@ -1348,7 +1360,8 @@ def propose(
         "action is approve, reject or change; change takes text (captions), title (chapters), params/hold/place "
         "(graphics), params (overlays), move {out0, out1} (face beats, layout: ids), hold/time (a B-roll span's length "
         "in seconds and start in output seconds, broll: ids) or edges {src0, src1} (a kept piece's new start or end in "
-        "take seconds, cut: ids). Removed sentences and source cards take only approve or reject. "
+        "take seconds, cut: ids). Reject a cut to leave that piece out. Use each id only once. "
+        "Removed sentences and source cards take only approve or reject. "
     )
     settings = ""
     if profile is not None:
@@ -1378,14 +1391,8 @@ def propose(
         try:
             with_take_values(profile, values, "proposal")
         except RushesError as e:
-            return [e.message]
+            return [f"profile: {e.message}"]
         return []
-
-    def check(d: dict) -> list[str]:
-        errs = []
-        for p in d["decisions"]:
-            errs += check_entry({k: v for k, v in p.items() if k != "why"}, index)
-        return errs + profile_check(d.get("profile") or {})
 
     provider = notes_provider(provider)
     if standing is not None and standing.talk:
@@ -1395,12 +1402,29 @@ def propose(
     def ask(asks: list[tuple[float | None, str]], lines: list[tuple[float, str, str]]) -> dict:
         """One request; where the skills do not fit beside it: one note at a time, then only the decisions near it."""
         smaller = [(part, lines) for part in halves(asks)]
-        if not smaller and len(lines) > NEAR_LEAST and (t := asks[0][0]) is not None:
-            focused = {key for note in for_agent.get("notes", []) for key in note["near"]}
-            order = sorted(range(len(lines)), key=lambda k: (lines[k][1] not in focused, abs(lines[k][0] - t)))
-            near = order[: max(NEAR_LEAST, len(lines) // 2)]
-            smaller = [(asks, [lines[k] for k in sorted(near)])]
-        schema = proposal_schema({key: index[key][0] for _, key, _ in lines})
+        if not smaller and (t := asks[0][0]) is not None:
+            focused = {key for note in notes for key in note["near"]}
+            least = max(1, len(focused)) if provider.cfg.get("direction") else NEAR_LEAST
+            if len(lines) > least:
+                order = sorted(range(len(lines)), key=lambda k: (lines[k][1] not in focused, abs(lines[k][0] - t)))
+                near = order[: max(least, len(lines) // 2)]
+                smaller = [(asks, [lines[k] for k in sorted(near)])]
+        shown = {key: index[key] for _, key, _ in lines}
+        schema = proposal_schema({key: sec for key, (sec, _) in shown.items()})
+
+        def check(d: dict) -> list[str]:
+            errs = []
+            if len({p["id"] for p in d["decisions"]}) != len(d["decisions"]):
+                errs.append("repeated decision id")
+            for p in d["decisions"]:
+                errs += check_entry({k: v for k, v in p.items() if k != "why"}, shown)
+                if not errs and p["action"] != "approve" and shown[p["id"]][0] == "overlays":
+                    # An overlay writes settings even when an unchanged profile value is left out.
+                    overlay: dict = {}
+                    _map("overlays", shown[p["id"]][1], p, overlay, pack, {})
+                    errs += profile_check(overlay["profile"])
+            return errs + profile_check(d.get("profile") or {})
+
         user = decided + "Decisions:\n" + "\n".join(x for _, _, x in lines) + settings
         user += "\n\nReviewer:\n" + "\n".join(x for _, x in asks)
         try:
@@ -1418,7 +1442,7 @@ def propose(
     try:
         r = ask(asks, lines)
     except LLMError as e:
-        if structure_only and isinstance(e, NoRoom):
+        if provider.cfg.get("direction") or (structure_only and isinstance(e, NoRoom)):
             raise
         return [], {}, [f"--propose: no valid proposal ({e}); notes and text are listed only"]
     got = (r.get("profile") or {}) if profile is not None else {}

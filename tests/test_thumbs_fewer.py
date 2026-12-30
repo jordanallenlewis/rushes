@@ -10,6 +10,7 @@ from PIL import Image
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.stages import thumbnails as stage_module
 from rushes.stages.thumbnails import thumbnails
+from rushes.storyboard import check, pins
 from rushes.thumbs import offer
 
 from . import thumb_scenes as scenes
@@ -167,6 +168,89 @@ def test_a_screen_shows_one_readable_part(ctx_factory, tmp_path, monkeypatch, sh
 
 
 @ffmpeg_only
+@pytest.mark.parametrize(("style", "choice"), [("band", "screen"), ("poster", "approved"), ("poster", "portrait")])
+def test_no_thumbnail_when_every_crop_shows_private_text(ctx_factory, tmp_path, monkeypatch, style, choice):
+    image, _ = scenes.desktop()
+    ctx = _take(ctx_factory, tmp_path, [image], style, **{"thumbnails.count": 1})
+    image.save(ctx.o("thumbnail_1.jpg"))  # an earlier run must not leave a thumbnail behind
+    if choice == "approved":
+        pins.write(ctx.work, {"thumbnails": [{"key": "thumbnail", "id": "", "file": "take.mp4", "at": 2.0}]})
+    if choice == "portrait":
+        monkeypatch.setattr("rushes.thumbs.cutout.detect_faces", lambda _image: [[0.6, 0.1, 0.3, 0.6, 0.95]])
+    monkeypatch.setattr(stage_module, "ocr_lines", lambda im: [("password", 0.98, (0, 0, *im.size))])
+    doc = _run(ctx, monkeypatch, screens=(0,))
+    assert doc["items"] == [] and _files(ctx) == []
+    assert "private" in doc["summary"] and "private" in doc["missing"][0]["reason"]
+    assert any(level == "warning" and "private" in text for level, text in ctx.said)
+    if choice == "approved":
+        rows = read_artifact(ctx.w("followed/thumbnails.json"), "followed")["rows"]
+        review = check.named({"title": "", "thumbnail": True}, None, doc["items"], {"thumbnails": rows})
+        assert rows[0]["state"] == "not_possible" and "private" in review["how"][0]["how"]
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("screen", [True, False])
+def test_private_text_seen_by_the_picker_is_not_forgotten(ctx_factory, tmp_path, monkeypatch, screen):
+    ctx = _take(ctx_factory, tmp_path, [scenes.boat()], **{"thumbnails.count": 1})
+    monkeypatch.setattr("rushes.thumbs.assemble._ocr_rows", lambda im: [("password", 0.98, 1.0)])
+    # Even the same number of private lines can refer to different words.
+    later = [("passwd", 0.98, (0, 0, 30, 30))] if screen else []
+    monkeypatch.setattr(stage_module, "ocr_lines", lambda im: later)
+    doc = _run(ctx, monkeypatch, screens=(0,) if screen else ())
+    assert not doc["items"] and "private" in doc["summary"] and not _files(ctx)
+
+
+@ffmpeg_only
+def test_a_private_screen_cannot_be_the_presenter_picture(ctx_factory, tmp_path, monkeypatch):
+    ctx = _stage_ctx(ctx_factory, tmp_path, face=True, runtime=4, **{"thumbnails.style": "face", "thumbnails.count": 1})
+    (ctx.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "thumbnail": {"frame": 2.0}}))
+    monkeypatch.setattr(stage_module, "pick_frame_scores", lambda *a, **k: [])
+    monkeypatch.setattr(stage_module, "_cutout_engine", lambda ctx: (None, "No cutout available."))
+    monkeypatch.setattr(stage_module, "ocr_lines", lambda im: [("password", 0.98, (0, 0, *im.size))])
+    doc = _run(ctx, monkeypatch, screens=(0,))
+    assert not doc["items"] and "private" in doc["summary"] and not _files(ctx)
+
+
+@ffmpeg_only
+def test_missing_thumbnail_explains_why_a_frame_was_skipped(ctx_factory, tmp_path, monkeypatch):
+    ctx = _take(ctx_factory, tmp_path, [scenes.boat(), scenes.machine()], **{"thumbnails.count": 2})
+    monkeypatch.setattr(stage_module, "ocr_lines", lambda im: [("password", 0.98, None)])
+    doc = _run(ctx, monkeypatch, screens=(1,))
+    assert _shots(doc) == [0]
+    assert "private" in doc["summary"] and "private" in doc["missing"][0]["reason"]
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("private_first", [True, False])
+def test_a_private_screen_is_neither_a_first_choice_nor_a_spare(ctx_factory, tmp_path, monkeypatch, private_first):
+    from dataclasses import replace
+
+    from rushes.thumbs import poster
+
+    ctx = _take(ctx_factory, tmp_path, [scenes.boat(), scenes.machine()], **{"thumbnails.count": 1})
+    # A strong but private picture must not disqualify the only safe one as too weak.
+    # A discarded frame cannot rule out a nearby one for being too close in time either.
+    safe, private = (3.5, 4.5) if private_first else (2.0, 6.0)
+    rows = [{"t": safe, "strength": 0.1}, {"t": private, "strength": 0.9, "screen": True}]
+    monkeypatch.setattr(stage_module, "pick_frame_scores", lambda *a, **k: rows[::-1] if private_first else rows)
+    monkeypatch.setattr(stage_module, "ocr_lines", lambda im: [("password", 0.98, (0, 0, *im.size))])
+    render = poster.render_poster
+    first = True
+
+    def hard_to_read_once(*args, **kwargs):
+        nonlocal first
+        result = render(*args, **kwargs)
+        if not first:
+            return result
+        first = False
+        return replace(result, gates={**result.gates, "legible_at_168": False})
+
+    if not private_first:  # make the stage look for a better frame
+        monkeypatch.setattr(poster, "render_poster", hard_to_read_once)
+    assert _shots(_run(ctx, monkeypatch, screens=(1,))) == [0]
+
+
+@ffmpeg_only
 @pytest.mark.parametrize("height", [0.15, 0.25, 0.6])
 def test_a_person_who_fills_a_recorded_screen_is_a_picture_of_them(ctx_factory, tmp_path, monkeypatch, height):
     image, _lines = scenes.desktop()
@@ -178,11 +262,17 @@ def test_a_person_who_fills_a_recorded_screen_is_a_picture_of_them(ctx_factory, 
 
 
 @ffmpeg_only
-def test_a_screen_stays_whole_without_a_text_reader(ctx_factory, tmp_path, monkeypatch):
+@pytest.mark.parametrize("manual", [False, True])
+def test_a_screen_stays_whole_without_a_text_reader(ctx_factory, tmp_path, monkeypatch, manual):
     image, _lines = scenes.desktop()
     monkeypatch.setattr(stage_module, "ocr_lines", lambda _image: None)
-    ctx = _take(ctx_factory, tmp_path, [image], **{"thumbnails.count": 1})
+    ctx = _take(ctx_factory, tmp_path, [image], **{"thumbnails.count": 1, "thumbnails.poster.crop": "detail"})
+    if manual:
+        monkeypatch.setattr("rushes.thumbs.cutout.detect_faces", lambda _image: [[0.1, 0.1, 0.05, 0.1, 0.95]])
+        (ctx.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "thumbnail": {"frame": 2.0}}))
     card = _run(ctx, monkeypatch, screens=(0,))["items"][0]
+    if manual:
+        assert card["source_t"] == pytest.approx(2.0)
     assert card["compositor"]["crop"] == [0, 0, 1920, 1080]
     assert any("text reader" in text for text in card["notices"])
 

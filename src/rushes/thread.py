@@ -12,6 +12,8 @@ cache keeps every stage before it.
 Invariants:
 
 - The studio previews the same change it applies. Test: tests/test_conversation.py::test_preview_and_change_read_the_same_setting
+- The thread tries a plain setting before asking a model. Test: tests/test_thread.py::test_a_plain_setting_precedes_the_model_in_the_thread
+- A failed proposal never applies pending feedback. Test: tests/test_thread.py::test_failed_direction_has_one_plain_reply_and_does_not_repeat_model_output
 - The thread is a record: deleting ``thread.json`` changes no edit. ``edits.json`` holds the result, as always.
 - ``say`` never signs off and never starts a run: who signs off (``review.signoff``, ``--no-signoff``) is the run's
   choice, made by the person (the studio's autonomy dial), never by a message.
@@ -99,7 +101,7 @@ def read_change(
         parsed = {"text": text, "changes": [], "via": "rules", "message": offer.get("note", ""), **offer}
     else:
         parsed = directions.parse_to_run(ctx, profile, text, at=at, selected=selected, meant=meant)
-    if parsed["understood"] or parsed.get("refused") or parsed.get("unavailable"):
+    if parsed["understood"] or parsed.get("refused"):
         return parsed, None, False
     note = {"text": parsed.get("note", text), "scope": "video", "t": float(at or 0)}
     probe = fb.apply_to_run(
@@ -165,7 +167,7 @@ def _reply(parsed: dict, res: dict, note: dict | None) -> tuple[str, str, list[s
         return "unchanged", "Nothing changed: the edit already does that.", said
     why = (mine or {}).get("why") or (mine or {}).get("status") or ""
     msg = parsed.get("message") or f"{directions.NOT_APPLIED}. {directions.KEPT}"
-    if why and why not in msg and msg != directions.TRY_CHANGE:
+    if why and why not in msg and (mine or {}).get("status") != "not_understood":
         msg += f" (the note: {why})"
     return "noted", msg, []
 
@@ -193,21 +195,18 @@ def say(
     with file_lock(take / LOCK):
         thread = load(take)
         said_before = thread["messages"]
-        parsed = answer_offer(clean, said_before, base_profile.name) or directions.parse_to_run(
-            ctx, base_profile, clean, at=at, selected=selected, llm=llm, messages=said_before
-        )
-        note = (
-            None
-            if parsed.get("understood") or parsed.get("refused")
-            else {"t": float(at or 0.0), "text": parsed.get("note", clean), "scope": "video"}
-        )
+        parsed, note, unknown = read_change(ctx, base_profile, clean, at, selected, said_before)
+        if llm and unknown:
+            parsed = directions.parse_to_run(ctx, base_profile, clean, at=at, selected=selected, llm=True, messages=said_before)
+            if parsed["understood"]:
+                note = None
         if parsed.get("refused"):  # asking for clarification must not apply earlier notes
             res = fb.apply_to_run(ctx, base_profile, decisions=[], dry_run=True)
         else:
             with origin.acting(origin.MODEL if parsed.get("via") == "model" else origin.who()):
                 before = fb.read_doc(take)
                 fb.save(take, run, _merge(before, parsed, note), base_profile)
-            if parsed.get("note"):
+            if parsed.get("note") or (llm and unknown and note):
                 res = fb.apply_to_run(ctx, base_profile, direction=_merge({}, parsed, note), prior_notes=before.get("notes", []))
             else:
                 res = fb.apply_to_run(ctx, base_profile)

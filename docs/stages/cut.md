@@ -181,7 +181,7 @@ Alternatives:
 
 ## Profile keys it reads
 
-`[cut]`, `plan.chapter_min_gap`, `plan.min_chapters`, `intro.place`, `render.intro`, `render.outro`, `render.export_timeline`, `render.fps`, `[scan]`, `captions.clean_repeats`, `audio.joins`, `audio.crossfade_ms`, `qa.min_lead_s`, `qa.min_tail_s`, `transcribe.language`, `review.signoff`, the end card keys of `[graphics]`, and the music keys when cuts go on the beat.
+`[cut]`, `plan.chapters`, `plan.chapter_min_gap`, `plan.min_chapters`, `intro.place`, `render.intro`, `render.outro`, `render.export_timeline`, `render.fps`, `[scan]`, `captions.clean_repeats`, `audio.joins`, `audio.crossfade_ms`, `qa.min_lead_s`, `qa.min_tail_s`, `transcribe.language`, `review.signoff`, the end card keys of `[graphics]`, and the music keys when cuts go on the beat.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -217,6 +217,7 @@ Alternatives:
 | `cut.max_restart_words` | `8` | Longest abandoned run (words) that counts as a false start without a break, when the restart repeats its first words and its content. |
 | `cut.min_trim` | `0.12` | A word-level removal shorter than this (s) stays. |
 | `cut.min_gap` | `0.2` | Quiet (s) left at a word-level join when there is room, half on each side. |
+| `plan.chapters` | `true` | Turning this off hides chapters, including those in an approved storyboard. |
 | `plan.chapter_min_gap` | `10.0` | Chapters closer than this are dropped. |
 | `plan.min_chapters` | `3` | Fewer chapters than this are dropped entirely, with a warning. |
 | `render.export_timeline` | `true` | Also write an editable timeline next to the master. |

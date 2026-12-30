@@ -142,6 +142,23 @@ def test_anthropic_uses_a_forced_tool_schema(monkeypatch, cleared):
     assert p.constraint["mode"] == "tool"
 
 
+def test_a_cut_off_tool_reply_is_retried_even_if_it_parses(monkeypatch, cleared):
+    attempts = []
+
+    def answer(**kw):
+        attempts.append(kw["messages"][0]["content"])
+        reason = "max_tokens" if len(attempts) == 1 else "tool_use"
+        block = types.SimpleNamespace(type="tool_use", name=llm.REPLY_TOOL, input={"decisions": []})
+        return types.SimpleNamespace(stop_reason=reason, content=[block])
+
+    messages = types.SimpleNamespace(create=answer)
+    client = lambda **kw: types.SimpleNamespace(messages=messages)
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=client, APIError=Exception))
+    provider = llm.Provider({"provider": "anthropic", "model": "demo", "direction": True})
+    llm.ask_json(provider, "s", "u", {"type": "object"})
+    assert len(attempts) == 2 and "long" in attempts[1]
+
+
 def test_retry_shows_the_previous_reply_and_every_failed_rule(fake):
     bad = json.dumps({"topic": 7, "n": 0})
     fake.replies = [bad, GOOD]

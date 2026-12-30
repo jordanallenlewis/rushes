@@ -658,6 +658,10 @@ def test_chapters_are_where_the_storyboard_has_them(tmp_path):
                          **{"plan.chapter_min_gap": 2})  # fmt: skip
     assert [c["title"] for c in edl["chapters"]] == ["Third", "First", "Second"], edl["warnings"]
     assert rows_of(ctx)[-1]["key"] == "chapters" and rows_of(ctx)[-1]["state"] == "followed"
+    write_artifact(ctx.w("plan.json"), "plan", {"chapters": edl["chapters"]})
+    ctx.profile.values["plan.chapters"] = False
+    assert not build_edl(ctx)["chapters"]
+    assert "turned off" in rows_of(ctx)[-1]["why"]
     ctx, edl, _ = cut_of(tmp_path / "short", [{"line": 0}, {"line": 1}], chapters=chapters[:2])
     assert rows_of(ctx)[-1]["state"] == "not_possible" and "chapters" in rows_of(ctx)[-1]["why"]
 
