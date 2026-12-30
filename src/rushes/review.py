@@ -20,7 +20,9 @@ import json
 import shutil
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
+from . import privacy
 from .artifacts import read_artifact
 from .contract import RushesError
 from .media import probe
@@ -132,8 +134,12 @@ def _transcript_md(outdir: Path, edl: dict) -> str:
     sents = read_artifact(w / "sentences.json", "sentences") if (w / "sentences.json").exists() else []
     flags = read_artifact(w / "flags.json", "flags") if (w / "flags.json").exists() else {}
     cut = {int(i) for i in edl.get("cut_sentences") or []}
+    private = privacy.scan_drops(SimpleNamespace(w=lambda name: w / name), sents)  # this file is for handing on
     lines = ["# Transcript (source time)", ""]
     for s in sents:
+        if s["id"] in private:
+            lines.append(f"- [{s['id']}] cut  {s['t0']:.1f}-{s['t1']:.1f} (left out by the privacy scan)")
+            continue
         fl = flags.get(str(s["id"])) or []
         tag = "cut " if s["id"] in cut else "kept"
         lines.append(
