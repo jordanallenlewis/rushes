@@ -1451,7 +1451,10 @@ class Worker:
             vram["child_reusable"] = False
             raise
         if result is None and error is None:
-            process.join(CRASH_EXIT_WAIT_S)  # the exit code tells a crash from too little memory; a busy machine needs a while
+            # The exit code tells a crash from too little memory; a busy machine needs a while. A cancel ends the wait.
+            until = time.monotonic() + CRASH_EXIT_WAIT_S
+            while process.is_alive() and not control.event.is_set() and time.monotonic() < until:
+                process.join(0.2)
         if not process.is_alive():
             process.join()
         exitcode = process.exitcode

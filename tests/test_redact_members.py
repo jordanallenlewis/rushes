@@ -46,7 +46,7 @@ def test_a_manual_box_on_the_camera_rush_is_kept_for_the_camera(ctx_factory, tmp
     (ctx.take / "edits.json").write_text(json.dumps({"redact": [box]}))
     scan_mod.scan(ctx)
     (b,) = read_artifact(ctx.w("redact.json"), "redact")["boxes"]
-    assert b["rush"] == "cam" and (b["t0"], b["t1"]) == (1.0, 2.0)
+    assert b["rush"] == "cam" and (b["t0"], b["t1"]) == pytest.approx((1.0 - 1 / 30, 2.0 + 1 / 30))  # one frame more each side
 
 
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")

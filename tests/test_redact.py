@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -304,7 +305,8 @@ def test_manual_redact_box_applied(ctx_factory, tmp_path):
     )
     scan_mod.scan(ctx)
     (b,) = read_artifact(ctx.w("redact.json"), "redact")["boxes"]
-    assert (b["t0"], b["t1"]) == (0.5, 1.5)  # source 1.0-2.0 is output 0.5-1.5 (the piece starts at 0.5)
+    # source 1.0-2.0 is output 0.5-1.5 (the piece starts at 0.5), and one frame more on each side
+    assert (b["t0"], b["t1"]) == pytest.approx((0.5 - 1 / 30, 1.5 + 1 / 30))
     assert b["origin"] == "edits"
 
     # render it: the same box, window by window, through the compose step
@@ -315,7 +317,7 @@ def test_manual_redact_box_applied(ctx_factory, tmp_path):
 
     pseudo = R.as_windows([b], W, H)
     ws = split_windows(2.0, 30, pseudo)
-    assert [(w.f0, w.f1, len(w.overlays)) for w in ws] == [(0, 15, 0), (15, 45, 1), (45, 60, 0)]
+    assert [(w.f0, w.f1, len(w.overlays)) for w in ws] == [(0, 14, 0), (14, 46, 1), (46, 60, 0)]
     S = WindowSources(
         30.0, "30", W, H, "yuv420p", [(0, Source(str(src), 15, 60))], {}, redact={o["id"]: o for o in pseudo}, src_size=(W, H)
     )
@@ -464,7 +466,7 @@ def test_sample_take_master_is_blurred_by_edits_redact(sample_run):
     assert main([*args, "--out", str(out), "--to", "render", "--json"]) == 0
     assert count_frames(master) == n  # exact frame count preserved
     boxes = read_artifact(out / "work" / "redact.json", "redact")["boxes"]
-    assert boxes and boxes[0]["t0"] == pytest.approx(p["out0"] + 1.0)
+    assert boxes and boxes[0]["t0"] == pytest.approx(p["out0"] + 1.0 - 1 / 30)
     assert lap_var(frame(p["out0"] + 2.0)[10:60, 10:200]) <= 0.1 * max(before, 1e-9)
     assert before > 5.0, before  # the region really had detail
 
@@ -526,7 +528,7 @@ def test_shorts_are_blurred_too(sample_run):
     assert before >= 40 and top(short) <= 0.2 * before  # a sharp edge before; after, only the blur's soft blob
 
 
-@pytest.mark.parametrize(("hold", "span", "expected"), [([10, 20], (0.9, 1.0), (0.9, 2.0)), ([0, 10], (1.0, 1.1), (0.0, 1.1))])
+@pytest.mark.parametrize(("hold", "span", "expected"), [([10, 20], (0.9, 1.0), (0.8, 2.0)), ([0, 10], (1.0, 1.1), (0.0, 1.2))])
 def test_held_donor_blurred_through_hold(ctx_factory, hold, span, expected):
     ctx = ctx_factory()
     edl = {"source": "take.mkv", "out_fps": 10, "pieces": [dict(src0=0, src1=3, out0=0, out1=3, hold=[hold])]}
@@ -545,7 +547,7 @@ def test_every_touched_frame_is_blurred_in_every_picture(ctx_factory, fps, t0, t
     end = n / fps
     a, b = min(t0, end - 0.005), min(t1, end)
     edl = {"source": "take.mkv", "out_fps": fps, "pieces": [dict(src0=0, src1=end, out0=0, out1=end, f0=0, f1=n)]}
-    touched = {k for k in range(n) if k / fps < b - 2e-6 and (k + 1) / fps > a + 2e-6}
+    touched = {k for k in range(n) if k / fps < b - 1e-6 and (k + 1) / fps > a + 1e-6}
     assert touched
     for rush in ("main", "cam"):
         hit = dict(source="ocr", rush=rush, span=(a, b), box=dict(x=0, y=0, w=0.2, h=0.2), rule="test", kind="test")
@@ -560,7 +562,80 @@ def test_every_touched_frame_is_blurred_in_every_picture(ctx_factory, fps, t0, t
             src = dict(f0=0, frames=n)
             R.camera_source(src, boxes, 0, fps, (W, H))
             got = {k for x, y, *_ in src["blurs"] for k in range(x, y)}
-        assert touched <= got and len(got) <= len(touched) + 1
+        assert touched <= got and len(got) <= len(touched) + 3
+
+
+def numbered_clip(path: Path, rate: str, n: int, uneven: bool) -> list[int]:
+    """Every picture carries its own number: ten cells, black or white, in a lossless file. ``uneven`` leaves pictures out,
+    so the one before stays longer. Returns the numbers in the file."""
+    cells = np.array([[255 * (k >> i & 1) for i in range(10)] for k in range(n)], np.uint8)
+    raw = np.repeat(np.repeat(cells[:, None, :], 16, 1), 16, 2).tobytes()
+    size = ["-f", "rawvideo", "-pix_fmt", "gray", "-s", "160x16", "-r", rate, "-i", "-"]
+    drop = ["-vf", "select='mod(n,5)*mod(n,7)+eq(n,0)'", "-fps_mode", "vfr"] if uneven else []
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *size, *drop, "-c:v", "ffv1", str(path)], input=raw, check=True)
+    return [k for k in range(n) if not uneven or k == 0 or (k % 5 and k % 7)]
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+@pytest.mark.parametrize("out_fps", [30.0, 30000 / 1001])
+@pytest.mark.parametrize("rate", ["24", "25", "30000/1001", "30", "60000/1001", "60", "120", "60 uneven"])
+def test_no_shown_picture_of_a_hidden_span_stays_readable(ctx_factory, tmp_path, rate, out_fps):
+    """The truth comes from the render's own decode: which recorded picture does each output frame really show? With and
+    without a held still, on the main picture, the camera and a Short."""
+    from rushes import holds
+    from rushes.media import source_frame
+    from rushes.picture.camoverlay import _decode
+
+    clip, ctx = tmp_path / "clip.mkv", ctx_factory()
+    rate, _, uneven = rate.partition(" ")
+    src_fps = float(Fraction(rate))
+    kept = numbered_clip(clip, rate, round(3 * src_fps), bool(uneven))
+    n, hidden = round(1.5 * out_fps), 0
+    # 0.15 and 0.35 s start half an output frame off the grid; the cut writes four decimals
+    for start, offset, still in (
+        (0.0, 0.0, 0),
+        (0.15, 0.0, 0),
+        (0.35, 0.0, 9),
+        (0.2621, 0.0, 0),
+        (0.2705, 0.0131, 9),
+        (0.5, 0.0166, 0),
+    ):
+        hold = ((still, still + 6),) if still else ()
+        file = dict(path=str(clip), f0=source_frame(start, offset, out_fps), frames=n)
+        pictures = [np.asarray(f) for f in _decode(file, (0, 0, 160, 16), (160, 16), out_fps, "rgb24")]
+        shown = [sum(1 << i for i in range(10) if f[8, 16 * i + 8, 0] > 127) for f in pictures]
+        for k, donor, long, held in holds.split(0, n, hold):
+            if held:
+                shown[k : k + long] = [shown[donor]] * long
+        held = [list(h) for h in hold]
+        piece = dict(src0=start, src1=start + n / out_fps, out0=0, out1=n / out_fps, f0=0, f1=n, hold=held, cam_hold=held)
+        edl = {"source": str(clip), "out_fps": out_fps, "pieces": [piece]}
+        first = round((start + offset) * src_fps)
+        for a, b in [(first + k, first + k + long) for k in range(2, round(src_fps)) for long in (1, round(src_fps / 3))]:
+            gone = next(k for k in kept if k >= b)  # a picture stays until the next one that is there
+            span = (a / src_fps - offset, gone / src_fps - offset)  # a box lives on the clock of the take
+            text = {k for k, number in enumerate(shown) if a <= number < b}
+            hidden += len(text)
+            for rush in ("main", "cam"):
+                hit = dict(source="ocr", rush=rush, span=span, box=dict(x=0, y=0, w=1, h=1), rule="test", kind="test")
+                boxes = scan_mod.build_redactions(ctx, edl, [hit], True)
+                got = set()
+                if rush == "cam":
+                    at = 0
+                    for run in holds.held_sources(file, hold, 0, n) if hold else [dict(file)]:
+                        R.camera_source(run, boxes, run["f0"] - file["f0"], out_fps, (160, 16))
+                        for x, y, *_ in run.get("blurs", ()):
+                            got |= {at + k for k in range(run["frames"]) if x <= run["f0"] + (0 if run.get("hold") else k) < y}
+                        at += run["frames"]
+                else:
+                    windows = split_windows(n / out_fps, out_fps, R.as_windows(boxes, 160, 16))
+                    got = {k for w in windows if w.overlays for k in range(w.f0, w.f1)}
+                    for cut in (0, 5):  # a Short that starts with the piece, and one that starts inside it
+                        graph = ";".join(R.short_graph(boxes, "in", "out", 160, 16, (cut + 0.4) / out_fps, n / out_fps, out_fps))
+                        spans = [(int(x), int(y)) for x, y in re.findall(r"between\(n,(-?\d+),(-?\d+)\)", graph)]
+                        assert {k for k in text if k >= cut} <= {cut + k for x, y in spans for k in range(x, y + 1)}
+                assert text <= got, (rush, start, offset, a, b, sorted(text - got))
+    assert hidden > 100
 
 
 def test_camera_box_shorter_than_half_a_frame_still_blurs():

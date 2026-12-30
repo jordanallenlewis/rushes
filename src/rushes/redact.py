@@ -44,7 +44,13 @@ def to_output_windows(
     pieces: list[Piece], s0: float, s1: float, hold_fps: float | None = None, role: str = "main"
 ) -> list[tuple[float, float]]:
     """Source seconds ``[s0, s1)`` -> output second windows, one per overlapping piece. With hold_fps, include every clone of a
-    covered donor in the picture of the rush ``role``, and widen each window to the whole frames it touches, inside its piece."""
+    covered donor in the picture of the rush ``role``, and widen each window to the whole frames it touches, inside its piece.
+
+    An output frame shows the picture of a moment between its start and its end, both included: the conform to the output
+    rate takes the nearest source frame, and a piece starts on the nearest frame (``media.source_frame``). So the last
+    source frame of a box can be shown one output frame later. One frame more on each side covers every rate and offset."""
+    if hold_fps:
+        s0, s1 = s0 - 1 / hold_fps, s1 + 1 / hold_fps
     out = []
     for p in pieces:
         a, b = max(s0, p.src0), min(s1, p.src1)
