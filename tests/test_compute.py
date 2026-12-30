@@ -43,7 +43,9 @@ def test_share_caps_nested_counts_and_split_is_composable(monkeypatch):
     assert sum(compute.split((1, 1, 1), total=1)) == 3  # one fixed thread per live component: reserve of two
 
 
-def test_scheduler_stage_shares_and_nested_pools_never_multiply_the_budget():
+def test_scheduler_stage_shares_and_nested_pools_never_multiply_the_budget(monkeypatch):
+    # A slow machine may place only one stage in time. It then gets every core, and the other never joins it.
+    monkeypatch.setattr("rushes.sched.PLACEMENT_BATCH_S", 60)
     placements = {"light": Placement("cpu", cost=1), "heavy": Placement("cpu", cost=3)}
     live = {}
     peak = []
@@ -55,7 +57,7 @@ def test_scheduler_stage_shares_and_nested_pools_never_multiply_the_budget():
             nested = compute.split((3, 1, 1))  # Python pool, decoder/filter work, encoder work
             with lock:
                 live[name] = (pl.threads, nested)
-            together.wait(timeout=5)
+            together.wait(timeout=60)
             with lock:
                 peak.append(dict(live))
                 del live[name]
