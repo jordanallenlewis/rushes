@@ -55,6 +55,7 @@ _CODE_FINGERPRINT_EXCLUDE = frozenset(
         "rushes.agent_rights",  # who may sign: it holds a render back, and changes nothing in one
         # Setting up, updating and choosing on this computer. The answer is in the keys already: the model's name and revision
         # (model_decision.material, the engine's fingerprint) and the plugin's version (its engine's fingerprint).
+        "rushes.cinetic_wheels",
         "rushes.first_setup",
         "rushes.edge_timing",  # how long Best edge took here: shown in Settings, no picture depends on it
         "rushes.model_advice",

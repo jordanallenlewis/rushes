@@ -40,7 +40,10 @@ TEST_VERSION = "99.0.0-test"
 
 
 def _compare(name, actual, reference):
-    # Graphics' golden comparison plus the per-picture linear colour and coverage limits in bloodshot/check-windows.ps1.
+    # Graphics' golden comparison plus a colour and a coverage limit for each picture. Bloodshot draws without system fonts and
+    # stays within 0.001. A browser smooths letters and lines with the system it runs on: on Windows the same words come out a
+    # little bolder: similarity 0.988 and colour 0.0057 in this small picture. Without any one of its five words the similarity
+    # is 0.977 or less, so the limit of 0.98 stays (test_a_missing_word_is_seen).
     srgb = np.arange(256) / 255
     linear = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
     scores, errors = [], []
@@ -55,7 +58,7 @@ def _compare(name, actual, reference):
         f"{name} minimum SSIM {scores[worst]:.6f} on frame {worst}, max mean linear RGBA errors {error.max(axis=0)} on frames {error.argmax(axis=0)}"
     )
     assert scores[worst] >= 0.98, f"{name} differs from Linux on frame {worst}"
-    assert (error <= [0.001, 0.001, 0.001, 0.0001]).all(), f"{name} differs from Linux in colour or coverage"
+    assert (error <= [0.008, 0.008, 0.008, 0.0001]).all(), f"{name} differs from Linux in colour or coverage"
 
 
 def test_comparison_checks_even_one_changed_mask():
@@ -71,6 +74,21 @@ def test_comparison_checks_even_one_changed_mask():
         changed[1, :, :, channel] -= 1
         with pytest.raises(AssertionError, match="colour or coverage"):
             _compare("edge", frames, changed)
+
+
+def test_a_missing_word_is_seen():
+    frames = np.zeros((2, 180, 320, 4), dtype=np.uint8)
+    frames[..., 3] = 255
+    for x in range(60, 260, 10):  # five words of four letters
+        if (x - 60) % 50 != 40:
+            frames[:, 85:109, x : x + 5, :3] = 230
+    bolder = frames.copy()
+    bolder[:, 85:109, 65:260:10, :3] = np.maximum(bolder[:, 85:109, 65:260:10, :3], 90)  # smoothed a little wider
+    _compare("bolder", bolder, frames)
+    changed = bolder.copy()
+    changed[1, 85:109, 60:101, :3] = 0
+    with pytest.raises(AssertionError, match="frame 1"):
+        _compare("word", changed, frames)
 
 
 def _frames(clip, req):
