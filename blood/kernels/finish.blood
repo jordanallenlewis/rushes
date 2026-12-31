@@ -1,0 +1,113 @@
+namespace rushes_kernels.finish
+
+/// Numbers per pixel in the guided filter's maps: factor, offset, least and greatest matte value.
+const MAPS: u64 = 4
+
+/// Every number is a place in `0..n`.
+fn within(at: [u32], n: u64) -> bool {
+    let most: u32 = 0
+    for i in at { most = std.num.max(most, i) }
+    at.len() == 0 || most.to_u64() < n
+}
+
+/// One row of the small maps at the width of a tile: between its two neighbours for every column.
+fn widen(row: [f32], first: [u32], second: [u32], part: [f32], mut out: [f32]) {
+    for x in 0..part.len() {
+        let i = first[x].to_u64() * MAPS
+        let j = second[x].to_u64() * MAPS
+        let a = row[i..i + MAPS]
+        let b = row[j..j + MAPS]
+        for k in 0..MAPS { out[x * MAPS + k] = a[k] + (b[k] - a[k]) * part[x] }
+    }
+}
+
+/// One row of a tile: the maps between two widened rows, then factor * light + offset, kept between least and greatest.
+fn blend(top: [f32], low: [f32], part: f32, light: [f32], mut out: [f32]) {
+    for x in 0..out.len() {
+        let a = top[x * MAPS..x * MAPS + MAPS]
+        let b = low[x * MAPS..x * MAPS + MAPS]
+        let factor = a[0] + (b[0] - a[0]) * part
+        let offset = a[1] + (b[1] - a[1]) * part
+        let least = a[2] + (b[2] - a[2]) * part
+        let most = a[3] + (b[3] - a[3]) * part
+        out[x] = std.f32.min(std.f32.max(factor * light[x] + offset, least), most)
+    }
+}
+
+/// The guided matte of a stack of `side` x `side` tiles at full size. `maps` are `rushes_kernels.guided.maps`, `w` pixels
+/// wide. Every tile has `side` rows and columns to read: the first neighbour, the second, and how far between them.
+/// False when the sizes do not fit together; `out` is then left alone.
+pub fn enlarge(maps: [f32], light: [f32], r0: [u32], r1: [u32], rp: [f32], c0: [u32], c1: [u32], cp: [f32], mut out: [f32], w: u64, side: u64) -> bool {
+    if w == 0 || side == 0 || w > 65536 || side > 65536 { return false }
+    let h = maps.len() / (MAPS * w)
+    let n = out.len() / (side * side)
+    if h == 0 || maps.len() != h * w * MAPS || out.len() != n * side * side || light.len() != out.len() { return false }
+    let lines = n * side
+    if r0.len() != lines || r1.len() != lines || rp.len() != lines { return false }
+    if c0.len() != lines || c1.len() != lines || cp.len() != lines { return false }
+    if !within(r0, h) || !within(r1, h) || !within(c0, w) || !within(c1, w) { return false }
+    let top: Vec<f32> = Vec.filled(side * MAPS, 0.0)
+    let low: Vec<f32> = Vec.filled(side * MAPS, 0.0)
+    let wide = w * MAPS
+    for t in 0..n {
+        let s = t * side
+        // The tile is larger than what it reads, so neighbouring rows mostly need the same two rows of the maps.
+        let has_top = h
+        let has_low = h
+        for y in s..s + side {
+            let a = r0[y].to_u64()
+            let b = r1[y].to_u64()
+            if a != has_top {
+                widen(maps[a * wide..a * wide + wide], c0[s..s + side], c1[s..s + side], cp[s..s + side], mut top)
+                has_top = a
+            }
+            if b != has_low {
+                widen(maps[b * wide..b * wide + wide], c0[s..s + side], c1[s..s + side], cp[s..s + side], mut low)
+                has_low = b
+            }
+            blend(top, low, rp[y], light[y * side..y * side + side], mut out[y * side..y * side + side])
+        }
+    }
+    true
+}
+
+/// `out` gains `by` times `line`.
+fn add(line: [f32], by: f32, mut out: [f32]) {
+    for x in 0..out.len() { out[x] += by * line[x] }
+}
+
+/// The matte as 16-bit numbers, a half to the even one.
+fn sixteen(line: [f32], mut out: [u16]) {
+    for x in 0..out.len() {
+        let v = std.f32.min(std.f32.max(line[x], 0.0), 1.0)
+        out[x] = std.f32.round_ties_even(v * 65535.0).to_u16()
+    }
+}
+
+/// Soften a stack of `side` x `side` tiles and turn them into 16-bit numbers. `weights` is one side of the blur's square,
+/// an odd count; the tiles carry half of it as extra pixels on every side. One weight only turns into 16-bit numbers.
+/// False when the sizes do not fit together; `out` is then left alone.
+pub fn soften(tiles: [f32], weights: [f32], mut out: [u16], side: u64) -> bool {
+    let size = weights.len()
+    if side == 0 || side > 65536 || size % 2 == 0 || size > 4097 { return false }
+    let wide = side + size - 1
+    let n = out.len() / (side * side)
+    if out.len() != n * side * side || tiles.len() != n * wide * wide { return false }
+    let across: Vec<f32> = Vec.filled(wide * side, 0.0)
+    let line: Vec<f32> = Vec.filled(side, 0.0)
+    for t in 0..n {
+        for y in 0..wide {
+            let from = (t * wide + y) * wide
+            let at = y * side
+            for x in at..at + side { across[x] = 0.0 }
+            for k in 0..size { add(tiles[from + k..from + k + side], weights[k], mut across[at..at + side]) }
+        }
+        for y in 0..side {
+            for x in 0..side { line[x] = 0.0 }
+            for k in 0..size { add(across[(y + k) * side..(y + k) * side + side], weights[k], mut line) }
+            let at = (t * side + y) * side
+            sixteen(line, mut out[at..at + side])
+        }
+    }
+    true
+}

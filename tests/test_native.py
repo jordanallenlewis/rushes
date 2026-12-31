@@ -94,8 +94,8 @@ def _clip(seed: int, n: int, h: int, w: int) -> tuple[list[np.ndarray], list[np.
     return alphas, rgbs
 
 
-def _post(alphas, rgbs, strength):
-    post = A.MattePost(alphas[0].shape, alphas[0].shape, 4, 1e-4, strength, 0.0)
+def _post(alphas, rgbs, strength, px=0.0):
+    post = A.MattePost(rgbs[0].shape[:2], alphas[0].shape, 4, 1e-4, strength, px)
     return [post.push(a, rgb).astype(int) for a, rgb in zip(alphas, rgbs)]
 
 
@@ -112,6 +112,19 @@ def test_a_whole_matte_is_within_two_levels(seed, strength, shape):
 
 
 @built
+@settings(max_examples=15, deadline=None)
+@given(st.integers(0, 2**32 - 1), st.sampled_from([0.4, 0.8, 1.6]), st.sampled_from([(140, 262), (128, 128), (97, 330)]))
+def test_a_smaller_matte_made_large_is_within_two_levels(seed, px, shape):
+    alphas, rgbs = _clip(seed, 4, *shape)
+    small = [a[::3, ::3] for a in alphas]
+    with pytest.MonkeyPatch.context() as mp:
+        want = _post(small, rgbs, 0.6, px)
+        mp.setenv("RUSHES_NATIVE", "only")
+        got = _post(small, rgbs, 0.6, px)
+    assert max(int(np.abs(a - b).max()) for a, b in zip(want, got)) <= 2
+
+
+@built
 @settings(max_examples=25, deadline=None)
 @given(st.integers(0, 2**32 - 1), st.sampled_from([0, 1, 4, 20]), st.sampled_from([(1, 1), (1, 9), (7, 2), (40, 33), (60, 128)]))
 def test_the_guided_maps_have_the_same_bits(seed, r, shape):
@@ -121,6 +134,44 @@ def test_the_guided_maps_have_the_same_bits(seed, r, shape):
         want = A._guided_maps(a, g, r, 1e-4)
         mp.setenv("RUSHES_NATIVE", "only")
         np.testing.assert_array_equal(A._guided_maps(a, g, r, 1e-4), want)
+
+
+@built
+@settings(max_examples=25, deadline=None)
+@given(
+    st.integers(0, 2**32 - 1),
+    st.sampled_from([(70, 131), (97, 80), (16, 200), (300, 40)]),
+    st.sampled_from([(1, 1), (9, 14), (33, 64)]),
+)
+def test_the_maps_at_full_size_have_the_same_bits(seed, shape, small):
+    rng = np.random.default_rng(seed)
+    p = A.MattePost(shape, small, 2, 1e-3, 1.0, 0.8)
+    maps = rng.random((*small, 4), np.float32)
+    keys = [(i, j) for i in range(len(p.ys)) for j in range(len(p.xs))]
+    iy, ix = p._idx(keys, 0)
+    light = rng.random((len(keys), p.tile, p.tile), np.float32)
+    with pytest.MonkeyPatch.context() as m:
+        got = {}
+        for mode in ("off", "only"):
+            m.setenv("RUSHES_NATIVE", mode)
+            got[mode] = p._guided_tiles(maps, keys, iy, ix, light)
+    np.testing.assert_array_equal(got["only"], got["off"])
+
+
+@built
+@settings(max_examples=25, deadline=None)
+@given(st.integers(0, 2**32 - 1), st.sampled_from([0.0, 0.05, 0.4, 0.8, 1.6, 5.0]), st.sampled_from([1, 16, 64]))
+def test_the_soft_edge_is_within_one_level(seed, px, side):
+    rng = np.random.default_rng(seed)
+    rad = int(4.0 * px + 0.5)
+    x = rng.random((3, side + 2 * rad, side + 2 * rad), np.float32) * 1.2 - 0.1
+    x[1] = 1.0
+    with pytest.MonkeyPatch.context() as m:
+        got = {}
+        for mode in ("off", "only"):
+            m.setenv("RUSHES_NATIVE", mode)
+            got[mode] = A._soft_tiles(x, px, rad, side).astype(int)
+    assert np.abs(got["only"] - got["off"]).max() <= (1 if rad else 0)
 
 
 @built
