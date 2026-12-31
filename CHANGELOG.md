@@ -29,6 +29,8 @@ Rushes 0.4.7.1 makes the video you approved, listens to and looks at its own wor
 
 ### Fixed
 
+- A video no longer opens on a few black frames when the speaker is not looking at the camera yet. The first picture is held instead, and the final check passes.
+- When a shared graphics card cannot blur the background or smooth skin yet, Rushes now always says that it needs the graphics filters, also right after that computer started.
 - Rushes checks each approved picture, chart, card, large word, name, chapter and sound when the step that makes it ends, and tries a failed one once more. A change in Review counts only for the item you chose, also after you approve the storyboard again. What the privacy scan took out stays out until a new scan has looked. If a file or a tool is missing, Studio names it and offers Try again and Edit storyboard. If a step finds no way to make an item, for example a card without room beside the face, Rushes asks once whether to continue without it, and the finished work stays. A camera move, a dissolve, a chapter or the sound of the place that cannot be made is noted and holds nothing. An approval stays valid when a setting, the size or a draft differs, and only what you change is asked about again. ([#1326](https://github.com/jordanallenlewis/rushes/pull/1326))
 - History: **Put back** returns the change you name and no other, also when it was undone together with others, and says what really came back.
 - History: a drawn scene or words shown large in `edits.json` no longer make the history of the whole video unreadable.
