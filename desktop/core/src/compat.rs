@@ -45,9 +45,10 @@ pub fn python_version(semver: &str) -> String {
     };
     let (kind, number) = pre.split_once('.').unwrap_or((pre, "0"));
     // A small release: 0.4.8-0.1 comes after 0.4.7 and is 0.4.7.1 (scripts/app_version.py).
-    if let ("0", Some((front, Ok(patch @ 1..)))) =
-        (kind, base.rsplit_once('.').map(|(a, z)| (a, z.parse::<u32>())))
-    {
+    if let ("0", Some((front, Ok(patch @ 1..)))) = (
+        kind,
+        base.rsplit_once('.').map(|(a, z)| (a, z.parse::<u32>())),
+    ) {
         return format!("{front}.{}.{number}", patch - 1);
     }
     let kind = match kind {
