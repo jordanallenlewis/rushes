@@ -22,7 +22,7 @@ def desk(take, monkeypatch):  # noqa: F811
     write_artifact(ctx.o("master.json"), "master", {"file": "out/master.mp4", "runtime": 10.0})
     ctx.o("master.mp4").write_text("film")
     seen = {"sent": [], "made": 0, "looks": [[WEAK], []]}
-    monkeypatch.setattr(roles, "order", lambda cfg: ["cli:x"])
+    monkeypatch.setattr(roles, "order", lambda cfg: ["local"])
     monkeypatch.setattr(draft_review, "inputs", lambda *a: (run / "p.mp4", 10.0, [], [], {}, 0.0, {"fps": 24}))
     monkeypatch.setattr(draft_review, "evidence", lambda *a: (SHOTS, ["x"]))
     monkeypatch.setattr(draft_review, "look", lambda *a: (seen["looks"].pop(0) if seen["looks"] else [], {"seen": [[0, 2]]}))

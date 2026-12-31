@@ -37,7 +37,7 @@ def say(d, text):
 @pytest.mark.parametrize("may_look", [True, False])
 def test_the_words_are_kept_and_the_answer_is_honest(desk, monkeypatch, may_look):  # noqa: F811
     desk.ctx.profile = desk.prof = load("talking-head", overrides=[f"llm.frames={str(may_look).lower()}"])
-    monkeypatch.setattr(roles, "order", lambda cfg: ["cli:x"])
+    monkeypatch.setattr(roles, "order", lambda cfg: ["local"])
     real = conversation.directions.parse_to_run
 
     def rules_only(*a, **kw):

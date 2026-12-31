@@ -2914,6 +2914,11 @@ SPEC: dict[str, dict[str, tuple]] = {
             "Allow frame jobs in per-job routing. Sending frames outside this computer also requires complete OCR coverage.",
             {"x-rushes-connection": True},
         ),
+        "program_frames": (
+            B,
+            "A signed-in program (Claude Code, Codex) may see pictures too, where `llm.frames` allows them. Off: it gets words only.",
+            {"x-rushes-connection": True},
+        ),
         "provider": (
             S,
             "auto = a local OpenAI-compatible server when one answers on loopback (llm.base_url, then llm.local_urls), "

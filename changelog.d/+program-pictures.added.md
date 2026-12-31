@@ -1,0 +1,1 @@
+Claude Code and Codex may see pictures of your video when you allow it: `llm.program_frames` beside `llm.frames`. Until then they get words only, and a review without pictures says that nothing was looked at.

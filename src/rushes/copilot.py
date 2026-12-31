@@ -133,7 +133,7 @@ def judge(ctx: Ctx, profile) -> dict:
     said = {"correct": bool(qa["pass"]), "failed": list(qa["failed"]), "weak": [], "look": {}}
     cfg = roles.for_job({**ctx.profile.section("llm"), "routing": ctx.p("llm.routing") or "local"}, "critic")
     film = ctx.o("master.mp4")
-    if not cfg.get("frames") or not roles.order(cfg) or not film.is_file():
+    if roles.with_eyes(cfg) is None or not film.is_file():
         return said
     fps = output_fps(read_artifact(ctx.w("edl.json"), "edl"))
     frames = round(float(read_artifact(ctx.o("master.json"), "master")["runtime"]) * fps)

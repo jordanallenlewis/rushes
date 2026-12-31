@@ -159,7 +159,7 @@ class Provider:
             and not (p == "openai-compatible" and is_loopback(self.cfg.get("base_url", "")))
         ):
             raise LLMError("local only")
-        if self.cfg.get("images") and (not self.cfg.get("frames") or p in TEXT_PROGRAMS):
+        if self.cfg.get("images") and (not self.cfg.get("frames") or (p in TEXT_PROGRAMS and not self.cfg.get("program_frames"))):
             raise LLMError("frames not allowed")
         if schema is not None and p in TEXT_PROGRAMS:
             user += in_words(schema)  # before the skills are fitted and the privacy check, so both see all that is sent
@@ -232,7 +232,11 @@ class Provider:
             if FRAMES_KEY in prompt:
                 raise LLMError("the signed-in program accepts text only")
             self.sent = True
-            reply, self.version = complete(p, prompt, float(self.cfg.get("timeout", 300)), self.cfg.get("model") or "")
+            pictures = self.cfg.get("images") or ()
+            timeout, model = float(self.cfg.get("timeout", 300)), self.cfg.get("model") or ""
+            reply, self.version = (
+                complete(p, prompt, timeout, model, pictures) if pictures else complete(p, prompt, timeout, model)
+            )
             return reply
         if p == "anthropic":
             return self._anthropic(system, user, schema if mode == "tool" else None)

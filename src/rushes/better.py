@@ -300,12 +300,14 @@ def improve(
     rows: list[dict] = []
     tried = set(tried or ())
     misses, why, drawn = 0, "the most rounds", True
-    if words and roles.order(cfg) and best.images:
+    eyes = roles.with_eyes(cfg)
+    cfg = eyes or cfg
+    if words and eyes and best.images:
         best.findings = causes(cfg, best, words, deadline)
         request = f"{request}\nAbout this video the person said: “{words}”".strip()
-    if words and not best.findings:
+    if words and eyes and not best.findings:
         why = "nothing was found that explains the words"
-    elif roles.order(cfg) and best.images:
+    elif eyes and best.images:
         for _ in range(rounds):
             if time.monotonic() >= deadline:
                 why = "the time limit"

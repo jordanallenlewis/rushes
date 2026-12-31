@@ -94,7 +94,7 @@ def answer(ctx: Any) -> str:
     from . import roles  # noqa: PLC0415
 
     cfg = roles.for_job({**ctx.profile.section("llm"), "routing": ctx.p("llm.routing") or "local"}, "critic")
-    if not cfg.get("frames") or not roles.order(cfg):
+    if roles.with_eyes(cfg) is None:
         return (
             "I kept your words. No connected service may see your pictures, so I cannot judge how the video looks. "
             "Choose one in Settings, or tell me what to change."

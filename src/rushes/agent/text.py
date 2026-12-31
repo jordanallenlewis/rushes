@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 from .. import procs
@@ -13,7 +16,28 @@ from ..llm import LLMError, ProviderUnavailable
 from . import claude_code, codex, detect
 
 
-def complete(provider: str, prompt: str, timeout: float, model: str = "") -> tuple[str, str]:
+def _with_pictures(command: list[str], prompt: str, images: Sequence[str]) -> tuple[list[str], str]:
+    """The request as Claude Code reads pictures: one message on stdin, never a file name it could open."""
+    command[command.index("--output-format") + 1] = "stream-json"
+    blocks: list[dict] = [{"type": "text", "text": prompt}]
+    blocks += [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": i}} for i in images]
+    said = json.dumps({"type": "user", "message": {"role": "user", "content": blocks}}) + "\n"
+    return [*command, "--input-format", "stream-json", "--verbose"], said
+
+
+def _answer_in(stream: str) -> str:
+    for line in reversed(stream.splitlines()):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("type") == "result" and not row.get("is_error"):
+            return str(row.get("result") or "")
+    return ""
+
+
+def complete(provider: str, prompt: str, timeout: float, model: str = "", images: Sequence[str] = ()) -> tuple[str, str]:
+    """The reply and the program's version. ``images``: base64 JPEGs; the caller has checked that it may see them."""
     cli = detect.TEXT_PROGRAMS[provider]
     if reason := detect.off():
         raise ProviderUnavailable(reason)
@@ -34,8 +58,14 @@ def complete(provider: str, prompt: str, timeout: float, model: str = "") -> tup
             if cli.id == "codex":
                 output = Path(temp) / "answer.txt"
                 command = codex.text_argv(exe, str(output))
+                for k, image in enumerate(images, 1):
+                    file = Path(temp) / f"picture-{k}.jpg"
+                    file.write_bytes(base64.b64decode(image))
+                    command += ["-i", str(file)]
             else:
                 command = claude_code.isolated_argv(exe)
+            if images and cli.id != "codex":
+                command, prompt = _with_pictures(command, prompt, images)
             if model:
                 command += ["--model", model]
             if output:
@@ -56,7 +86,7 @@ def complete(provider: str, prompt: str, timeout: float, model: str = "") -> tup
                 if any(word in error for word in ("login", "log in", "sign in", "unauthorized")):
                     raise LLMError(f"{cli.exe} signed out")
                 raise LLMError(f"{cli.exe} exited with code {done.returncode}")
-            reply = output.read_text(encoding="utf-8") if output else done.stdout
+            reply = output.read_text(encoding="utf-8") if output else _answer_in(done.stdout) if images else done.stdout
             if not reply.strip():
                 raise LLMError(f"{cli.exe} returned empty output")
             return reply, row["version"]

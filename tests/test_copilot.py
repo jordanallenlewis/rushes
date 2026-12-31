@@ -571,7 +571,7 @@ def test_the_loop_runs_only_when_it_is_asked_for(take, monkeypatch, rounds):
     monkeypatch.setattr(draft_review, "look", lambda *a: ([], {}))
     answered = {"job": "critic", "outcome": "accepted", "sent": True}
     monkeypatch.setattr(copilot, "_direct", lambda shared, *a: shared._shared.setdefault("ai_jobs", []).append(answered))
-    monkeypatch.setattr(roles, "order", lambda cfg: ["cli:x"])
+    monkeypatch.setattr(roles, "order", lambda cfg: ["local"])
     seen = []
     monkeypatch.setattr(better, "improve", lambda *a, **kw: seen.append(kw["rounds"]) or {"rounds": []})
     ctx = pipeline.Ctx(folder, run, prof)

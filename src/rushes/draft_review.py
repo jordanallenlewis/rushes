@@ -157,6 +157,11 @@ def look(cfg: dict, duration: float, data: dict, images: list[str]) -> tuple[lis
     """Ask about the pictures group by group, each with the captions and cuts of its own part of the video."""
     pictures = data["pictures"]
     deadline = time.monotonic() + float(cfg.get("timeout", 300))
+    if images and (eyes := roles.with_eyes(cfg)) is None:
+        log("draft review: no service that may see pictures; the words, cuts and sound were read, and nothing was looked at")
+        images = []
+    elif images:
+        cfg = eyes
     if not images:  # words and measurements alone: nothing was looked at
         return assess(cfg, duration, data, [], deadline) or [], seen(duration, data, [])
     findings: list[dict] = []

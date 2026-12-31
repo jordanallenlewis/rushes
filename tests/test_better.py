@@ -38,7 +38,7 @@ def desk(take, monkeypatch, tmp_path):  # noqa: F811
         }
 
     monkeypatch.setattr(better, "_ask", ask)
-    monkeypatch.setattr(better.roles, "order", lambda cfg: ["cli:x"])
+    monkeypatch.setattr(better.roles, "order", lambda cfg: ["local"])
     monkeypatch.setattr(
         better.draft_review, "_sampled", lambda video, rows, offset, *a: (rows, [f"{video.stem}{r['t']}" for r in rows])
     )
@@ -63,7 +63,7 @@ def desk(take, monkeypatch, tmp_path):  # noqa: F811
         d.ctx.profile, d.ctx.own = fresh.profile, fresh.own
 
     d.draw = draw
-    d.improve = lambda **kw: better.improve(d.ctx, d.prof, {}, draw(), draw, "Keep it short", reload, **kw)
+    d.improve = lambda **kw: better.improve(d.ctx, d.prof, {"frames": True}, draw(), draw, "Keep it short", reload, **kw)
     d.card = review_pack.build(run, take=folder)["graphics"][0]["id"]
     d.edits = lambda: json.loads((folder / "edits.json").read_text()) if (folder / "edits.json").exists() else {}
     return d

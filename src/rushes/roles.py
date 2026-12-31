@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import llm
 from .agent.detect import TEXT_PROGRAMS
@@ -63,6 +63,13 @@ SERVICES = {
 }
 
 
+def sees(service: str | None, cfg: dict) -> bool:
+    """Whether this service is shown the pictures of a request. A signed-in program only with a permission of its own."""
+    if service in TEXT_PROGRAMS:
+        return bool(cfg.get("frames") and cfg.get("program_frames"))
+    return bool(service in SERVICES and SERVICES[service].frames)
+
+
 def pins(cfg: dict) -> dict:
     return {key: value for item in cfg.get("pins", []) for key, sep, value in [item.partition("=")] if sep}
 
@@ -81,7 +88,11 @@ def order(cfg: dict) -> list[str]:
         pass  # a job kept on this computer never falls over to a service
     elif mode == "best" or (mode == "first" and (job.hard or pin != "auto")):
         allowed.extend(dict.fromkeys(s for s in cfg.get("services", []) if s in TEXT_PROGRAMS or s == cfg.get("provider")))
-    eligible = [s for s in allowed if s in SERVICES and SERVICES[s].supports(job)]
+    eligible = [
+        s
+        for s in allowed
+        if s in SERVICES and (SERVICES[s].supports(job) or (sees(s, cfg) and replace(SERVICES[s], frames=True).supports(job)))
+    ]
     measured = recommendations().get(key, [])
 
     # Stable ties keep the user's order, with local first on unmeasured jobs.
@@ -89,6 +100,15 @@ def order(cfg: dict) -> list[str]:
         return (s != pin, mode == "first" and s != "local", measured.index(s) if s in measured else len(measured))
 
     return sorted(eligible, key=rank)
+
+
+def with_eyes(cfg: dict) -> dict | None:
+    """The settings of a job that is about pictures: only services that are shown them. None when there is none, so that an
+    answer from words alone is never taken for a look."""
+    seeing = [s for s in order(cfg) if sees(s, cfg)]
+    if not cfg.get("frames") or not seeing:
+        return None
+    return {**cfg, "services": [s for s in cfg.get("services") or [] if s in seeing]}
 
 
 def tiers(cfg: dict) -> tuple[list[llm.Tier], str]:
@@ -111,7 +131,7 @@ def tiers(cfg: dict) -> tuple[list[llm.Tier], str]:
             continue
         elif service != p:
             run = {**cfg, "provider": service, "model": "", "api_key_env": ""}
-        if cfg.get("images") and not SERVICES[service].frames:
+        if cfg.get("images") and not sees(service, cfg):
             run = {**run, "images": []}
         result.append(llm.Tier("local" if url else "hosted", llm.Provider(run), service, url))
     return result, note

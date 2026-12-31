@@ -116,6 +116,7 @@ def test_pictures_are_large_enough_and_there_is_a_phone_view(video):
 
 
 def test_only_what_was_answered_counts_as_seen(monkeypatch):
+    monkeypatch.setattr(draft_review.roles, "with_eyes", lambda cfg: cfg)
     pictures = [{"time": float(t), "why": "x", "view": "full"} for t in range(12)]
     data = {"times": [p["time"] for p in pictures], "pictures": pictures, "cuts": [], "captions": [], "sound": {}}
     asked = []
