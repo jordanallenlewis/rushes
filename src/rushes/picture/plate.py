@@ -76,7 +76,7 @@ def hole_mask(alpha: np.ndarray, grow_px: int) -> np.ndarray:
     on = np.asarray(alpha) > HOLE_ALPHA
     if not on.any() or grow_px <= 0:
         return on
-    return ndi.distance_transform_edt(~on) <= grow_px
+    return native.pick("grow", lambda: native.grow(on, grow_px), lambda: ndi.distance_transform_edt(~on) <= grow_px)
 
 
 def _down(a: np.ndarray) -> np.ndarray:
