@@ -25,6 +25,7 @@ import os
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 import numpy as np
 
@@ -44,11 +45,13 @@ __all__ = [
     "mode",
     "pick",
     "soften",
+    "strand_evidence",
+    "strand_thin",
     "temporal",
     "warp",
 ]
 
-ABI = 6  # rushes_abi() in blood/kernels/abi.blood
+ABI = 7  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 log = logging.getLogger(__name__)
 differences: dict[str, float] = {}  # shadow: the largest difference seen, by function
@@ -98,6 +101,10 @@ def _load(path: str) -> ctypes.CDLL | str:
         lib.rushes_grow.restype = ctypes.c_int32
         lib.rushes_warp.argtypes = [_F32, _N, _F32, _N, _F64, _N] + [ctypes.c_uint64] * 3 + [ctypes.c_int64] * 2
         lib.rushes_warp.restype = ctypes.c_int32
+        lib.rushes_strand_evidence.argtypes = [_F32, _N] * 4 + [_U8, _N, _F64, _N] + [ctypes.c_uint64] * 2
+        lib.rushes_strand_evidence.restype = ctypes.c_int32
+        lib.rushes_strand_thin.argtypes = [_U16, _N, _F32, _N] + [ctypes.c_uint64] * 4 + [ctypes.c_uint32]
+        lib.rushes_strand_thin.restype = ctypes.c_int32
     except (OSError, AttributeError) as e:
         return str(e)
     return lib
@@ -263,16 +270,49 @@ def warp(prev: np.ndarray, affine: np.ndarray, corner: tuple[int, int], box: tup
     return out if _done(lib, "warp", lib.rushes_warp(*_view(src, _F32), *_view(out, _F32), *_view(move, _F64), *sizes)) else None
 
 
-def pick(name: str, compiled: Callable[[], np.ndarray | None], python: Callable[[], np.ndarray]) -> np.ndarray:
-    """The answer of the version ``RUSHES_NATIVE`` asks for."""
+def strand_evidence(
+    alpha: np.ndarray, rgb: np.ndarray, limits: tuple[float, float, float, float, float], reach: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """``picture.strands._evidence`` for a matte that has a subject. ``limits``: core, background, gap, fade, tolerance.
+    None when Python has to do it."""
+    lib = library()
+    if lib is None or alpha.dtype != np.float32 or rgb.dtype != np.float32 or rgb.shape[:2] != alpha.shape or not alpha.size:
+        return None
+    a, c = np.ascontiguousarray(alpha), np.ascontiguousarray(rgb)
+    ramp, support, known = np.empty(a.shape, np.float32), np.empty(a.shape, np.float32), np.empty(a.shape, bool)
+    views = *_view(a, _F32), *_view(c, _F32), *_view(ramp, _F32), *_view(support, _F32), *_view(known, _U8)
+    status = lib.rushes_strand_evidence(*views, *_view(np.array(limits, np.float64), _F64), a.shape[1], reach)
+    return (ramp, support, known) if _done(lib, "strand_evidence", status) else None
+
+
+def strand_thin(matte: np.ndarray, part: np.ndarray, corner: tuple[int, int], low: int) -> np.ndarray | None:
+    """A copy of the 16-bit ``matte``, times ``part`` from ``corner`` (y, x) on wherever it is below ``low``. None when
+    Python has to do it."""
+    lib = library()
+    if lib is None or matte.dtype != np.uint16 or part.dtype != np.float32 or not part.size:
+        return None
+    out, p = np.array(matte, order="C"), np.ascontiguousarray(part)
+    sizes = matte.shape[1], part.shape[1], int(corner[1]), int(corner[0]), low
+    return out if _done(lib, "strand_thin", lib.rushes_strand_thin(*_view(out, _U16), *_view(p, _F32), *sizes)) else None
+
+
+T = TypeVar("T", np.ndarray, tuple[np.ndarray, ...])
+
+
+def _gap(got: np.ndarray, want: np.ndarray) -> float:
+    off = np.abs(np.asarray(got, np.float64) - np.asarray(want, np.float64))
+    return float(np.max(off, where=~(np.isnan(got) & np.isnan(want)), initial=0.0))
+
+
+def pick(name: str, compiled: Callable[[], T | None], python: Callable[[], T]) -> T:
+    """The answer of the version ``RUSHES_NATIVE`` asks for: one array, or several."""
     m = mode()
     got = None if m == "off" else compiled()
     if got is not None and m != "shadow":
         return got
     want = python()
     if got is not None:
-        off = np.abs(np.asarray(got, np.float64) - np.asarray(want, np.float64))
-        gap = float(np.max(off, where=~(np.isnan(got) & np.isnan(want)), initial=0.0))
+        gap = max(map(_gap, got, want)) if isinstance(got, tuple) else _gap(got, want)
         with _lock:
             differences[name] = max(differences.get(name, 0.0), gap)
     return want

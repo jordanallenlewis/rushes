@@ -242,6 +242,35 @@ def test_a_layer_moved_with_the_face_has_the_same_bits(seed, shape, turn, shift)
 
 
 @built
+@settings(max_examples=40, deadline=None)
+@given(
+    st.integers(0, 2**32 - 1),
+    st.sampled_from([(1, 1), (1, 90), (54, 96), (120, 131)]),
+    st.sampled_from([64, 960, 1920]),
+    st.sampled_from([0.001, 0.05, 0.6]),
+)
+def test_strands_lose_exactly_the_same(seed, shape, width, share):
+    from rushes.picture import strands
+
+    rng = np.random.default_rng(seed)
+    alpha = np.where(rng.random(shape) < 0.6, 0, rng.random(shape) * 0.5).astype(np.float32)
+    alpha[rng.random(shape) < share] = 0.9
+    alpha.flat[rng.integers(alpha.size)] = 1.0  # a subject somewhere
+    rgb = (rng.integers(100, 130, (*shape, 3)) / 255).astype(np.float32)
+    matte = np.round(alpha * 65535).astype(np.uint16)
+    with pytest.MonkeyPatch.context() as mp:
+        want = strands._evidence(alpha, rgb, width), strands.drop_strands(matte, rgb)
+        mp.setenv("RUSHES_NATIVE", "only")
+        got = strands._evidence(alpha, rgb, width), strands.drop_strands(matte, rgb)
+        mp.setenv("RUSHES_NATIVE", "shadow")
+        strands.drop_strands(matte, rgb)
+    for a, b in zip((*got[0], got[1]), (*want[0], want[1])):
+        assert a.dtype == b.dtype
+        np.testing.assert_array_equal(a, b)
+    assert native.differences.get("strand_evidence", 0) == native.differences.get("strand_thin", 0) == 0
+
+
+@built
 def test_shadow_returns_python_and_notes_the_difference(monkeypatch):
     alphas, rgbs = _clip(3, 3, 80, 90)
     want = _post(alphas, rgbs, 1.0)

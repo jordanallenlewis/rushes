@@ -43,6 +43,7 @@ to another Clang.
 | `kernels/median.blood` | The median over time, for the background without the subject |
 | `kernels/grow.blood` | A mask grown by a round distance |
 | `kernels/warp.blood` | A layer moved with the face |
+| `kernels/strands.blood` | Which thin strands of the matte the picture supports |
 | `kernels/*_tests.blood` | Blood's own tests |
 | `kernels/abi.blood` | The functions Python calls |
 | `engines/screen-blood/` | The program `rushes-engine-screen-blood`: which frames of a matte cannot fail the check for holes |

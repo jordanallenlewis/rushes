@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 6 }
+pub fn c_abi() -> u32 { 7 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -54,4 +54,23 @@ pub fn c_warp(from: [f32], mut out: [f32], map: [f64], from_w: u64, w: u64, c: u
         xx: map[0], xy: map[1], x0: map[2], yx: map[3], yy: map[4], y0: map[5], left: map[6], top: map[7],
     }
     if rushes_kernels.warp.affine(from, mut out, from_w, w, c, x0, y0, m) { 1 } else { 0 }
+}
+
+/// `limits`: core, background, gap, fade and tolerance. 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_strand_evidence")
+pub fn c_strand_evidence(
+    alpha: [f32], rgb: [f32], mut ramp: [f32], mut support: [f32], mut known: [u8], limits: [f64], w: u64, reach: u64,
+) -> i32 {
+    if limits.len() != 5 { return 0 }
+    let l = rushes_kernels.strands.Limits {
+        core: limits[0].to_f32(), background: limits[1].to_f32(), gap: limits[2], fade: limits[3], reach: reach,
+        tolerance: limits[4].to_f32(),
+    }
+    if rushes_kernels.strands.evidence(alpha, rgb, mut ramp, mut support, mut known, w, l) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_strand_thin")
+pub fn c_strand_thin(mut out: [u16], part: [f32], w: u64, part_w: u64, x0: u64, y0: u64, low: u32) -> i32 {
+    if rushes_kernels.strands.thin(mut out, part, w, part_w, x0, y0, low) { 1 } else { 0 }
 }

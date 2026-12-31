@@ -11,6 +11,7 @@ on:
       - "src/rushes/picture/dropout.py"
       - "src/rushes/picture/plate.py"
       - "src/rushes/picture/skin.py"
+      - "src/rushes/picture/strands.py"
       - "src/rushes/stages/skin.py"
       - "src/rushes/picture/alpha_health.py"
       - "src/rushes/engines/ports.py"

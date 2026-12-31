@@ -30,6 +30,7 @@ newer, and FFmpeg, the model libraries, HyperFrames and Node as separate tools. 
       most Python time on an interview
 - [x] Growing a mask by a round distance in `picture/plate.py` and `picture/skin.py` (no difference)
 - [x] The last change layer moved with the face in `stages/skin.py`, which measures shimmer (no difference)
+- [x] The strands the picture does not support, in `picture/strands.py` (no difference)
 - [ ] What the profile puts next, one function per change. Candidates: `picture/pockets.py`, `picture/dropout.py`, `audio/beats.py`
 - [x] One whole `rushes-engine-<id>` in Blood that passes `rushes.engines.testing.engine_contract`:
       `qa_alpha/screen-blood`, which says which frames of a matte cannot fail the check for holes. No accepted difference
