@@ -5,6 +5,7 @@ import json
 import math
 import os
 import random
+import unicodedata
 from dataclasses import replace
 
 import pytest
@@ -14,6 +15,7 @@ from hypothesis import strategies as st
 from rushes import native
 from rushes import timeline as T
 from rushes.native import exact
+from rushes.stages import transcribe as S
 
 LIB = os.environ.get("RUSHES_NATIVE_LIB", "")
 built = pytest.mark.skipif(not LIB, reason="RUSHES_NATIVE_LIB is not set (blood/build.sh makes the library)")
@@ -262,6 +264,245 @@ def test_many_calls_keep_the_memory_flat(monkeypatch):
     assert peak(4_000) - before < 8 * (1 << 20 if os.uname().sysname == "Darwin" else 1 << 10)  # 8 MiB
 
 
+def _sentences(words, gap=1.6, end_t=None, lang="en"):
+    """The library's sentences and Python's; the first is None where the library leaves them to Python."""
+    got = compiled(lambda: exact.sentences(words, gap, end_t, S.languages.base(lang)))
+    return got, S._sentences_python(words, gap, end_t, lang)
+
+
+def _take(texts, step=0.5):
+    return [{"i": k, "w": w, "t0": k * step, "t1": (k + 1) * step} for k, w in enumerate(texts)]
+
+
+PIECES = [
+    "uh",
+    "Um,",
+    "uh...",
+    "Er…",
+    "hmmm",
+    "mm-hm",
+    "ÜH",
+    "'uh'",
+    "so",
+    "So",
+    "so.",
+    "data",
+    "Data,",
+    "it's",
+    "’",
+    "",
+    " ",
+    "a b",
+    "\n",
+]
+PIECES += [
+    "end.",
+    "end?",
+    'end."',
+    "end.')",
+    "end.\n",
+    "end.\n\n",
+    "end...",
+    "uh...\n",
+    "3.5",
+    "...",
+    "ça!",
+    "«Oui»",
+    "¿Qué",
+    "l'",
+    "’s",
+]
+PIECES += [
+    "今日",
+    "は。",
+    "は。」",
+    "한국어",
+    "क्",
+    "ष",
+    "नमस्ते।",
+    "؟",
+    "سلام؟",
+    "\u0301",
+    "\u200d",
+    "e\u0301",
+    "\u3000",
+    "ａ",
+    "İl",
+    "ǅ",
+    "ß",
+    "🎬",
+    "…",
+]
+spoken = st.one_of(
+    st.sampled_from(PIECES), st.text(st.sampled_from("uhm.?!…\"')」。 aAéß日क\u094d\n"), max_size=5), st.sampled_from(SAID)
+)
+
+
+@st.composite
+def speeches(draw, lang):
+    t, words = draw(st.sampled_from([0, 0.0, 3.25])), []
+    for k in range(draw(st.integers(0, 24))):
+        t0 = t + draw(st.sampled_from([0, 0.0, 0.1, 0.5, 0.75, 1.6, 2, 1 / 3]))
+        t = t0 + draw(st.sampled_from([0.25, 1, 0.3, 0.0, -0.5]))
+        words.append({"i": k, "w": draw(spoken), "t0": t0, "t1": t})
+        if lang != "en" and draw(st.integers(0, 3)) == 0:
+            extra = [{"cue": True}, {"cue": 0}, {"file": "a.mp4"}, {"file": None}, {"sep": ""}, {"sep": " \u3000"}, {"sep": "-"}]
+            words[-1] |= draw(st.sampled_from(extra))
+    end = draw(st.sampled_from([None, t, t + 0.15, t + 0.1500001, t + 1, 0]))
+    return words, draw(st.sampled_from([1.6, 0.5, 2, 0])), end
+
+
+@built
+@pytest.mark.parametrize("lang", ["en", "en-US", "fr", "de", "ja", "zh-CN", "hi", "", None])
+@settings(max_examples=250, deadline=None)
+@given(data=st.data())
+def test_sentences_are_pythons(lang, data):
+    words, gap, end_t = data.draw(speeches("en" if (lang or "").startswith("en") else "other"))
+    got, want = _sentences(words, gap, end_t, lang)
+    # English only: whether a letter without a capital of one letter is a small one is Python's to say ("uh... 日本", "ß")
+    if got is None and any(c.isalpha() and (c.upper() == c.lower() or len(c.upper()) > 1) for c in (w["w"][:1] for w in words)):
+        assert S.languages.base(lang) == "en"
+        return
+    same(got, want)
+
+
+def _letters():
+    """Every character but the insides of the great blocks, whose ends stand for them."""
+    great = [(0x3400, 0x9FFF), (0xAC00, 0xD7A3), (0xD800, 0xDFFF), (0xE000, 0xF8FF), (0x17000, 0x18CFF), (0x20000, 0x10FFFF)]
+    inside = {c for a, b in great for c in range(a + 40, b - 40)} | set(range(0xD800, 0xE000))
+    return [chr(c) for c in range(0x110000) if c not in inside]
+
+
+def _left_open(chars, words, lang):
+    """The characters whose sentences the library leaves to Python. Every other answer has to be Python's."""
+    got, want = _sentences(_take([w for c in chars for w in words(c)]), lang=lang)
+    if got is not None:
+        same(got, want)
+        return []
+    if len(chars) == 1:
+        return chars
+    half = len(chars) // 2
+    return _left_open(chars[:half], words, lang) + _left_open(chars[half:], words, lang)
+
+
+@built
+@pytest.mark.parametrize(
+    ("words", "lang"),
+    [
+        (lambda c: (c + "a", "uh.", "a."), "en"),  # is it a letter
+        (lambda c: (c + "a", "uh.", c.lower() + "a."), "en"),  # its small letter
+        (lambda c: ("a", c, "a", "b" + c, "a."), "fr"),  # a space beside it, and whether it ends a sentence
+        (lambda c: ("a", c, "a", "b" + c, "a."), "ja"),
+    ],
+)
+def test_every_character_is_read_as_python_reads_it(words, lang):
+    """The library's Unicode is newer than Python's: what came after Python 3.11's is left to Python, and nothing else."""
+    letters = _letters()
+    left = {c for k in range(0, len(letters), 1024) for c in _left_open(letters[k : k + 1024], words, lang)}
+    left -= {"Σ"} if lang == "en" else set()
+    assert len([c for c in left if ord(c) < 0x3000]) < 60  # all of them rare: no letter of a living script's everyday text
+    assert not [c for c in left if unicodedata.ucd_3_2_0.category(c) != "Cn"]
+
+
+@built
+def test_a_small_letter_after_a_hesitation():
+    cased = [c for c in _letters() if c.lower() != c or c.upper() != c or c.isascii()]
+    left = [
+        c for k in range(0, len(cased), 512) for c in _left_open(cased[k : k + 512], lambda c: ("so", "uh...", c + "b."), "en")
+    ]
+    known = [c for c in left if unicodedata.ucd_3_2_0.category(c) != "Cn"]
+    assert all(c == "Σ" or (c.islower() and len(c.upper()) > 1) for c in known), known  # "ß": its capital is two letters
+
+
+@built
+def test_a_sentence_ends_at_pythons_limits():
+    def paused(before, pause):
+        words = _take(["a"] * 6)
+        for w in words[before:]:
+            w["t0"] += pause
+            w["t1"] += pause
+        return words
+
+    for before, pause, n in ((3, 9.0, 1), (4, 9.0, 2), (4, 1.6, 1), (4, 1.6000001, 2)):
+        got, want = _sentences(paused(before, pause))
+        assert len(want) == n
+        same(got, want)
+    for before, pause, late, n in ((3, 0.5, 0, 2), (2, 0.5, 0, 1), (3, 0.4999, 0, 1), (5, 0.5, 0.125, 2), (5, 0.5, 0.1501, 1)):
+        words = paused(before, pause)
+        got, want = _sentences(words, 1.6, words[-1]["t1"] + late)
+        assert len(want) == n
+        same(got, want)
+
+
+@built
+def test_a_filler_is_pythons_filler():
+    from rushes.trims import _LEX
+
+    for w in sorted(set().union(*_LEX.values())) + ["uhhh", "uuhm", "u-h", "uh huh", "err", "mmhmm", "_uh", "uh2"]:
+        got, want = _sentences(_take(["Other", w + ".", "other."]))
+        same(got, want)
+
+
+@built
+def test_a_word_comes_back_after_a_hesitation_only_when_it_is_the_same_word():
+    for before, after, n in (("it's", "its.", 2), ("it's", "IT'S.", 1), ("'data'", "data.", 1), ("e\u0301a", "ea.", 1)):
+        got, want = _sentences(_take([before, "uh.", after]))
+        assert len(want) == n
+        same(got, want)
+    # "data… uh so": the word that trails off is no filler, so the pause after it ends the sentence
+    words = _take(["a", "b", "c", "data…", "uh", "so"])
+    for w in words[4:]:
+        w["t0"] += 2
+        w["t1"] += 2
+    got, want = _sentences(words)
+    assert len(want) == 2
+    same(got, want)
+    # Python writes the last sigma of a word otherwise, which the library leaves to it
+    got, want = _sentences(_take(["ΟΔΟΣ", "uh.", "οδος."]))
+    assert got is None and len(want) == 1
+
+
+@built
+def test_whole_seconds_stay_whole():
+    words = [{"i": 0, "w": "a", "t0": 0, "t1": 1}, {"i": 1, "w": "b", "t0": 1.0, "t1": 2}]
+    got, want = _sentences(words, 1)
+    assert repr(want[0]["t0"]) == "0" and repr(want[0]["t1"]) == "2"
+    same(got, want)
+
+
+@built
+def test_sentences_the_library_leaves_to_python(monkeypatch):
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    a, b = _take(["a", "b."])
+    huge = 1 << 53
+    for words, end in (
+        ([a, b | {"t0": huge}], None),
+        ([a, b | {"t1": math.inf}], None),
+        ([a, b | {"i": 7, "w": "b\u1c89"}], None),
+    ):
+        assert exact.sentences(words, 1.6, end, "en") is None
+        assert S.sentences_from_words(words, end_t=end) == S._sentences_python(words, 1.6, end, "en")
+    assert exact.sentences([a | {"i": 1}, b | {"i": 0}], 1.6, 1.0, "en") is None  # numbered otherwise, and Python looks them up
+    assert S.sentences_from_words([a | {"i": 5}, b | {"i": 6}])[0]["w1"] == 6
+    for wrong, error in (({"i": 0, "w": "a"}, KeyError), (a | {"w": 7}, TypeError), (a | {"t1": "1"}, TypeError)):
+        with pytest.raises(error):
+            S.sentences_from_words([wrong, b])
+    with pytest.raises(TypeError):
+        S.sentences_from_words([a, b | {"sep": None}], lang="fr")
+
+
+@built
+def test_the_sentences_of_a_very_long_take():
+    rng = random.Random(3)
+    for lang, other in (("en", "ça"), ("fr", "日本")):
+        words = _take([rng.choice(["uh...", "uh", "data", "end.", "größer", other, "it's"]) for _ in range(30_000)])
+        got, want = _sentences(words, 1.6, words[-1]["t1"], lang)
+        assert len(want) > 1_000
+        same(got, want)
+    same(*_sentences(_take(["uh"] * 2_000)))
+    same(*_sentences(_take(["日本\n" * 100_000, "b"]), lang="ja"))
+
+
 class _Refuses:
     """A library whose calls all stop early."""
 
@@ -276,7 +517,7 @@ class _Refuses:
 def _use_every_one():
     pieces = T.frame_pieces([(0.0, 1.0), (2.0, 3.0)], 30000 / 1001)
     words = [{"w": "größer", "t0": 0.8, "t1": 1.1}, {"w": "日本", "t0": 2.0, "t1": 2.5}]
-    return pieces, T.words_in_pieces(words, pieces)
+    return pieces, T.words_in_pieces(words, pieces), S.sentences_from_words(_take(["Größer,", "uh...", "größer.", "日本"]))
 
 
 def test_a_failed_call_falls_back_to_python(monkeypatch):
@@ -315,7 +556,7 @@ def test_shadow_answers_with_python_and_notes_a_difference(monkeypatch):
     want = _use_every_one()
     monkeypatch.setenv("RUSHES_NATIVE", "shadow")
     assert _use_every_one() == want
-    assert native.differences == dict.fromkeys(("frame_pieces", "words_in_pieces"), 0.0)
+    assert native.differences == dict.fromkeys(("frame_pieces", "words_in_pieces", "sentences"), 0.0)
     assert exact.pick("x", lambda: [0.0], lambda: [-0.0]) == [0.0] and native.differences["x"] == 1
 
 
@@ -336,3 +577,4 @@ def test_no_key_names_the_exact_functions():
 
     names = fingerprint_modules("rushes.stages.cut")
     assert "rushes.timeline" in names and not [n for n in names if n.startswith("rushes.native")]
+    assert "rushes.native.exact" not in fingerprint_modules("rushes.stages.transcribe")

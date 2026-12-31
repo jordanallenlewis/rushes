@@ -91,6 +91,41 @@ def words_in_pieces(words: Sequence[dict], pieces: Sequence[Piece], min_share: f
     return None if got is None else json.loads(got)
 
 
+def _seconds(x: object) -> float:
+    """A time as the library takes it. A whole number goes on being compared the same way as long as a float holds it."""
+    if type(x) is float or (type(x) is int and abs(x) < 1 << 53):
+        return float(x)
+    raise TypeError
+
+
+def sentences(words: Sequence[dict], gap: float, end_t: float | None, language: str) -> list[dict] | None:
+    """``language`` is a base language ("en"). The rows are made from ``words``, so numbers keep the type they came with."""
+    if library() is None or not _listed(words):
+        return None
+    english, end = language == "en", None if language != "en" or end_t is None else end_t
+    try:
+        said = []
+        for w, after in zip(words, [*words[1:], None]):
+            breaks = not english and bool(w.get("cue") or (after and after.get("file") != w.get("file")))
+            sep = None if english or "sep" not in w else w["sep"]
+            if type(w["w"]) is not str or (sep is None and not english and "sep" in w) or type(sep) not in (str, type(None)):
+                return None
+            said.append((w["w"], _seconds(w["t0"]), _seconds(w["t1"]), breaks, sep))
+        if end is not None:
+            end = _seconds(end)
+            if any(type(w["i"]) is not int or w["i"] != k for k, w in enumerate(words)):
+                return None  # Python looks the last sentence's words up by their own numbers
+        ask = json.dumps([said, _seconds(gap), end, language], ensure_ascii=False, allow_nan=False).encode()
+        if (got := text("sentences", ask)) is None:
+            return None
+        return [
+            {"id": n, "w0": words[a]["i"], "w1": words[b]["i"], "t0": words[a]["t0"], "t1": words[b]["t1"], "text": line}
+            for n, (a, b, line) in enumerate(json.loads(got))
+        ]
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return None  # Python names the fault
+
+
 def pick(name: str, compiled: Callable[[], T | None], python: Callable[[], T]) -> T:
     """The answer of the version ``RUSHES_NATIVE`` asks for. ``shadow`` notes 1 in ``differences`` for an answer that was
     not Python's, and 0 when there was none."""

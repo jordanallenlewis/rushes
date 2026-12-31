@@ -1,0 +1,80 @@
+/// Letters the way Python sees them. Blood's tables are of a newer Unicode than any Python's, so what is newer than
+/// Python 3.11's (Unicode 14) is named here and left to Python.
+namespace rushes_kernels.letters
+
+/// First and last of every run of letters, digits, marks and capitals that came after Unicode 14, in order.
+const NEWER: [u32; 202] = [
+    0x558, 0x558, 0x58b, 0x58c, 0x5c8, 0x5c9, 0x88f, 0x88f, 0x897, 0x897, 0xb53, 0xb54, 0xc5c, 0xc5c,
+    0xcdc, 0xcdc, 0xcf3, 0xcf3, 0xece, 0xece, 0x1acf, 0x1af0, 0x1c89, 0x1c8a, 0x208f, 0x208f, 0x209d, 0x209f,
+    0xa7cb, 0xa7cf, 0xa7d2, 0xa7d2, 0xa7d4, 0xa7d4, 0xa7da, 0xa7dd, 0xa7e2, 0xa7e2, 0xa7f1, 0xa7f1,
+    0xab6c, 0xab6d, 0x105c0, 0x105f3, 0x107bb, 0x107bf, 0x10940, 0x10959, 0x10d40, 0x10d65, 0x10d69, 0x10d6d,
+    0x10d6f, 0x10d85, 0x10ec2, 0x10ec7, 0x10ecb, 0x10ecf, 0x10ed9, 0x10eee, 0x10ef0, 0x10eff, 0x1123f, 0x11241,
+    0x11380, 0x11389, 0x1138b, 0x1138b, 0x1138e, 0x1138e, 0x11390, 0x113b5, 0x113b7, 0x113c0, 0x113c2, 0x113c2,
+    0x113c5, 0x113c5, 0x113c7, 0x113ca, 0x113cc, 0x113d3, 0x113e1, 0x113e2, 0x116d0, 0x116e3, 0x11b0a, 0x11b0a,
+    0x11b60, 0x11b67, 0x11bc0, 0x11be0, 0x11bf0, 0x11bf9, 0x11db0, 0x11ddb, 0x11de0, 0x11de9, 0x11df0, 0x11df1,
+    0x11f00, 0x11f10, 0x11f12, 0x11f3a, 0x11f3e, 0x11f42, 0x11f50, 0x11f5a, 0x1246f, 0x1246f, 0x12475, 0x1247f,
+    0x12550, 0x12686, 0x1342f, 0x1342f, 0x13440, 0x13455, 0x13460, 0x143fa, 0x16100, 0x16139, 0x16d40, 0x16d6c,
+    0x16d70, 0x16d79, 0x16ea0, 0x16eb8, 0x16ebb, 0x16ed3, 0x16ff2, 0x16ff6, 0x187f8, 0x187ff, 0x18cd6, 0x18cda,
+    0x18cff, 0x18cff, 0x18d09, 0x18d20, 0x18d80, 0x18df2, 0x18e00, 0x19191, 0x191a0, 0x191d2, 0x1b123, 0x1b128,
+    0x1b132, 0x1b132, 0x1b155, 0x1b155, 0x1b168, 0x1b168, 0x1ccf0, 0x1ccf9, 0x1d127, 0x1d128, 0x1d250, 0x1d252,
+    0x1d25b, 0x1d25c, 0x1d25f, 0x1d25f, 0x1d280, 0x1d281, 0x1d2c0, 0x1d2d3, 0x1d6a6, 0x1d6a6, 0x1df1f, 0x1df81,
+    0x1df90, 0x1df96, 0x1dfcd, 0x1dfff, 0x1e030, 0x1e06d, 0x1e08f, 0x1e08f, 0x1e4d0, 0x1e4f9, 0x1e5d0, 0x1e5fa,
+    0x1e6c0, 0x1e6de, 0x1e6e0, 0x1e6f5, 0x1e6fe, 0x1e6ff, 0x2b739, 0x2b73f, 0x2b81e, 0x2b81e, 0x2cea2, 0x2cead,
+    0x2ebf0, 0x2ee5d, 0x31350, 0x33479, 0x3d000, 0x3fc3f,
+]
+
+/// Whether some Python that Rushes runs on may not know this character, or know it otherwise.
+pub fn is_newer(c: u32) -> bool {
+    if c < NEWER[0] { return false }
+    for i in 0..NEWER.len() / 2 {
+        if c <= NEWER[2 * i + 1] { return c >= NEWER[2 * i] }
+    }
+    false
+}
+
+/// `\w`: a letter, a digit or a number in any script, or `_`. Not a mark, and not a letter in a circle or a square.
+pub fn is_word(c: u32) -> bool {
+    if c == '_' { return true }
+    let ch = std.text.Char(c)
+    std.text.is_alphanumeric(ch) && std.text.mark_kind(ch).is_none() && !framed(c)
+}
+
+/// Symbols that Unicode counts as alphabetic and Python does not.
+priv fn framed(c: u32) -> bool {
+    (c >= 0x24b6 && c <= 0x24e9) || (c >= 0x1f130 && c <= 0x1f149) || (c >= 0x1f150 && c <= 0x1f169) || (c >= 0x1f170 && c <= 0x1f189)
+}
+
+/// `str.isspace`, which also takes the four separators of ASCII.
+pub fn is_space(c: u32) -> bool { std.text.is_whitespace(std.text.Char(c)) || (c >= 0x1c && c <= 0x1f) }
+
+pub fn is_mark(c: u32) -> bool { std.text.mark_kind(std.text.Char(c)).is_some() }
+
+/// Whether it is a mark that joins two consonants of an Indian script (combining class 9).
+pub fn is_virama(c: u32) -> bool { std.text.combining_class(std.text.Char(c)) == 9 }
+
+/// `str.lower` of one character. Two differ: a capital sigma depends on its neighbours in Python (`SIGMA`), and Python
+/// keeps the dot of a Turkish capital I as a mark after the letter.
+pub fn lower(c: u32) -> u32 {
+    let l: u32 = std.text.lower_char(std.text.Char(c))
+    l
+}
+
+pub const SIGMA: u32 = 0x3a3
+
+/// `str.islower` of one character, or None for a letter that has no capital here: some of those are lower case.
+pub fn is_lower(c: u32) -> Option<bool> {
+    if lower(c) != c { return .Some(false) }
+    if std.text.upper(std.text.from_scalar(c)) != std.text.from_scalar(c) { return .Some(true) }
+    if is_word(c) && c >= 128 { .None } else { .Some(false) }
+}
+
+pub fn of(s: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(s.len())
+    for c: u32 in s.chars() { out.push(c) }
+    out
+}
+
+pub fn one_of(set: str, c: u32) -> bool {
+    for x: u32 in set.chars() { if x == c { return true } }
+    false
+}
