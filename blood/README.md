@@ -40,6 +40,7 @@ to another Clang.
 | `kernels/finish.blood` | The matte at full size, its soft edge and the 16-bit step |
 | `kernels/median.blood` | The median over time, for the background without the subject |
 | `kernels/grow.blood` | A mask grown by a round distance |
+| `kernels/warp.blood` | A layer moved with the face |
 | `kernels/*_tests.blood` | Blood's own tests |
 | `kernels/abi.blood` | The functions Python calls |
 | `../src/rushes/native/__init__.py` | The loader, the switch and the fallback |

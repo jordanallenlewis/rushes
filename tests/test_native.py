@@ -220,6 +220,28 @@ def test_a_grown_mask_has_the_same_pixels(seed, r, shape, share):
 
 
 @built
+@settings(max_examples=60, deadline=None)
+@given(
+    st.integers(0, 2**32 - 1),
+    st.sampled_from([(1, 1, 3), (1, 40, 1), (70, 131, 3)]),
+    st.sampled_from([0.0, 0.01, 0.5]),
+    st.one_of(st.integers(-6, 6), st.floats(-80, 80)),
+)
+def test_a_layer_moved_with_the_face_has_the_same_bits(seed, shape, turn, shift):
+    from rushes.stages import skin
+
+    rng = np.random.default_rng(seed)
+    prev = rng.normal(0, 30, shape).astype(np.float32)
+    A = np.array([[1, 0], [0, 1], [shift, -shift]], np.float64)
+    A[:2] += turn * rng.normal(size=(2, 2))
+    pbox, box = (5, 7, 5 + shape[1], 7 + shape[0]), (3, 6, 3 + shape[1], 15 + shape[0])
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("RUSHES_NATIVE", "only")
+        got = native.warp(prev, A, pbox[:2], box)
+    np.testing.assert_array_equal(got, skin._warp_python(prev, A, pbox, box))
+
+
+@built
 def test_shadow_returns_python_and_notes_the_difference(monkeypatch):
     alphas, rgbs = _clip(3, 3, 80, 90)
     want = _post(alphas, rgbs, 1.0)

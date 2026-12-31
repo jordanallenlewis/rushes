@@ -29,6 +29,7 @@ newer, and FFmpeg, the model libraries, HyperFrames and Node as separate tools. 
 - [x] The median over time in `picture/plate.py` and `picture/dropout.py` (no difference): the two functions that took the
       most Python time on an interview
 - [x] Growing a mask by a round distance in `picture/plate.py` and `picture/skin.py` (no difference)
+- [x] The last change layer moved with the face in `stages/skin.py`, which measures shimmer (no difference)
 - [ ] What the profile puts next, one function per change. Candidates: `picture/pockets.py`, `picture/dropout.py`, `audio/beats.py`
 - [ ] One whole `rushes-engine-<id>` in Blood that passes `rushes.testing.engine_contract`
 - [ ] Built libraries in an optional package, with their hashes in `components/registry.yaml`

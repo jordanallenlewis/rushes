@@ -1,0 +1,50 @@
+namespace rushes_kernels.warp
+
+/// Where a pixel of the new picture lies in the old one: x and y each from three numbers, less the old picture's corner.
+@derive(Copy)
+pub struct Map { pub xx: f64, pub xy: f64, pub x0: f64, pub yx: f64, pub yy: f64, pub y0: f64, pub left: f64, pub top: f64 }
+
+/// `from` (`from_w` wide, `c` values a pixel) moved by `map` into `out`, whose first pixel is (`x0`, `y0`), read
+/// bilinearly; 0 outside of `from`. The order of the sums is SciPy's, so the results have the same bits.
+/// False when the sizes do not fit together.
+pub fn affine(from: [f32], mut out: [f32], from_w: u64, w: u64, c: u64, x0: i64, y0: i64, map: Map) -> bool {
+    if from_w == 0 || from_w > 65536 || w == 0 || w > 65536 || c == 0 || c > 16 { return false }
+    let from_h = from.len() / (from_w * c)
+    let h = out.len() / (w * c)
+    if from_h == 0 || from_h > 65536 || h > 65536 { return false }
+    if from.len() != from_h * from_w * c || out.len() != h * w * c { return false }
+    let right = (from_w - 1).to_f64()
+    let bottom = (from_h - 1).to_f64()
+    for y in 0..h {
+        let yy = (y0 + y.to_i64()).to_f64()
+        for x in 0..w {
+            let xx = (x0 + x.to_i64()).to_f64()
+            let sx = xx * map.xx + yy * map.xy + map.x0 - map.left
+            let sy = xx * map.yx + yy * map.yy + map.y0 - map.top
+            let to = (y * w + x) * c
+            if !(sx >= 0.0 && sx <= right && sy >= 0.0 && sy <= bottom) {
+                for j in 0..c { out[to + j] = 0.0 }
+                continue
+            }
+            let ix = sx.to_u64()
+            let iy = sy.to_u64()
+            let fx = sx - ix.to_f64()
+            let fy = sy - iy.to_f64()
+            // On the last column or row the neighbour has weight 0: any pixel inside will do.
+            let next_x = std.num.min(ix + 1, from_w - 1)
+            let next_y = std.num.min(iy + 1, from_h - 1)
+            let a = (iy * from_w + ix) * c
+            let b = (iy * from_w + next_x) * c
+            let d = (next_y * from_w + ix) * c
+            let e = (next_y * from_w + next_x) * c
+            for j in 0..c {
+                let sum = from[a + j].to_f64() * (1.0 - fy) * (1.0 - fx)
+                sum += from[b + j].to_f64() * (1.0 - fy) * fx
+                sum += from[d + j].to_f64() * fy * (1.0 - fx)
+                sum += from[e + j].to_f64() * fy * fx
+                out[to + j] = sum.to_f32()
+            }
+        }
+    }
+    true
+}

@@ -45,9 +45,10 @@ __all__ = [
     "pick",
     "soften",
     "temporal",
+    "warp",
 ]
 
-ABI = 5  # rushes_abi() in blood/kernels/abi.blood
+ABI = 6  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 log = logging.getLogger(__name__)
 differences: dict[str, float] = {}  # shadow: the largest difference seen, by function
@@ -57,6 +58,7 @@ _U8 = ctypes.POINTER(ctypes.c_uint8)
 _U16 = ctypes.POINTER(ctypes.c_uint16)
 _U32 = ctypes.POINTER(ctypes.c_uint32)
 _F32 = ctypes.POINTER(ctypes.c_float)
+_F64 = ctypes.POINTER(ctypes.c_double)
 _N = ctypes.c_size_t
 
 
@@ -94,6 +96,8 @@ def _load(path: str) -> ctypes.CDLL | str:
         lib.rushes_median.restype = ctypes.c_int32
         lib.rushes_grow.argtypes = [_U8, _N, _U8, _N, ctypes.c_uint64, ctypes.c_double]
         lib.rushes_grow.restype = ctypes.c_int32
+        lib.rushes_warp.argtypes = [_F32, _N, _F32, _N, _F64, _N] + [ctypes.c_uint64] * 3 + [ctypes.c_int64] * 2
+        lib.rushes_warp.restype = ctypes.c_int32
     except (OSError, AttributeError) as e:
         return str(e)
     return lib
@@ -241,6 +245,22 @@ def grow(on: np.ndarray, r: float) -> np.ndarray | None:
     src = np.ascontiguousarray(on)
     out = np.empty(on.shape, bool)
     return out if _done(lib, "grow", lib.rushes_grow(*_view(src, _U8), *_view(out, _U8), on.shape[1], r)) else None
+
+
+def warp(prev: np.ndarray, affine: np.ndarray, corner: tuple[int, int], box: tuple[int, int, int, int]) -> np.ndarray | None:
+    """The layer ``prev`` ``(h, w, c)`` with its first pixel at ``corner`` (x, y), read bilinearly where ``affine``
+    ``(3, 2)`` takes every pixel of ``box``; 0 outside. None when Python has to do it."""
+    lib = library()
+    if lib is None or prev.dtype != np.float32 or prev.ndim != 3 or not prev.size or affine.shape != (3, 2):
+        return None
+    x0, y0, x1, y1 = (int(v) for v in box)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    src = np.ascontiguousarray(prev)
+    move = np.array([*affine[:, 0], *affine[:, 1], *corner], np.float64)
+    out = np.empty((y1 - y0, x1 - x0, prev.shape[2]), np.float32)
+    sizes = prev.shape[1], x1 - x0, prev.shape[2], x0, y0
+    return out if _done(lib, "warp", lib.rushes_warp(*_view(src, _F32), *_view(out, _F32), *_view(move, _F64), *sizes)) else None
 
 
 def pick(name: str, compiled: Callable[[], np.ndarray | None], python: Callable[[], np.ndarray]) -> np.ndarray:
