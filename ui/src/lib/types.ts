@@ -906,7 +906,12 @@ export interface ThreadMessage {
 }
 export interface Thread { messages: ThreadMessage[]; waiting?: { id: string; state: string }[] }
 /** POST /api/takes/{take}/thread: the message, the answer and the run it started (null: nothing to re-run). */
-export interface ThreadSaid {
+export type ThreadSaid = {
+  /** No messages have been written yet. Ask before repeating this change with this name. */
+  confirm_style: string;
+  next: null;
+  run: null;
+} | {
   /** A cut direction needs the usual estimate first. */
   elsewhere?: boolean;
   message: ThreadMessage;
@@ -916,7 +921,7 @@ export interface ThreadSaid {
   rerun_from: string | null;
   next: string | null;
   run: Run | null;
-}
+};
 /** `rushes feedback apply` data (the parts the studio reads). */
 /** What a change makes again: the stages in order, and the time measured in this project (null: not known yet). */
 export interface EditEffect { stages: string[]; pieces: string[]; seconds: number | null; kept: boolean; say: string; /** The steps of a storyboard change work only once it is approved. */ approve?: boolean }
@@ -937,7 +942,7 @@ export interface EditsView {
   /** What the next run makes (null: the video shows every change, or there is none yet). */
   waiting: EditEffect | null;
 }
-export interface EditStep { action: 'undo' | 'redo' | 'back' | 'name' | 'forget'; op?: string; name?: string; agreed?: string[]; dry?: boolean }
+export interface EditStep { action: 'undo' | 'redo' | 'back' | 'name' | 'forget'; op?: string; name?: string; agreed?: string[]; alone?: boolean; dry?: boolean }
 export interface EditStepDone {
   changed: boolean; say: string; ops: string[]; written: boolean; effect: EditEffect | null; edits: EditsView;
   /** Later changes that have to go with it: nothing was changed. */

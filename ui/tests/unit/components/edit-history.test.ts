@@ -49,6 +49,16 @@ describe('EditHistory', () => {
     expect(s.edits.asking).toBeNull();
   });
 
+  it('undoes only this one when that is the answer', async () => {
+    const step = vi.spyOn(app.client, 'editStep').mockResolvedValueOnce(done(view(), { changed: false, ask: [{ op: 'b', say: 'Other caption', why: 'It changed a caption again.' }] })).mockResolvedValue(done(view({ undo: 'b', redo: 'x' })));
+    await s.edits.undo('a');
+    await s.undoOnlyThis();
+    expect(step).toHaveBeenLastCalledWith('t', 'p', { action: 'undo', op: 'a', alone: true });
+    expect(s.edits.asking).toBeNull();
+    await s.redoAny();
+    expect(step).toHaveBeenLastCalledWith('t', 'p', { action: 'redo', op: 'x' });
+  });
+
   it('says what the next run makes, and updates the video only when asked', async () => {
     s.edits.view = view({ waiting });
     const onupdate = vi.fn();

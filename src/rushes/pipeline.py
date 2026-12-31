@@ -1697,7 +1697,8 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
             if not (heal := _useful_heal(ctx, heal, ran)):
                 log("qa: no automatic repair would change this result; not rendering again")
                 return ok
-            steps = {"edges": "cut", "audio": "audio", "overlays": "graphics", "type": "spokentype"}  # in the order they run
+            # in the order they run
+            steps = {"edges": "cut", "speech": "cut", "audio": "audio", "overlays": "graphics", "type": "spokentype"}
             restart = next(step for what, step in steps.items() if heal.get(what))
             retry_stop = max(only, key=STAGE_NAMES.index) if only else stop
             had = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
@@ -1705,11 +1706,11 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
                 log(f"qa: the repair of {', '.join(sorted(heal))} leaves the edit as it was; nothing is run again")
                 ctx.failed = "qa"
                 return False
-            if heal.get("edges") or heal.get("overlays") or heal.get("type"):
+            if heal.get("edges") or heal.get("speech") or heal.get("overlays") or heal.get("type"):
                 kept = [x for x in had.get("type") or [] if x not in (heal.get("type") or [])]  # an earlier refusal still holds
                 before = had if heal.get("type") else {}
                 refused = {"type": kept + heal.get("type", [])} if kept or heal.get("type") else {}
-                jsave(ctx.w("qa-heal.json"), {**before, **heal, **refused})
+                jsave(ctx.w("qa-heal.json"), {**before, **_with_moved_cuts(ctx, heal), **refused})
             parts = ", ".join("large words" if k == "type" else k for k in sorted(heal))
             log(f"qa: repairing {parts} once; re-running {restart} onward through {retry_stop or 'the run'}")
             ctx.events.notice(
@@ -1721,6 +1722,15 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
         _release_when_done(lock, [ctx])
         with contextlib.suppress(OSError, RushesError):  # an edit made meanwhile reaches edits.json now, or with the next
             importlib.import_module(".edit_log", __package__).settle(ctx.take)  # reader when another run still holds it
+
+
+def _with_moved_cuts(ctx: Ctx, heal: dict) -> dict:
+    """``heal`` with the cuts earlier repairs moved, so a new repair does not undo them; a repair of the cut's words also
+    keeps the margins an earlier one asked for."""
+    had = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
+    speech = [*(had.get("speech") or []), *(f for f in heal.get("speech") or [] if f not in (had.get("speech") or []))]
+    margins = {"edges": had["edges"]} if heal.get("speech") and had.get("edges") else {}
+    return {**margins, **heal, **({"speech": speech} if speech else {})}
 
 
 def _repair_changes_the_edit(ctx: Ctx, heal: dict, restart: str) -> bool:
@@ -1761,7 +1771,7 @@ def _recut_differs(ctx: Ctx, edl: Path, heal_file: Path, heal: dict) -> bool:
         kept = [(f, Path(d) / str(i)) for i, f in enumerate(dict.fromkeys([edl, *made, *runs])) if f.is_file()]
         for f, backup in kept:
             shutil.copy2(f, backup)
-        jsave(heal_file, heal)
+        jsave(heal_file, _with_moved_cuts(ctx, heal))
         if not _run(ctx, steps[0], steps[-1], False, None) or jload(edl) != was:
             return True
         heal_file.unlink(missing_ok=True)
@@ -1776,7 +1786,7 @@ def _useful_heal(ctx: Ctx, heal: dict, ran: set[str]) -> dict:
     already made with (``work/qa-heal.json``) move nothing either."""
     out = {k: v for k, v in heal.items() if v and not (k == "audio" and "audio" in ran)}
     had = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
-    bounds = {k: out[k] for k in ("edges", "overlays", "type") if k in out}
+    bounds = {k: out[k] for k in ("edges", "speech", "overlays", "type") if k in out}
     if bounds and all(had.get(k) == v for k, v in bounds.items()):
         out = {k: v for k, v in out.items() if k not in bounds}
     return out

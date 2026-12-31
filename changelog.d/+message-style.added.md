@@ -1,0 +1,1 @@
+Type `#` in the Agent message box to choose a taste on this computer, including shared ones you added, for one request. Rushes names the taste in its reply and asks before applying it to the whole project.

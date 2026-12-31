@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import schema from '../../../src/rushes/data/schema/artifacts/edit_log.json';
 import examples from '../../../tests/data/edit-log-examples.json';
-import { ENTRY, addUp, leanedOn, plain, reasons, type Operation } from '../../src/lib/editLog';
+import { ENTRY, addUp, leanedOn, plain, putBack, reasons, type Operation } from '../../src/lib/editLog';
 
 const operations = examples.operations as Record<string, Operation>;
 it.each(examples.cases as { name: string; start: Record<string, unknown>; ops: string[]; expected: unknown; keys?: string[] }[])('$name', ({ start, ops, expected, keys }) => {
@@ -11,6 +11,10 @@ it.each(examples.cases as { name: string; start: Record<string, unknown>; ops: s
   expect(got).toEqual(expected);
   if (keys) expect(Object.keys(got.entries)).toEqual(keys);
   expect(JSON.stringify([start, rows])).toBe(before);
+});
+
+it.each(examples.put_back)('puts back: $name', ({ rows, op, undo }) => {
+  expect(putBack(rows as unknown as Operation[], op)).toEqual(undo);
 });
 
 it('refuses unknown versions, duplicate ids, broken sets and missing undo targets', () => {
@@ -24,6 +28,8 @@ it('names the entry and later edit', () => {
   const state = addUp({}, [operations.show, operations.hide, operations.pair]);
   expect(reasons(state, 'show')).toEqual(['A part of the video was changed again later.']);
   expect(reasons(state, 'pair')).toEqual(['Waiting: a caption is not in the video now.']);
+  const again = addUp({}, [operations.follow, operations.show]);
+  expect(reasons(again, 'follow')).toEqual(['Waiting: the change it was made on is undone. Put that one back to see it.']);
   expect(reasons(state, 'show', { a: 'The first number' }, { hide: 'Removed it' })).toEqual(['\u201cThe first number\u201d was changed again later: Removed it.']);
 });
 

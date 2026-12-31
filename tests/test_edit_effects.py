@@ -199,3 +199,9 @@ def test_hands_off_estimate_includes_work_after_a_held_cut(ctx_factory):
     ctx.no_signoff = True
     through = fx.effect(ctx, {}, {"cut": [1]})
     assert "render" in through["stages"] and through["seconds"] >= 60
+
+
+def test_a_twin_taken_out_is_one_change():
+    """Two graphics of one kind on one sentence: the second one did not change because the first one went."""
+    one, two = ({"sid": 3, "kind": "callout", "params": {"text": t}} for t in "AB")
+    assert len(fx._changed({"overlays": [one, two]}, {"overlays": [two]})) == 1

@@ -139,3 +139,104 @@ def test_answer_is_a_change_and_only_the_words_go_in_the_bubble(root, monkeypatc
     assert json.loads((root / "take1/edits.json").read_text())["profile"]["captions.mode"] == "emphasis"
     mine, reply = c.get(endpoint, headers=AUTH).json()["data"]["messages"]
     assert mine["text"] == body["words"] and reply["undoable"]
+
+
+def test_style_on_one_request_uses_the_current_cut_and_keeps_undo(root):
+    folder = root / "profiles"
+    folder.mkdir()
+    style = folder / "plain-spoken.toml"
+    original = 'extends = "talking-head"\n[cut]\nlead_in = 0.6\nmax_pause = 1.2\n'
+    style.write_text(original)
+    client = make_client(root)
+    endpoint = "/api/takes/take1/thread"
+    text = "Cut the first sentence in #plain-spoken"
+    body = {"profile": "talking-head", "mode": "change", "text": text, "at": 0.8, "run": False}
+    result = client.post(endpoint, json=body, headers=AUTH).json()["data"]
+    assert result["message"]["text"] == text and result["message"]["profile"] == "talking-head"
+    assert result["reply"]["status"] == "applied" and "#plain-spoken" in result["reply"]["text"]
+    edits = root / "take1" / "edits.json"
+    assert json.loads(edits.read_text())["cut"] == [0]
+    assert not json.loads(edits.read_text()).get("profile")
+    assert style.read_text() == original
+    assert not (root / "take1/_rushes/plain-spoken").exists()
+    again = make_client(root)
+    reply = again.get(endpoint, headers=AUTH).json()["data"]["messages"][-1]
+    assert reply["undoable"] and "#plain-spoken" in reply["text"]
+    undo = {"mode": "undo", "undo": reply["id"], "text": "Undo"}
+    assert again.post(endpoint, json=undo, headers=AUTH).json()["ok"]
+    assert not json.loads(edits.read_text()).get("cut") and not json.loads(edits.read_text()).get("profile")
+
+
+def test_shared_style_uses_installed_name_and_a_relative_change_is_not_sticky(root, tmp_path):
+    from .test_share_look import _stored, _style
+
+    shared = _stored(_style("vlog", tmp_path / "from"))
+    folder = root / "profiles"
+    folder.mkdir()
+    (folder / "My cuts.toml").write_text(f'extends = "{shared}"\n')
+    client = make_client(root)
+    names = {p["name"] for p in client.get("/api/profiles", headers=AUTH).json()["data"]}
+    assert {"My cuts", "talking-head"} <= names
+    endpoint = "/api/takes/take1/thread"
+    body = {"mode": "change", "run": False}
+    result = client.post(endpoint, json=body | {"text": 'Tighter in #"My cuts".'}, headers=AUTH).json()["data"]
+    assert "#My cuts" in result["reply"]["text"]
+    edits = root / "take1" / "edits.json"
+    assert json.loads(edits.read_text())["profile"] == {"cut.max_pause": 0.88}  # 80% of vlog's 1.1 s
+    result = client.post(endpoint, json=body | {"text": "Tighter"}, headers=AUTH).json()["data"]
+    assert "#" not in result["reply"]["text"]
+    assert json.loads(edits.read_text())["profile"] == {"cut.max_pause": 0.704}  # 80% of this edit’s 0.88 s
+    # The previous unstyled note must not hide the same direction with a different baseline.
+    result = client.post(endpoint, json=body | {"text": 'Tighter in #"My cuts"'}, headers=AUTH).json()["data"]
+    assert result["reply"]["status"] == "applied"
+    assert json.loads(edits.read_text())["profile"] == {"cut.max_pause": 0.88}
+
+
+def test_whole_project_style_requires_confirmation_even_without_timings(root):
+    folder = root / "profiles"
+    folder.mkdir()
+    (folder / "plain-spoken.toml").write_text(
+        'extends = "talking-head"\n[cut]\nmax_pause = 0.5\n[review]\nsignoff = false\n[llm]\nprovider = "none"\n'
+    )
+    client = make_client(root)
+    endpoint = "/api/takes/take1/thread"
+    body = {"mode": "change", "text": "Apply #plain-spoken to the whole project", "run": False}
+    for extra in ({}, {"confirm_style": "vlog"}):
+        result = client.post(endpoint, json=body | extra, headers=AUTH).json()["data"]
+        assert result["confirm_style"] == "plain-spoken" and not result["next"] and not result["run"]
+        for name in ("thread", "edits", "feedback"):
+            assert not (root / "take1" / f"{name}.json").exists()
+    result = client.post(endpoint, json=body | {"confirm_style": "plain-spoken"}, headers=AUTH).json()["data"]
+    assert result["reply"]["undoable"] and "#plain-spoken" in result["reply"]["text"]
+    assert json.loads((root / "take1/edits.json").read_text())["profile"] == {"cut.max_pause": 0.5}
+
+
+def test_matching_style_needs_no_confirmation_or_edit(root):
+    body = {"mode": "change", "text": "Use #talking-head"}
+    result = make_client(root).post("/api/takes/take1/thread", json=body, headers=AUTH).json()["data"]
+    assert result["reply"]["status"] == "unchanged" and "#talking-head" in result["reply"]["text"]
+    assert not result["next"] and not result["run"]
+    assert not (root / "take1/feedback.json").exists()
+    assert not (root / "take1/edits.json").exists()
+
+
+def test_unknown_style_is_a_plain_answer_never_an_edit_or_a_service_call(root, monkeypatch):
+    from rushes import conversation
+
+    monkeypatch.setattr(conversation, "Provider", lambda *_: pytest.fail("asked a service"))
+    client = make_client(root)
+    endpoint = "/api/takes/take1/thread"
+    for mode, text in (
+        ("change", "No music in #not-here"),
+        ("ask", "Why this cut in #not-here?"),
+        ("change", "No music in #../vlog"),
+        ("change", "No music in #base"),
+        ("change", "No music in #vlog #talking-head"),
+    ):
+        result = client.post(endpoint, json={"mode": mode, "text": text}, headers=AUTH).json()["data"]
+        assert result["reply"]["status"] == "unchanged" and not result["next"] and not result["run"]
+        assert "#" in result["reply"]["text"]
+        if "not-here" in text:
+            assert "#not-here" in result["reply"]["text"] and "choose" in result["reply"]["text"]
+    assert not (root / "take1/feedback.json").exists()
+    assert not (root / "take1/edits.json").exists()

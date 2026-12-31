@@ -814,6 +814,7 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.split_edits",  # cut.split_edits: where the sound may lead or trail the picture
         "rushes.voice_lead",  # which join is no place for a split
         "rushes.edges",
+        "rushes.moved_cuts",  # the cuts the last check moved; not rushes.listen, which only finds them
         "rushes.loud_moments",  # a loud stretch without words stays in: a rule change refingerprints cut
         "rushes.storyboard",  # the approved storyboard decides which words play
         "rushes.storyboard.follow_cut",

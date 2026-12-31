@@ -37,7 +37,20 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import edit_log, hearing, languages, origin, pages, plugin_catalogue, plugin_preferences, procs, sdr, speech_model, util
+from .. import (
+    edit_history,
+    edit_log,
+    hearing,
+    languages,
+    origin,
+    pages,
+    plugin_catalogue,
+    plugin_preferences,
+    procs,
+    sdr,
+    speech_model,
+    util,
+)
 from ..broll import INSERT_DEFAULTS
 from ..cache import atomic_write, file_lock, read_text_shared, rush_hashes
 from ..contract import RushesError
@@ -848,6 +861,8 @@ def edit(
         files = boards.files(take, prof)
         said = boards.said(take, doc, rev, files)
         by_op = {r["op"]: r for r in history["operations"]}
+        sent = {r["op"] for r in rows}
+        off = edit_history.out_of_force([r for r in history["operations"] if r["op"] not in sent])
         for row in rows:
             if plugin_change(row):
                 if (
@@ -858,7 +873,8 @@ def edit(
             edits.check(doc, said, row)
             if "set" in row and (needs := {*row.get("needs", []), *edits.leans(entries, row["set"])}):
                 row["needs"] = sorted(needs)
-            if any(by_op[k]["by"] == "file" for k in edit_log.undoes(row) if k in by_op):
+            # one that is undone already only stays so (`edit_history.put_back`)
+            if any(by_op[k]["by"] == "file" and k not in off for k in edit_log.undoes(row) if k in by_op):
                 raise RushesError("usage", "This was changed outside the storyboard.", fix="Change it back where it was made.")
             for change in row.get("set", []):
                 want = (change.get("to") or {}).get("rev") if change["entry"].startswith("storyboard/") else None
