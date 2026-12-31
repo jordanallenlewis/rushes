@@ -57,7 +57,7 @@ jobs:
           clang --version | head -1
           blood/build.sh
       - name: Install
-        run: uv sync --group dev
+        run: uv sync --group dev --extra serve
       - name: Python and Blood compared (every call goes to the library)
         env: {RUSHES_NATIVE: only}
         run: RUSHES_NATIVE_LIB="$PWD/blood/dist/librushes_kernels.so" uv run pytest -q tests/test_native.py tests/test_alpha.py
