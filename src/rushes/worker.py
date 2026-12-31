@@ -921,13 +921,13 @@ class Worker:
             for eid, eng in self.engines().items():
                 info[eid] = {"version": eng.manifest.version, "backends": [b for b in eng.manifest.backends if eng.probe(b)]}
             mem = self._device_memory(sorted({b for e in info.values() for b in e["backends"] if b != "cpu"}))
-            from .engines.ports import remote_engine_cache_material  # noqa: PLC0415
+            from .engines.ports import compiled_material, remote_engine_cache_material  # noqa: PLC0415
 
             for eid, eng in self.engines().items():
                 materials = {}
                 for backend in info[eid]["backends"]:
                     with hardware.assume_device_memory(backend, mem.get(backend)):
-                        material = remote_engine_cache_material(eng, backend)
+                        material = {**remote_engine_cache_material(eng, backend), **compiled_material(eng)}
                     if material:
                         materials[backend] = material
                 if materials:

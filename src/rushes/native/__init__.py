@@ -10,6 +10,8 @@ errors still have known gaps, and the library runs inside the Rushes process.
 Invariants:
 - Without the setting nothing is loaded and Python does the work. Test: tests/test_native.py::test_off_by_default
 - A missing or foreign library falls back to Python, except with ``only``. Test: tests/test_native.py::test_a_library_that_does_not_load
+- What the library made has a cache key of its own, so stored and new parts of one film come from one version. Test:
+  tests/test_native.py::test_the_mattes_key_names_the_library
 - A failed call falls back to Python and is never taken for an answer. Test: tests/test_native.py::test_a_refused_call_is_not_an_answer
 """
 
@@ -17,16 +19,18 @@ from __future__ import annotations
 
 import ctypes
 import functools
+import hashlib
 import logging
 import os
 import threading
 from collections.abc import Callable
+from pathlib import Path
 
 import numpy as np
 
 from ..contract import RushesError
 
-__all__ = ["ABI", "MODES", "differences", "guided", "library", "luma_rgb", "mode", "pick", "temporal"]
+__all__ = ["ABI", "MODES", "differences", "guided", "library", "luma_rgb", "made_by", "mode", "pick", "temporal"]
 
 ABI = 2  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
@@ -84,6 +88,19 @@ def library() -> ctypes.CDLL | None:
         )
     _say_once(path, got)
     return None
+
+
+@functools.lru_cache(maxsize=4)
+def _content(path: str) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+
+
+def made_by() -> str | None:
+    """Names the library whose answers are used, by its content: another compiler version can change the last bits.
+    None when Python's answers are used (``off``, ``shadow``, or no library), so those cache keys stay as they were."""
+    if mode() in ("off", "shadow") or library() is None:
+        return None
+    return f"blood-{_content(os.environ['RUSHES_NATIVE_LIB'])}"
 
 
 @functools.lru_cache(maxsize=16)
