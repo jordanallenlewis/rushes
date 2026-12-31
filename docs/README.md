@@ -18,7 +18,7 @@ Pick the row that fits you now.
 
 | Page | What is in it |
 |---|---|
-| [Install](how-to/install.md) | Linux, macOS and Windows, step by step |
+| [Install](how-to/install.md) | Linux, macOS and Windows, step by step, with `rushes doctor` checks |
 | [The studio](how-to/gui.md) | Open Rushes in your browser |
 | [Recording languages](how-to/languages.md) | Check what Rushes heard, change the language and find the subtitles |
 | [Taste Library](profiles.md) | Make a taste, reuse it or share it as a file |

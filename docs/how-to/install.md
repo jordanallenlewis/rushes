@@ -110,29 +110,59 @@ FFmpeg 6 or newer. On an older one, see [Python is too old](#python-is-too-old) 
 Other distributions: install `ffmpeg` (with libass), Python 3.11+ and `pipx` with your package manager, then continue
 at step 3.
 
+If a command is still missing, run `command -v ffmpeg` to find FFmpeg or `pipx list` to check whether Rushes is installed.
+Not yet tested on a clean Debian or Ubuntu install.
+
 ## Windows
 
 Goal: install Rushes natively on Windows.
 
-1. Install FFmpeg, Python and pipx.
+1. Install FFmpeg and Python in PowerShell.
 
    ```powershell
    winget install Gyan.FFmpeg
    winget install Python.Python.3.13
-   # open a new PowerShell, then:
+   ```
+
+2. Close that terminal and open a new PowerShell, so that it can find Python. Install pipx and add its commands to your PATH.
+
+   ```powershell
    py -m pip install --user pipx
    py -m pipx ensurepath
    ```
 
-2. Open a new PowerShell, so that it knows the new programs. Then install Rushes and check the setup.
+3. Close the terminal again and open a new PowerShell. Check FFmpeg, then install Rushes and check the setup.
 
    ```powershell
-   pipx install rushes
+   ffmpeg -version
+   pipx install --backend pip rushes
    rushes --version
    rushes doctor
    ```
 
+   The explicit `pip` backend avoids pipx automatically choosing a locally installed uv backend.
+
+**Tested on:** Windows AMD64 (build 26300), Python 3.13.17, FFmpeg 9.1, pipx 1.21.1, and the published Rushes
+0.3.0rc1 package, including both PowerShell restarts. On that version, the doctor report included:
+
+```text
+ffmpeg: ffmpeg version 9.1-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers
+  filters: ass, loudnorm, ebur128, libvmaf, lut3d
+tools: ffmpeg, ffprobe, whisper-cli (missing), auto-editor (missing), deep-filter (missing), gitleaks (missing), node, npx, ffmpeg-normalize (missing)
+```
+
+Check that FFmpeg and ffprobe are available and the `ass` filter is present. The optional tools may be missing on a plain install;
+see [Lines you can ignore](#lines-you-can-ignore). GPU and encoder results vary by computer. Current versions and output can differ.
+
 Or use WSL2: install Ubuntu in WSL2 and follow [Linux](#linux) inside it.
+
+### If PowerShell cannot find a command
+
+- **`ffmpeg` or `ffprobe`:** Close all terminal windows and start PowerShell again. Run
+  `winget list --id Gyan.FFmpeg --exact`. If the package is absent, repeat the FFmpeg install step.
+  If it is installed, run `Get-Command ffmpeg, ffprobe` to see whether both commands are on PATH.
+- **`pipx` or `rushes`:** Run `py -m pipx ensurepath`, close the terminal and open a new PowerShell.
+  Run `py -m pipx list`. If Rushes is absent, run `py -m pipx install --backend pip rushes`. Retry `rushes --version`.
 
 ## macOS
 

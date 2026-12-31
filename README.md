@@ -82,7 +82,8 @@ about Venus and Jupiter. If the download fails, Rushes opens the built-in record
 
 ## Install
 
-[Linux, Windows and macOS, step by step](docs/how-to/install.md), with the container and the optional parts.
+[Linux, Windows and macOS, step by step](docs/how-to/install.md), with the container, optional parts,
+`rushes doctor` checks and [troubleshooting](docs/how-to/install.md#troubleshooting).
 
 The [**desktop app** for Windows and Linux](docs/desktop.md) opens the studio before optional downloads.
 In **Hardware**, you can install NVIDIA support while you edit on the processor. Rushes switches over
