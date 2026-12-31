@@ -52,6 +52,9 @@ updates:
       # TypeScript 7 is the native compiler without the JavaScript API that svelte-check uses; revisit when
       # svelte-check supports it.
       - {dependency-name: typescript, update-types: [version-update:semver-major]}
+      # Svelte 5.62 warns about older syntax such as `class:` (333 warnings here), and our check allows none. Remove this
+      # once the studio is written the newer way.
+      - {dependency-name: svelte, versions: [">=5.62.0"]}
   - package-ecosystem: cargo  # the desktop app (desktop/Cargo.toml + Cargo.lock)
     directory: /desktop
     schedule: {interval: weekly}
