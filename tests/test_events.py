@@ -877,3 +877,19 @@ def test_a_step_that_never_finished_is_the_failure_not_the_one_that_waits(tmp_pa
     ev.end_run(False, "ingest")
     got = _lines(buf)
     assert got[-1]["failed"] == "render" and "waits_for" not in got[-1] and check_sequence(got) == []
+
+
+def test_the_plan_of_a_chosen_speech_model_fits_the_event_schema(monkeypatch):
+    """A model chosen by measurement names its revision, and the run's first event carries it (#1337)."""
+    from types import SimpleNamespace
+
+    from rushes import pipeline
+    from rushes.events import load_schema
+
+    monkeypatch.setattr(pipeline, "_plan_model", lambda *_a: ("small", (), {}))
+    monkeypatch.setattr("rushes.engines.ports.device_label", lambda *_a: "cpu")
+    ctx = SimpleNamespace(profile=SimpleNamespace(model_decisions={"asr": {"engine": "e", "model": "small", "revision": "abc"}}))
+    plan, _ = pipeline._plan_candidate(ctx, SimpleNamespace(manifest=SimpleNamespace(id="e"), engine=None), "cpu")
+    assert plan["revision"] == "abc"
+    schema = load_schema()["properties"]["stage_plan"]["additionalProperties"]
+    assert not set(plan) - set(schema["properties"])

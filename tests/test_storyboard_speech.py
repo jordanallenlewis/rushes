@@ -138,6 +138,27 @@ def test_skipped_scan_never_restores_private_speech(sample, policy):
     assert approve.Gate(ctx, "ask").after(ctx, "cut")
 
 
+@pytest.mark.parametrize("damaged", [False, True])
+@pytest.mark.parametrize("off", [{"scan.words": []}, {"scan.enabled": False}])
+def test_private_speech_stays_out_when_nothing_else_is_left(sample, damaged, off):
+    """No scan in this run, every other sentence taken out in Review, and damaged picture in a pause (#1337): the cut is
+    refused, it does not fill the video with what an earlier scan took out."""
+    ctx = sample()
+    scan.scan(ctx)
+    assert privacy.prohibited_spans(ctx) == [(0.9, 2.58)]
+    if damaged:
+        rows = [{"t0": 8.9, "t1": 9.3, "frame": 267, "frames": 12, "fps": 30.0, "kinds": ["black"]}]
+        doc = {"schema": "rushes.analysis/1", "rushes": {"main": {"damaged": rows}}}
+        ctx.w("analysis.json").write_text(json.dumps(doc))
+    sents = read_artifact(ctx.w("sentences.json"), "sentences")
+    others = [s["id"] for s in sents if s["id"] not in privacy.scan_drops(ctx, sents)]
+    (ctx.take / "edits.json").write_text(json.dumps({"cut": others}))
+    ctx.profile.values.update(off | {"stages.skip": ["scan"]})
+    with pytest.raises(cut.StageFailed):
+        cut.build_edl(ctx)
+    assert privacy.prohibited_spans(ctx) == [(0.9, 2.58)]
+
+
 def test_clearing_a_privacy_match_restores_the_editable_timeline(sample):
     ctx = sample()
     before = read_artifact(ctx.w("edl.json"), "edl")
