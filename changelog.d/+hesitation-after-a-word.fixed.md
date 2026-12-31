@@ -1,0 +1,1 @@
+The cut no longer stops with "removed word 'um...' is at least half inside the pieces" when a hesitation follows a word without a pause. A hesitation that runs on from the word stays in the video, instead of playing while the captions leave it out.
