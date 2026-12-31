@@ -1,0 +1,56 @@
+namespace rushes_kernels.grow
+
+/// How far a mark reaches along its row when it lies `up` rows away, for every `up` within `r`. The distance is compared
+/// the way Python does it, as a rounded square root, so a radius that is not a whole number gives the same pixels.
+fn reach(r: f64) -> Vec<u32> {
+    let out: Vec<u32> = Vec.new()
+    let across = r.to_u64() + 1
+    for up in 0..r.to_u64() + 1 {
+        while across > 0 && std.f64.sqrt((up * up + across * across).to_f64()) > r { across -= 1 }
+        out.push(across.to_u32())
+    }
+    out
+}
+
+/// 1 for every pixel at most `r` pixels away from a marked one, else 0. False when the sizes do not fit together.
+pub fn by(on: [u8], mut out: [u8], w: u64, r: f64) -> bool {
+    if w == 0 || w > 65536 || !(r >= 0.0 && r <= 4096.0) { return false }
+    let h = on.len() / w
+    if h > 65536 || on.len() != h * w || out.len() != on.len() { return false }
+    let table = reach(r)
+    let far = table.len().to_u32()   // further away than the radius
+    // How many rows above every pixel the nearest marked one is, and then above or below.
+    let rows: Vec<u32> = Vec.filled(on.len(), far)
+    let last: Vec<u32> = Vec.filled(w, far)
+    for y in 0..h {
+        for x in 0..w {
+            last[x] = if on[y * w + x] != 0 { 0 } else { std.num.min(last[x] + 1, far) }
+            rows[y * w + x] = last[x]
+        }
+    }
+    for x in 0..w { last[x] = far }
+    for back in 0..h {
+        let y = h - 1 - back
+        for x in 0..w {
+            last[x] = if on[y * w + x] != 0 { 0 } else { std.num.min(last[x] + 1, far) }
+            rows[y * w + x] = std.num.min(rows[y * w + x], last[x])
+        }
+    }
+    for y in 0..h {
+        let row = rows[y * w..y * w + w]
+        // To the right: covered as long as a mark further left still reaches here. `end` is one past its reach.
+        let end: u64 = 0
+        for x in 0..w {
+            if row[x] < far { end = std.num.max(end, x + table[row[x].to_u64()].to_u64() + 1) }
+            out[y * w + x] = if x < end { 1 } else { 0 }
+        }
+        // To the left, the same with places counted from the right end.
+        end = 0
+        for k in 0..w {
+            let x = w - 1 - k
+            if row[x] < far { end = std.num.max(end, k + table[row[x].to_u64()].to_u64() + 1) }
+            if k < end { out[y * w + x] = 1 }
+        }
+    }
+    true
+}

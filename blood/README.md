@@ -39,6 +39,7 @@ to another Clang.
 | `kernels/guided.blood` | The guided filter's box averages and maps |
 | `kernels/finish.blood` | The matte at full size, its soft edge and the 16-bit step |
 | `kernels/median.blood` | The median over time, for the background without the subject |
+| `kernels/grow.blood` | A mask grown by a round distance |
 | `kernels/*_tests.blood` | Blood's own tests |
 | `kernels/abi.blood` | The functions Python calls |
 | `../src/rushes/native/__init__.py` | The loader, the switch and the fallback |

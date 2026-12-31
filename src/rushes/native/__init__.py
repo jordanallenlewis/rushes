@@ -35,6 +35,7 @@ __all__ = [
     "MODES",
     "differences",
     "enlarge",
+    "grow",
     "guided",
     "library",
     "luma_rgb",
@@ -46,7 +47,7 @@ __all__ = [
     "temporal",
 ]
 
-ABI = 4  # rushes_abi() in blood/kernels/abi.blood
+ABI = 5  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 log = logging.getLogger(__name__)
 differences: dict[str, float] = {}  # shadow: the largest difference seen, by function
@@ -91,6 +92,8 @@ def _load(path: str) -> ctypes.CDLL | str:
         lib.rushes_soften.restype = ctypes.c_int32
         lib.rushes_median.argtypes = [_F32, _N, _U8, _N, _F32, _N] + [ctypes.c_uint64] * 4
         lib.rushes_median.restype = ctypes.c_int32
+        lib.rushes_grow.argtypes = [_U8, _N, _U8, _N, ctypes.c_uint64, ctypes.c_double]
+        lib.rushes_grow.restype = ctypes.c_int32
     except (OSError, AttributeError) as e:
         return str(e)
     return lib
@@ -230,6 +233,16 @@ def median(pictures: np.ndarray, hide: np.ndarray, rows: slice | None = None) ->
     return out if _done(lib, "median", status) else None
 
 
+def grow(on: np.ndarray, r: float) -> np.ndarray | None:
+    """Where a mark of ``on`` (bool, ``(h, w)``) is at most ``r`` pixels away. None when Python has to do it."""
+    lib = library()
+    if lib is None or on.dtype != bool or on.ndim != 2 or not on.size:
+        return None
+    src = np.ascontiguousarray(on)
+    out = np.empty(on.shape, bool)
+    return out if _done(lib, "grow", lib.rushes_grow(*_view(src, _U8), *_view(out, _U8), on.shape[1], r)) else None
+
+
 def pick(name: str, compiled: Callable[[], np.ndarray | None], python: Callable[[], np.ndarray]) -> np.ndarray:
     """The answer of the version ``RUSHES_NATIVE`` asks for."""
     m = mode()
@@ -238,7 +251,7 @@ def pick(name: str, compiled: Callable[[], np.ndarray | None], python: Callable[
         return got
     want = python()
     if got is not None:
-        off = np.abs(np.asarray(got, np.float64) - want)
+        off = np.abs(np.asarray(got, np.float64) - np.asarray(want, np.float64))
         gap = float(np.max(off, where=~(np.isnan(got) & np.isnan(want)), initial=0.0))
         with _lock:
             differences[name] = max(differences.get(name, 0.0), gap)

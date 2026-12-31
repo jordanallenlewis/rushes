@@ -197,6 +197,29 @@ def test_the_median_over_time_has_the_same_bits(seed, n, shape):
 
 
 @built
+@settings(max_examples=60, deadline=None)
+@given(
+    st.integers(0, 2**32 - 1),
+    st.one_of(st.integers(1, 90), st.floats(0.5, 40), st.sampled_from([2**0.5, 5**0.5, 13**0.5])),
+    st.sampled_from([(1, 1), (1, 200), (131, 1), (90, 131)]),
+    st.sampled_from([0.0002, 0.01, 0.5, 1.0]),
+)
+def test_a_grown_mask_has_the_same_pixels(seed, r, shape, share):
+    from rushes.picture import plate, skin
+
+    rng = np.random.default_rng(seed)
+    alpha = (rng.random(shape) < share).astype(np.float32)
+    alpha.flat[rng.integers(alpha.size)] = 1.0
+    with pytest.MonkeyPatch.context() as mp:
+        want = plate.hole_mask(alpha, r), skin._grow(alpha, r)
+        mp.setenv("RUSHES_NATIVE", "only")
+        got = plate.hole_mask(alpha, r), skin._grow(alpha, r)
+    for a, b in zip(got, want):
+        assert a.dtype == b.dtype
+        np.testing.assert_array_equal(a, b)
+
+
+@built
 def test_shadow_returns_python_and_notes_the_difference(monkeypatch):
     alphas, rgbs = _clip(3, 3, 80, 90)
     want = _post(alphas, rgbs, 1.0)

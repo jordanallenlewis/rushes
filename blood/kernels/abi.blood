@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 4 }
+pub fn c_abi() -> u32 { 5 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -38,4 +38,10 @@ pub fn c_soften(tiles: [f32], weights: [f32], mut out: [u16], side: u64) -> i32 
 @export("rushes_median")
 pub fn c_median(pictures: [f32], hide: [u8], mut out: [f32], n: u64, w: u64, c: u64, from: u64) -> i32 {
     if rushes_kernels.median.over_time(pictures, hide, mut out, n, w, c, from) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_grow")
+pub fn c_grow(on: [u8], mut out: [u8], w: u64, r: f64) -> i32 {
+    if rushes_kernels.grow.by(on, mut out, w, r) { 1 } else { 0 }
 }
