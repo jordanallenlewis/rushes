@@ -104,8 +104,8 @@ def test_times_are_pythons(pieces, data):
     edges = [t for p in pieces for t in (p.src0, p.src1, p.out0, p.out1)] or [0.0]
     edge = st.tuples(st.sampled_from(edges), st.sampled_from([0.0, 1e-6, -1e-6, 5e-7, 0.01])).map(sum)
     t = float(data.draw(st.one_of(edge, seconds, st.floats(-1e6, 1e6))))
-    same(compiled(lambda: exact.to_output(pieces, t)), (T._to_output_python(pieces, t),))
-    same(compiled(lambda: exact.to_take(pieces, t)), (T._to_take_python(pieces, t),))
+    same(compiled(lambda: exact.to_output(pieces, t)), (T.to_output(pieces, t),))
+    same(compiled(lambda: exact.to_take(pieces, t)), (T.to_take(pieces, t),))
 
 
 @built
@@ -142,8 +142,8 @@ def test_of_two_equal_times_python_takes_the_first():
     zeros = [0.0, -0.0]
     for a, b, c, d, t, by in itertools.product(zeros, [*zeros, 1.0], zeros, [*zeros, 1.0], zeros, [*zeros, 0.25]):
         pieces = [T.Piece("main", a, b, c, d, 0, 30, sound1=by)]
-        same(compiled(lambda p=pieces, t=t: exact.to_output(p, t)), (T._to_output_python(pieces, t),))
-        same(compiled(lambda p=pieces, t=t: exact.to_take(p, t)), (T._to_take_python(pieces, t),))
+        same(compiled(lambda p=pieces, t=t: exact.to_output(p, t)), (T.to_output(pieces, t),))
+        same(compiled(lambda p=pieces, t=t: exact.to_take(p, t)), (T.to_take(pieces, t),))
         words = [{"w": "a", "t0": t, "t1": end} for end in (0.0, 0.5, 1.0)]
         want = T._words_in_pieces_python(words, pieces, 0.5)
         same(compiled(lambda p=pieces, w=words: exact.words_in_pieces(w, p, 0.5)), want)
@@ -232,8 +232,10 @@ def test_what_the_library_leaves_to_python(monkeypatch):
     with pytest.raises(OverflowError):
         T.frame_pieces([(0.0, 1e308), (0.0, 1e308)], 30)
     assert T.frame_pieces([(0.0, 1e17)], 30)[0].f1 == 3 * 10**18  # a frame number past 2^53
-    assert T.to_output([T.Piece("main", 0, 2, 0, 2, 0, 60)], 1) == 1
-    assert repr(T.to_output(pieces, math.nan)) == "None"
+    whole = [T.Piece("main", 0, 2, 0, 2, 0, 60)]
+    assert exact.to_output(whole, 1.0) is None and exact.to_take(whole, 1.0) is None  # Python answers with their type
+    assert exact.to_output(pieces, 1) is None and exact.to_take(pieces, 1) is None
+    assert exact.to_output(pieces, math.nan) == exact.to_take(pieces, math.nan) == (None,)
     for w in (7, None, "half a pair \ud83c"):  # rushes.pauses places numbers in place of text
         assert exact.words_in_pieces([word | {"w": w}], pieces, 0.5) is None
         assert T.words_in_pieces([word | {"w": w}], pieces) == [[0.0, 1.0, w]]
@@ -274,7 +276,7 @@ class _Refuses:
 def _use_every_one():
     pieces = T.frame_pieces([(0.0, 1.0), (2.0, 3.0)], 30000 / 1001)
     words = [{"w": "größer", "t0": 0.8, "t1": 1.1}, {"w": "日本", "t0": 2.0, "t1": 2.5}]
-    return pieces, T.to_output(pieces, 2.5), T.to_output(pieces, 1.5), T.to_take(pieces, 1.5), T.words_in_pieces(words, pieces)
+    return pieces, T.words_in_pieces(words, pieces)
 
 
 def test_a_failed_call_falls_back_to_python(monkeypatch):
@@ -282,9 +284,18 @@ def test_a_failed_call_falls_back_to_python(monkeypatch):
     monkeypatch.setattr(native, "_load", lambda path: _Refuses())
     monkeypatch.setenv("RUSHES_NATIVE", "auto")
     assert _use_every_one() == want
+    assert exact.to_output(want[0], 1.0) is None and exact.to_take(want[0], 1.0) is None
     monkeypatch.setenv("RUSHES_NATIVE", "only")
     with pytest.raises(native.RushesError, match="code 7"):
         T.frame_pieces([(0.0, 1.0)], 30)
+
+
+def test_one_instant_at_a_time_stays_in_python(monkeypatch):
+    """A call into the library costs more than the whole answer does in Python, so these two move with their callers."""
+    pieces = T._frame_pieces_python([(0.0, 1.0), (2.0, 3.0)], 30, "main")
+    monkeypatch.setattr(native, "_load", lambda path: pytest.fail("loaded a library"))
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    assert (T.to_output(pieces, 2.5), T.to_output(pieces, 1.5), T.to_take(pieces, 1.5)) == (1.5, None, 2.5)
 
 
 def test_a_library_that_never_has_room_is_not_an_answer(monkeypatch):
@@ -304,20 +315,20 @@ def test_shadow_answers_with_python_and_notes_a_difference(monkeypatch):
     want = _use_every_one()
     monkeypatch.setenv("RUSHES_NATIVE", "shadow")
     assert _use_every_one() == want
-    assert native.differences == dict.fromkeys(("frame_pieces", "to_output", "to_take", "words_in_pieces"), 0.0)
+    assert native.differences == dict.fromkeys(("frame_pieces", "words_in_pieces"), 0.0)
     assert exact.pick("x", lambda: [0.0], lambda: [-0.0]) == [0.0] and native.differences["x"] == 1
 
 
 def test_off_asks_no_library(monkeypatch):
     monkeypatch.setattr(native, "_load", lambda path: pytest.fail("loaded a library"))
-    assert _use_every_one()[1] == 1.5
+    assert _use_every_one()[1] == [[0.8, 1.0, "größer"], [1.0, 1.5, "日本"]]
 
 
 @built
 def test_the_tolerance_is_pythons():
     pieces = [T.Piece("main", 1.0, 2.0, 0.0, 1.0, 0, 30)]
     for t in (1.0 - T._EPS, 1.0 - 1.01 * T._EPS, 2.0 + T._EPS, 2.0 + 1.01 * T._EPS):
-        same(compiled(lambda t=t: exact.to_output(pieces, t)), (T._to_output_python(pieces, t),))
+        same(compiled(lambda t=t: exact.to_output(pieces, t)), (T.to_output(pieces, t),))
 
 
 def test_no_key_names_the_exact_functions():

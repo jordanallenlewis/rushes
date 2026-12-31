@@ -1,7 +1,7 @@
 # 0029: Compiled parts are written in Blood, behind a switch, with Python as the spare
 
 ## Status
-Proposed.
+Accepted.
 
 ## Date
 2026-12-31

@@ -44,7 +44,9 @@ does not change together with what it checks.
 
 - [x] How text and JSON cross: UTF-8 bytes in, a buffer from Python out, a status and the needed length
       ([blood/README.md](../../../blood/README.md#text-and-json))
-- [x] Time and clips: `frame_pieces`, `to_output`, `to_take` and `words_in_pieces` (`timeline.py`)
+- [x] Time and clips: `frame_pieces` and `words_in_pieces` (`timeline.py`)
+- [ ] `to_output` and `to_take`: written and compared, but Python still answers. A call into the library costs more than one
+      answer in Python, so each moves with the code that calls it
 - [ ] Words and sentences, with the rest of `timeline.py`, which reads the edit's rows, and `clip_time.py`, which reads words
 - [ ] Caption text and files
 - [ ] Trims and layout

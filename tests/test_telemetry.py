@@ -755,6 +755,12 @@ def test_the_sender_starts_without_the_whole_program():
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip() == "[]"
 
 
+def test_the_command_line_starts_without_numpy():
+    """``rushes.timeline`` loads NumPy for the compiled functions, so the command line must not load it at the start."""
+    code = "import sys, rushes.cli; print([m for m in ('numpy', 'rushes.timeline') if m in sys.modules])"
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip() == "[]"
+
+
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 @pytest.mark.parametrize("how", ["hangs", "refuses", "redirects"])
 def test_the_command_ends_the_same_with_a_bad_server(tmp_path, serve, how):
