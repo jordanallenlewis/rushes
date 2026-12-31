@@ -58,6 +58,7 @@ from .. import (
     highlights,
     languages,
     loud_moments,
+    moved_cuts,
     pauses,
     privacy,
     selector,
@@ -2666,6 +2667,14 @@ def build_edl(
         shots = [*scene_starts(ctx), *clip_joins(ing)]
         if note := board_beats(ctx, board, pieces, words, [*frame_drops, *avoid], shots, out_fps, float(ing["duration"])):
             warn_edges.append(note)
+    moved: list[dict] = []
+    if eng == "words" and heal.get("speech"):  # cuts the last check heard go through a word (rushes.moved_cuts)
+        spans = [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
+        refused = lambda ps: set(validate(ps, words, kept, sents, E, removed, spans)[0])  # noqa: E731
+        before = refused(pieces)
+        pieces, moved = moved_cuts.apply(
+            pieces, heal["speech"], float(ing["fps"]), [*frame_drops, *avoid], lambda ps: refused(ps) <= before
+        )
     pieces = place(pieces, out_fps)  # no piece with zero output frames
     ends = {
         "env": env, "floor": floor, "scenes": scene_starts(ctx), "fps": float(ing["fps"]), "out_fps": out_fps,
@@ -2940,6 +2949,8 @@ def build_edl(
             edl["master_offset_s"], edl["master_tail_s"] = intro_s, outro_s
         if eng == "highlights" and (fade := float(ctx.p("cut.edge_fade", 0.0))):
             edl["fade_in_s"] = edl["fade_out_s"] = fade  # shots start and end mid-action: fade up from and down to black
+    if moved:
+        edl["moved_cuts"] = moved
     if intro is not None:
         edl["intro"] = intro
     if cold is not None:
