@@ -35,7 +35,7 @@ Cues (`cues`), all in output time and snapped to the output frame grid:
 - the edits file's ``overlays`` (``{sid, kind, params}``): a card of that kind at sentence ``sid``.
 
 The edits file's ``graphics`` overrides (``{kind, sid?, k?, t?, end?, params?, hold?, place?, time?, hide?}``, written by
-``rushes feedback apply``) match a cue by kind and anchor (`_override`): ``params`` merge into the card's, ``hold``
+``rushes feedback apply``) match the approved key, or kind and anchor on earlier runs (`_override`): ``params`` merge into the card's, ``hold``
 replaces ``graphics.hold`` for it, ``place`` is tried first, ``time`` moves it in output time, ``hide`` skips it with
 the reason.
 
@@ -60,6 +60,7 @@ interval credited footage is on screen, drawn whether or not any card is; qa's `
 them.
 
 Invariants:
+- A ready tool gets one retry for the missing card alone. Test: tests/test_storyboard_enforcement.py::test_only_the_missing_card_is_tried_again
 - An approved plugin never falls back to another renderer. Test: tests/test_plugin_choices.py::test_no_silent_substitution
 - Losing a plugin stops the job unless the recording was agreed. Test: tests/test_plugin_choices.py::test_missing_plugin
 - Bloodshot receives the approved layer settings without the recording or fonts. Test: tests/test_plugin_choices.py::test_layer_request
@@ -95,6 +96,7 @@ from ..cache import read_text_shared
 from ..caption_band import KEYS as BAND_KEYS
 from ..caption_band import Band, clear_of, moved, reserved
 from ..captions_place import font_file
+from ..decision_id import near, reviewed
 from ..endscreen import MAX_S as END_SCREEN_MAX_S
 from ..endscreen import MIN_S as END_SCREEN_MIN_S
 from ..endscreen import MIN_VIDEO_S, fit_signoff
@@ -113,7 +115,7 @@ from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..render.camera import moved_box
 from ..render.moves_io import load_segments, moves_input
 from ..storyboard import pins, plugin_draw
-from ..storyboard.follow import Clock, answers
+from ..storyboard.follow import Clock
 from ..templates import BUILTIN_DIR, FONTS_DIR, fill_params, load_spec, resolve, text_px
 from ..templates.lint import brand_colors, lint_template
 from ..timeline import Piece, from_dicts, master_runtime, output_fps, to_output, to_take, words_in_pieces
@@ -166,6 +168,21 @@ def _fit(spec: dict, params: dict) -> dict:
         if isinstance(v, str) and n and len(v) > n:
             out[k] = v[: max(1, n - 1)].rstrip() + "…"
     return out
+
+
+def card_template(ctx: Any, kind: str, title: str, subtitle: str) -> dict:
+    """The template of an approved card and what the taste says about it. A callout that is too long for its number card
+    stands in a lower third. The storyboard asks here before the approval (``as_made``), so that the text fits."""
+    style, brand = str(ctx.p("graphics.style", "clean") or "clean"), _brand_templates(ctx)
+    if kind != "callout":
+        own = ctx.p(f"graphics.{kind.replace('-', '_')}") or {}
+        return {**own, "template": own.get("template") or f"{kind}/{style}"}
+    callouts = [c for c in (ctx.p("graphics.callouts") or {}).values() if isinstance(c, dict)]
+    own = next((c for c in callouts if str(c.get("title")) == title), {})
+    template, params = str(own.get("template") or f"stat-card/{style}"), {"title": title, "subtitle": subtitle}
+    if _fit(load_spec(resolve(template, brand)), params) != params:
+        template = f"lower-third/{style}"
+    return {**own, "template": template}
 
 
 def _phrase_times(words: list[list], phrase: str) -> list[float]:
@@ -224,11 +241,10 @@ def _override(overrides: list[dict], kind: str, anchor: dict | None) -> dict | N
     A cue matches by kind (as the review pack writes it) and anchor: ``end``; ``sid`` with ``k``; ``t`` to the ms."""
     from ..review_pack import ms, norm_kind  # noqa: PLC0415
 
-    if not anchor:
-        return None
+    anchor = anchor or {}
     hit = None
     for o in overrides:
-        if norm_kind(o["kind"]) != norm_kind(kind):
+        if o.get("ask") or norm_kind(o["kind"]) != norm_kind(kind):
             continue
         if o.get("end"):
             ok = bool(anchor.get("end"))
@@ -341,7 +357,8 @@ def _subscribe_cue(
     return {"t": chosen["t"], "anchor": anchor}, reason
 
 
-CARD_SLACK_S = 0.3  # an approved card this close to its word is on it
+NO_PLACE = "it has no room beside the face, the captions and the other pictures"
+BLANK = "its drawing came out empty"
 END_RELEASE_S = 0.3  # without a cut tail beat (``edl.json`` ``end_card_at``) the end card waits this long after the last word
 
 
@@ -362,6 +379,21 @@ def _board_cards(ctx: Ctx, edl: dict, fps: float) -> dict[str, list[dict]] | Non
     if not asked:
         return None
     clock = Clock(edl["pieces"], _read(ctx, "words", []), fps)
+    return board_cards(asked, clock, edl, ctx.edits().get("graphics") or [])
+
+
+def _opening(edl: dict) -> float:
+    opening = float((edl.get("cold_open") or {}).get("end") or 0.0)
+    if edl.get("cold_open") and (edl.get("intro") or {}).get("source") == "cold_open":
+        opening += float(edl["intro"]["duration"])
+    return opening
+
+
+def board_cards(asked: list[dict], clock: Clock, edl: dict, edits: list[dict]) -> dict[str, list[dict]]:
+    """Place each card on the output clock, with what Review says about it (``edit``)."""
+    from ..review_pack import norm_kind  # noqa: PLC0415
+
+    fps = clock.fps
     out: dict[str, list[dict]] = {"title-card": [], "end-card": [], "callout": []}
     for a in asked:
         if a["key"] == "only":
@@ -376,37 +408,49 @@ def _board_cards(ctx: Ctx, edl: dict, fps: float) -> dict[str, list[dict]] | Non
                 if abs(clock.frame(rows, onset) - (t + delta) * fps) > 1.01:
                     t = None
                     break
-        out.setdefault(a["kind"], []).append({**a, "t": t, "src": a["at"] if a["at"] is not None or not rows else rows[0][0]})
+        src = a["at"] if a["at"] is not None or not rows else rows[0][0]
+        kind = a["kind"]
+        if kind == "title-card" and not a.get("plugin"):
+            t = _opening(edl)
+            if edits:
+                src = to_take(from_dicts(edl["pieces"], fps), t)
+        out.setdefault(kind, []).append({**a, "t": t, "src": src})
+    cards = {c["key"]: c for group in out.values() for c in group}
+
+    def fits(e: dict, c: dict) -> bool:
+        kind = norm_kind(e["kind"])
+        if kind == "stat-card" or ("ask" in e and kind not in ("title-card", "end-card")):  # any template can hold a callout
+            kind = "callout"
+        if kind != c["kind"]:
+            return False
+        if c["kind"] == "end-card":
+            return bool(e.get("end"))
+        free = "ask" in e and c["at"] is None  # its place follows the cut
+        return "t" in e and c["src"] is not None and (free or near(e, c["src"]))
+
+    said = reviewed(edits, {k: c for k, c in cards.items() if not c.get("plugin")}, fits)
+    for key, c in cards.items():
+        c["edit"] = said.get(key) or {}
     return out
 
 
 def _follow_board(ctx: Ctx, doc: dict) -> None:
-    """Say per approved card whether it is there as asked (``work/followed/graphics.json``)."""
-    asked = pins.asks(ctx, "graphics")
-    edl = read_artifact(ctx.w("edl.json"), "edl") if asked else {}
-    cards = _board_cards(ctx, edl, output_fps(edl)) if asked else {}
-    at = {c["key"]: c["t"] for rows in (cards or {}).values() for c in rows}
-    odd: dict[str, tuple[str, str]] = {}
-    for a in asked:
-        if a["key"] == "only":
-            continue
-        cue = next((c for c in doc["cues"] if c.get("ask") == a["key"]), None)
-        if cue is None:
-            why = next((s["reason"] for s in doc["skipped"] if s.get("ask") == a["key"]), doc.get("reason") or "it was not drawn")
-            if "plugin" in a:
-                agreed = any(s.get("ask") == a["key"] and s.get("fallback") == "recording" for s in doc["skipped"])
-                odd[a["key"]] = ("adjusted", f"{why} Kept the recording as agreed.") if agreed else ("not_possible", why)
-                continue
-            hidden, why = (
-                "hidden by edits.json" in why,
-                why.removeprefix("approved card: ").removeprefix("end: ").removeprefix("opening title: "),
-            )
-            odd[a["key"]] = (
-                ("adjusted", "you hid the card in Review") if hidden else ("not_possible", f"no room for the card: {why}")
-            )
-        elif a["kind"] == "callout" and at[a["key"]] is not None and abs(float(cue["out0"]) - at[a["key"]]) > CARD_SLACK_S:
-            odd[a["key"]] = ("adjusted", f"the card comes {float(cue['out0']) - at[a['key']]:+.1f} s from its word")
-    pins.record(ctx, "graphics", answers(asked, odd, pins.row))
+    """Say per approved card why it is not there (``work/followed/graphics.json``)."""
+    if not (asked := pins.asks(ctx, "graphics")):
+        return pins.record(ctx, "graphics", [])
+    cues = {c["ask"]: "" for c in doc["cues"] if c.get("ask")}
+    left = {s["ask"]: s for s in reversed(doc["skipped"]) if s.get("ask") and s["ask"] not in cues}
+    # an agreed recording has its reason, and is no fault
+    plain = lambda s: s["reason"] if "unavailable" in s else s["reason"].split(": ", 1)[-1]  # noqa: E731
+    why = {a["key"]: doc.get("reason") or "" for a in asked if a["key"] not in cues and a["key"] != "only"}
+    no_tool = not doc.get("engine", True) and doc.get("reason") not in (None, "no cues")  # None: its own rows say why
+    broken = {k for k in why if no_tool or ("unavailable" in left.get(k, {}) and left[k]["reason"] not in (NO_PLACE, BLANK))}
+    pins.record(ctx, "graphics", asked, why | {key: plain(s) for key, s in left.items()}, set(cues), broken=broken)
+
+
+def _as_asked(ctx: Ctx, card: dict | None) -> dict:
+    text = {"title": card["text"], "subtitle": card["sub"]} if card else {}
+    return {**card_template(ctx, card["kind"], **text), **text} if card else {}
 
 
 def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
@@ -426,6 +470,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
     brand_templates = _brand_templates(ctx)
     board = _board_cards(ctx, edl, fps)  # with an approved storyboard its cards, and no others of their kinds
     extra = bool(ctx.p("graphics.enabled", False))  # what the storyboard does not show follows the profile
+    changes = {card["key"]: card["edit"] for group in (board or {}).values() for card in group}
     ask: dict[str, Any] = {}
 
     def add(
@@ -444,7 +489,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         if t0 is None:
             skipped.append({"kind": kind, "reason": f"{why}: not in the edit"})
             return False
-        ov = {} if "plugin" in ask else (_override(overrides, kind, anchor) or {})
+        ov = changes[ask["ask"]] if ask else (_override(overrides, kind, anchor) or {})
         if ov.get("hide"):  # consumed: a hidden link card does not wait for the link's next mention
             skipped.append({"kind": kind, "reason": f"{why}: hidden by edits.json", "t": round(t0, 3)})
             return True
@@ -496,7 +541,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
             t0 = max(0.0, end_at - dur)
         f0, f1 = round(max(0.0, t0) * fps), min(round((t0 + dur) * fps), round((runtime if end_at is None else end_at) * fps))
         if (f1 - f0) / fps < lo - 1e-6:
-            skipped.append({"kind": kind, "reason": f"{why}: under {lo} s before the end", "t": round(t0, 3)})
+            skipped.append({"kind": kind, "reason": f"{why}: it comes under {lo} s before the end", "t": round(t0, 3)})
             return False
         if kind == "stat-card" and (change := _next_number(ow, t0, f1 / fps)):
             at, number = change
@@ -560,10 +605,8 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
                 title_end = float(out[-1]["out1"])
     asked = next((a for a in board["title-card"] if not a.get("plugin")), None) if board else None
     if board is not None:
-        tc = {} if asked is None else {"template": f"title-card/{style}", **tc, "title": asked["text"], "subtitle": asked["sub"]}
-    opening = float((edl.get("cold_open") or {}).get("end") or 0.0)  # the video proper starts after a cold open
-    if edl.get("cold_open") and (edl.get("intro") or {}).get("source") == "cold_open":
-        opening += float(edl["intro"]["duration"])  # and after the sting that follows it
+        tc = _as_asked(ctx, asked)
+    opening = _opening(edl)
     if tc.get("template") and tc.get("title"):
         src = to_take(pieces, opening)
         th = tc.get("hold")
@@ -639,8 +682,8 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
 
     callouts = ctx.p("graphics.callouts") or {}
     for card in board["callout"] if board else []:
-        own = next((c for c in callouts.values() if isinstance(c, dict) and str(c.get("title")) == card["text"]), {})
-        template, ch = str(own.get("template") or f"stat-card/{style}"), own.get("hold")
+        own = _as_asked(ctx, card)
+        template, ch = own["template"], own.get("hold")
         add_asked(card, template.split("/", 1)[0], template, {"title": card["text"], "subtitle": card["sub"]}, card["t"],
                   "approved card", {"t": round(card["src"], 6)} if card["src"] is not None else None,
                   cue_hold=float(ch) if ch else None)  # fmt: skip
@@ -699,7 +742,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
     es = (ctx.p("graphics.end_screen") or {}) if extra else {}
     asked = next(iter(board["end-card"]), None) if board else None
     if board is not None:
-        ec = {} if asked is None else {"template": f"end-card/{style}", **ec, "title": asked["text"], "subtitle": asked["sub"]}
+        ec = _as_asked(ctx, asked)
     end_hold, screen = hold, None
     if str(es.get("layout") or "none") != "none":  # a YouTube end screen takes the end card's place (#273)
         if ec.get("template") and ec.get("title"):
@@ -929,11 +972,10 @@ def place(
 
 
 def _faces(
-    ctx: Ctx, pieces: list[Piece], out0: float, out1: float, segs: list | None = None, *, held: bool = False
+    ana: dict, pieces: list[Piece], out0: float, out1: float, segs: list | None = None, *, held: bool = False
 ) -> list[tuple]:
     """Face boxes of the main rush shown between output times ``out0`` and ``out1`` (analyze face track); ``segs``,
     the base picture's camera moves, put each box where the moved frame shows it."""
-    ana = _read(ctx, "analysis", {})
     rush = (ana.get("rushes") or {}).get("main") or {}
     # A cue can begin beyond the last piece. Include the final sample interval of the held shot.
     start = out0 - 0.5
@@ -1009,6 +1051,15 @@ def _blank_head(clip: Path, frames: int, fps: float, min_variance: float, min_ed
         if content_present(_overlay_frame(clip, k, fps), min_variance, min_edge_density):
             return k
     return 0
+
+
+def _blank(ctx: Ctx, clip: Path, k: int, fps: float) -> bool:
+    """Whether nobody would see frame ``k`` of a card, or QA would call it blank."""
+    from .qa import _overlay_frame, overlay_blank  # noqa: PLC0415 - qa is the heavier module
+
+    frame = _overlay_frame(clip, k, fps)
+    least = float(ctx.p("qa.overlay_min_variance", 20.0)), float(ctx.p("qa.overlay_min_edge_density", 0.004))
+    return (frame.shape[2] == 4 and frame[..., 3].max() < 8) or overlay_blank(frame, *least)
 
 
 def _trim_clip(clip: Path, head: int, tail: int, frames: int, fps: float) -> int:
@@ -1196,7 +1247,6 @@ def _record(ctx: Ctx, doc: dict) -> None:
 
 @stage(
     "graphics",
-    pins=["graphics"],
     edits=("graphics", "overlays", "redact?"),
     version=13,
     reads=[
@@ -1228,7 +1278,7 @@ def graphics(ctx: Ctx) -> None:
     stopped = plugin_draw.results(doc, pins.asks(ctx, "graphics"))
     _record(ctx, doc)
     _follow_board(ctx, doc)
-    if stopped:
+    if stopped and not ctx._shared.get("storyboard"):  # the run gate reports the part and offers choices
         raise StageFailed(
             stopped[0],
             kind="gate_failed",
@@ -1309,7 +1359,7 @@ def _logos(ctx: Ctx) -> dict:
                 why = why or "the video ends right after its name"
                 continue
             faces = [(x - FACE_PAD, y - FACE_PAD, a + 2 * FACE_PAD, b + 2 * FACE_PAD) for x, y, a, b in
-                     _faces(ctx, pieces, out0, out1, segs)]  # fmt: skip
+                     _faces(_read(ctx, "analysis", {}), pieces, out0, out1, segs)]  # fmt: skip
             others = _overlay_boxes(ctx, out0, out1) + [b for a, z, b in taken if a < out1 and out0 < z]
             others += [b for _, _, b in text.blocks(out0, out1)] if text is not None else []
             box = None
@@ -1550,7 +1600,7 @@ def _cards(ctx: Ctx) -> dict:
                         **_asked(c),
                     }
                 )
-            todo = [c for c in todo if c.get("plugin")]
+            todo = [] if any(c.get("ask") for c in ordinary) else [c for c in todo if c.get("plugin")]
             if not todo:
                 return {"engine": None, "reason": msg, "cues": [], "skipped": skipped}
     named = (ctx.p("graphics.engine", "auto") or "auto") != "auto"
@@ -1583,20 +1633,49 @@ def _cards(ctx: Ctx) -> dict:
         ctx.events.notice("warning", msg, fix=fix, video_t=at)
 
     text = _BrollText(ctx) if any(not full_frame(c) for c in todo) else None  # B-roll text under floating cards
+    track = _read(ctx, "analysis", {})  # once: every card asks for the faces under it
     default, default_face = eng, face
-    for c in todo:
-        eng, face = default, default_face
+    making, bound = pins.Making(ctx), {}
+
+    def spot(c: dict, notes: list[dict]) -> tuple[tuple | None, list, list]:
+        """Where the card goes (None: nowhere), the faces it keeps clear of, and the text under it."""
+        blocks = text.blocks(c["out0"], c["out1"]) if text is not None and not full_frame(c) else []
+        avoid = bool(ctx.p("graphics.avoid_text", True))
+        faces = _faces(track, pieces, c["out0"], c["out1"], segs, held=c["kind"] == "end-card")
+        others = _overlay_boxes(ctx, c["out0"], c["out1"])
+        box = place(c, faces, others + ([b for _, _, b in blocks] if avoid else []), W, H, band, notes)
+        if box is None and blocks and avoid and not c.get("plugin"):
+            # no corner is clear of the clip's text: show the card only while no text-carrying B-roll is on screen
+            lo = float(load_spec(Path(c["template_dir"])).get("hold", {}).get("min", 1.0))
+            win = clear_window(c["out0"], c["out1"], [(a, b) for a, b, _ in blocks], lo)
+            if win is not None:
+                c["f0"], c["f1"] = max(c["f0"], math.ceil(win[0] * fps - 1e-6)), min(c["f1"], math.floor(win[1] * fps + 1e-6))
+                c["out0"], c["out1"] = round(c["f0"] / fps, _NDIGITS), round(c["f1"] / fps, _NDIGITS)
+                c["text_trimmed"] = True
+                faces = _faces(track, pieces, c["out0"], c["out1"], segs)
+                box = place(c, faces, _overlay_boxes(ctx, c["out0"], c["out1"]), W, H, band, notes)
+        return box, faces, blocks
+
+    def ready(c: dict) -> None:
+        """An approved card that has no place is found before any card is drawn; the others are made."""
+        if not c.get("ask"):
+            return
         if choice := c.get("plugin"):
-            try:
-                eng = plugin_draw.bind(ctx, choice)
-                face = face_problem(extra, managed=True) if eng.manifest.id == "graphics/cinetic" else ""
-                if face:
-                    raise EngineError("unavailable", f"The plugin cannot draw this font ({face}).")
-            except EngineError as exc:
-                if exc.kind != "unavailable":
-                    raise
-                skipped.append({"kind": c["kind"], "reason": exc.message, "unavailable": True, "t": c["out0"], **_asked(c)})
-                continue
+            eng = plugin_draw.bind(ctx, choice)
+            face = face_problem(extra, managed=True) if eng.manifest.id == "graphics/cinetic" else ""
+            if face:
+                raise EngineError("unavailable", f"The plugin cannot draw this font ({face}).")
+            bound[c["ask"]] = eng
+        if (heal.get(c["id"]) or {}).get("drop"):
+            raise pins.Impossible(BLANK)
+        if spot(c, [])[0] is None:
+            raise pins.Impossible(NO_PLACE)
+
+    def draw(c: dict) -> None:
+        nonlocal builtin
+        c = dict(c)  # each try starts from the card's own time and size
+        choice = c.get("plugin")
+        eng, face = (bound[c["ask"]], "") if choice else (default, default_face)
         assert eng is not None
         kind, grouped = card_type(c)
         unsupported = bool(face) or grouped or kind not in cinetic_kinds
@@ -1611,29 +1690,17 @@ def _cards(ctx: Ctx) -> dict:
                     **_asked(c),
                 }
             )
-            continue
-        others = _overlay_boxes(ctx, c["out0"], c["out1"])
+            return
         notes: list[dict] = []
-        blocks = text.blocks(c["out0"], c["out1"]) if text is not None and not full_frame(c) else []
-        avoid = bool(ctx.p("graphics.avoid_text", True))
-        faces = _faces(ctx, pieces, c["out0"], c["out1"], segs, held=c["kind"] == "end-card")
-        box = place(c, faces, others + ([b for _, _, b in blocks] if avoid else []), W, H, band, notes)
-        if box is None and blocks and avoid and not choice:
-            # no corner is clear of the clip's text: show the card only while no text-carrying B-roll is on screen
-            lo = float(load_spec(Path(c["template_dir"])).get("hold", {}).get("min", 1.0))
-            win = clear_window(c["out0"], c["out1"], [(a, b) for a, b, _ in blocks], lo)
-            if win is not None:
-                c["f0"], c["f1"] = max(c["f0"], math.ceil(win[0] * fps - 1e-6)), min(c["f1"], math.floor(win[1] * fps + 1e-6))
-                c["out0"], c["out1"] = round(c["f0"] / fps, _NDIGITS), round(c["f1"] / fps, _NDIGITS)
-                c["text_trimmed"] = True
-                faces = _faces(ctx, pieces, c["out0"], c["out1"], segs)
-                box = place(c, faces, _overlay_boxes(ctx, c["out0"], c["out1"]), W, H, band, notes)
+        box, faces, blocks = spot(c, notes)
         if box is None:
+            if c.get("ask"):
+                raise pins.Impossible(NO_PLACE)
             why = "no anchor clear of the face, overlays and caption band" if band else "no anchor clear of the face and overlays"
-            if blocks and avoid:
+            if blocks and ctx.p("graphics.avoid_text", True):
                 why += " and the text inside the B-roll"
             skipped.append({"kind": c["kind"], "reason": f"{c['why']}: {why}", "t": c["out0"], **_asked(c)})
-            continue
+            return
         for n in notes:
             moved(ctx, f"{c['kind']} {c['id']} ({n['anchor']})", n["how"], n["from"], n["to"], band)
         n = c["f1"] - c["f0"]
@@ -1714,6 +1781,8 @@ def _cards(ctx: Ctx) -> dict:
                 except EngineError as e3:
                     builtin = e3
             if isinstance(builtin, EngineError):
+                if c.get("ask"):
+                    raise builtin
                 skipped.append(
                     {
                         "kind": c["kind"],
@@ -1723,7 +1792,7 @@ def _cards(ctx: Ctx) -> dict:
                         **_asked(c),
                     }
                 )
-                continue
+                return
             use = builtin
             if what not in told:
                 told.add(what)
@@ -1735,7 +1804,7 @@ def _cards(ctx: Ctx) -> dict:
                     log(msg)
         try:
             res, backend, scratch = use.attempt(req, ctx)
-            if use.manifest.id == "graphics/cinetic" and (
+            if (c.get("ask") or use.manifest.id == "graphics/cinetic") and (
                 not getattr(res, "clip", None) or not res.clip.is_file() or not res.clip.stat().st_size
             ):
                 if scratch is not None:
@@ -1746,14 +1815,7 @@ def _cards(ctx: Ctx) -> dict:
                 raise
             if ctx._shared.get("cancelled") or not getattr(exc, "fallback", True):
                 raise
-            if choice:
-                if not isinstance(exc, (EngineError, TimeoutError, subprocess.TimeoutExpired)):
-                    raise
-                unavailable = isinstance(exc, EngineError) and exc.kind == "unavailable"
-                why = exc.message if isinstance(exc, EngineError) else "The plugin took too long."
-                skipped.append({"kind": c["kind"], "reason": why, "unavailable": unavailable, "t": c["out0"], **_asked(c)})
-                continue
-            if use.manifest.id != "graphics/cinetic":
+            if c.get("ask") or use.manifest.id != "graphics/cinetic":
                 raise
             if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)):
                 why = "timeout"
@@ -1771,7 +1833,7 @@ def _cards(ctx: Ctx) -> dict:
                 skipped.append(
                     {"kind": c["kind"], "cinetic_status": status, "reason": f"{c['id']}: {reason}", "t": c["out0"], **_asked(c)}
                 )
-                continue
+                return
             use = builtin
             res, backend, scratch = use.attempt(req, ctx)
         network, why = getattr(res, "network", ""), getattr(res, "network_why", "")
@@ -1812,6 +1874,8 @@ def _cards(ctx: Ctx) -> dict:
             trimmed = _trim_clip(clip, head, tail, n, fps)
             if trimmed <= 0:
                 clip.unlink(missing_ok=True)
+                if c.get("ask"):
+                    raise EngineError("failed", "The drawing was blank.")
                 skipped.append(
                     {
                         "kind": c["kind"],
@@ -1821,7 +1885,7 @@ def _cards(ctx: Ctx) -> dict:
                         **_asked(c),
                     }
                 )
-                continue
+                return
             got = count_frames(clip)
             if got != trimmed:
                 raise StageFailed(
@@ -1834,6 +1898,8 @@ def _cards(ctx: Ctx) -> dict:
             c["f0"], c["f1"] = c["f0"] + head, c["f1"] - tail
             c["out0"], c["out1"] = round(c["f0"] / fps, _NDIGITS), round(c["f1"] / fps, _NDIGITS)
             n = trimmed
+        if c.get("ask") and _blank(ctx, clip, n // 2, fps):
+            raise EngineError("failed", "The drawing was blank.")
         tpx = None if c.get("text_px") is None else round(float(c["text_px"]) * float(extra["scale"]), 3)
         fade = (
             (min(END_FADE_S, (c["out1"] - c["out0"]) / 3), 0.0)
@@ -1880,6 +1946,18 @@ def _cards(ctx: Ctx) -> dict:
             }
         )
         log(f"graphics: {c['id']} {c['out0']:.2f}-{c['out1']:.2f}s at ({box[0]:.2f}, {box[1]:.2f})")
+
+    for work in (ready, draw):
+        for c in list(todo):
+            try:
+                making(c.get("ask"), partial(work, c), "The drawing could not be made", c["out0"])
+            except pins.Impossible as exc:
+                gone = getattr(exc.__cause__, "kind", "") == "unavailable"
+                skipped.append({"kind": c["kind"], "reason": str(exc), "unavailable": gone, "t": c["out0"], **_asked(c)})
+                if exc.__cause__ and (c.get("plugin") or {}).get("fallback") != "recording":  # nothing more until the tool works
+                    todo = []
+                    break
+                todo.remove(c)
     probe = text.probe if text is not None else "none"
     log(f"graphics: {len(done)} placed, {len(skipped)} skipped")
     primary = default.manifest.id if default else (done[0]["engine"] if done else None)

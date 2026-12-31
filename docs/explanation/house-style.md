@@ -20,7 +20,7 @@ So a taste has three kinds of parts:
 | Kind | Example | How the taste holds it |
 |---|---|---|
 | A setting | captions in two lines of at most 32 characters, music 18 dB under the voice | a profile key, exact |
-| A measurable target | about 9 cuts a minute, a punch-in every 20 seconds, B-roll on a fifth of the runtime | `style.targets`, scored after each run |
+| A measurable target | about 9 cuts a minute, a punch-in every 20 seconds, B-roll on a fifth of the runtime | `style.targets`, scored after each run; cuts a minute also steers the pauses |
 | A judgement | "punch in when I make a joke" | taste notes, mapped to settings where possible, the rest left to a model within the settings' bounds |
 
 The design pins down everything in the first column. It measures the second, so you can see how close a run came. It

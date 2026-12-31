@@ -52,7 +52,7 @@
   main { flex: 1; overflow: auto; padding: var(--s-8); }
   .wrap { max-width: 760px; margin: auto; display: grid; gap: var(--s-6); overflow-wrap: anywhere; }
   header, li { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: var(--s-4); }
-  h1 { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-xl); }
+  h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); }
   ul { list-style: none; margin: 0; padding: 0; }
   li { border-top: 1px solid var(--c-line); padding: var(--s-6) 0; }
   h2 { font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }

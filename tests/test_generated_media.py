@@ -1204,12 +1204,14 @@ def test_the_storyboard_keeps_the_record_of_a_still_and_of_a_clip(tmp_path, monk
     _aroll(run.take / "c.mp4", 1.0)
     _record(run.take / "c.mp4", "video_clip")
     shows = [{"file": "p.png", "still": True}, {"file": "own.png", "still": True}, {"file": "c.mp4", "still": False}]
-    monkeypatch.setattr(B.pins, "asks", lambda _ctx, _stage: [{"key": "x", "shows": shows}])
-    found = B._board_found(run.ctx, 30.0)
+    wanted = [{"key": str(i), "show": x} for i, x in enumerate(shows)]
+    monkeypatch.setattr(B.pins, "asks", lambda _ctx, _stage: wanted)
+    board = lambda: B._board_found(run.ctx, wanted, B.pins.Making(run.ctx))[0]  # noqa: E731
+    found = board()
     assert {k: v["made"] for k, v in found.items()} == {"p.png": "picture", "own.png": "unknown", "c.mp4": "clip"}
     for f in (*run.take.glob("p.png*"), *run.take.glob("c.mp4*")):  # nothing generated lies beside it now
         f.unlink()
-    assert B._board_found(run.ctx, 30.0)["own.png"]["made"] == "none"
+    assert board()["own.png"]["made"] == "none"
 
 
 @ffmpeg_only

@@ -15,7 +15,7 @@ from rushes.contract import RushesError
 from rushes.pipeline import load_stages, run_stage
 from rushes.storyboard import approve, bind, board, check, edits, follow, in_time, offers, pins, propose, steer
 
-from .conftest import has_ffmpeg
+from .conftest import SAMPLE, has_ffmpeg, preview
 from .storyboard_look import row, shot, spoken
 from .test_storyboard_follow import _ctx_of, _validate, ask, clock, shows  # noqa: F401 - a fixture
 from .test_storyboard_propose import story
@@ -439,7 +439,7 @@ def both(tmp_path, one=None, two=None, dur=20.0):
     parts = {r["id"]: r for r in edits.resolve(doc, said, {})["parts"]}
     (b,) = [b for b in doc["beats"] if bind._shown(b)]
     pics = [{"file": p["file"], "at": p["at"] - parts[b["id"]]["from"], "s": p["seconds"], "word": p["word"]}
-            for p in steer._laid(b, parts[b["id"]], {}, False)]  # fmt: skip
+            for p in preview([b], [parts[b["id"]]], {n: {"kind": "clip", "seconds": dur} for n in ("a.mp4", "b.mp4")})]  # fmt: skip
     return pics, parts[b["id"]]["s"], (doc, said, b)
 
 
@@ -451,8 +451,8 @@ def test_the_least_time_of_a_clip_leaves_the_picture_before_it_its_own(tmp_path)
     assert usual <= a1["s"] <= a["s"] and b1["s"] >= b["s"], "the first keeps the usual least time"
     (a2, b2), _, _ = both(tmp_path / "2", one={"min_s": 3.0}, two={"min_s": 3.0})
     assert a2["s"] >= 3.0 and b2["s"] >= b["s"], "the first keeps its own"
-    (a3, _), _, _ = both(tmp_path / "3", one={"max_s": 1.0}, two={"min_s": 3.0})
-    assert a3["s"] == pytest.approx(1.0), "one that shows shorter by itself needs no more"
+    (a3, b3), _, _ = both(tmp_path / "3", one={"max_s": 1.0}, two={"min_s": 3.0})
+    assert a3["s"] < usual and a3["at"] + a3["s"] == pytest.approx(b3["at"]), "one that shows shorter by itself needs no more"
 
 
 def test_a_clip_whose_neighbour_comes_in_earlier_still_shows_the_years_that_fit(tmp_path, monkeypatch):
@@ -538,7 +538,7 @@ def spans_of(s, inserts, start=0.0, hold=2.0, frames=600):
 
 def test_an_old_approval_keeps_the_transition_and_other_settings_of_the_profile():
     ins = {"map": {**MAP, "layout": "screen", "transition_s": 0.6, "min_s": 1.0}}
-    (sp,), odd = spans_of({}, ins)  # an old approval: nothing was written down about the speaker
+    (sp,), odd, _ = spans_of({}, ins)  # an old approval: nothing was written down about the speaker
     assert not odd and (sp["layout"], sp["transition_s"], sp["kind"], sp["ease"]) == ("screen", 0.6, "data", "smooth")
     long = {"map": {**ins["map"], "min_s": 3.0}}
     assert [spans_of({}, x, hold=4.0)[0][0]["min_on_screen_s"] for x in (ins, long)] == [2.5, 3.0]
@@ -566,17 +566,27 @@ def test_the_page_and_the_build_ask_the_same_insert(case):
 
 
 def test_a_clip_of_the_storyboard_keeps_the_default():
-    (sp,), _ = spans_of({}, {"other": {"file": "chart*", "phrases": ["the map"], "layout": "screen"}})
+    (sp,), *_ = spans_of({}, {"other": {"file": "chart*", "phrases": ["the map"], "layout": "screen"}})
     assert (sp["layout"], sp["transition_s"], sp["kind"]) == ("screen+cam", None, "footage")
+
+
+def test_a_short_gap_must_not_extend_a_whole_clip():
+    (span,), odd, _ = spans_of({}, {}, start=0, hold=3.8, frames=114)
+    assert not odd and span["f1"] - span["f0"] == 114
 
 
 def test_a_clip_that_ends_with_its_file_never_runs_out():
     """The full words make the part a few tenths longer than the storyboard thought: it starts that much earlier."""
-    (sp,), odd = spans_of({}, {}, start=16.2, hold=3.8)
+    (sp,), odd, _ = spans_of({}, {}, start=16.2, hold=3.8)
     assert sp["f1"] - sp["f0"] == 120 and sp["clip_f0"] == 480 and not odd
-    want = {"from": 16.2, "still": False}
-    assert check._starts(sp, want, 30.0) == pytest.approx(16.0)
-    assert check._starts({**sp, "clip_f0": 300}, want, 30.0) == 16.2, "another part of the clip is no such thing"
+    picture = {"kind": "clip", "file": "map.mp4", "from": 16.2, "hold": 3.8, "start": {"word": "map", "t": 1}}
+    (pic,) = preview([{"id": "a", "seen": picture | {"more": []}}], [{"spans": [[0, 5]], "s": 5, "from": 0}], CLIPS)
+    assert (pic["from"], pic["seconds"]) == (16, 4)
+    wanted = ask(shows("map.mp4", 1, hold=3.8, start=16.2))
+    look = _look_at_picture(sp, wanted, clock((0, 5)))
+    assert look._broll(wanted) == ""
+    sp["clip_f0"] = 300
+    assert "approved place in the file" in look._broll(wanted)
 
 
 def test_the_ask_carries_the_word_and_what_was_decided():
@@ -595,9 +605,9 @@ def test_the_ask_carries_the_word_and_what_was_decided():
     p = part(1, *at[0], words=spec, seen={**pic, "otherwise": {"kind": "speaker"}})
     doc = approved([p], spec)
     rows = bind.pins_of(doc, bind.fit(doc, full(spec), ING), ING)["broll"]
-    assert rows[1]["shows"][0]["word"] == "the"
-    assert rows[1]["shows"][0]["layout"] == "screen"
-    assert rows[1]["shows"][0]["insert"] == "near", "of two inserts of one file the one it was chosen by"
+    assert rows[1]["show"]["word"] == "the"
+    assert rows[1]["show"]["layout"] == "screen"
+    assert rows[1]["show"]["insert"] == "near", "of two inserts of one file the one it was chosen by"
 
 
 @needs_ffmpeg
@@ -719,7 +729,8 @@ def test_every_picture_of_the_storyboard_keeps_its_own_insert(tmp_path):
         {**shows("screen-map.mp4", at=5.0, hold=1.2), "word": "and", "insert": "near"},  # it came in on another word
         shows("own.mp4", at=6.6, hold=1.2),
     ]
-    pins.write(ctx.work, {"broll": [{"key": "only", "id": ""}, ask(*three, spans=((2.0, 8.0),))]})
+    asks = [ask(s, n=i, spans=((2, 8),)) for i, s in enumerate(three)]
+    pins.write(ctx.work, {"broll": [{"key": "only", "id": ""}, *asks]})
     assert run_stage(ctx, load_stages()["broll"])
     doc = read_artifact(ctx.w("broll.json"), "broll")
     look = [(sp["layout"], (sp["picture"].get("screen") or {}).get("mode"), "focus" in sp["picture"]) for sp in doc["spans"]]
@@ -791,14 +802,22 @@ def test_the_pages_files_know_the_years_in_the_picture(take):  # noqa: F811
     }
 
 
+def _look_at_picture(sp, wanted, clk):
+    sp["clip"] = str(SAMPLE / "take.mp4")
+    docs = {"broll": {"spans": [sp], "inserts": {"map.mp4": {"frames": 600}}}}
+    look = check._Look(clk, docs, None, {}, {"parts": []}, {"cut": [], "broll": [wanted]}, "")
+    look._placed = lambda *_: ""  # the drawing itself: tests/test_approved_pictures.py
+    return look
+
+
 def test_the_check_of_the_film_knows_whether_the_speaker_was_approved():
     want = {**shows("map.mp4", at=1.0), "layout": "screen"}
     clk = clock((0.0, 5.0))
-    (sp,), _ = follow.pictures([ask(want)], clk, {"map.mp4": 600}, [], [], layout="screen+cam", floor_s=2.5)
-    look = SimpleNamespace(docs={"broll": {"spans": [sp]}}, clock=clk, at=clk.stretches, _shown=lambda a, mine: "")
-    assert check._Look._broll(look, ask(want), "followed") == ""
+    (sp,), *_ = follow.pictures([ask(want)], clk, {"map.mp4": 600}, [], [], layout="screen+cam", floor_s=2.5)
+    look = _look_at_picture(sp, ask(want), clk)
+    assert look._broll(ask(want)) == ""
     sp["layout"] = "screen+cam"
-    assert "the speaker is over map.mp4" in check._Look._broll(look, ask(want), "followed")
+    assert "the speaker is over map.mp4" in look._broll(ask(want))
 
 
 # ------------------------------------------------------------------------------------------------ to see and to change
@@ -948,13 +967,23 @@ def test_the_page_and_the_build_fit_a_changed_part_the_same(case):
     assert in_time.fitted(edits.pictured(got, entries), entries, said) == got, "adding up again changes nothing"
 
 
+def assert_map_restored(dated):
+    """The proposal stays intact. Playback fills the last 0.18 s and ends on the same year."""
+    (saved,) = dated.pictures(A)
+    assert (saved["from"], saved["hold"]) == (7.5, 1.5)
+    preview = dated.first()
+    assert (preview["from"], preview["seconds"], preview["to"]) == pytest.approx((7.32, 1.68, 9.0), abs=1 / 30)
+    assert preview["years"][1] == 2023
+
+
 def test_a_picture_beside_it_leaves_the_years_that_fit(dated):
     said, words = proposed(dated)
     dated.do({"do": "picture", "part": 1, "file": "boat.mp4", "word": said[-2], "also": True})
     assert dated.first()["seconds"] < 1.5 and ends_at(dated) == 2023, "a second one was added"
     dated.do({"do": "no_picture", "part": 1, "which": 2})
-    assert dated.first()["seconds"] == pytest.approx(1.5) and ends_at(dated) == 2023, "and taken away"
+    assert_map_restored(dated)
     dated.do({"do": "picture", "part": 1, "file": "boat.mp4", "word": said[-2], "also": True})
+    dated.do({"do": "picture", "part": 1, "which": 1, "word": said[3]})
     dated.do({"do": "picture", "part": 1, "which": 2, "word": said[-3]})
     assert ends_at(dated) == 2023, "and moved"
     dated.do({"do": "picture", "part": 1, "file": "wall.mp4", "word": said[1], "also": True, "seconds": 0.5})
@@ -1137,7 +1166,7 @@ def undo(dated, k):
 
 def test_an_older_picture_change_is_undone_alone_after_shortening(dated):
     said, words = proposed(dated)
-    dated.do({"do": "picture", "part": 1, "file": "boat.mp4", "word": said[-3], "also": True, "seconds": 0.5})
+    dated.do({"do": "picture", "part": 1, "file": "boat.mp4", "word": said[-2], "also": True, "seconds": 0.5})
     assert ends_at(dated) == 2023
     dated.do({"do": "end_at", "part": 1, "word": said[-2]})
     assert ends_at(dated) == 2023
@@ -1146,7 +1175,7 @@ def test_an_older_picture_change_is_undone_alone_after_shortening(dated):
     (only,) = dated.view()["parts"][0]["pictures"]
     assert only["file"] == "map.mp4" and ends_at(dated) == 2023 and dated.view()["parts"][0]["shortened"]
     undo(dated, 1)
-    assert dated.first()["from"] == 7.5, "as it was proposed"
+    assert_map_restored(dated)
 
 
 def test_a_picture_change_of_an_earlier_version_is_undone_alone_too(dated):
@@ -1182,7 +1211,8 @@ def test_a_clip_that_came_to_the_style_after_the_shortening_is_fitted_too(dated)
     dated.style(**own)
     newer(dated, MAP_PIC)
     go_on(dated, "command")
-    assert dated.first()["from"] == 7.5 and not undo(dated, 1)["ask"]
+    assert_map_restored(dated)
+    assert not undo(dated, 1)["ask"]
     assert dated.view()["parts"][0]["shortened"] and ends_at(dated) == 2023
 
 
@@ -1430,12 +1460,12 @@ def test_shortening_a_map_keeps_the_spoken_year_when_the_gap_is_filled(gap, year
     boat = {"file": "boat.mp4", "kind": "clip", "hold": 2.0, "start": {"word": "boat", "t": 5.6}}
     first = {"file": "map.mp4", "kind": "clip", "hold": 4 - gap, "start": {"word": "map", "t": 1.6}}
     first["from"] = in_time.fits(row_, [first, boat], 0, CLIPS["map.mp4"], marks)
-    pics = steer._laid(offers.laid([first, boat]), row_, CLIPS, False)
-    steer._no_flash(pics, CLIPS)
+    pics = preview([{"id": "a", **offers.laid([first, boat])}], [row_], CLIPS)
     assert pics[0]["seconds"] == 4 and pics[0]["years"][-1] == year
-    wanted = ask(shows("map.mp4", 1.6, first["hold"], first["from"]), shows("boat.mp4", 5.6), spans=((0, 9),))
-    (sp, next_), _ = follow.pictures(
-        [wanted], clock((0, 9)), {"map.mp4": 600, "boat.mp4": 300}, [], [], layout="screen", floor_s=0
+    shown = [shows("map.mp4", 1.6, first["hold"], first["from"]), shows("boat.mp4", 5.6)]
+    wanted = [ask(s, n=i, spans=((0, 9),)) for i, s in enumerate(shown)]
+    (sp, next_), *_ = follow.pictures(
+        wanted, clock((0, 9)), {"map.mp4": 600, "boat.mp4": 300}, [], [], layout="screen", floor_s=0
     )
     assert sp["f1"] == next_["f0"] == 168
     assert sp["clip_f0"] == round(pics[0]["from"] * 30)
@@ -1719,7 +1749,7 @@ def test_a_proposed_clip_changed_while_its_years_are_gone_is_still_nobodys_choic
     dated.do({"do": "picture", "part": 1, "which": 1, "speaker": True})
     assert edit_log.snapshot(dated.take)[f"beats/{A}/seen"]["seen"]["placed"] == "words"
     dated.style(**own)
-    dated.do({"do": "end_at", "part": 1, "word": said[-4 if shorter else -3]})
+    dated.do({"do": "end_at", "part": 1, "word": said[-2 if shorter else -3]})
     assert ends_at(dated) == 2023
 
 

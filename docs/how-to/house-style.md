@@ -47,6 +47,9 @@ are guesses: the studio leaves them unticked, and the command prints a `--write 
 the rows you saw, without asking the model again. A wish no setting fits stays listed as not set. A key in `locks` is never proposed:
 the row is listed as `blocked_by_lock`.
 
+Every run compares the stored notes with the settings. It names the wishes that no setting follows, and the ones your
+taste is set against, on the run's page and in the log, so you can check them in the video.
+
 ### Learn from your corrections
 
 When you make the same fix take after take (drag the captions up, reject the music, reject every punch-in,
@@ -129,6 +132,11 @@ broll_share = { value = 0.2, tolerance = 0.05 }
 caption_words_per_cue = { value = 4, tolerance = 1 }
 music_share = { value = 0.9, tolerance = 0.1 }
 ```
+
+`cuts_per_min` also steers the edit. Rushes tries up to 6 limits for the longest pause, from 0.25 seconds to
+`qa.max_pause`, and keeps the one that comes nearest to your number. When the pauses in a recording do not allow that
+pace, the run says so. A `cut.max_pause` that is in `locks`, or that you set for one video, stays as it is. The other
+targets only score a run.
 
 | Metric | What it measures |
 |---|---|

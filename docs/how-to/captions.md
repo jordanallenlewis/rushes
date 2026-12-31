@@ -116,7 +116,9 @@ In Studio, choose **Subtitles** when you start a new project or under **Look** i
 **On** adds subtitles to the video and its Shorts. **Off** makes no subtitles or subtitle files.
 Wide and square videos also offer **Only in Shorts**.
 
-At the first storyboard, Studio defaults to **On** for upright videos and **Only in Shorts** otherwise.
+At the first storyboard, Studio defaults to **On** for upright videos and for a taste with subtitle settings of its own.
+Other wide and square videos default to **Only in Shorts**.
+If you choose another shape than the taste has, the size and line length of its subtitles are adapted to it.
 If the style turns subtitles off, they stay off until you choose otherwise. A style can lock subtitles or skip them entirely.
 
 For one CLI run, use one of these commands. Saved video settings override `--set` unless the style locks them.

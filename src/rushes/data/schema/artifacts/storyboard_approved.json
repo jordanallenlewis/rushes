@@ -47,15 +47,22 @@
     },
     "spelling": { "type": "array", "items": { "type": "object", "required": ["heard", "write"] } },
     "chapters": { "type": "array", "items": { "type": "object", "required": ["beat", "title"] } },
+    "cutting": { "enum": ["none", "silence"], "description": "How the taste cuts, where that is not by the words; the cut keeps to it." },
+    "pause_limit": { "type": "number", "description": "Pauses longer than this (s) are tightened, for the pace the taste aims for." },
     "heard": { "type": "object", "description": "Recording -> every word as first heard, [text, t0, t1]: the full words are matched with these.", "additionalProperties": { "type": "array" } },
     "without_words": { "type": "object", "description": "Recording -> the stretches without words the storyboard shows, [t0, t1]: loud moments, and speech nobody understood.", "additionalProperties": { "type": "array" } },
+    "asked": {
+      "type": "object",
+      "description": "Hashes of the title, thumbnail idea, music, names and chapters as somebody asked for them, before they were changed for the steps.",
+      "additionalProperties": { "type": "string" }
+    },
     "unsupported": {
       "type": "array",
-      "description": "Parts the full words do not support, with the reason; accepted: a person approved the part knowing it.",
+      "description": "What cannot be made as approved, with the reason: a part the full words do not support, or one item of it (key) that its step found no way to make; accepted: approved knowing it. rev: the version of what it was said about: the words of the part, or the item itself.",
       "items": {
         "type": "object",
         "required": ["id", "rev", "why", "accepted"],
-        "properties": { "id": { "type": "string" }, "rev": { "type": "string" }, "why": { "type": "string" }, "accepted": { "type": "boolean" } },
+        "properties": { "id": { "type": "string" }, "rev": { "type": "string" }, "why": { "type": "string" }, "accepted": { "type": "boolean" }, "key": { "type": "string" } },
         "additionalProperties": false
       }
     },
@@ -96,6 +103,7 @@
           "description": "Its words set as large type, where the profile does that: t is the first word's time in the recording, places are shares of the frame."
         },
         "rev": { "type": "string", "description": "Hash of what was approved about this part." },
+        "asked": { "type": "string", "description": "Hash of the part as somebody asked for it, before it was changed for the steps." },
         "approved": { "type": "object", "required": ["at", "by"], "properties": { "at": { "type": "string" }, "by": { "enum": ["person", "agent", "profile"] } }, "additionalProperties": false }
       },
       "additionalProperties": false

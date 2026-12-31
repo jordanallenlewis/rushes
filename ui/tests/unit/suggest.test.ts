@@ -28,6 +28,38 @@ it('"Not now" holds for a month, for that one only', () => {
 });
 
 const run = (id: string, state: Run['state'], more: Partial<Run> = {}): Run => ({ run_id: id, state, take: 'a', profile: 'p', ...more });
+it('never asks for approval after an explicit storyboard check fails', () => {
+  const data = { failed_checks: [{ id: 'storyboard_match', sentence: 'The title is missing.' }] };
+  const error = { kind: 'gate_failed', message: 'The storyboard check failed.', fix: 'Review the edit.' };
+  const failed = run('1', 'failed', { envelope: { rushes_json: 1, command: 'run', ok: false, data, error, warnings: [] } });
+  expect(needsAnswer(failed)).toBeNull();
+  expect(endedSince([run('1', 'running')], [failed])[0].kind).toBe('failed');
+});
+it('does not call present items missing when a storyboard check fails', () => {
+  const data = { storyboard_missing: true };
+  const error = { kind: 'gate_failed', message: 'Music plays where you chose silence.', fix: 'You can change the mix.' };
+  const failed = run('1', 'failed', { envelope: { rushes_json: 1, command: 'run', ok: false, data, error, warnings: [] } });
+  const notice = runNotice({ run: failed, kind: 'failed' }, 'Film', vi.fn());
+  expect(notice.text).toBe(error.message);
+  expect(notice.title).not.toMatch(/missing/);
+});
+it('opens the run from a missing picture notice without asking for approval', () => {
+  const data = { waits_for: 'storyboard', storyboard_missing: true };
+  const error = { kind: 'gate_failed', message: 'Part 2, map.mp4 is missing.', fix: 'Check the file.' };
+  const held = run('1', 'waiting', { envelope: { rushes_json: 1, command: 'run', ok: false, data, error, warnings: [] } });
+  const open = vi.fn(), notice = runNotice({ run: held, kind: 'answer' }, 'Film', open);
+  expect(notice.text).toBe(error.message);
+  notice.main!.run();
+  expect(open).toHaveBeenCalledWith('run');
+});
+it('keeps a privacy failure notice free of project titles and technical text', () => {
+  const data = { storyboard_missing: true, detail: 'removed words' };
+  const error = { kind: 'gate_failed', message: 'Part 2 contains private information.', fix: 'Edit the storyboard.' };
+  const failed = run('1', 'failed', { envelope: { rushes_json: 1, command: 'run', ok: false, data, error, warnings: [] } });
+  const notice = runNotice({ run: failed, kind: 'failed' }, 'removed words', vi.fn());
+  expect(notice.text).toBe(error.message);
+  expect(JSON.stringify(notice)).not.toContain('removed words');
+});
 it('only a run that was going and ended is news, not a cancelled or a draft one', () => {
   const before = [run('1', 'running'), run('2', 'running'), run('3', 'paused'), run('4', 'running', { argv: ['draft'] }), run('5', 'done')];
   const now = [run('1', 'done'), run('2', 'cancelled'), run('3', 'failed'), run('4', 'done', { argv: ['draft'] }), run('5', 'done'), run('6', 'failed')];

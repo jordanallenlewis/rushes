@@ -96,6 +96,7 @@
           "backend": {"type": "string"},
           "lane": {"type": "string"},
           "model": {"type": "string"},
+          "revision": {"type": "string"},
           "params": {"type": "object"},
           "available": {"type": "boolean"},
           "decision": {"type": "string"},
@@ -226,7 +227,11 @@
     },
     "waits_for": {
       "enum": ["signoff", "storyboard"],
-      "description": "held, and run_end of a run that stopped only for this: what a person has to do before the edit goes on: sign a group off, or approve the storyboard. Nothing failed."
+      "description": "The edit waits for a sign-off, storyboard approval or a missing approved item."
+    },
+    "storyboard_missing": {
+      "type": "boolean",
+      "description": "An approved item is missing. The person can retry or edit the storyboard."
     },
     "group": {
       "enum": ["cut", "look", "package"],

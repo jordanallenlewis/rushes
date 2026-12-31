@@ -15,6 +15,7 @@ from rushes.profiles import load
 from rushes.serve.storyboard import Boards
 from rushes.serve.storyboard import view as page
 from rushes.storyboard import approve, edits, steer
+from rushes.util import jsonable
 
 from .test_serve_storyboard import A, B, C, D, E, take  # noqa: F401 - the fixture
 
@@ -248,6 +249,14 @@ def test_every_setting_the_storyboard_reads_is_compared():
         read |= set(re.findall(r'(?:prof|ctx)\.(?:get|p)\("([a-z_]+(?:\.[a-z_]+)?)"', text))
     machine = {k for k in read if k.partition(".")[0] in ("hardware", "llm")}
     assert read - machine <= set(steer.STYLE_KEYS)
+
+
+def test_a_setting_compared_since_an_update_is_no_change(it):
+    ctx = SimpleNamespace(p=lambda k, d=None: it.prof.get(k, d), profile=it.prof, take=it.take, work=it.run / "work")
+    was = jsonable(steer.style_of(ctx))
+    del was["style"]["moves.style"]
+    assert steer.style_changes({"made": was}, ctx) == []
+    assert steer.style_changes({"made": was | {"style": was["style"] | {"cut.engine": "none"}}}, ctx) == ["cut.engine"]
 
 
 def test_every_change_is_documented():

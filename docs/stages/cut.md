@@ -185,13 +185,13 @@ Alternatives:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `cut.engine` | `"words"` | `words`, `silence`, `auto-editor`, `highlights` or `none`. |
+| `cut.engine` | `"words"` | `words`, `silence`, `auto-editor`, `highlights` or `none`. After an approved storyboard, `none` keeps every pause between neighbouring approved words and `silence` cuts only the quiet ones; every other engine cuts by the words. |
 | `cut.target_s` | `60` | `highlights` engine: the length of the edit (seconds). |
 | `cut.shot_min_s` | `2.0` | `highlights` engine: the shortest shot (seconds). |
 | `cut.shot_max_s` | `6.0` | `highlights` engine: the longest shot (seconds); a shot grows past it only to hold a whole sentence. |
 | `cut.on_beat` | `"auto"` | `highlights` engine: `auto`, `always` or `off`; every cut on a beat of the music (see above). |
 | `cut.include` | `[]` | Moments to keep in `highlights`, `silence`, `auto-editor` and `none`, as `[[start, end], ...]` in seconds of the recording. |
-| `cut.max_pause` | `0.9` | Pauses longer than this (seconds) are tightened (before 0.3.1: 0.75). When `pre_roll + post_roll` is more than this, they share it in proportion: a tightened pause never keeps more than the limit. A pause up to 0.15 s over the limit that still stays in the edit is a review warning with its place (up to 0.05 s: nothing); a longer one fails the cut. |
+| `cut.max_pause` | `0.9` | Pauses longer than this (seconds) are tightened (before 0.3.1: 0.75). When `pre_roll + post_roll` is more than this, they share it in proportion: a tightened pause never keeps more than the limit. A pause up to 0.15 s over the limit that still stays in the edit is a review warning with its place (up to 0.05 s: nothing); a longer one fails the cut. With a target for `cuts_per_min` in `style.targets`, Rushes chooses this limit itself, between 0.25 and `qa.max_pause`; lock the key or set it for the video to keep your own. |
 | `cut.loud_moments` | `true` | `words` engine: a wait in which something much louder than the voice happens stays in ([below](#loud-moments-without-words)). `false` closes it like any other wait. |
 | `cut.loud_max_s` | `8.0` | The most kept of one such stretch (seconds), around where the sound rises. |
 | `cut.split_edits` | `"off"` | J-cuts and L-cuts: `off`, `subtle` or `strong` (see [above](#j-cuts-and-l-cuts)). |

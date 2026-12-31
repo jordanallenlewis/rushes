@@ -532,6 +532,8 @@ def pack(
             at = an.at_graphic(int(g["f0"]))
             key, src = ([kind, at[1]], at[1] / 1000) if at else ([kind, "out", int(g["f0"])], None)
             anchor = "take" if at else "out"
+        if g.get("ask"):
+            key.append(g["ask"])
         box = g.get("box")
         gfx.append(
             entry(

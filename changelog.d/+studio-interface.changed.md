@@ -1,0 +1,1 @@
+The studio is easier to read: every page has one clear title, project states have their own marks, the picture gets more room on a laptop and a phone, and Keep and Reject look equal. Deleting counts projects instead of edits, and a discarded taste can be brought back.

@@ -154,7 +154,7 @@
       {:else if list.length}
         {#if shelves.length}<div class="shelves">{#each shelves as s (s.id)}
           <section class="shelf" style:--n={Math.min(4, s.styles.length)} aria-labelledby="shelf-{s.id}" data-shelf={s.id} aria-busy={hub.loading}>
-            <div class="top"><h2 id="shelf-{s.id}">{TITLES[s.id]}</h2>{#if s.more && s.id !== 'featured'}{@const kind = s.id}<button class="btn sm ghost" aria-label="All tastes: {TITLES[s.id]}" onclick={() => void only(kind)}>See all</button>{/if}</div>
+            <div class="top"><h2 id="shelf-{s.id}">{TITLES[s.id]}</h2>{#if s.more && s.id !== 'featured'}{@const kind = s.id}<button class="btn sm ghost" aria-label="See all: {TITLES[s.id]}" onclick={() => void only(kind)}>See all</button>{/if}</div>
             <ul use:scrollHint aria-label={TITLES[s.id]}>{#each s.styles as c (c.id)}<StyleTile style={c} />{/each}</ul>
           </section>
         {/each}</div>{/if}
@@ -179,7 +179,7 @@
   .wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-7); max-width: 1280px; margin: 0 auto; }
   header { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: var(--s-6); }
   header > div { min-width: 0; }
-  h1 { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-xl); overflow-wrap: anywhere; }
+  h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); overflow-wrap: anywhere; }
   header p { margin-top: var(--s-2); color: var(--c-muted); overflow-wrap: anywhere; }
   header p a { color: var(--c-text); }
   form { position: relative; flex: 0 1 280px; }

@@ -9,6 +9,8 @@ out next to a kept one is recognised by itself, not by a time that may be off by
 it. ``pins_of`` turns that into what each step is asked (``pins``).
 
 Invariants:
+- A name may split into several full words. Test: tests/test_storyboard_follow.py::test_approved_name_split_by_the_full_read
+- Every approved item has one assignment, even in auto mode. Test: tests/test_storyboard_enforcement.py::test_empty_span_cannot_lose_an_item
 - The same words are found when every time moves by up to 0.3 s. Test: tests/test_storyboard_bind.py::test_words_are_found_when_their_times_move
 - A part the full words do not support is named with the reason. Test: tests/test_storyboard_bind.py::test_a_part_the_full_words_do_not_support_is_named
 - Each word of a timed plugin phrase has to be heard in full. Test: tests/test_storyboard_plugins.py::test_approval_and_pins
@@ -16,14 +18,18 @@ Invariants:
 
 from __future__ import annotations
 
-from bisect import bisect_left
+import re
+from bisect import bisect_left, bisect_right
+from collections import Counter
 from difflib import SequenceMatcher
+from itertools import accumulate
 from typing import Any
 
 from ..broll import norm
+from ..contract import RushesError
 from ..trims import is_filler
-from .edits import taken_out
-from .pins import places
+from .edits import PICTURES, taken_out
+from .pins import identity, places
 
 NEAR_S = 1.0  # a word may be heard this much earlier or later
 SAME_PLACE_S = 0.35  # another word at the same moment is the same sound, heard differently
@@ -31,13 +37,15 @@ STEPS = (
     "cut",
     "broll",
     "graphics",
+    "scenes",
     "moves",
     "captions",
     "spokentype",
     "package",
     "thumbnails",
     "audio",
-)  # whom ``pins_of`` can ask
+)  # whom it can ask
+PUNCTUATION = ".,;:!?\"'()"
 SUPPORT = 0.5  # share of a part's words the full transcript has to hear too
 
 
@@ -115,10 +123,7 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
         row: dict[str, Any] = {"id": p["id"], "words": [], "sure": [], "spans": [], "why": "", "at": {}}
         out.append(row)
         if p["file"] not in add:
-            row["why"] = (
-                f"{p['file']} is not one of the recordings this video is cut from; it can be shown over the voice, "
-                "but not play by itself"
-            )
+            row["why"] = f"{p['file']} is not one of the recordings of this video, so it can only be shown over the voice"
             continue
         row["spans"] = _spans(p, add[p["file"]], end)
         if not row["spans"]:
@@ -134,6 +139,12 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
             continue
         pairs = found[p["file"]]
         row["words"] = _own_words(own, pairs, light, full, add[p["file"]])
+        for key, write, indices in _spellings(approved, p):
+            start, end_name = (light[indices[k]][n] + add[p["file"]] for k, n in ((0, 1), (-1, 2)))
+            matched, middle = {partner[i] for i in indices if i in partner}, lambda j: (full[j][1] + full[j][2]) / 2
+            near = [j for j in row["words"] if j in matched or j not in pairs and start <= middle(j) < end_name]  # noqa: B023
+            heard_as = " ".join(light[i][0] for i in indices)
+            row.setdefault("spellings", {})[key] = _of_name(near, full, (heard_as, write))
         said = [i for i in own if norm(light[i][0])]
         agreed = {j for j, (_, like) in pairs.items() if like}
         agree = {pairs[j][0] for j in agreed}
@@ -143,11 +154,8 @@ def fit(approved: dict, words: list[dict], ingest: dict) -> list[dict]:
         if sum(i in agree for i in said) < SUPPORT * len(said) and SequenceMatcher(None, *text).ratio() < SUPPORT:
             theirs = " ".join(full[j][0] for j in row["words"])
             ours = " ".join(w[0] for w in p["words"]) or p["text"]
-            row["why"] = (
-                f'the full transcript hears "{_short(theirs)}" there, not "{_short(ours)}"'
-                if theirs
-                else f'the full transcript hears no words there, not "{_short(ours)}"'
-            )
+            there = f'"{_short(theirs)}"' if theirs else "no words"
+            row["why"] = f'the full transcript hears {there} there, not "{_short(ours)}"'
         for anchor in p.get("plugin", {}).get("anchors", []):
             # The sentence may agree as a whole while a key word or the total has changed.
             at = next((i for i in own if light[i] == anchor), None)
@@ -188,7 +196,7 @@ def _shown(p: dict) -> list[dict]:
     seen = p["seen"]
     if "otherwise" not in seen and "more" not in seen:
         return []
-    return [s for s in (seen, *seen.get("more", [])) if s["kind"] in ("clip", "still", "screen") and s.get("file")]
+    return [s for s in (seen, *seen.get("more", [])) if s["kind"] in PICTURES and s.get("file")]
 
 
 def _moments(p: dict) -> list[float]:
@@ -222,11 +230,8 @@ def _own_words(own: set[int], pairs: dict[int, tuple[int, bool]], light: list, f
             (before, full[j][1] - full[before][2] if before is not None else 0.0),
             (after, full[after][1] - full[j][2] if after is not None else 0.0),
         ) if b is not None]  # fmt: skip
-        if (
-            min(sides, key=lambda s: (s[1], s[0] not in mine))[0] in mine
-            if len(sides) == 2
-            else _within(own, light, full[j], add)
-        ):
+        nearer = min(sides, key=lambda s: (s[1], s[0] not in mine))[0] in mine if len(sides) == 2 else None
+        if nearer or nearer is None and _within(own, light, full[j], add):
             out.add(j)
     return sorted(out)
 
@@ -235,25 +240,144 @@ def _within(own: set[int], light: list, w: list, add: float) -> bool:
     return light[min(own)][1] + add - 0.3 <= (w[1] + w[2]) / 2 <= light[max(own)][2] + add + 0.3
 
 
-def problems(approved: dict, rows: list[dict]) -> list[dict]:
-    """The parts the full words do not support: ``{id, n, title, why}``."""
-    return [
-        {"id": p["id"], "n": p["n"], "title": p["title"], "why": r["why"]} for p, r in zip(approved["parts"], rows) if r["why"]
-    ]
-
-
 # ----------------------------------------------------------------------------------------------- what each step is asked
+def _spellings(approved: dict, part: dict) -> list[tuple[str, str, list[int]]]:
+    """``(key, how it is written, its words)`` for every place where the storyboard page rewrites a name (``board.spell``):
+    the same letters, whole words. Two forms of one name never count twice."""
+    rules = {s["heard"]: s["write"] for s in approved["spelling"]}
+    if not rules:
+        return []
+    words = approved["heard"].get(part["file"], [])
+    lo, hi = (bisect_left(words, t, key=lambda w: w[1]) for t in (part["t0"] - 0.02, part["t1"] + 0.02))
+    indices = [i for i in range(lo, hi) if _inside(part, words[i])]
+    ends = list(accumulate(len(words[i][0]) + 1 for i in indices))
+    text, taken, out = " ".join(words[i][0] for i in indices), set(), []
+    for heard in rules:
+        for m in re.finditer(rf"(?<!\w){re.escape(heard)}(?!\w)", text):
+            own = indices[bisect_right(ends, m.start()) : bisect_left(ends, m.end()) + 1]
+            if taken.isdisjoint(own):
+                taken.update(own)
+                item = {"heard": heard, "write": rules[heard], "at": words[own[0]][1]}
+                k = indices.index(own[0]), indices.index(own[-1])
+                before, after = text[ends[k[0]] - len(words[own[0]][0]) - 1 : m.start()], text[m.end() : ends[k[1]] - 1]
+                written = before.lstrip(PUNCTUATION) + rules[heard] + after.rstrip(PUNCTUATION)
+                out.append((identity(part, "spelling", item), written, own))
+    return out
+
+
+def _of_name(near: list[int], full: list, names: tuple[str, str]) -> list[int]:
+    """The words of the full transcript that are this name, however it wrote them: "um bar" for Ambar. A word beside it that
+    makes it less like the name is not part of it, and where nothing is like it nothing is chosen."""
+
+    def like(run: list[int]) -> float:
+        said = "".join(norm(full[j][0]) for j in run)
+        return max(SequenceMatcher(None, "".join(map(norm, name.split())), said).ratio() for name in names)
+
+    runs = [near[a:b] for a in range(len(near)) for b in range(a + 1, len(near) + 1)]
+    best = max(runs, key=lambda run: (round(like(run), 6), len(run)), default=[])
+    number = any(c.isdigit() for j in set(near) - set(best) for c in full[j][0])  # "Apollo 11" for Apollo Eleven: left as heard
+    return best if best and like(best) >= 0.6 and not number else []
+
+
+def _chapters(approved: dict, part: dict) -> list[dict]:
+    return [c for c in approved["chapters"] if c["beat"] == part["id"]]
+
+
+def items(approved: dict) -> dict[str, dict[str, str]]:
+    """Approved keys and their names, independent of the transcript, assignments and results.
+    'only' and 'end' are instructions, not items. Music shared with cut belongs to audio."""
+    out: dict[str, dict[str, str]] = {step: {} for step in STEPS}
+    parts = approved["parts"]
+    for i, p in enumerate(parts):
+        name = f"Part {p['n']}"
+        if identity(p, "words") in out["cut"]:
+            raise RushesError("gate_failed", f"{name} has the same number as another part.", fix="Review the storyboard.")
+        out["cut"][identity(p, "words")] = name
+        if shown := _shown(p):
+            for show in shown:
+                out["broll"][identity(p, "picture", show)] = f"{name}, the picture {show['file']}"
+        elif p["join"] == "dissolve" and i + 1 < len(parts) and not _shown(parts[i + 1]):
+            out["moves"][identity(p, "join")] = f"{name}, the dissolve"
+        camera = (p["camera"] or {}).get("kind")
+        if camera in ("push-in", "still"):
+            out["moves"][identity(p, "camera" if camera == "push-in" else "still")] = f"{name}, the camera"
+        for request in p.get("numbers", []):
+            data = request["scene"]["data"]
+            out["scenes"][identity(p, "numbers", request)] = f"{name}, the {data['kind']} from {data['file']}"
+        for key, _, _ in _spellings(approved, p):
+            out["captions"][key] = f"{name}, the approved spelling"
+        for c in p["cards"]:
+            out["graphics"][identity(p, "card", c)] = f'{name}, the card "{c["text"]}"'
+        if choice := p.get("plugin"):
+            out["graphics"][identity(p, "plugin")] = f"{name}, the drawing by {choice.get('name') or choice['id']}"
+        for c in _chapters(approved, p):
+            out["cut"][identity(p, "chapter", c)] = f'{name}, the chapter "{c["title"]}"'
+        for g in p.get("type") or []:
+            out["spokentype"][identity(p, "type", g)] = f"{name}, the large words"
+    if approved.get("title"):
+        out["package"]["title"] = "The video title"
+    if approved.get("thumbnail"):
+        out["thumbnails"]["thumbnail"] = "The thumbnail"
+    sound = approved.get("sound") or {}
+    if sound.get("music") or approved.get("music"):
+        out["audio"]["music"] = "The music"
+    if sound.get("place"):
+        out["audio"]["sound"] = "The sound of the place"
+    return out
+
+
+def assignment_errors(expected: dict[str, dict[str, str]], assignments: dict[str, list[dict]]) -> dict[str, str]:
+    """Each approved key belongs to exactly one producer and one part, across all assignment files."""
+    errors = {}
+    counts = Counter(a["key"] for rows in assignments.values() for a in rows)
+    for step, items_ in expected.items():
+        got = {a["key"]: a["id"] for a in assignments.get(step, [])}
+        for key, name in items_.items():
+            if counts[key] != 1 or got.get(key) != key.rpartition("/")[0]:
+                reason = "was assigned twice" if counts[key] > 1 else f"has no assignment for {step}"
+                errors[key] = f"{name} {reason}."
+    return errors
+
+
+def pictures_of(parts: list[dict], k: int, at: dict[float, float]) -> list[dict]:
+    """What part ``k`` asks for each picture laid over it. ``at``: when a word that starts one is said."""
+    p, out = parts[k], []
+    for s in _shown(p):
+        start, own = s.get("start") or {}, {name: s[name] for name in ("layout", "insert") if s.get(name)}
+        show = {
+            "file": s["file"],
+            "still": s["kind"] == "still",
+            "from": s.get("from") or 0.0,
+            "hold": s.get("hold") or p["seconds"],
+        }
+        show |= {"at": at[start["t"]] if start else None, "word": start.get("word", ""), **own}
+        row = {"key": identity(p, "picture", s), "id": p["id"], "show": show}
+        out.append(row | {"in": parts[k - 1]["join"] if k and not out else None, "out": None})
+    if out and k + 1 < len(parts):
+        out[-1]["out"] = p["join"]
+    return out
+
+
+def require(expected: dict[str, dict[str, str]], assignments: dict[str, list[dict]]) -> None:
+    if errors := assignment_errors(expected, assignments):
+        raise RushesError("gate_failed", next(iter(errors.values())), fix="Retry or change the storyboard.")
+
+
 def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None, *, beat: bool = False) -> dict[str, list[dict]]:
     """Step -> what the approved storyboard asks of it (``pins.write``). ``only``: what the profile would add of the same
     kind stays out, because the storyboard shows every picture and card there is. ``beat``: the cut listens to the music."""
     parts = approved["parts"]
+    expected = items(approved)
+    for k, p in enumerate(parts):
+        if k >= len(rows) or rows[k]["id"] != p["id"] or not rows[k]["spans"]:
+            names = [name for own in expected.values() for key, name in own.items() if key.startswith(p["id"] + "/")]
+            fix = "Choose a different part or change its timing."  # said of what the part shows, where it shows something
+            raise RushesError("gate_failed", f"{names[-1]} has no time in the recording.", fix=fix)
+    if len(rows) != len(parts):
+        raise RushesError("gate_failed", "The recording has an extra assignment.", fix="Review the storyboard.")
     others = {i for p, r in zip(parts, rows) if not p["again"] for i in r["words"]}
-    out: dict[str, list[dict]] = {
-        "cut": [],
-        "broll": [{"key": "only", "id": ""}],
-        "graphics": [{"key": "only", "id": ""}],
-        "moves": [],
-    }
+    only = {"key": "only", "id": ""}
+    out: dict[str, list[dict]] = {"cut": [], "broll": [only], "graphics": [{**only}], "moves": []}
     if any(p.get("plugin_phrases") for p in parts):
         out["graphics"][0]["plugin_phrases"] = True
     where = []
@@ -262,56 +386,50 @@ def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None, *, bea
         if k == 0 and p["again"] and r["words"] and set(r["words"]) <= others:
             place["front"] = True  # its copy at the start, not its own place
         where.append(place)
-        ask = {"key": f"{p['id']}/words", **{a: b for a, b in place.items() if a != "front"}, "sure": r["sure"]}
-        out["cut"].append(ask | ({"again": True} if p["again"] else {}) | ({} if r["spans"] else {"why": r["why"]}))
-    if approved["chapters"]:
-        named = [{"part": c["beat"], "title": c["title"]} for c in approved["chapters"]]
-        out["cut"].append({"key": "chapters", "id": "", "chapters": named})
+        ask = {"key": identity(p, "words"), **{a: b for a, b in place.items() if a != "front"}, "sure": r["sure"]}
+        if approved.get("cutting"):
+            ask["cutting"] = approved["cutting"]
+        if approved.get("pause_limit"):
+            ask["pause_limit"] = approved["pause_limit"]
+        out["cut"].append(ask | ({"again": True} if p["again"] else {}))
+    for p in parts:
+        out["cut"] += [{"key": identity(p, "chapter", c), "id": p["id"], "title": c["title"]} for c in _chapters(approved, p)]
     if any(c["kind"] == "end-card" for p in parts for c in p["cards"]):
         out["cut"].append({"key": "end", "id": ""})  # it leaves room for the card after the last word
     for k, (p, r) in enumerate(zip(parts, rows)):
-        if not r["spans"]:
-            continue  # the cut says why it is not there
-        shown, after = _shown(p), parts[k + 1] if k + 1 < len(parts) else None
-        if shown:
-            rows_ = [
-                {"file": s["file"], "still": s["kind"] == "still", "from": s.get("from") or 0.0, "hold": s.get("hold") or p["seconds"],
-                 "at": r["at"][s["start"]["t"]] if s.get("start") else None, "word": (s.get("start") or {}).get("word", ""),
-                 **{k: s[k] for k in ("layout", "insert") if s.get(k)}}
-                for s in shown
-            ]  # fmt: skip
-            joins = {"in": parts[k - 1]["join"] if k else None, "out": p["join"] if after else None}
-            out["broll"].append({"key": f"{p['id']}/picture", **where[k], "shows": rows_, **joins})
-        elif p["join"] == "dissolve" and after and not _shown(after) and rows[k + 1]["spans"]:
-            out["moves"].append({"key": f"{p['id']}/join", **where[k], "next": where[k + 1]})
+        after = parts[k + 1] if k + 1 < len(parts) else None
+        if shown := pictures_of(parts, k, r["at"]):
+            out["broll"] += [{**ask, **where[k]} for ask in shown]
+        elif p["join"] == "dissolve" and after and not _shown(after):
+            out["moves"].append({"key": identity(p, "join"), **where[k], "next": where[k + 1]})
         if (p["camera"] or {}).get("kind") == "push-in":
-            out["moves"].append({"key": f"{p['id']}/camera", **where[k]})
+            out["moves"].append({"key": identity(p, "camera"), **where[k]})
         elif (p["camera"] or {}).get("kind") == "still":  # somebody decided it; no camera at all leaves it to the profile
-            out["moves"].append({"key": f"{p['id']}/still", **where[k]})
-        for n, c in enumerate(p["cards"]):
+            out["moves"].append({"key": identity(p, "still"), **where[k]})
+        for request in p.get("numbers", []):
+            from ..scenes.numbers import clock  # noqa: PLC0415
+
+            row = clock(request, places(ingest or {}).get(p["file"], 0.0))
+            out.setdefault("scenes", []).append({"key": identity(p, "numbers", request), **where[k], "request": row})
+        for key, write, _ in _spellings(approved, p):
+            ask = {"key": key, "id": p["id"], "indices": r["spellings"][key], "write": write}
+            out.setdefault("captions", []).append(ask | {"front": bool(where[k].get("front"))})
+        for c in p["cards"]:
             at = r["at"].get(c["t"]) if c.get("t") is not None else None
             card = {"kind": c["kind"], "text": c["text"], "sub": c.get("sub") or "", "at": at}
-            out["graphics"].append({"key": f"{p['id']}/card{n}", **where[k], **card})
+            out["graphics"].append({"key": identity(p, "card", c), **where[k], **card})
         if choice := p.get("plugin"):
-            card = {
-                "kind": choice["kind"],
-                "text": choice["params"].get("title", ""),
-                "sub": choice["params"].get("subtitle", ""),
-                "at": r["at"][choice["t"]],
-                "plugin": choice,
-            }
+            text, sub = (choice["params"].get(k, "") for k in ("title", "subtitle"))
+            card = {"kind": choice["kind"], "text": text, "sub": sub, "at": r["at"][choice["t"]], "plugin": choice}
             if choice["anchors"]:
                 card["word_times"] = [r["at"][w[1]] for w in choice["anchors"]]
-            out["graphics"].append({"key": f"{p['id']}/plugin", **where[k], **card})
-    if approved["spelling"]:
-        words = [{"heard": s["heard"], "write": s["write"]} for s in approved["spelling"]]
-        out["captions"] = [{"key": "spelling", "id": "", "spelling": words}]
+            out["graphics"].append({"key": identity(p, "plugin"), **where[k], **card})
     if any("type" in p for p in parts):  # these words stand large, and no others
         from . import large_type  # noqa: PLC0415
 
         out["spokentype"] = [{"key": "only", "id": ""}]
         for k, (p, r) in enumerate(zip(parts, rows)):
-            if r["spans"] and p.get("type"):
+            if p.get("type"):
                 out["spokentype"] += large_type.asks(p, r["words"], r["at"], where[k])
     if approved["title"]:
         out["package"] = [{"key": "title", "id": "", "title": approved["title"]}]
@@ -320,10 +438,11 @@ def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None, *, bea
         at = None if add is None else round(max(0.0, thumb["time"] + add), 3)
         out["thumbnails"] = [{"key": "thumbnail", "id": "", **thumb, "at": at}]
     heard = approved.get("sound") or {}
-    if approved["music"] and not heard.get("music"):
-        out["audio"] = [{"key": "music", "id": "", "music": approved["music"]}]
-    if heard:
-        out.setdefault("audio", []).append({"key": "sound", "id": "", **heard})
+    if bed := heard.get("music") or approved.get("music"):
+        out["audio"] = [{"key": "music", "id": "", "music": bed}]
         if beat and heard.get("music"):
-            out["cut"].append({"key": "sound", "id": "", "music": heard["music"]})
+            out["cut"].append({"key": "beat", "id": "", "music": bed})
+    if heard.get("place"):
+        out.setdefault("audio", []).append({"key": "sound", "id": "", "place": heard["place"]})
+    require(expected, out)
     return out

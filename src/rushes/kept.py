@@ -177,6 +177,43 @@ def bring_one(ctx: Ctx, st: Stage, key: str) -> bool:
     return back
 
 
+def private_again(ctx: Ctx, name: str = "cut", files: Path | None = None) -> bool:
+    """Whether the result of step ``name`` plays what the last privacy scan took out. The cut leaves that out by itself
+    (``privacy.scan_drops``), so only a result from before that scan does, or one whose scan was stopped. ``files``: where a
+    kept result lies (None: the one in place). What cannot be read is not vouched for."""
+    if name not in ("cut", "scan"):
+        return False
+    from . import privacy  # noqa: PLC0415
+    from .artifacts import read_artifact  # noqa: PLC0415
+
+    edl = (files or ctx.outdir) / "work/edl.json"
+    if not edl.is_file():
+        return False
+    try:
+        with _pipeline().as_runner():
+            sents = read_artifact(ctx.w("sentences.json"), "sentences") if ctx.w("sentences.json").is_file() else []
+            drops = privacy.scan_drops(ctx, sents) & {s["id"] for s in sents if isinstance(s, dict)}
+            return bool(drops) and not drops <= set(read_artifact(edl, "edl").get("scan_dropped") or [])
+    except (OSError, ValueError, RushesError):
+        return True
+
+
+def _fits(ctx: Ctx, name: str, files: Path) -> bool:
+    """Whether a kept result agrees with the privacy scan: a cut leaves out what the last one took out, and a scan took out
+    what the cut in place leaves out (it does not make the cut again when it is only brought back)."""
+    if name != "scan":
+        return not private_again(ctx, name, files)
+    from .artifacts import read_artifact  # noqa: PLC0415
+
+    try:
+        with _pipeline().as_runner():
+            out = read_artifact(files / "work/scan.json", "scan").get("dropped_sentences") or []
+            own = files / "work/edl.json"
+            return set(out) == set(read_artifact(own if own.is_file() else ctx.w("edl.json"), "edl").get("scan_dropped") or [])
+    except (OSError, ValueError, RushesError):
+        return False
+
+
 def finished(ctx: Ctx, st: Stage) -> bool:
     """Whether the result in place is the one the stage would make now."""
     try:
@@ -192,6 +229,7 @@ def _finished(ctx: Ctx, st: Stage) -> tuple[bool, str]:
     made = [ctx.outdir / o for o in [*st.outputs, *(rec.get("made") or [])]]
     key = p.finished_key(ctx, st, rec) or p.cache_key(ctx, st)
     same = rec.get("status") == "done" and key == rec.get("key") and all(f.exists() for f in made)
+    same = same and not private_again(ctx, st.name)
     return same and plugin_proof.intact(ctx.outdir, st.name, rec), key
 
 
@@ -199,7 +237,9 @@ def _found(ctx: Ctx, st: Stage, key: str) -> dict | None:
     """The manifest of the kept result that stands for the stage now. One an engine made stands with the device that
     made it, whatever is here now (``pipeline.finished_key``)."""
     p = _pipeline()
-    if not (rows := [man for _, man in _entries(ctx, st.name)]):
+    if st.name == "scan" and not ctx.p("scan.enabled", True):
+        return None  # switched off, it only carries on what the scan before it took out, and its key does not say what
+    if not (rows := [man for f, man in _entries(ctx, st.name) if _fits(ctx, st.name, f.parent / "files")]):
         return None
     for man in rows:
         record = {**(man.get("record") or {}), "status": "done", "key": man["key"]}

@@ -91,8 +91,7 @@
   </nav>
   <main class="pane">
     <div class="form" data-section={section}>
-      <h1 class="sr-only">Settings</h1>
-      <h2 id="settings-title">{here.label}</h2>
+      <h1 id="settings-title"><span class="sr-only">Settings: </span>{here.label}</h1>
 
       {#if section === 'general'}
         <div class="set-rows">
@@ -124,7 +123,7 @@
         </div>
         {#if app.has('telemetry')}
           <section aria-labelledby="st-reports">
-            <h3 id="st-reports">Usage reports</h3>
+            <h2 id="st-reports">Usage reports</h2>
             <UsageReports review={!!app.caps.first_setup} />
           </section>
         {/if}
@@ -216,8 +215,8 @@
   .part:hover, .part[aria-current='page'] { background: var(--c-hover); color: var(--c-text); }
   .pane { flex: 1; min-width: 0; overflow: auto; padding: var(--s-7) var(--s-9) var(--s-11); }
   .form { max-width: 640px; }
-  h2 { margin-bottom: var(--s-5); font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-xl); }
-  h3 { margin: var(--s-8) 0 var(--s-3); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
+  h1 { margin-bottom: var(--s-6); font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); font-variation-settings: 'opsz' 32; }
+  h2 { margin: var(--s-8) 0 var(--s-3); font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); }
   .lede { margin: calc(-1 * var(--s-3)) 0 var(--s-6); color: var(--c-muted); }
   .dim { color: var(--c-muted); }
   .set-row > .btn { text-decoration: none; }

@@ -450,7 +450,7 @@ test('says how many parts are as approved, and why one is not', async ({ page })
   await page.setViewportSize({ width: 1600, height: 1000 });
   match = { ...parts, faults: 1, differences: [{ ...parts.differences[0], state: 'fault', why: 'part 5 is heard there instead' }] };
   await page.reload();
-  await expect(box.getByRole('listitem')).toContainText('Part 5 is heard there instead. No reason was given.');
+  await expect(box.getByRole('listitem')).toHaveText(/Part 5 is heard there instead\.$/);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/match-fault.png` });
   match = { ...parts, as_approved: 12, differences: [] };
   await page.reload();

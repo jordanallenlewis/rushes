@@ -35,6 +35,7 @@ from ..stages import spokentype as T
 from ..util import log
 from . import edits, read
 from .board import spell
+from .pins import identity
 
 FILE = "type.json"
 FPS = 15.0  # the light copies are looked at this often
@@ -469,16 +470,16 @@ def faces(ctx: Any, folder: Path, pieces: int) -> list[tuple[float, list[list[fl
 def asks(part_: dict, words: list[int], at: dict[float, float], where: dict) -> list[dict]:
     """The pins of one approved part: every block by the full transcript's time of its first word."""
     out = []
-    for n, g in enumerate(part_["type"]):
+    for g in part_["type"]:
         own = {k: g["edit"][k] for k in ("text", "shift") if k in g.get("edit", {})}
         if "shift" in own and "late" in g:  # as far as it moved in the sketch: not out of its part
             own["shift"] = g["late"]
-        keep = {k: g[k] for k in ("n", "levels", "lines", "base", "place", "side")}
+        keep = {k: g[k] for k in ("words", "n", "levels", "lines", "base", "place", "side")}
         if "place" in g.get("edit", {}):
             keep["fixed"] = True  # the hand put it there
         out.append(
             {
-                "key": f"{part_['id']}/type{n}",
+                "key": identity(part_, "type", g),
                 **where,
                 "at": at.get(g["t"], g["t"]),
                 "shown": keep,

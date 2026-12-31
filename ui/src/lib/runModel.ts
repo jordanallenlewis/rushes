@@ -73,6 +73,8 @@ export interface RunView {
   endError: RunError | null;
   /** The run stopped without a failure: it waits for a person. */
   waitsFor?: WaitsFor | null;
+  /** Concurrent producers can each find a problem before the run ends. */
+  storyboardIssues?: string[];
   /** The local model, once its server said something about it: `since` is when the run asked it (event time). */
   model?: { state: 'loading' | 'ready' | 'down'; since: number } | null;
   /** Stages that went on degraded (notice events), newest last; one per stage, message and time in the video. One that says
@@ -137,14 +139,18 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
   }
   if (s.run !== null && ev.run !== s.run) return s;
   const next: RunView = { ...s, lastT: ev.t };
+  if ((ev.type === 'held' || ev.type === 'error') && ev.storyboard_missing) {
+    next.storyboardIssues = [...new Set([...(s.storyboardIssues ?? []), ev.message])];
+    if (ev.type === 'held') next.waitsFor = ev;
+  }
   if (ev.type === 'run_end') {
     next.ended = true;
     next.ok = ev.ok;
     next.failed = ev.failed;
     next.secs = ev.secs ?? null;
     next.current = null;
-    if (ev.kind) next.endError = { title: ev.title, detail: ev.detail, failed_checks: ev.failed_checks, reportable: ev.reportable, kind: ev.kind, message: ev.message ?? '', fix: ev.fix ?? '' };
-    next.waitsFor = ev.waits_for ? { waits_for: ev.waits_for, group: ev.group, message: ev.message ?? '', fix: ev.fix ?? '' } : null;
+    if (ev.kind) next.endError = { ...ev, kind: ev.kind, message: ev.message ?? '', fix: ev.fix ?? '' };
+    next.waitsFor = ev.waits_for ? { waits_for: ev.waits_for, storyboard_missing: ev.storyboard_missing, group: ev.group, message: ev.message ?? '', fix: ev.fix ?? '' } : null;
     next.log = log(s, ev, ev.waits_for ? 'the run waits for you' : ev.ok ? `run finished in ${fmtSecs(ev.secs ?? 0)}` : `run stopped${ev.failed ? ` at ${ev.failed}` : ''}`);
     return next;
   }
@@ -240,14 +246,14 @@ export function reduce(s: RunView, ev: RushesEvent): RunView {
       next.notices = [...keep, { stage: name, kind, message: ev.message, fix, t: ev.t, video_t, ...(models ? { models } : {}) }].slice(-200); // the panel says at most 20 sentences (noticeLines)
       break;
     }
-    case 'held': // not started: it waits for a person, and nothing failed
+    case 'held':
       st.status = 'waiting';
       st.fraction = null;
-      next.log = log(s, ev, 'waits for you');
+      next.log = log(s, ev, ev.storyboard_missing ? ev.message : 'waits for you');
       break;
     case 'error':
       st.status = 'failed';
-      st.error = { title: ev.title, detail: ev.detail, failed_checks: ev.failed_checks, reportable: ev.reportable, kind: ev.kind, message: ev.message, fix: ev.fix };
+      st.error = { title: ev.title, detail: ev.detail, failed_checks: ev.failed_checks, storyboard_missing: ev.storyboard_missing, reportable: ev.reportable, kind: ev.kind, message: ev.message, fix: ev.fix };
       if (ev.secs !== undefined) st.secs = ev.secs;
       next.log = log(s, ev, ev.title ?? 'The edit stopped');
       break;

@@ -1,5 +1,21 @@
 {
  "writers": {
+  "pace_fit.py::out_of_reach": [
+   {
+    "message": "Your taste aims for 14 cuts a minute. With other pauses this recording comes to 7, so the video does not reach that pace.",
+    "say": "Your taste aims for 14 cuts a minute. With other pauses this recording comes to 7, so the video does not reach that pace."
+   }
+  ],
+  "style_notes.py::left_over": [
+   {
+    "message": "No setting follows this from your notes: “always end on my face”, “no logos”. Your taste is set differently from this in your notes: “no music”. Check it in the video.",
+    "say": "No setting follows this from your notes: “always end on my face”, “no logos”. Your taste is set differently from this in your notes: “no music”. Check it in the video."
+   },
+   {
+    "message": "Your taste is set differently from this in your notes: “no music”. Check it in the video.",
+    "say": "Your taste is set differently from this in your notes: “no music”. Check it in the video."
+   }
+  ],
   "canvas.py::crop_notice": [
    {
     "message": "This taste crops about 68% of the picture from the top and bottom (360x640 to 1138x640). Use --set picture.fit=blur to keep the whole picture. For an upright video, try --taste short-vertical.",
@@ -665,6 +681,20 @@
     "say": "I left out the credit line, because it is too long for the screen."
    }
   ],
+  "storyboard/pins.py::Making.__call__": [
+   {
+    "message": "FFmpeg could not make a clip from river.mp4. Trying it once more.",
+    "say": "I couldn’t make a clip. I tried that clip once more."
+   },
+   {
+    "message": "FFmpeg could not read river.mp4. Trying it once more.",
+    "say": "I couldn’t make a clip. I tried that clip once more."
+   },
+   {
+    "message": "The drawing was blank. Trying it once more.",
+    "say": "I couldn’t make one of the drawings. I tried it once more."
+   }
+  ],
   "stages/graphics.py::_cards": [
    {
     "message": "graphics: no end screen: YouTube allows end screens only on videos of at least 25 s (12.0 s); the video ends on its last shot",
@@ -679,12 +709,14 @@
     "say": "I couldn’t use the best tool for the graphics. Check how they look."
    },
    {
-    "message": "graphics: graphics/cinetic does not draw quote-card cards; using the built-in renderer",
-    "say": "I couldn’t use the best tool for the graphics. Check how they look."
-   },
-   {
     "message": "graphics: off, Node 22 is needed; 3 card(s) not drawn",
     "say": "I couldn’t draw the cards for this video."
+   }
+  ],
+  "stages/graphics.py::_cards.draw": [
+   {
+    "message": "graphics: graphics/cinetic does not draw quote-card cards; using the built-in renderer",
+    "say": "I couldn’t use the best tool for the graphics. Check how they look."
    }
   ],
   "stages/ingest.py::ingest": [
@@ -757,8 +789,12 @@
     "say": "1 of 3 storyboard parts is as you approved. Look at parts 1 and 3. Not as you approved: the music and the spelling of names. I couldn’t check 1 thing."
    },
    {
-    "message": "Storyboard: 2 of 2 parts as approved. The room for the end card: there is none. What else is shown: a card was added. Music and the sound of the place: no track fits.",
+    "message": "Storyboard: 2 of 2 parts as approved. The room for the end card: there is none. What else is shown: a card was added. The sound of the place: too little can be heard.",
     "say": "2 of 2 storyboard parts are as you approved. Not as you approved: the room for the end card, what else is shown and the background sound."
+   },
+   {
+    "message": "Storyboard: 2 of 2 parts as approved. The title: it is \"Another one\". The thumbnail idea: no thumbnail shows that moment.",
+    "say": "2 of 2 storyboard parts are as you approved. Not as you approved: the title and the thumbnail idea."
    }
   ],
   "stages/render.py::_remote_delivery": [
@@ -781,7 +817,9 @@
    {
     "message": "One drawn scene was left out.",
     "say": "I left out a drawn scene, because I couldn’t draw it."
-   },
+   }
+  ],
+  "stages/scenes.py::scenes.attempt": [
    {
     "message": "A scene is drawn with icons, not with made pictures: no image service",
     "say": "I drew a scene with icons, because I couldn’t make pictures for it."
@@ -904,6 +942,12 @@
     "say": "8 pictures of your taste are not in the storyboard you approved. Look at parts 2, 4, 5, 7, 10 and the rest."
    }
   ],
+  "storyboard/approve.py::Gate._ask": [
+   {
+    "message": "The video goes on without it. Part 1: the card \"Back in the harbour\" has no room beside the face, the captions and the other pictures.",
+    "say": "I left something out of the video. Part 1: the card “Back in the harbour” has no room beside the face, the captions and the other pictures."
+   }
+  ],
   "storyboard/approve.py::Gate._bind": [
    {
     "message": "storyboard: part 3 does not fit the recording: it lies after the end of the recording",
@@ -980,6 +1024,9 @@
   ]
  },
  "relays": {
+  "stages/cut.py::build_edl": [
+   "pace_fit.py::out_of_reach"
+  ],
   "engines/frames.py::worker_lane": [
    "engines/remote.py::busy_notice"
   ],
@@ -1029,6 +1076,9 @@
    "storyboard/offers.py::say"
   ],
   "stages/qa.py::storyboard_family": [
+   "stages/qa.py::_storyboard_result"
+  ],
+  "stages/qa.py::_storyboard_result": [
    "storyboard/check.py::match"
   ],
   "stages/transcribe.py::_unaligned_notice": [
@@ -1057,7 +1107,7 @@
   "stages/graphics.py::_backdrop": [
    "closed.py::warning"
   ],
-  "stages/graphics.py::_cards": [
+  "stages/graphics.py::_cards.draw": [
    "closed.py::warning"
   ],
   "stages/qa.py::tools_family": "a tool, a job and what happened (toolreport.line): each job is held by test_every_job_of_the_tool_report_is_on_the_list",

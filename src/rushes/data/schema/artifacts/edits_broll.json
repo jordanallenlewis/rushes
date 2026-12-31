@@ -17,6 +17,7 @@
       "items": {
         "type": "object",
         "properties": {
+          "ask": {"type": "string", "description": "Which showing of the approved picture was edited"},
           "insert": {
             "type": "string",
             "description": "the insert name (the review pack's broll insert)"

@@ -12,6 +12,8 @@ Invariants:
 - A beat is never longer than 12 s unless one part cannot be split, and then it says so. Test: tests/test_storyboard_board.py::test_no_beat_over_twelve_seconds_without_a_reason
 - A kept beat only holds words that were said, in the order they were said in that beat. Test: tests/test_storyboard_board.py::test_words_are_never_invented_or_reordered
 - The sketch never opens where the final check would refuse it, nor ends in running speech, when another place is in reach. Test: tests/test_storyboard_edges.py::test_the_sketch_opens_and_ends_where_the_sound_allows_it
+- A taste that cuts by silence, or not at all, keeps its pauses, and the storyboard is as long as the video.
+  Test: tests/test_storyboard_cutting.py::test_the_storyboard_shows_the_length_of_the_video
 - A thumbnail always comes from the light read. Test: tests/test_storyboard_promise.py::test_a_thumbnail_is_a_still_of_the_light_read
 - A rule is never given as a reason. Test: tests/test_storyboard_board.py::test_a_rule_is_not_a_reason
 """
@@ -25,7 +27,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from .. import broll, languages, loud_moments, trims
+from .. import broll, languages, loud_moments, pace_fit, trims
 from ..cut_spans import minus
 from ..decision_id import decision_key, ms, rev_of
 from ..edges import SOURCE_ENDS
@@ -55,7 +57,24 @@ _TIE = set(
 STUMBLE_GAP_S = 0.15  # the pause left where a stumble went, half of it on each side
 
 
-def _played(words: list[dict], idx: list[int], max_pause: float) -> tuple[float, list[list[float]]]:
+def own_cutting(prof: Any) -> str:
+    """How the profile cuts when that is not by the words: "none" keeps every pause, "silence" cuts the quiet ones."""
+    engine = str(prof.get("cut.engine", "words"))
+    return engine if engine in ("none", "silence") else ""
+
+
+Quiet = Callable[[float, float], tuple[float, float]]  # the stretch that goes between two times; an empty one: nothing
+
+
+def _quiet(r: dict, cutting: str) -> Quiet | None:
+    """What a taste that does not cut by the words takes out of a pause: the longest quiet stretch in it, or nothing."""
+    if not cutting:
+        return None
+    rows = r.get("quiet") or [] if cutting == "silence" else []
+    return lambda a, b: max(((max(a, x), min(b, y)) for x, y in rows), key=lambda s: s[1] - s[0], default=(a, a))
+
+
+def _played(words: list[dict], idx: list[int], max_pause: float, quiet: Quiet | None = None) -> tuple[float, list[list[float]]]:
     """Seconds the words ``idx`` play for, and the spans inside them that are taken out."""
     out, gone = 0.0, []
     for k, i in enumerate(idx):
@@ -64,6 +83,12 @@ def _played(words: list[dict], idx: list[int], max_pause: float) -> tuple[float,
         if k:
             gap = w["t0"] - words[idx[k - 1]]["t1"]
             skipped = i - idx[k - 1] > 1
+            if quiet is not None:
+                a, b = quiet(words[idx[k - 1]]["t1"], w["t0"])
+                cut = b - a if b - a > 0.05 else 0.0
+                out += max(0.0, gap - cut)
+                gone += [[round(a, 2), round(b, 2)]] if cut else []
+                continue
             keep = min(gap, STUMBLE_GAP_S if skipped else max_pause)
             out += max(0.0, keep)
             if gap - keep > 0.05:
@@ -103,14 +128,14 @@ def removed_words(row: dict, sents: list[dict], prof: Any) -> set[int]:
     }
 
 
-def _split(words: list[dict], idx: list[int], edges: list[float], max_pause: float) -> list[list[int]]:
+def _split(words: list[dict], idx: list[int], edges: list[float], *most: Any) -> list[list[int]]:
     """A long sentence in clauses: at commas, breaths and turns ("but", "which") and where the picture changes."""
-    long = _played(words, idx, max_pause)[0]
+    long = _played(words, idx, *most)[0]
     best = None
     for k in range(1, len(idx)):
         left, right = words[idx[k - 1]], words[idx[k]]
         gap = right["t0"] - left["t1"]
-        a, b = _played(words, idx[:k], max_pause)[0], _played(words, idx[k:], max_pause)[0]
+        a, b = _played(words, idx[:k], *most)[0], _played(words, idx[k:], *most)[0]
         if min(a, b) < UNIT_MIN_S or (k + 1 < len(idx) and broll.norm(left["w"]) in _TIE):
             continue
         turn = broll.norm(right["w"]) in _TURN
@@ -124,7 +149,7 @@ def _split(words: list[dict], idx: list[int], edges: list[float], max_pause: flo
     if best is None or (long <= UNIT_S and not best[2]):
         return [idx]
     k = best[1]
-    return [*_split(words, idx[:k], edges, max_pause), *_split(words, idx[k:], edges, max_pause)]
+    return [*_split(words, idx[:k], edges, *most), *_split(words, idx[k:], edges, *most)]
 
 
 def units_of(look: dict, prof: Any) -> list[dict]:
@@ -140,18 +165,24 @@ def units_of(look: dict, prof: Any) -> list[dict]:
     # Just as in the full edit, one uncertain recording protects the whole
     # sequence. Neither a shorter target nor a model may override that.
     preserve = any(languages.base(r.get("language")) != "en" for r in talk)
+    # A taste that does not cut by the words leaves nothing out here either: no retake, no stumble, and no sound between
+    # the words, which plays on with them.
+    cutting = "" if preserve else own_cutting(prof)
     max_pause = float("inf") if preserve else float(prof.get("cut.max_pause", 0.9))
     for r in look["files"]:
         r["start"] = round(start, 3)
         start += float(r["duration"]) or 5.0
+    look.pop("pause_limit", None)
+    if not preserve and (limit := pace_fit.nearest(prof, lambda x: _pace(talk, x))) is not None:
+        max_pause = look["pause_limit"] = limit  # the cut keeps to it once the storyboard is approved
     for r in talk:
-        words = r["words"]
+        words, most = r["words"], (max_pause, _quiet(r, cutting))
         sents = sentences_from_words(words, float(prof.get("transcribe.sentence_gap", 1.6)), None, r.get("language") or "")
         flags = flag_sentences(
             sents, set(prof.get("retakes.filler_words") or []), prof.get("retakes.editor_phrases") or [],
             int(prof.get("retakes.min_shared_words", 3)),
-        ) if not preserve and prof.get("retakes.enabled", True) else {}  # fmt: skip
-        gone = set() if preserve else removed_words(r, sents, prof)
+        ) if not preserve and not cutting and prof.get("retakes.enabled", True) else {}  # fmt: skip
+        gone = set() if preserve or cutting else removed_words(r, sents, prof)
         # a recording that stops right after the sentence cuts nothing off: that ending stays, and the page mentions it
         no_start, no_end = (
             {int(k) for k, why in (r.get("edges") or {}).get(side, {}).items() if why != SOURCE_ENDS}
@@ -166,12 +197,12 @@ def units_of(look: dict, prof: Any) -> list[dict]:
             if "filler" in reasons and trims.word_under_filler(words, s):
                 reasons.remove("filler")
             flag = reasons[0] if reasons else None
-            if not preserve and s is sents[-1] and not _END.search(words[idx[-1]]["w"]):
+            if not preserve and not cutting and s is sents[-1] and not _END.search(words[idx[-1]]["w"]):
                 flag = flag or "cut_off"
-            whole = _apart(words, idx, r.get("unclear") or [])
-            parts = whole if flag else [p for w in whole for p in _split(words, w, edges, max_pause)]
+            whole = [idx] if cutting else _apart(words, idx, r.get("unclear") or [])
+            parts = whole if flag else [p for w in whole for p in _split(words, w, edges, *most)]
             for n, part in enumerate(parts):
-                played, trimmed = _played(words, part, max_pause)
+                played, trimmed = _played(words, part, *most)
                 a, b = words[part[0]]["t0"], words[part[-1]]["t1"]
                 before = words[part[0] - 1]["t1"] if part[0] else 0.0
                 out.append(
@@ -184,7 +215,11 @@ def units_of(look: dict, prof: Any) -> list[dict]:
                     | ({"no_start": bad} if (bad := [k for k, i in enumerate(part[:4]) if i in no_start]) else {})
                     | ({"no_end": True} if part[-1] in no_end else {})
                 )  # fmt: skip
-        out += _loud(r, [u for u in out if u["file"] == r["name"]])
+        said = [u for u in out if u["file"] == r["name"]]
+        if cutting and said:
+            _with_pauses(said, most[1])
+            continue
+        out += _loud(r, said)
         out += _unclear(r)
     if speaks(out):
         out.sort(key=lambda u: u["rank"])
@@ -196,6 +231,27 @@ def units_of(look: dict, prof: Any) -> list[dict]:
         u["n"] = n
         u["shot"] = shot_at(look, u["file"], u["t0"], u["t1"])
     return out
+
+
+def _pace(talk: list[dict], limit: float) -> float:
+    """Cuts a minute when every pause longer than ``limit`` is one."""
+    cuts, seconds = max(0, len(talk) - 1), 0.0
+    for r in talk:
+        words = r["words"]
+        gaps = [max(0.0, b["t0"] - a["t1"]) for a, b in zip(words, words[1:])]
+        cuts += sum(g > limit for g in gaps)
+        seconds += sum(w["t1"] - w["t0"] for w in words) + sum(min(g, limit) for g in gaps)
+    return pace_fit.per_minute(cuts, seconds)
+
+
+def _with_pauses(said: list[dict], quiet: Quiet) -> None:
+    """Each part with what stays of the pause after it, so that the storyboard is as long as the video."""
+    for a, b in zip(said, said[1:]):
+        t0, t1 = quiet(a["t1"], b["t0"]) if b["t0"] > a["t1"] else (0.0, 0.0)
+        a["s"] = round(a["s"] + max(0.0, b["t0"] - a["t1"]) - (t1 - t0 if t1 - t0 > 0.05 else 0.0), 2)
+        if t1 - t0 > 0.05:
+            a["trims"] = [*a["trims"], [round(t0, 2), round(t1, 2)]]
+        a["t1"] = max(a["t1"], b["t0"])
 
 
 def speaks(units: list[dict]) -> bool:
@@ -509,7 +565,10 @@ def clean_edges(plan: Plan, by_n: dict[int, dict]) -> None:
 
 
 def stills(shots: dict[int, dict]) -> dict[int, dict]:
-    return {n: s for n, s in shots.items() if s.get("still") and not s["empty"] and s.get("still_t") is not None}
+    """The shots a thumbnail can be made of: of the recordings the video is made from, not of what is laid over them."""
+    seen = {n: s for n, s in shots.items() if s.get("still") and not s["empty"] and s.get("role") != "still"}
+    seen = {n: s for n, s in seen.items() if s.get("still_t") is not None}
+    return {n: s for n, s in seen.items() if s.get("role") == "talk"} or seen
 
 
 def _thumbnail(plan: Plan, shots: dict[int, dict], groups: list[list[int]], by_n: dict) -> dict | None:
@@ -522,12 +581,7 @@ def _thumbnail(plan: Plan, shots: dict[int, dict], groups: list[list[int]], by_n
     if n not in available:
         n, choice = first, {}
     shot = available[n]
-    return {
-        "shot": n,
-        "file": shot["file"],
-        "time": shot["still_t"],
-        "idea": choice.get("idea", ""),
-    }
+    return {"shot": n, "file": shot["file"], "time": shot["still_t"], "idea": choice.get("idea", "")}
 
 
 def waiting_question(plan: Plan) -> dict:
@@ -665,6 +719,10 @@ def lay_out(
         "review": [],
         "made": {"by": plan.by},
     }
+    if units and not units[0].get("preserve") and speaks(units) and (cutting := own_cutting(prof)):
+        doc["cutting"] = cutting  # the cut follows it; a storyboard from before this has none and stays as it was approved
+    if look.get("pause_limit"):
+        doc["pause_limit"] = look["pause_limit"]
     doc.update(extra)
     if plan.waiting:
         doc["questions"] = [waiting_question(plan)]

@@ -10,6 +10,8 @@ The pictures are the light copies the storyboard makes (``storyboard.read``); th
 Invariants:
 - A piece starts on the frame the render reads, and holds its frames where the render holds them. Test: tests/test_live_plan.py::test_pieces_are_the_frames_the_render_reads
 - A layer from an older cut is never shown: it is "coming" until its step ran on this cut. Test: tests/test_live_plan.py::test_an_old_layer_is_not_shown_on_a_new_cut
+- A missing approved item keeps its layer and the film from saying ready. Test: tests/test_live_plan.py::test_a_missing_approved_title_is_shown_at_once
+- What was approved is compared again only after the run changed. Test: tests/test_live_plan.py::test_unchanged_approval_reads_no_clip_even_while_copies_arrive
 - A copy missing from this plan keeps the player polling even if it finishes during the build. Test: tests/test_live_plan.py::test_a_copy_that_arrives_during_the_plan_gets_another_poll
 - Nothing here writes a file the run reads. Test: tests/test_live_plan.py::test_the_early_captions_leave_the_run_alone
 """
@@ -24,6 +26,7 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import threading
 import time
 from collections import Counter
@@ -39,12 +42,12 @@ from ..compute import affinity_cpus
 from ..contract import RushesError
 from ..decision_id import rev_of
 from ..media import fps_rational, probe, source_frame, video_stream
-from ..pipeline import Ctx, load_state, mezzanine_writer
+from ..pipeline import REGISTRY, Ctx, load_state, mezzanine_writer, still_asks
 from ..render.moves_io import load_dissolves, load_segments
 from ..review_pack import stale_against_edl
 from ..source_tags import DROP
 from ..stages.picture import load_plan
-from ..storyboard import read
+from ..storyboard import approve, read
 from ..timeline import from_dicts, intro_frame_range, output_fps, video_offset_s
 from ..util import log
 from .preview_colour import colour_chain, grade
@@ -111,11 +114,19 @@ def _threads() -> int:
     return max(2, len(affinity_cpus()) // 2)
 
 
+def _version(path: Path) -> tuple | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
 def clip_key(path: Path) -> str:
-    st = path.stat()
-    return hashlib.sha256(f"{path}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:20] + f"-r{read.RECIPE}"
+    return hashlib.sha256(f"{path}|{_version(path)}".encode()).hexdigest()[:20] + f"-r{read.RECIPE}"
 
 
+@lru_cache(maxsize=256)  # folder includes the source clip's version
 def clip_copy(src: Path, folder: Path, side: int) -> dict:
     """What the browser plays of an overlay clip or a finished piece: ``{file, alpha}`` (made by ``make_clip``)."""
     vs = video_stream(probe(src)) or {}
@@ -320,14 +331,27 @@ def early(ctx: Ctx, folder: Path) -> None:
 
 # ------------------------------------------------------------------------------------------------------------ the plan
 def _stamp(run: Path, names: tuple[str, ...]) -> str:
-    out = []
-    for n in names:
-        try:
-            st = (run / n).stat()
-            out.append((n, st.st_mtime_ns, st.st_size))
-        except OSError:
-            out.append((n, 0, 0))
-    return rev_of([list(x) for x in out])
+    return rev_of([(n, _version(run / n)) for n in names])
+
+
+def _gaps(ctx: Ctx, state: dict) -> dict[str, str]:
+    """What each step's own check found missing from the approved storyboard (``check.missing``, at the end of the step)."""
+    held = {
+        name: r for name, r in (state.get("stages") or {}).items()
+        if r.get("status") in ("held", "failed") and r.get("storyboard_missing")
+    }  # fmt: skip
+    if not held:
+        return {}
+    try:
+        now = approve.said_rev(approve.load(ctx.outdir) or {})
+    except (RushesError, OSError, ValueError, KeyError):
+        return {"film": "The approved storyboard could not be read."}
+    layers = {"moves": "camera", "broll": "pictures", "audio": "sound", "spokentype": "large"}
+    return {
+        layers.get(name, name): f"{r['error']} {r.get('fix') or ''}".strip()
+        for name, r in held.items()
+        if r.get("approval") in (None, now) and not still_asks(ctx, REGISTRY[name], r)  # else it is still to be made again
+    }
 
 
 class Plans:
@@ -379,6 +403,7 @@ class Plans:
         except (OSError, RushesError):
             return {"state": "none"}
         state = load_state(ctx)
+        gaps = _gaps(ctx, state)
         done = {n for n, s in (state.get("stages") or {}).items() if s.get("status") in ("done", "skipped")}
 
         def fresh(rel: str) -> bool:
@@ -475,7 +500,8 @@ class Plans:
         ass: Path | None = work / "captions.ass" if looks["captions"] else None
         lettering = 0  # they are being made
         cards = work
-        if not looks["captions"] or not step("graphics", "work/graphics.json"):
+        early_cards = "graphics" not in gaps and not step("graphics", "work/graphics.json")
+        if not looks["captions"] or early_cards:
             names = (
                 "work/edl.json",
                 "work/words.json",
@@ -513,7 +539,7 @@ class Plans:
         layers = []
         shown = [o for o in overlays.composited(overlays.load(ctx)) if fresh(f"work/overlays/{o['owner']}.json")]
         plain: list[dict] = []
-        if cards is not work and overlays.live(ctx, "graphics") and not step("graphics", "work/graphics.json"):
+        if cards is not work and early_cards and overlays.live(ctx, "graphics"):
             own = cards / "overlays/graphics.json"
             plain = list(read_artifact(own, "overlays").get("overlays") or []) if own.is_file() else []
         if plain:
@@ -540,7 +566,11 @@ class Plans:
                 item |= {"still": dst.name, "key": key}
             else:
                 side = max(320, round(CLIP_SIDE * max(box["w"], box["h"] * height / width)))
-                what = clip_copy(clip, folder, side)
+                try:
+                    what = clip_copy(clip, folder, side)
+                except (OSError, ValueError, subprocess.CalledProcessError):
+                    stand_ins.append({"id": o["owner"], "say": "This picture is not ready to play.", "ready": False})
+                    continue
                 item |= {"key": key, "file": what["file"].name, "ready": what["file"].is_file()}
                 if not item["ready"]:
                     jobs.insert(min(1, len(jobs)), (what["file"], lambda c=clip, w=what: make_clip(c, w)))
@@ -599,6 +629,10 @@ class Plans:
             stand_ins.append(
                 {"id": "sides", "say": "The soft sides beside the picture come with the finished picture.", "ready": False}
             )
+        stand_ins = [s for s in stand_ins if s["id"] not in gaps]
+        for layer, message in gaps.items():
+            looks[layer] = looks["film"] = False
+            stand_ins.append({"id": layer, "say": message, "ready": False})
         doc = {
             "state": "ready", "width": width, "height": height, "fps": [rate.numerator, rate.denominator], "frames": frames,
             "fit": plan.get("fit", "crop" if not plan else "pad"), "source_size": [row.get("width"), row.get("height")],

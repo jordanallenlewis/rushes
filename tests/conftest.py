@@ -604,3 +604,27 @@ def cleared(ctx_factory):
     write_artifact(ctx.w("sentences.json"), "sentences", [{"id": 0, "t0": 0.0, "t1": 1.0, "text": "a clean line"}])
     with bound(ctx):
         yield ctx
+
+
+def answer(ask: dict, why: str = "", **more) -> dict:
+    """What a step says about one approved item (``pins.record``): why it is not there, or nothing."""
+    return {"key": ask["key"], "id": ask.get("id", ""), "why": why, **more}
+
+
+def became(row: dict) -> str:
+    """What such an answer comes to."""
+    return "not_possible" if row["why"] else "adjusted" if row.get("note") else "followed"
+
+
+def preview(beats: list[dict], rows: list[dict], clips: dict, fps: float = 30) -> list[dict]:
+    """The pictures of these parts as ``rushes storyboard view`` gives them (``as_made``)."""
+    from types import SimpleNamespace
+
+    from rushes.storyboard import as_made, steer
+
+    parts = [{"id": b["id"], "n": k, "join": "cut", **r} for k, (b, r) in enumerate(zip(beats, rows), 1)]
+    by_id = {b["id"]: b for b in beats}
+    length = lambda name: (clips.get(name) or {}).get("seconds")  # noqa: E731
+    doc = {"laid": as_made.laid(as_made._pictures(parts, by_id, length, fps, lambda p, what: None), fps)}
+    table = SimpleNamespace(doc=doc, beats=by_id)
+    return [pic for p in parts for pic in steer._laid(table, p, clips, False)]

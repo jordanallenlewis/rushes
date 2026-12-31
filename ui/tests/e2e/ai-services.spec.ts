@@ -8,7 +8,7 @@ test('the AI services screen lists every kind the same way, with what each sends
   await expect(page).toHaveURL(/#\/settings$/);
   await page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'AI services' }).click();
   await expect(page).toHaveURL(/#\/settings\/ai$/);
-  await expect(page.getByRole('heading', { name: 'AI services', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /AI services$/, level: 1 })).toBeVisible();
   const current = page.getByRole('region', { name: /In use for/ });
   await expect(current).toContainText('Local model server');
   await expect(current).toContainText('Sends text only');

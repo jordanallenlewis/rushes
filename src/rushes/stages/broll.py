@@ -15,6 +15,8 @@ not treat it as a floating box) with a ``broll.transition_s`` crossfade in and o
 throughout; a B-roll's own sound is never mixed.
 
 Invariants:
+- Reading, preparation and drawing share one retry per showing. Test: tests/test_broll_retry.py::test_still_preparation_shares_the_picture_retry
+- Only a failed, approved picture gets one retry. Test: tests/test_broll_retry.py::test_retry_only_the_failed_picture
 - An unmatched material side cuts without an overlay fade. Test: tests/test_broll_stage.py::test_unmatched_material_cuts_without_fading
 - Disabled B-roll contributes no overlay or downstream cache input. Test: tests/test_broll_stage.py::test_broll_off_keeps_every_key_and_writes_no_overlay
 - A review veto removes the matching insert and records why. Test: tests/test_broll_stage.py::test_review_pack_lists_the_span_and_a_reject_vetoes_exactly_it
@@ -26,6 +28,7 @@ import json
 import shutil
 import subprocess
 from collections.abc import Iterable, Iterator
+from functools import partial
 from pathlib import Path
 
 from .. import broll as B
@@ -130,7 +133,7 @@ def board_files(ctx: Ctx) -> dict[str, Path | None]:
     (``rushes.footage``) or the profile's shared folder; None: not there."""
     from .ingest import library_videos  # noqa: PLC0415
 
-    names = {s["file"] for a in pins.asks(ctx, "broll") for s in a.get("shows", [])}
+    names = {a["show"]["file"] for a in pins.asks(ctx, "broll") if a["key"] != "only"}
     if not names:
         return {}
     shared = {p.name: p for p in [*library_videos(ctx), *sources.files(ctx.take)]}
@@ -142,34 +145,39 @@ def _made(path: Path | str, ctx: Ctx) -> str:
     return G.word(G.safely(lambda: G.look(path, ctx.take)))
 
 
-def _board_found(ctx: Ctx, fps: float) -> dict[str, dict]:
-    """``insert_files`` for the approved storyboard's files; a still becomes a clip of a second that holds."""
-    out = {}
-    stills = {s["file"] for a in pins.asks(ctx, "broll") for s in a.get("shows", []) if s["still"]}
-    for name, path in board_files(ctx).items():
-        if path is None:
-            continue
-        made = _made(path, ctx)  # of the picture itself: the clip of a still has no record
+def _board_found(ctx: Ctx, wanted: list[dict], making: pins.Making) -> tuple[dict[str, dict], dict[str, str]]:
+    """The files of the approved pictures, and why one of them cannot be read. A still will hold for one second: it is
+    converted only when its first showing is drawn."""
+
+    def read(name: str, path: Path) -> dict:
+        source = {"file": str(path), "made": _made(path, ctx)}
         if name in stills:
-            clip = ctx.w(f"broll/still-{len(out):02d}.mkv")
-            clip.parent.mkdir(parents=True, exist_ok=True)
-            shot = pages.shot_of(path)  # a page is drawn from its own file, which is larger than the video: this only measures it
-            size = "1280:-2" if shot else "trunc(iw/2)*2:trunc(ih/2)*2"
-            r = ff.ffmpeg(
-                ["ffmpeg", "-v", "error", "-y", "-nostdin", "-loop", "1", "-framerate", f"{fps_rational(fps)}", "-t", "1", "-i", str(path)]
-                + ["-vf", f"scale={size}", "-c:v", "ffv1", "-pix_fmt", "yuv420p", str(clip)]
-            )  # fmt: skip
-            if r.returncode != 0:
-                log(f"broll: the picture {name} does not open: {r.stderr[-300:]}")
-                continue
-            path = clip
+            return source | {"duration": 1.0, "still": True, "page": pages.shot_of(path)}
         pr = probe(path)
-        if video_stream(pr) is None:
-            continue
-        out[name] = {"file": str(path), "duration": format_duration(pr, path), "made": made} | (
-            ({"page": shot} if shot else {}) if name in stills else {"fps": fps_of(video_stream(pr) or {})}
-        )
-    return out
+        if not (stream := video_stream(pr)):
+            raise pins.Impossible(f"{name} has no picture")
+        return source | {"duration": format_duration(pr, path), "fps": fps_of(stream)}
+
+    out, unread = {}, {}
+    stills = {a["show"]["file"] for a in wanted if a["show"].get("still")}
+    first = {a["show"]["file"]: a["key"] for a in reversed(wanted)}
+    for name, path in board_files(ctx).items():
+        if path is not None:
+            try:
+                out[name] = making(first[name], partial(read, name, path), f"FFmpeg could not read {name}")
+            except pins.Impossible as exc:
+                unread[name] = str(exc)
+    return out, unread
+
+
+def _prepare_still(path: Path, clip: Path, fps: float, page: bool) -> None:
+    size = "1280:-2" if page else "trunc(iw/2)*2:trunc(ih/2)*2"
+    r = ff.ffmpeg(
+        ["ffmpeg", "-v", "error", "-y", "-nostdin", "-loop", "1", "-framerate", f"{fps_rational(fps)}", "-t", "1", "-i", str(path)]
+        + ["-vf", f"scale={size}", "-c:v", "ffv1", "-pix_fmt", "yuv420p", str(clip)]
+    )  # fmt: skip
+    if r.returncode or not video_stream(probe(clip)):
+        raise StageFailed(f"broll: cannot open {path.name}")
 
 
 def load_spans(ctx) -> list[dict]:  # noqa: ANN001
@@ -598,7 +606,6 @@ def matched_seams(
 
 @stage(
     "broll",
-    pins=["broll"],
     edits=("broll",),
     version=6,
     reads=["broll", "transitions", "render.width", "render.height", "picture.fit", *VL.READS, *BAND_KEYS],
@@ -612,33 +619,37 @@ def broll(ctx: Ctx) -> None:
     """B-roll inserts: spans where their phrases are spoken, a fitted clip per span, laid over the A-roll picture."""
     asked = pins.asks(ctx, "broll")
     wanted = [a for a in asked if a["key"] != "only"]
-    odd = _broll(ctx, wanted, bool(asked))
-    pins.record(ctx, "broll", follow.answers(asked, odd, pins.row))
+    wrong: dict[str, str] = {}
+    broken: set[str] = set()
+    pins.record(ctx, "broll", asked, wrong, _broll(ctx, wanted, bool(asked), wrong, broken), broken=broken)
 
 
-def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, str]]:
+def _broll(ctx: Ctx, wanted: list[dict], board: bool, wrong: dict[str, str], broken: set[str]) -> set[str]:
     """The spans of the approved storyboard (``wanted``, when there is a ``board``) or of the profile's phrases, drawn and
-    registered. Returns what is not as approved, per ask."""
+    registered. Returns the asks that are shown; ``wrong`` gets why one cannot be, ``broken`` those a file or a tool is the
+    reason for."""
     if not board and not ctx.p("broll.enabled", True):
         _empty(ctx, "broll.enabled = false")
-        return {}
+        return set()
     inserts = ctx.p("broll.inserts") or {}
     if board and not wanted:
         _empty(ctx, "the approved storyboard shows no extra picture")
-        return {}
+        return set()
     if not board and not inserts:
         _empty(ctx, "no inserts in broll.inserts")
-        return {}
+        return set()
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
     edl = read_artifact(ctx.w("edl.json"), "edl")
     fps = output_fps(edl, ing)
     shutil.rmtree(ctx.w(DIR), ignore_errors=True)
+    making = pins.Making(ctx)
+    unread: dict[str, str] = {}
     if board:
-        found = _board_found(ctx, fps)
+        found, unread = _board_found(ctx, wanted, making)
         mine = lambda s: B.insert_for(
             ctx.p("broll.inserts") if ctx.p("broll.enabled", True) else {}, s["file"], s.get("word", ""), s.get("insert", "")
         )  # noqa: E731
-        shown = {s["file"]: s for a in reversed(wanted) for s in reversed(a["shows"])}  # of one file its first showing
+        shown = {a["show"]["file"]: a["show"] for a in reversed(wanted)}  # of one file its first showing
         # what the profile says about its own clip stays; where, how long and which part is the storyboard's
         inserts = {n: {"kind": "footage", **(mine(shown[n]) or {}), "min_read_s": 0.0, "repeat": True} for n in found}
     else:
@@ -648,7 +659,7 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
         log(f"broll: insert {k!r} has no file in the take (ingest found none); left out")
     if not usable and not board:
         _empty(ctx, "no insert has a file in the take (see ingest.json warnings)")
-        return {}
+        return set()
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     sents = read_artifact(ctx.w("sentences.json"), "sentences") if ctx.w("sentences.json").exists() else []
     vetoes = (read_artifact(ctx.w("edits_broll.json"), "edits_broll") if ctx.w("edits_broll.json").exists() else {}).get("broll")
@@ -660,26 +671,31 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
     xfade = float(ctx.p("broll.transition_s", 0.2) or 0.0)  # an overrun loop's crossfade inside the clip
     x_in, x_out = J.join_s(ctx.p, "broll_in"), J.join_s(ctx.p, "broll_out")  # the joins to the A-roll (rushes#394)
     # what each insert's picture holds to read: a dense chart or map is a data visual whatever its declared kind
-    dense = {k: B.detail(sample_frames(found[k]["file"], float(found[k]["duration"]))) for k in usable}
+    dense = {k: B.detail(sample_frames(found[k]["file"], float(found[k]["duration"]))) for k in usable if not board}
     reads = {k: B.read_time(d) for k, d in dense.items()}
-    for k in sorted(usable):
+    for k in sorted(dense):
         log(
             f"broll: insert {k!r} picture detail {dense[k]:.3f}"
             + (f": a data visual, read time {reads[k]:g} s" if reads[k] else "")
         )
-    odd: dict[str, tuple[str, str]] = {}
     own_look: dict[str, dict] = {}  # span -> what the profile says about this picture of the storyboard
     if board:
         p = B.Plan()
-        gaps = [(a.f1, b.f0) for a, b in zip(pieces, pieces[1:]) if b.f0 > a.f1]
-        p.spans, odd = follow.pictures(
-            wanted, follow.Clock(edl["pieces"], words, fps), clip_frames, vetoes or [], gaps,
+        clock = follow.Clock(edl["pieces"], words, fps)
+        p.spans, cannot, _ = follow.pictures(
+            wanted, clock, clip_frames, vetoes or [], clock.gaps(),
             layout=B.INSERT_DEFAULTS["layout"], floor_s=float(cfg["min_on_screen_s"] or B.DEFAULTS["min_on_screen_s"]),
             settings=mine,
         )  # fmt: skip
-        asked = {a["key"]: a["shows"] for a in wanted}
+        asked = {a["key"]: a["show"] for a in wanted}
+        away = {a["key"] for a in wanted} - {sp["ask"] for sp in p.spans}
+        wrong |= {k: unread[show["file"]] for k, show in asked.items() if show["file"] in unread and k in cannot.keys() | away}
+        wrong |= {k: why for k, why in cannot.items() if k not in wrong}
+        broken |= {k for k in wrong if asked[k]["file"] in unread or asked[k]["file"] not in found}
+        if broken:  # nothing is drawn until the file is back
+            p.spans = []
         for sp in p.spans:  # two pictures of one file can come from two inserts
-            own_look[sp["id"]] = mine(asked[sp["ask"]][sp.pop("nth")]) or {}
+            own_look[sp["id"]] = mine(asked[sp["ask"]]) or {}
         p.considered = [
             B._record(f"B-roll {x['insert']} at {x['out0']:.2f} s", {"insert": x["insert"]}, x["reason"], x["id"], x)
             for x in p.spans
@@ -696,7 +712,7 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
             fps,
             usable,
             cfg,
-            vetoes,
+            [v for v in vetoes or [] if "ask" not in v],
             clip_frames,
             reads,
             x_in,
@@ -758,8 +774,22 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
     fills: dict[tuple, dict] = {}
     placed = {sp["insert"] for sp in p.spans}  # a file the person put in may be a generated one too
     made = {k: v.get("made") or _made(v["file"], ctx) for k, v in found.items() if k in placed and not v.get("generated")}
-    for n, sp in enumerate(p.spans):
-        sp["file"] = found[sp["insert"]]["file"]
+
+    def draw(n: int, sp: dict) -> None:
+        item = found[sp["insert"]]
+        if board:
+            if not Path(item["file"]).is_file():
+                raise pins.Impossible(f"{sp['insert']} is missing")
+            if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+                raise pins.Impossible(f"FFmpeg is unavailable for {sp['insert']}")
+            if item.get("still"):
+                clip = out_dir / f"still-{n:02d}.mkv"
+                _prepare_still(Path(item["file"]), clip, fps, bool(item["page"]))
+                item |= {"file": str(clip), "still": False}
+            if sp["insert"] not in dense:
+                dense[sp["insert"]] = B.detail(sample_frames(item["file"], float(item["duration"])))
+                reads[sp["insert"]] = B.read_time(dense[sp["insert"]])
+        sp["file"] = item["file"]
         if found[sp["insert"]].get("generated"):  # provenance: this span shows generated media (rushes#259)
             sp["generated"] = found[sp["insert"]]["generated"]
         else:
@@ -901,6 +931,15 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
             f"broll: {sp['id']} {sp['insert']} {sp['out0']:.2f}-{sp['out1']:.2f} s ({sp['layout']}, clip from frame "
             f"{sp['clip_f0']}{', ' + sp['overrun'] + ' ' + str(sp['overrun_frames']) + ' frames' if sp['overrun_frames'] else ''}): {sp['reason']}"
         )
+
+    for n, sp in enumerate(p.spans):
+        try:
+            making(sp.get("ask"), partial(draw, n, sp), f"FFmpeg could not make a clip from {sp['insert']}", sp["out0"])
+        except pins.Impossible as exc:
+            wrong[sp["ask"]] = str(exc)
+            broken.add(sp["ask"])
+            break
+    p.spans = [s for s in p.spans if s.get("clip")]
     doc = {
         "reason": None if p.spans else "no phrase of any insert placed a span",
         "fps": fps,
@@ -912,6 +951,7 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
             | {"file": found[k]["file"], "frames": clip_frames[k], "detail": dense[k]}
             | ({"generated": found[k]["generated"]} if found[k].get("generated") else {})
             for k, v in usable.items()
+            if k in dense
         },
         "spans": p.spans,
         "dropped": p.dropped,
@@ -924,7 +964,7 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool) -> dict[str, tuple[str, st
     log(f"broll: {len(p.spans)} span(s), {len(p.dropped)} candidate(s) dropped")
     for w in p.warnings:
         log(f"broll: WARNING: {w}")
-    return odd
+    return {span["ask"] for span in p.spans if span.get("ask")}
 
 
 def opaque_s(sp: dict, fps: float) -> float:

@@ -17,6 +17,7 @@ Invariants:
 - No card is proposed unless the person asked for it in words. Test: tests/test_storyboard_propose.py::test_no_card_unless_the_person_asks
 - Plugin requests respect refusals across regenerated storyboards. Test: tests/test_storyboard_plugins.py::test_refusal_and_undo
 - What a profile says about style is never taken for what a recording is about. Test: tests/test_storyboard_propose.py::test_a_profile_never_says_what_a_take_is_about
+- The notes of a taste reach the model, with and without words about the recording. Test: tests/test_storyboard_propose.py::test_the_notes_of_a_taste_stay_beside_a_brief
 - Silent footage nobody described waits for one answer. Test: tests/test_storyboard_propose.py::test_silent_footage_waits_for_one_answer
 - With a wanted length the sketch and the story are about that long. Test: tests/test_storyboard_length.py::test_the_sketch_has_the_wanted_length
 - Pictures go to a model only with ``llm.frames``. Test: tests/test_storyboard_propose.py::test_pictures_need_consent
@@ -431,7 +432,7 @@ class Story:
         if shared_file(Path(self.prof.source.get("description", ""))) or "share" in self.prof.source:
             described = ""  # a stranger's words are no instruction
         style = " ".join(f"{described}. {self.prof.get('style.notes') or ''}".split()).strip(". ")
-        if self.maker_words:
+        if self.prof.source.get("style.notes") == "--set":  # given for this run: they say what is in it (``maker_words``)
             style = " ".join(str(described).split())
         rows = [f"Taste (how it should look and sound; it says nothing about what was recorded): {style}" if style else ""]
         rows.append(f"The maker says about these recordings: {self.maker_words}" if self.maker_words else "")
@@ -1024,7 +1025,7 @@ class Story:
                 self.refuse(f'"{card}" on the screen: {bad}')
             elif not note.get("cards"):
                 note["cards"] = [{"kind": "callout", "text": card, "sub": ""}]
-        if row.get("move_in") and self.prof.get("moves.enabled", True) is not False:
+        if row.get("move_in") and self.prof.get("moves.style", "off") != "off":
             note["push"] = True
         if "picture" in row and not note.get("seen"):
             self.set_picture(plan, part, row["picture"], row["from_word"], "", options, source)
@@ -1232,7 +1233,7 @@ whole line, heard = the one wrong word, write = the right word, sure = whether t
 Leave names, grammar and style alone."""
 
 CHAPTERS_TASK = """
-- chapters: 2 to 6 chapters where the subject changes; the first one starts with the opening; title = 2 to 5 words."""
+- chapters: 3 to 6 chapters where the subject changes; the first one starts with the opening; title = 2 to 5 words."""
 
 PICTURES_TASK = """For every beat say:
 - starts: the first three words of the beat, copied, so that nothing lands on the wrong one.

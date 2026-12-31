@@ -1,6 +1,8 @@
 """The stage offers fewer thumbnails rather than a weak one (#922). Drawn scenes only."""
 
 import json
+import random
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -10,7 +12,7 @@ from PIL import Image
 from rushes.artifacts import read_artifact, write_artifact
 from rushes.stages import thumbnails as stage_module
 from rushes.stages.thumbnails import thumbnails
-from rushes.storyboard import check, pins
+from rushes.storyboard import check, follow, pins
 from rushes.thumbs import offer
 
 from . import thumb_scenes as scenes
@@ -68,6 +70,7 @@ def test_a_weak_picture_is_left_out_and_the_result_says_so(ctx_factory, tmp_path
     assert doc["summary"] == "2 thumbnails: the other picture was too weak"
     assert [row["candidate"] for row in doc["missing"]] == [3] and "too weak" in doc["missing"][0]["reason"]
     assert _files(ctx) == ["thumbnail_1.jpg", "thumbnail_2.jpg"]
+    assert ctx.state["stages"]["thumbnails"]["made"] == ["out/" + name for name in _files(ctx)]
     assert any("2 of 3 made: the other picture was too weak" in text for _level, text in ctx.said)
 
 
@@ -184,8 +187,11 @@ def test_no_thumbnail_when_every_crop_shows_private_text(ctx_factory, tmp_path, 
     assert any(level == "warning" and "private" in text for level, text in ctx.said)
     if choice == "approved":
         rows = read_artifact(ctx.w("followed/thumbnails.json"), "followed")["rows"]
-        review = check.named({"title": "", "thumbnail": True}, None, doc["items"], {"thumbnails": rows})
-        assert rows[0]["state"] == "not_possible" and "private" in review["how"][0]["how"]
+        look = check._Look(
+            follow.Clock([], [], 1), {"thumbnails": doc["items"], "run": ctx.outdir}, None, {}, {"parts": []}, {"cut": []}, ""
+        )
+        state, why = check._compare(look, "thumbnails", pins.asks(ctx, "thumbnails")[0], rows, False)
+        assert state == "fault" and "private" in why
 
 
 @ffmpeg_only
@@ -198,6 +204,29 @@ def test_private_text_seen_by_the_picker_is_not_forgotten(ctx_factory, tmp_path,
     monkeypatch.setattr(stage_module, "ocr_lines", lambda im: later)
     doc = _run(ctx, monkeypatch, screens=(0,) if screen else ())
     assert not doc["items"] and "private" in doc["summary"] and not _files(ctx)
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("seed", [4, 8])  # some pictures are missing; one the step cannot do without
+def test_private_text_stays_out_when_the_computer_drops_decoders(ctx_factory, tmp_path, monkeypatch, seed):
+    """On a computer short of memory any ffmpeg can die: the step may fail or say less, but shows nothing private."""
+    ctx = _take(ctx_factory, tmp_path, [scenes.boat()], **{"thumbnails.count": 1})
+    monkeypatch.setattr("rushes.thumbs.assemble._ocr_rows", lambda im: [("password", 0.98, 1.0)])
+    monkeypatch.setattr(stage_module, "ocr_lines", lambda im: [("passwd", 0.98, (0, 0, 30, 30))])
+    rnd, start, dead = random.Random(seed), subprocess.Popen.__init__, []
+
+    def dies(self, cmd, *args, **kwargs):  # noqa: ANN001, ANN202
+        if str(cmd[0]).endswith("ffmpeg") and rnd.random() < 0.3:
+            dead.append(cmd)
+            cmd = ["false"]
+        return start(self, cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", dies)
+    try:
+        assert not _run(ctx, monkeypatch, screens=(0,))["items"]
+    except subprocess.CalledProcessError:
+        pass  # the step fails and is made again
+    assert dead and not _files(ctx)
 
 
 @ffmpeg_only
@@ -320,3 +349,15 @@ def test_another_view_never_leads(tmp_path):
     cards[1]["frame_scores"] = {"other_view": True}
     stage_module._readable_first(cards)
     assert [card["source_t"] for card in cards] == [3.0, 2.0, 1.0]
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("approved", [False, True])
+def test_a_taste_without_thumbnails(ctx_factory, tmp_path, monkeypatch, approved):
+    ctx = _take(ctx_factory, tmp_path, [scenes.desktop()[0]], **{"thumbnails.count": 0})
+    if approved:
+        pins.write(ctx.work, {"thumbnails": [{"key": "thumbnail", "id": "", "file": "take.mp4", "at": 2.0}]})
+    assert _run(ctx, monkeypatch)["items"] == []
+    said = ctx.w("followed/thumbnails.json")
+    assert said.is_file() == approved
+    assert not approved or "turned off" in read_artifact(said, "followed")["rows"][0]["why"]

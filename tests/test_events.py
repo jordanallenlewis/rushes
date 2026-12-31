@@ -797,6 +797,42 @@ def test_check_sequence_knows_a_held_run(tmp_path):
         validate({**got[-2], "waits_for": "signoff"})
 
 
+@pytest.mark.parametrize("mode", ["ask", "auto", "off"])
+def test_missing_storyboard_item_keeps_its_reason_and_time(ctx_factory, monkeypatch, mode):
+    from rushes import pipeline
+    from rushes.storyboard import approve, check
+
+    ctx, buf, elapsed = ctx_factory(), io.StringIO(), [0.0]
+    ctx.events = Events(sinks=[buf])
+    ctx.events.start_run(ctx.outdir, ["graphics", "render"], take=str(ctx.take), profile="t")
+    gate = ctx._shared["storyboard"] = approve.Gate(ctx, mode)
+    gate._answer = (None,)
+    message = "Part 3, the card Opening is missing. The drawing tool is unavailable."
+    monkeypatch.setattr(approve, "load", lambda run: {"parts": []})
+    monkeypatch.setattr(check, "missing", lambda *args, **_: [message])
+    monkeypatch.setattr(pipeline.time, "time", lambda: elapsed[-1])
+    step = pipeline.Stage("graphics", lambda _: elapsed.append(7.5), [], [], [], "draw")
+    assert not pipeline.run_stage(ctx, step, force=True)
+    if mode == "ask":
+        ctx.events.stage_start("render")
+        assert not pipeline._storyboard_gate(ctx, "render")
+    ctx.events.end_run(False, "graphics")
+    events = _lines(buf)
+    assert check_sequence(events) == []
+    for event in events:
+        validate(event)
+    row = pipeline.load_state(ctx)["stages"]["graphics"]
+    if mode == "ask":
+        assert ctx.events.waits_for("graphics") == {"waits_for": "storyboard", "storyboard_missing": True}
+        for event in events:
+            if event["type"] in {"held", "run_end"}:
+                assert event["storyboard_missing"] and event["message"] == message
+    else:
+        assert events[-2]["storyboard_missing"]
+        assert row["detail"] == events[-2]["detail"] == f"{message} {row['fix']}"
+    assert row["secs"] == 7.5
+
+
 @pytest.mark.parametrize("how", ["ctrl-c", "in the step"])
 def test_an_interrupt_beside_a_held_render_names_the_interrupted_step(tmp_path, monkeypatch, how):
     """Ctrl-C while the Shorts are made and the render waits for a sign-off: the run ends at the Shorts, not at the render
@@ -841,3 +877,19 @@ def test_a_step_that_never_finished_is_the_failure_not_the_one_that_waits(tmp_pa
     ev.end_run(False, "ingest")
     got = _lines(buf)
     assert got[-1]["failed"] == "render" and "waits_for" not in got[-1] and check_sequence(got) == []
+
+
+def test_the_plan_of_a_chosen_speech_model_fits_the_event_schema(monkeypatch):
+    """A model chosen by measurement names its revision, and the run's first event carries it (#1337)."""
+    from types import SimpleNamespace
+
+    from rushes import pipeline
+    from rushes.events import load_schema
+
+    monkeypatch.setattr(pipeline, "_plan_model", lambda *_a: ("small", (), {}))
+    monkeypatch.setattr("rushes.engines.ports.device_label", lambda *_a: "cpu")
+    ctx = SimpleNamespace(profile=SimpleNamespace(model_decisions={"asr": {"engine": "e", "model": "small", "revision": "abc"}}))
+    plan, _ = pipeline._plan_candidate(ctx, SimpleNamespace(manifest=SimpleNamespace(id="e"), engine=None), "cpu")
+    assert plan["revision"] == "abc"
+    schema = load_schema()["properties"]["stage_plan"]["additionalProperties"]
+    assert not set(plan) - set(schema["properties"])

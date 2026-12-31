@@ -24,7 +24,7 @@
   <div class="phases" role="group" aria-label="Edit phases">
     {#each groups as p (p.id)}
       {@const here = p === current && p.state !== 'done'}
-      <button aria-label={p.name + (p.state === 'done' ? ', finished' : '')} aria-current={here ? 'step' : undefined}
+      <button aria-label={p.name + (p.name.toLowerCase().includes(short[p.id].toLowerCase()) ? '' : `: ${short[p.id]}`) + (p.state === 'done' ? ', finished' : '')} aria-current={here ? 'step' : undefined}
         aria-expanded={active === p} onclick={() => { detailsOpen = active !== p; opened = p.id; }}>
         {#if p.state === 'done'}<Icon name="check" size={13} />{:else if here}<i></i>{/if}
         <span>{p.name}</span><small>{short[p.id]}</small>

@@ -172,6 +172,17 @@ def test_the_profiles_own_clip_wins(tmp_path):
     assert any("your taste" in (n.get("seen") or {}).get("why", "") for n in plan.notes.values())
 
 
+def test_the_notes_of_a_taste_stay_beside_a_brief(tmp_path, monkeypatch):
+    st, _ = story(tmp_path)
+    st.prof.values["style.notes"] = "End on the face."
+    st.prof.source["style.notes"] = str(tmp_path / "mine.toml")
+    st.maker_words = "A talk about sea level."
+    assert "End on the face" in st.brief() and "A talk about sea level." in st.brief()
+    st.prof.source["style.notes"] = "--set"  # words for this run say what is in it: they are not repeated as the taste
+    st.maker_words = "End on the face."
+    assert st.brief().count("End on the face") == 1
+
+
 def test_pictures_need_consent(tmp_path, monkeypatch):
     from PIL import Image
 
@@ -470,6 +481,23 @@ def test_no_card_unless_the_person_asks(tmp_path, monkeypatch, notes, kinds):
     doc = propose.house_style(board.lay_out(st.look, st.units, new, st.prof), st.prof, st.cards)
     assert sorted(c["kind"] for b in doc["beats"] for c in b["cards"]) == kinds
     assert ("words_on_screen" in json.dumps(asked[-1]["schema"])) == ("callout" in kinds)
+
+
+@pytest.mark.parametrize(("style", "push"), [("off", False), ("subtle", True)])
+def test_a_taste_without_camera_moves_gets_none_in_the_storyboard(tmp_path, monkeypatch, style, push):
+    st, plan = story(tmp_path, **{"moves.style": style})
+    row = {
+        "beat": 1,
+        "title": "The boat",
+        "why": "",
+        "picture": "filmed",
+        "from_word": "",
+        "words_on_screen": "",
+        "move_in": True,
+    }
+    by_kind(monkeypatch, story=understood(ending=last(st)), beats={"beats": [row]})
+    new = st.pictures(st.understand(plan))
+    assert any(n.get("push") for n in new.notes.values()) == push
 
 
 def test_an_answer_that_slipped_goes_to_its_own_beat(tmp_path):

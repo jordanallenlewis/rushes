@@ -224,7 +224,7 @@
   .back { display: inline-flex; align-items: center; gap: var(--s-2); min-height: var(--h-sm); margin-bottom: var(--s-3); color: var(--c-muted); text-decoration: none; }
   .for { margin-left: var(--s-5); color: var(--c-muted); overflow-wrap: anywhere; }
   .back:hover { color: var(--c-text); }
-  h1 { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-xl); overflow-wrap: anywhere; }
+  h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); overflow-wrap: anywhere; }
   .plain { margin-top: var(--s-2); font-size: var(--fs-lg); line-height: var(--lh-lg); }
   .by { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-5); margin-top: var(--s-3); color: var(--c-muted); overflow-wrap: anywhere; }
   .by a { color: inherit; } .by a:hover { color: var(--c-text); }

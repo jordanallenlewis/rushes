@@ -2858,7 +2858,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             S,
             'Your taste in plain words ("tight cuts, big bold captions, no music"). `rushes taste notes '
             "<name>` shows how the words map to settings (docs/how-to/house-style.md). The profile file keeps the words "
-            "so you can use them again after an upgrade. Read by no stage. Empty = none.",
+            "so you can use them again after an upgrade. A model that writes the storyboard, reviews notes or chats reads "
+            "them too; no other step does, and a run names the wishes that no setting follows. Empty = none.",
             {"maxLength": 8000},
         ),
         "choose": (
@@ -2876,8 +2877,9 @@ SPEC: dict[str, dict[str, tuple]] = {
             "three tolerances out; weight: its share of the run's score (default 1). Metrics: runtime_s, cuts_per_min, "
             "mean_piece_s, zooms_per_min, broll_per_min, broll_share, graphics_per_min, sfx_per_min, music_share, "
             "caption_words_per_cue, median_piece_s, lower_thirds_per_min, chapters_per_10min, face_share, trim_share, "
-            "caption_chars_per_line. Read by no stage: it never changes an edit, only how a run is scored. Empty = no "
-            "targets.",
+            "caption_chars_per_line. cuts_per_min also steers the cut: Rushes tries up to 6 pause limits between 0.25 s "
+            "and qa.max_pause and keeps the one nearest to it, unless cut.max_pause is locked or set for the video. "
+            "The others only score a run. Empty = no targets.",
             {
                 "propertyNames": {"enum": STYLE_METRICS},
                 "additionalProperties": {

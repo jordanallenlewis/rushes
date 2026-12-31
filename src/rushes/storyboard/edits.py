@@ -49,10 +49,10 @@ BRIEF_MOST = 2000
 NEAR_WORDS = 6  # of a line that is named
 SAME_EDGE_S = 0.02
 _SENTENCE = re.compile(r"[.?!…][\"')\]]*$")
-PICTURES = ("clip", "still", "screen")  # what can be laid over a part
 PART_FIELDS = {"keep": "keep", "start": "t0", "end": "t1", "camera": "camera", "seen": "seen"}  # beats/<id>/<name>: its value
 LARGE = "type@"  # beats/<id>/type@<ms>: a change to the words shown large
 PART_KINDS = (*PART_FIELDS, LARGE, "plugin")  # everything that can be changed about one part
+PICTURES = ("clip", "still", "screen")  # what can be laid over a part
 SECTIONS = ("beats", "order", "title", "storyboard", "brief", "strategy", "sound", "scenes", "offers")
 
 
@@ -197,11 +197,22 @@ def filmed(seen: dict | None) -> dict:
     return seen.get("otherwise") or seen.get("until_then") or seen
 
 
+def over(own: dict, rows: list[dict]) -> dict:
+    """What a part shows with these pictures laid over ``own``, or ``own`` without any."""
+    first, *more = [{k: v for k, v in s.items() if k not in ("more", "otherwise")} for s in rows] or [None]
+    return {**first, "otherwise": own, **({"more": more} if more else {})} if first else own
+
+
 def pictured(doc: dict, entries: dict[str, Any]) -> dict:
     """The storyboard with the pictures somebody chose by hand in place of the proposed ones, which stay beside them as
     ``proposed``. Works on one that was made with other edits as well."""
     parts = [*doc["beats"], *doc["left_out"]]
     chosen = {k.split("/")[1]: v["seen"] for k, v in entries.items() if k.startswith("beats/") and k.endswith("/seen")}
+    if title := entries.get("title"):  # the title card says the new title
+        named = lambda c: {**c, "text": title} if c["kind"] == "title-card" else c  # noqa: E731
+        titled = lambda b: {**b, "cards": [named(c) for c in b["cards"]]} if b.get("cards") else b  # noqa: E731
+        doc = {**doc, "beats": [titled(b) for b in doc["beats"]], "left_out": [titled(b) for b in doc["left_out"]]}
+        parts = [*doc["beats"], *doc["left_out"]]
     if not chosen and not any("proposed" in b for b in parts):
         return doc
 

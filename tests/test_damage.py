@@ -17,6 +17,8 @@ from rushes.engines.face import FACE, fake_engine
 from rushes.pipeline import load_stages, run_stage
 from rushes.timeline import from_dicts
 
+from .conftest import became
+
 ffmpeg_only = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 FPS = 30
 W, H = 160, 180
@@ -499,4 +501,4 @@ def test_thumbnail_cannot_reinsert_a_damaged_frame(ctx_factory, tmp_path, monkey
     assert any("damaged" in text for text in notices)
     if pick == "pin":
         [answer] = read_artifact(ctx.w("followed/thumbnails.json"), "followed")["rows"]
-        assert answer["state"] == "not_possible" and "damaged" in answer["why"]
+        assert became(answer) == "not_possible" and "damaged" in answer["why"]

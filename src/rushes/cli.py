@@ -315,8 +315,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     name = ctx.failed or "?"  # the stage that failed in this run, never an older failure left in state.json
     f = st["stages"].get(name, {})
     summary["error"] = f.get("error")
-    waits = ctx.events.waits_for(name)  # nothing failed: a person signs off, or approves the storyboard, first
+    waits = ctx.events.waits_for(name)
     summary.update(waits or {})
+    if f.get("storyboard_missing"):
+        summary["storyboard_missing"] = True
     if f.get("failed_checks"):
         summary["failed_checks"] = f["failed_checks"]
     err = RushesError(f.get("kind") or "stage_failed", f.get("error") or "", fix=f.get("fix") or "", stage=name)
@@ -2599,6 +2601,7 @@ def _given_json(text: str | None, flag: str, what: str) -> Any:
 
 
 def cmd_storyboard(args: argparse.Namespace) -> int:
+    from . import origin  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
     from .storyboard import board, propose  # noqa: PLC0415
 
@@ -2614,7 +2617,7 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
             there = approve.withdraw(outdir, take, prof)
             _out(args, {"withdrawn": there}, "The approval was taken back." if there else "Nothing was approved.")
             return 0
-        doc = approve.approve(take, outdir, prof.name, seen=args.seen, profile=prof)
+        doc = approve.approve(take, outdir, prof.name, by=origin.who(), seen=args.seen, profile=prof)
         n = len(doc["parts"])
         text = f"Approved: {n} part{'' if n == 1 else 's'}, {sum(p['seconds'] for p in doc['parts']):.0f} s. The next run follows it."
         _out(args, doc, text)

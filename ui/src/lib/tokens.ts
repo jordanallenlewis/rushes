@@ -151,6 +151,8 @@ export function colourVars(mode: Mode, contrast: Contrast = 'normal'): Record<st
   v['--c-install-warning'] = mode === 'dark' ? '#ffaa00' : HERE_ON_LIGHT;
   v['--c-smoke'] = `rgb(0 0 0 / ${SHADOW[mode].smoke})`;
   // labels drawn over the picture: the picture does not change with the theme, so neither do these
+  // the ground around a video: dark in both themes, so the picture is judged against the same surround
+  v['--c-media-bg'] = '#0b0b0c';
   v['--c-media-scrim'] = 'rgb(0 0 0 / 0.72)';
   v['--c-on-media'] = 'oklch(0.97 0 0)';
   // the close button of a Windows title bar the page draws: the system's own red, the same in both themes

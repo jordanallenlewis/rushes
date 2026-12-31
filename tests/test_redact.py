@@ -222,8 +222,6 @@ def test_bad_manual_box_is_a_stage_failure_with_a_fix(ctx_factory, tmp_path, ent
 @pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
 def test_cut_policy_maps_redactions_through_the_rewritten_edl(ocr_ctx, monkeypatch):
     """on_hit=cut: build_edl rewrites edl.json; the blur windows follow the new output times."""
-    from rushes.stages import cut as cut_mod
-
     ocr_ctx.profile.values["scan.on_hit"] = "cut"
     write_artifact(ocr_ctx.w("sentences.json"), "sentences", [{"id": 1, "t0": 1.0, "t1": 2.0, "text": f"the key is {FAKE_KEY}"}])
 
@@ -237,7 +235,7 @@ def test_cut_policy_maps_redactions_through_the_rewritten_edl(ocr_ctx, monkeypat
         write_artifact(ctx.w("edl.json"), "edl", edl)
         return edl
 
-    monkeypatch.setattr(cut_mod, "build_edl", fake_build_edl)
+    monkeypatch.setattr(scan_mod, "build_edl", fake_build_edl)
     scan_mod.scan(ocr_ctx)
     boxes = read_artifact(ocr_ctx.w("redact.json"), "redact")["boxes"]
     assert [(b["t0"], b["t1"]) for b in boxes] == [(0.0, 2.0)]  # the old EDL would have put it at 3-5

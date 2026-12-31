@@ -143,10 +143,12 @@
   }
   function discard() {
     if (current?.kind !== 'draft') return;
-    const back = String(store.fresh[current.id]?.answers.base_profile ?? '');
+    const [draft, first, label] = [$state.snapshot(store.edits[current.id]) as ProfileDraft, $state.snapshot(store.fresh[current.id]) as ProfileDraft, current.label];
+    const back = String(first?.answers.base_profile ?? '');
     store.drop(current.id);
     select(back);
     said = 'The copy was discarded. Nothing was saved.';
+    app.toast('ok', `Discarded ${label}`, undefined, { label: 'Undo', run: () => { const id = store.add(first); store.edit(id, draft); app.go({ view: 'profiles', take: null }); select(id); } });
   }
   async function saved(name: string, draft: ProfileDraft) {
     if (!current) return;
@@ -330,7 +332,7 @@
     {#if ai}
       {@const svc = serviceGroups(ai).current}
       <section class="aisec" aria-labelledby="pf-ai">
-        <h3 class="label" id="pf-ai">AI service</h3>
+        <h2 class="label" id="pf-ai">AI service</h2>
         <p class="now" data-testid="profile-ai"><ProductLogo id={svc.product} size={16} inline />{svc.name}<span class="dim">{' · '}{SENDS_TEXT[svc.sends]}</span></p>
         <p class="note">{ai.here ? 'Chosen in this taste.' : ai.own ? 'It comes from the taste this one builds on.' : 'It follows the choice in the settings, which is for every taste that does not name its own service.'}{ai.can_choose || !builtIn.length ? '' : ' To choose for one taste only, duplicate this one and save the copy.'}</p>
         <button class="btn" onclick={openAi}>{ai.can_choose ? 'AI services for this taste' : 'AI services for all tastes'}</button>
@@ -354,7 +356,7 @@
 <div class="profiles">
   {#if rows && current}
     <!-- a phone: one picker with every profile in it, instead of a list that is cut -->
-    <div class="picker">
+    <section class="picker" aria-label="Choose a taste">
       <label for="pf-pick">Taste</label>
       <Select id="pf-pick" value={current.id} onchange={(e) => select((e.currentTarget as HTMLSelectElement).value)}>
         <optgroup label="Built in">{#each entries.built as e (e.id)}<option value={e.id}>{e.label}</option>{/each}</optgroup>
@@ -366,7 +368,7 @@
         {#if app.caps.look}<button class="find" onclick={() => (looking = true)}><Icon name="film" size={14} />Use the look of a video</button>{/if}
       </div>
       {#if builtIn.length && !entries.own.length}<p class="none">None of your own yet. Duplicate a built-in taste to make it yours.</p>{/if}
-    </div>
+    </section>
     <nav class="plist" bind:this={list} aria-label="Tastes">
       <h2 class="label" id="pl-built">Built in</h2>
       <ul aria-labelledby="pl-built">{#each entries.built as e (e.id)}{@render pick(e)}{/each}</ul>
@@ -507,7 +509,7 @@
   .pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .head { flex: none; display: flex; align-items: center; gap: var(--s-6); min-height: 56px; padding: var(--s-3) var(--s-6); border-bottom: 1px solid var(--c-line); }
   .what { flex: 1; min-width: 0; }
-  h1 { overflow: hidden; font-size: var(--fs-lg); line-height: var(--lh-lg); font-weight: var(--fw-lg); text-overflow: ellipsis; white-space: nowrap; }
+  h1 { overflow: hidden; font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); text-overflow: ellipsis; white-space: nowrap; }
   .about { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
   .what { container-type: inline-size; }
   @container (max-width: 16em) { h1, .about { overflow-wrap: anywhere; white-space: normal; } }
@@ -566,7 +568,7 @@
   .dim { color: var(--c-muted); }
   .macro .note { margin-top: var(--s-3); }
   .aisec { margin-top: var(--s-2); padding-top: var(--s-6); border-top: 1px solid var(--c-line); }
-  .aisec h3 { margin-bottom: var(--s-3); }
+  .aisec h2 { margin-bottom: var(--s-3); }
   .aisec .now { overflow-wrap: anywhere; }
   .aisec .btn { margin-top: var(--s-4); }
 

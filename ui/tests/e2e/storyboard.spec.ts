@@ -5,7 +5,9 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'vite';
 import { addUp, type Operation } from '../../src/lib/editLog';
+import type { BoardDoc, Words } from '../../src/lib/storyboard';
 import { faint } from './util';
 
 const data = JSON.parse(readFileSync(new URL('../../../tests/data/storyboard-edits.json', import.meta.url), 'utf8'));
@@ -21,9 +23,14 @@ function weighed(ops: Op[]) {
 }
 type Op = { op: string; say?: string; undo?: string; set?: { entry: string; to?: unknown; drop?: true }[] };
 let dir = '';
+/** The studio's own code, loaded as the build does (it reads the language files). */
+let lib: typeof import('../../src/lib/storyboard');
 
 test.skip(spawnSync('ffmpeg', ['-version']).status !== 0, 'needs ffmpeg');
-test.beforeAll(() => {
+test.beforeAll(async () => {
+  const vite = await createServer({ server: { middlewareMode: true, ws: false, watch: null }, appType: 'custom', logLevel: 'error', optimizeDeps: { noDiscovery: true } });
+  lib = await vite.ssrLoadModule('/src/lib/storyboard.ts') as typeof lib;
+  await vite.close();
   dir = mkdtempSync(join(tmpdir(), 'board-'));
   const run = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args]);
   run('-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=30:d=25', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '15', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', join(dir, 'light.mp4'));
@@ -56,8 +63,11 @@ async function open(page: Page, o: Partial<Board> = {}, hash = 'storyboard'): Pr
     if (!s.ready) return json(r, { data: { state: 'none', stamp: '', making: s.making } });
     if (new URL(r.request().url()).searchParams.get('stamp') === stamp) return json(r, { data: { same: true, stamp, making: s.making } });
     const pinned = s.ops.some((x) => x.say?.startsWith('Switched')) ? s.newest : 'aaaaaaaa';
+    const words = Object.fromEntries(Object.entries(s.words ?? data.words).map(([id, w]) => [id, { ...(w as object), ...s.unclean?.[id] }])) as unknown as Words;
+    const { entries } = addUp({}, JSON.parse(JSON.stringify(s.ops)) as Operation[]); // as sent: without empty fields
+    const board = lib.fitted(lib.pictured(s.board as BoardDoc, entries), words, entries); // as the server: with every change
     return json(r, { data: {
-      state: 'ready', stamp, making: s.making, rev: s.making ? s.newest : pinned, newest: s.newest, board: s.board, words: Object.fromEntries(Object.entries(s.words ?? data.words).map(([id, w]) => [id, { ...(w as object), ...s.unclean?.[id] }])), speaker: !!(s.fits ?? s.ways), captions: data.captions,
+      state: 'ready', stamp, making: s.making, rev: s.making ? s.newest : pinned, newest: s.newest, board, words, speaker: !!(s.fits ?? s.ways), captions: data.captions,
       files: { 'harbour.mov': file('h', 25), 'low-water.mp4': file('l', 25), ...s.more },
       pictures: ['harbour.mov', 'low-water.mp4', ...Object.keys(s.more ?? {})].map((f) => ({ file: f, kind: f.endsWith('.png') ? 'still' : 'clip', seconds: 25, of: f === 'harbour.mov' ? 'this take' : 'the style', ...(s.fits?.[f] ? { fit: s.fits[f] } : {}), ...s.ways?.[f] })),
       offers: (s.offers ?? []).filter((o) => !s.ops.some((x) => x.set?.some((c) => c.entry === `offers/${o.id}` || (o.set as { entry: string }[]).some((q) => q.entry === c.entry)))), log: { start: {}, operations: s.ops }, ...(s.talk ? { strategy: { ...(weighed(s.ops) as object), offer: s.offer ?? null } } : {}),

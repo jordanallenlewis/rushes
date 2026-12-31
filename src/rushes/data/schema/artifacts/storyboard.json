@@ -49,6 +49,8 @@
     "$ref": "#/$defs/left"
    }
   },
+  "cutting": { "enum": ["none", "silence"], "description": "How the taste cuts, where that is not by the words; the cut keeps to it." },
+  "pause_limit": { "type": "number", "description": "Pauses longer than this (s) are tightened, for the pace the taste aims for." },
   "chapters": {
    "type": "array",
    "items": {

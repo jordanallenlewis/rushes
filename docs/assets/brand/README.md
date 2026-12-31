@@ -12,12 +12,14 @@ lowercase lettering. Use these files as they are. After a change to `rushes-word
 | `rushes-mark.svg`, `rushes-mark-white.svg` | The mark, black and white, on a 512 × 512 canvas that includes its clear space |
 | `rushes-mark-16.svg` | The mark on a 16 px canvas with less clear space, for 16 px only |
 | `rushes-wordmark.svg`, `rushes-wordmark-white.svg` | The wordmark, black and white (README header, docs, site, studio) |
+| `rushes-wordmark-strands.webp` | The wordmark drawn in strands of light, transparent, for dark backgrounds only (README header). On light backgrounds use `rushes-wordmark.svg` |
+| `rushes-ring-strands.webp`, `rushes-ring.svg` | The `r` with its ring, as on rushes.cloud: in strands of light for dark backgrounds, in plain black for light ones |
 | `favicon.svg` | Browser-tab icon: the 16 px mark, optically centred, black on light tab strips and white on dark ones |
 | `favicon.ico`, `favicon-16.png`, `favicon-32.png` | Favicon fallbacks (the ICO holds 16, 32 and 48 px) |
 | `apple-touch-icon-180.png`, `icon-512.png`, `icon-512-dark.png` | App and home-screen icons |
 | `icon-mac.svg` | The app icon for a Mac: a rounded tile with room around it, because macOS draws the file as it is |
 | `github-avatar-500.png` | Square avatar for the project's accounts |
-| `og-image-1200x630.png` | Link preview image: a rocket on its way up (NASA), what Rushes is, and the name. The same picture as on rushes.cloud |
+| `og-image-1200x630.png` | Link preview image: the `r` with its ring above a black hole, what Rushes is, and the name. The same picture as on rushes.cloud, drawn in code |
 | `social-preview.png` | 1280x640 GitHub social preview (same picture as the og image, cropped to GitHub's size). GitHub's API cannot set it: upload it by hand under Settings, General, Social preview. |
 
 ## Usage rules
@@ -35,7 +37,8 @@ lowercase lettering. Use these files as they are. After a change to `rushes-word
   down. Do not use the mark below 16 px. The wordmark at 64 px wide or larger.
 - **Colour.** Keep the logo white on dark backgrounds and dark ink on light backgrounds. Use one solid colour.
 - **Do not** rotate, skew, stretch, recolour with other colours or gradients, outline, or add shadows, glows or other
-  effects. Do not set the name as a logo in another typeface.
+  effects. The official strand and ring files above are the only exception. Do not set the name as a logo in another
+  typeface.
 
 ## Identity tokens
 

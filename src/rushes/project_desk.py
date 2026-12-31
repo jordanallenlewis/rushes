@@ -372,7 +372,7 @@ def show(take: Path, prof: Any, run: Path) -> dict:
     }  # fmt: skip
     out["stopped"] = None if out["running"] else stopped(stages)
     if (run / "work/storyboard/proposal.json").is_file():
-        got = approve.current(take, run, prof.name)
+        got = approve.current(take, run, prof.name, profile=prof)
         if got is None:
             out["storyboard"] = {"state": "unreadable"}  # made by another version of Rushes: it can be made again
         else:

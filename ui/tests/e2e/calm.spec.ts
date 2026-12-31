@@ -228,7 +228,7 @@ test.describe('nothing jumps, and what is small is easy to hit', () => {
   }
 
   test('the sidebar and the project list are in their place from the first picture', async ({ page }) => {
-    expect(await jumps(page, '#/', '.sidebar, main.home, .display')).toEqual([]);
+    expect(await jumps(page, '#/', '.sidebar, .home, .display')).toEqual([]);
   });
 
   test('the project list says nothing about the server before the server has answered', async ({ page }) => {

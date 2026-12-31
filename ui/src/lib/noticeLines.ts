@@ -51,7 +51,8 @@ const KINDS: Record<string, string> = { moves: 'the camera move', graphics: 'the
 /** What rushes.storyboard.check calls a difference of the whole video (WHOLE), in a sentence. */
 const WHOLE: Record<string, string> = {
   Chapters: 'the chapters', 'The room for the end card': 'the room for the end card', 'What else is shown': 'what else is shown',
-  Names: 'the spelling of names', 'Music and the sound of the place': 'the background sound', Music: 'the music',
+  Names: 'the spelling of names', 'The sound of the place': 'the background sound', Music: 'the music',
+  'Music and the sound of the place': 'the background sound', 'The title': 'the title', 'The thumbnail idea': 'the thumbnail idea',
 };
 const WHOLE_LINE = new RegExp(`(?:^|\\.) (${Object.keys(WHOLE).join('|')}): `, 'g');
 /** Why a paired computer did no part of a step (rushes.engines.remote.left_out). */
@@ -79,6 +80,9 @@ const RULES: Rule[] = [
   // first: it starts with the name of a file, which may read like anything below
   { on: /^(?!Storyboard: |expected feature ).+ has no sound track: it is edited as a silent video\.$/, say: 'The recording has no sound, so I edited it as a silent video.' },
   { on: /^(?!Storyboard: |expected feature ).+ is not complete: only its first part could be read\.$/, say: 'The recording is not complete, so I used the part that is there. If the camera still has all of it, copy it again.' },
+  // what the taste's own words ask for and no setting does
+  { on: /^(?:No setting follows this from your notes|Your taste is set differently from this in your notes): .+ Check it in the video\.$/, say: (m) => m[0] },
+  { on: /^Your taste aims for \d+ cuts a minute\. .+ does not reach that pace\.$/, say: (m) => m[0] },
   // the picture
   { on: /^This (?:style|taste) crops about (\d+%) of the picture from the (top and bottom|left and right) /, say: (m) =>
     `This taste cuts off about ${m[1]} of your picture at the ${m[2]}. Choose a blurred border to keep the whole picture${/--(?:profile|taste) short-vertical/.test(m.input ?? '') ? ', or make the video upright' : ''}.` },
@@ -128,6 +132,8 @@ const RULES: Rule[] = [
   { on: /^cards: .+ skipped \((?!s\))/, say: 'I left out a source card, because I couldn’t show the page.' },
   { on: /^cards: .+ is not installed; (\d+) browser source card/, say: (m) => `I left out ${many(m[1], 'source card')}, because the browser that draws them is missing.` },
   { on: /^cards: graphics engine unavailable; (\d+) source card/, say: (m) => `I left out ${many(m[1], 'source card')}, because I couldn’t draw them.` },
+  { on: /^FFmpeg could not .* Trying it once more\.$/, say: 'I couldn’t make a clip. I tried that clip once more.' },
+  { on: / Trying it once more\.$/, say: 'I couldn’t make one of the drawings. I tried it once more.' },
   { on: /^graphics: off,/, say: 'I couldn’t draw the cards for this video.' },
   { on: /^graphics: .+; using the built-in renderer$/, say: () => tool('motion graphics') },
   { on: /^graphics: .+: brand (?:card colour|accent) /, say: 'I didn’t use your brand colour on a card, because its text would be hard to read.' },
@@ -161,6 +167,7 @@ const RULES: Rule[] = [
   { on: /^thumbnails: the subject is cut out on this computer's processor/, say: `This computer’s processor cuts you out for the thumbnails. ${slower}` },
 
   // the storyboard and the checks
+  { on: /^The video goes on without it\. (.+)$/s, say: (m) => `I left something out of the video. ${m[1].replace(/"(.*?)"/g, '“$1”')}` },
   { on: /^storyboard: part (\d+) does not fit the recording/, say: (m) => `Part ${m[1]} of the storyboard doesn’t fit the recording.` },
   { on: /^(\d+) pictures? of your (?:style|taste) (is|are) not in the approved storyboard: (.*)$/s, say: (m) => {
     const names = m[3].replace(/"(?:[^"\\]|\\.)*"/g, ''); // offers.say quotes names that could read like another entry

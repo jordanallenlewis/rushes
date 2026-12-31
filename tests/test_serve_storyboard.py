@@ -74,10 +74,16 @@ def change(op, entry, to):
     return {"op": op, "say": "x", "set": [{"entry": entry, "to": to}]}
 
 
+def plain(got):
+    """The board of the page without the hashes an approval is compared with."""
+    assert "title" in got["board"]["asked"]
+    return {k: v for k, v in got["board"].items() if k != "asked"}
+
+
 def test_the_board_with_all_the_page_needs(client):
     got = show(client)
     assert got["state"] == "ready" and got["rev"] == got["newest"]
-    assert got["board"] == DATA["board"] and got["words"] == DATA["words"] and got["captions"] == DATA["captions"]
+    assert plain(got) == DATA["board"] | {"laid": []} and got["words"] == DATA["words"] and got["captions"] == DATA["captions"]
     (row,) = got["files"].values()
     assert row["light"] == [True] and row["voice"] and row["fps"] == 30.0
     assert "/" not in json.dumps(got["files"])  # no path of this computer
@@ -208,12 +214,12 @@ def test_a_better_version_never_moves_what_was_edited(client, take):
     path = take / "_rushes/talking-head/work/storyboard/proposal.json"
     path.write_text(json.dumps(better), encoding="utf-8")
     got = show(client)
-    assert got["rev"] == first["rev"] != got["newest"] and got["board"] == DATA["board"]
-    assert show(client, rev=got["newest"])["board"] == better
+    assert got["rev"] == first["rev"] != got["newest"] and plain(got) == DATA["board"] | {"laid": []}
+    assert plain(show(client, rev=got["newest"])) == better | {"laid": []}
     assert send(client, change("s", "storyboard/talking-head", {"rev": got["newest"]})).status_code == 200
-    assert show(client)["board"] == better
+    assert plain(show(client)) == better | {"laid": []}
     assert send(client, {"op": "u", "undo": "s"}).status_code == 200
-    assert show(client)["board"] == DATA["board"]
+    assert plain(show(client)) == DATA["board"] | {"laid": []}
 
 
 def test_how_long_it_took_is_no_new_version(client, take):
@@ -394,7 +400,7 @@ def test_read_again_in_one_language(client, take, monkeypatch):
     monkeypatch.setattr(client.app.state.makers, "_launch", launch)
     path = take / "_rushes/talking-head/work/storyboard/proposal.json"
     old = show(client)
-    doc = old["board"]
+    doc = json.loads(path.read_text(encoding="utf-8"))
     doc["made"]["languages"] = {"harbour.mov": languages.decision("auto", "es", 0.97)}
     path.write_text(json.dumps(doc), encoding="utf-8")
     got = show(client, stamp=old["stamp"])

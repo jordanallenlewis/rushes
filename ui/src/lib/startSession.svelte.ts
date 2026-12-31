@@ -43,7 +43,7 @@ export class StartSession {
     if (!this.fresh) return null;
     const off = this.styleRow?.facts?.['captions.mode'] === 'off';
     if (this.styleRow?.captionLock) return off ? 'off' : this.styleRow.facts?.['captions.burn'] === false ? 'shorts' : 'on';
-    const pick = this.subtitles ?? (off ? 'off' : 'shorts');
+    const pick = this.subtitles ?? (off ? 'off' : this.styleRow?.facts?.['captions.decided'] ? 'on' : 'shorts');
     return pick === 'shorts' && this.shapeNow === 'upright' ? 'on' : pick;
   });
   readonly shapeSaid = $derived(this.shape ? null : shapeInWords(this.about));

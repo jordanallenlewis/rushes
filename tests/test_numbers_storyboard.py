@@ -383,7 +383,7 @@ def numbers_view(take_, entries):
 
     ((_, row),) = entries.items()
     doc = {"beats": [{"id": "b", "at": {"file": row["file"], "t0": row["t"], "t1": row["until"] + 1}}], "left_out": []}
-    return board_numbers.view(doc, entries, {}, take_)["b"][0]
+    return board_numbers.view(doc, entries, take_)["b"][0]
 
 
 @pytest.mark.parametrize("reverse", [False, True])

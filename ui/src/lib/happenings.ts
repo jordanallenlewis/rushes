@@ -1,16 +1,17 @@
 // What changed between two looks at the runs and the paired devices, as notices. Pure.
 import type { NoticeInput } from './noticeModel';
-import type { PairedWorker, Run, Sharing } from './types';
+import type { PairedWorker, Run, Sharing, WaitsFor } from './types';
 
 export interface RunNews { run: Run; kind: 'done' | 'failed' | 'answer' }
 
 const BOARD_FIRST = 'The storyboard comes first';
 /** The run stopped because it waits for a sign-off or for the storyboard (the same rule as runState.ts). */
 export function needsAnswer(run: Run): 'signoff' | 'storyboard' | null {
+  const data = run.envelope?.data as Partial<WaitsFor> | undefined;
   if (run.state === 'waiting') {
-    const data = run.envelope?.data as { waits_for?: string } | undefined;
     return data?.waits_for === 'storyboard' ? 'storyboard' : 'signoff';
   }
+  if (data?.storyboard_missing || (data && 'failed_checks' in data) || run.envelope?.error?.stage === 'qa') return null;
   const e = run.envelope?.error ?? null;
   if (!e) return null;
   if (e.kind === 'signoff' || (e.kind === 'gate_failed' && /review\.signoff|sign[- ]off/i.test(e.message))) return 'signoff';
@@ -29,6 +30,10 @@ export function runNotice(n: RunNews, name: string, open: (view: 'review' | 'run
   const base = { key: `run:${n.run.run_id}`, topic: 'runs' as const };
   const later = { label: 'Later', run: () => undefined };
   if (n.kind === 'done') return { ...base, tone: 'ok', text: `${name} is finished.`, main: { label: 'Watch', run: () => open('outputs') } };
+  const { data, error } = n.run.envelope ?? {};
+  if ((data as Partial<WaitsFor> | undefined)?.storyboard_missing && error) {
+    return { ...base, weight: 'card', title: 'The edit differs from the storyboard', text: error.message, fix: error.fix, main: { label: 'Open run', run: () => open('run') }, later };
+  }
   if (n.kind === 'answer') {
     const board = needsAnswer(n.run) === 'storyboard';
     return { ...base, weight: 'card', title: `${name} waits for you`, text: board ? 'Look at the storyboard and approve it, then the edit goes on.' : 'Look at the edit and sign it off, then it goes on.', main: { label: board ? 'Open the storyboard' : 'Review', run: () => open(board ? 'storyboard' : 'review') }, later };

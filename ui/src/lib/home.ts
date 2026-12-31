@@ -52,7 +52,18 @@ export function homeLayout(saved: string | null | undefined, count: number): Hom
   return count >= LIST_FROM ? 'list' : 'grid';
 }
 
-/** The dot beside a project's state: a colour only where the state asks for attention. */
+/** The shape beside a project's state (components/StateMark.svelte). */
+export type MarkKind = 'idle' | 'running' | 'review' | 'done' | 'stopped';
+export const markOf = (kind: ProjectKind): MarkKind => (kind === 'empty' || kind === 'new' ? 'idle' : kind);
+/** The same shape for one run of a project, whose status is the server's word. */
+export function runMark(run: { running?: unknown; status?: string } | null | undefined): MarkKind {
+  if (run?.running) return 'running';
+  if (run?.status === 'done') return 'done';
+  if (run?.status === 'waiting') return 'review';
+  return run?.status === 'failed' || run?.status === 'partial' ? 'stopped' : 'idle';
+}
+
+/** How a project's state is written: strong only where it asks for attention. */
 export function stateTone(kind: ProjectKind): 'run' | 'ok' | 'warn' | 'ask' | 'idle' {
   if (kind === 'running') return 'run';
   if (kind === 'done') return 'ok';

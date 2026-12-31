@@ -1,25 +1,23 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/rushes-wordmark-white.svg">
-    <img src="docs/assets/brand/rushes-wordmark.svg" alt="Rushes" width="280">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/rushes-wordmark-strands.webp">
+    <img src="docs/assets/brand/rushes-wordmark.svg" alt="Rushes" width="360">
   </picture>
 </h1>
 
-<p align="center"><b>Raw recording in, finished video out.<br>
-See why every cut was made, and change any of them.</b></p>
+<p align="center"><b>Your computer is now an editing crew.</b></p>
 
 <p align="center">Rushes is a free and open source AI video editor that runs on your own computer.<br>
-No account, no AI plan needed.</p>
+Raw recording in, finished video out. No account, no AI plan needed.</p>
 
-<!-- A 23.5-second loop with the real studio. What is recorded and what is drawn: docs/assets/demo/MANIFEST.md -->
+<!-- The 20-second film from rushes.cloud. What it shows and where the pictures come from: docs/assets/demo/MANIFEST.md -->
 <p align="center">
   <a href="https://rushes.cloud"><picture>
     <source type="image/avif" srcset="docs/assets/demo/hero.avif">
     <img src="docs/assets/demo/hero.webp" width="800"
-      alt="The Rushes studio at work on an interview. A video is dropped in and a storyboard appears. A part is dragged to another place. Deleting words shortens the video from 1:03.56 to 1:01.73. An “uh” leaves the sentence. Captions are switched on, the room behind the speaker is replaced by Earth at sunrise, and three computers share the work.">
+      alt="One plain clip of a man talking at his desk comes apart into sheets of glass in front of a black hole. Each sheet adds one thing: BiRefNet softens the room, Cinetic makes a moving title that says Mars, Bloodshot adds a rover in 3D and HyperFrames puts the words on time. The sheets close again and the finished video plays.">
   </picture></a><br>
-  <sub><a href="#example">Compare the two versions</a><br>
-  Interview and Earth: NASA · <a href="docs/assets/demo/MANIFEST.md">How this film was made</a></sub>
+  <sub><a href="docs/assets/demo/MANIFEST.md">How this film was made</a></sub>
 </p>
 
 <p align="center">
@@ -181,6 +179,7 @@ Thanks to everyone who has made Rushes better.
     <tr>
       <td align="center" valign="top" width="20%"><a href="https://github.com/vidde7"><img src="https://github.com/vidde7.png?size=100" width="100px;" alt="vidde7"/><br /><sub><b>vidde</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3Avidde7" title="Code">code</a></td>
       <td align="center" valign="top" width="20%"><a href="https://github.com/pkray2012"><img src="https://github.com/pkray2012.png?size=100" width="100px;" alt="pkray2012"/><br /><sub><b>pkray2012</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3Apkray2012" title="Tests">tests</a></td>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/Subhadip-Paul2006"><img src="https://github.com/Subhadip-Paul2006.png?size=100" width="100px;" alt="Subhadip-Paul2006"/><br /><sub><b>Subh</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3ASubhadip-Paul2006" title="Documentation">docs</a></td>
     </tr>
   </tbody>
 </table>
@@ -204,3 +203,10 @@ It stands on [other people's excellent work](docs/components/README.md), FFmpeg,
 among them. The [name and logo](TRADEMARKS.md) have their own rules.
 
 If it saves you time, you can [sponsor it](https://github.com/sponsors/jordanallenlewis).
+
+<p align="center">
+  <a href="https://rushes.cloud"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/rushes-ring-strands.webp">
+    <img src="docs/assets/brand/rushes-ring.svg" alt="Rushes website" width="96">
+  </picture></a>
+</p>

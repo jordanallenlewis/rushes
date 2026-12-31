@@ -9,6 +9,7 @@ from rushes import edit_history, edit_log, kept, origin
 from rushes.pipeline import load_stages, load_state, stage_enabled
 from rushes.storyboard import approve, bind, pins
 
+from .conftest import became
 from .test_storyboard_approve import approve_cli, board, ctx_of, go, started  # noqa: F401 - a fixture
 
 
@@ -313,9 +314,9 @@ def test_undoing_a_change_by_hand_gives_the_approved_cut_back(tmp_path):
         "person", say="Leave a stretch out", set=[{"entry": "cut_spans/main:6000-7000", "to": "main:6000-7000"}]
     )
     edit_log.write(ctx.take, [hand])
-    assert spans(build_edl(ctx)) == [(7.0, 8.0), (3.0, 5.0)] and rows_of(ctx)[0]["state"] == "adjusted", "the hand wins"
+    assert spans(build_edl(ctx)) == [(7.0, 8.0), (3.0, 5.0)] and became(rows_of(ctx)[0]) == "adjusted", "the hand wins"
     edit_history.act(ctx.take, "undo", op=hand["op"], by="person")
-    assert build_edl(ctx)["pieces"] == first["pieces"] and all(r["state"] == "followed" for r in rows_of(ctx))
+    assert build_edl(ctx)["pieces"] == first["pieces"] and all(became(r) == "followed" for r in rows_of(ctx))
 
 
 # ------------------------------------------------------------------------------------------------------- the table

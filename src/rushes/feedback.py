@@ -442,6 +442,8 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         if anchor is None:
             return [], "the graphic has no anchor in take time (graphics.json from an older run): re-run graphics first"
         match = {"kind": e["kind"], **anchor}
+        if e.get("key") and isinstance(e["key"][-1], str) and "/" in e["key"][-1]:
+            match["ask"] = e["key"][-1]
         if act == "reject":
             upd: dict[str, Any] = {"hide": True}
             ed["graphics"] = _upsert(ed.get("graphics") or [], match, upd)
@@ -465,6 +467,8 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         else:
             return [], "the move has no take-time anchor"
         new: dict[str, Any] = {"kind": kind, "t": round(t, 3)}
+        if len(key) == 4 and isinstance(key[3], str) and key[3].endswith(("/camera", "/join")):
+            new["ask"] = key[3]
         if act == "reject":
             new["hide"] = True
         else:  # a framing: the moves stage gives the move this crop centre and scale (capped by the headroom)
@@ -473,7 +477,17 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
                 new["centre"] = [round(float(v), 4) for v in prm["centre"]]
             if "scale" in prm:
                 new["scale"] = round(float(prm["scale"]), 4)
-        items = [m for m in ed.get("moves") or [] if not (m.get("kind") == new["kind"] and ms(float(m["t"])) == ms(new["t"]))]
+        same = [m for m in ed.get("moves") or [] if "ask" in new and m.get("ask") == new["ask"] and m.get("kind") == kind]
+        if act != "reject" and any(m.get("hide") and ms(float(m["t"])) != ms(new["t"]) for m in same):
+            return [], "another piece of this camera move was taken out, and that takes out the whole move"
+        items = [
+            m
+            for m in ed.get("moves") or []
+            if m.get("ask") != new.get("ask")
+            or m.get("kind") != kind
+            # one rejection of an approved move is about every piece of it
+            or not ("ask" in new and ("hide" in m or "hide" in new) or ms(float(m["t"])) == ms(new["t"]))
+        ]
         ed["moves"] = sorted([*items, new], key=lambda m: (float(m["t"]), canon(m)))
         return [{"path": "moves", "op": "set", "value": new}], None
     if sec == "sound":  # profile values the audio / sfx stages read: a veto re-runs only audio or sfx and the render
@@ -498,7 +512,15 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         return [{"path": "profile.intro.place", "op": "set", "value": "start"}], None
     if sec == "broll":  # in take time: the broll stage leaves out (or re-times) that insert's span anchored there
         new = {"insert": str(e["insert"]), "t": round(float(e["src"]), 3)}
-        same = [b for b in ed.get("broll") or [] if b.get("insert") == new["insert"] and ms(float(b["t"])) == ms(new["t"])]
+        if len(e.get("key", [])) == 3:  # approved storyboard: a repeated opening can share a file and anchor
+            new["ask"] = e["key"][2]
+        same = [
+            b
+            for b in ed.get("broll") or []
+            if b.get("insert") == new["insert"]
+            and b.get("ask") == new.get("ask")
+            and ("ask" in new or ms(float(b["t"])) == ms(new["t"]))  # one decision about an approved picture, the newest
+        ]
         if act == "reject":
             new["hide"] = True
         else:  # a length (s) and / or a start, on top of one set earlier; the start is given in output seconds and

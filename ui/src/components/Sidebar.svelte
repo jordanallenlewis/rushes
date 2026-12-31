@@ -5,7 +5,7 @@
   import { app } from '../lib/app.svelte';
   import { rememberRow, rowSeen } from '../lib/capsSeen';
   import { commands } from '../lib/commands.svelte';
-  import { projectState } from '../lib/home';
+  import { markOf, projectState } from '../lib/home';
   import { dragRegion } from '../lib/platform';
   import { projectName } from '../lib/projects';
   import { leadRun, runTime, type RunRow } from '../lib/runs';
@@ -17,6 +17,7 @@
   import Icon from './Icon.svelte';
   import Logo from './Logo.svelte';
   import Wordmark from './Wordmark.svelte';
+  import StateMark from './StateMark.svelte';
   import MobileSheet from './MobileSheet.svelte';
   import VersionSpot from './VersionSpot.svelte';
 
@@ -30,9 +31,8 @@
         const run = leadRun(t.runs as RunRow[]);
         const state = projectState(t.videos.length, run);
         const profile = run?.profile ?? 'talking-head';
-        const dot = run?.running ? 'live' : state.kind === 'done' ? 'success' : state.kind === 'stopped' ? 'warning' : 'none';
         const href = run ? `#/take/${encodeURIComponent(t.take)}/${encodeURIComponent(profile)}/${state.action.id === 'storyboard' ? 'storyboard' : run.running ? 'run' : state.kind === 'done' || state.kind === 'review' ? 'review' : 'run'}` : app.caps.new_take ? `#/new/${encodeURIComponent(t.take)}` : `#/take/${encodeURIComponent(t.take)}/${profile}/run`;
-        return { take: t.take, name: projectName(t.take, run, t).name, state: state.label, dot, href, at: (run && runTime(run)) || t.updated || 0, live: !!run?.running };
+        return { take: t.take, name: projectName(t.take, run, t).name, state: state.label, mark: markOf(state.kind), href, at: (run && runTime(run)) || t.updated || 0, live: !!run?.running };
       })
       .sort((a, b) => Number(b.live) - Number(a.live) || b.at - a.at || a.take.localeCompare(b.take))
       .slice(0, RECENT),
@@ -96,7 +96,7 @@
       <h2 class="label">Recent</h2>
       <ul class="recent" aria-label="Recent projects">
         {#each recent as p (p.take)}
-          <li><a class="row" href={p.href} aria-current={app.route.take === p.take ? 'page' : undefined} title="{p.name} · {p.state}" onclick={() => (shell.navOpen = false)}><i class="dot {p.dot}" aria-hidden="true"></i><span class="txt">{p.name}</span><span class="sr">, {p.state}</span></a></li>
+          <li><a class="row" href={p.href} aria-current={app.route.take === p.take ? 'page' : undefined} title="{p.name} · {p.state}" onclick={() => (shell.navOpen = false)}><StateMark kind={p.mark} /><span class="txt">{p.name}</span><span class="sr">, {p.state}</span></a></li>
         {/each}
       </ul>
     {/if}
@@ -114,7 +114,7 @@
   <div class="head" {...dragRegion()}>
     <a href="#/" class="brand" aria-label="Rushes beta, all projects">{#if shell.rail}<Logo size={20} />{:else}<Wordmark height={18} /><span class="beta">Beta</span>{/if}</a>
   </div>
-  <button class="row find" data-command="palette.toggle" aria-label="Search or run a command" title={shell.rail ? `Search or run a command (${paletteKeys})` : undefined} onclick={() => commands.toggle()}><Icon name="search" /><span class="txt">Search</span><kbd class="kbd txt">{paletteKeys}</kbd></button>
+  <button class="row find" data-command="palette.toggle" aria-label="Search or run a command ({paletteKeys})" title={shell.rail ? `Search or run a command (${paletteKeys})` : undefined} onclick={() => commands.toggle()}><Icon name="search" /><span class="txt">Search</span><kbd class="kbd txt" aria-hidden="true">{paletteKeys}</kbd></button>
   {@render nav(false)}
   <div class="foot">
     {@render account(false)}
@@ -153,12 +153,6 @@
   .label { flex: none; margin: var(--s-6) 0 var(--s-2); padding: 0 var(--s-4); }
   @container (max-width: 12em) { .recent .row .txt { white-space: normal; } }
   .recent { container-type: inline-size; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
-  /* a dot sits where an icon would: the same 16 px column */
-  .dot { flex: none; box-sizing: content-box; width: 8px; height: 8px; margin: 0 var(--s-2); border-radius: 50%; background: var(--c-faint); }
-  .dot.success { background: var(--c-success); }
-  .dot.warning { background: transparent; box-shadow: inset 0 0 0 2px var(--c-warning); }
-  .dot.live { background: var(--c-text); animation: pulse 1.6s ease-in-out infinite; }
-  @keyframes pulse { 50% { opacity: .35; } }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .foot { position: relative; flex: none; display: flex; flex-direction: column; gap: var(--s-1); margin-top: var(--s-2); padding-top: var(--s-4); border-top: 1px solid var(--c-line); }
   .count { flex: none; min-width: 18px; padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-text); font-size: var(--fs-micro); line-height: 18px; text-align: center; }

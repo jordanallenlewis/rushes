@@ -30,6 +30,7 @@ ends with the next step as a call, so it needs no other instructions.
    - scan found a secret in sentence 14 -> add `14` to `edits.json` `cut`, re-run;
    - QA `pauses` failed -> lower `cut.max_pause` in the taste, re-run;
    - `data.waits_for` is `signoff` or `storyboard` -> nothing failed: a person signs off `data.group`, or approves the storyboard;
+     a `message` that ends in "Continue without it?" names an item no step can make: approving again is the yes, or change that part;
    - audio gates failed -> check `work/audio.json`, adjust `[audio]`.
 5. Review cheaply: `rushes review <take> --taste <name> --json` writes `out/review/` (a filmstrip + waveform PNG at
    every cut, the gate table, the transcript with flags, the contact sheet; see [review.md](review.md)). For any other

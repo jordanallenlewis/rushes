@@ -24,7 +24,9 @@ Invariants:
 - A no to an ``answer`` row holds for that same answer for good; taking a yes back is a no too (``ask_again``).
   Test: tests/test_storyboard_habits.py::test_a_no_is_remembered
 - ``rushes.keep_style`` asks the same rules (``changes_for``) about one finished video, with its own, stricter reading
-  of what counts there. ``propose`` never reads who made a correction.
+  of what counts there.
+- A value that the start page worked out, or that a program set last, is nobody's correction.
+  Test: tests/test_start.py::test_untouched_projects_teach_nothing
 """
 
 from __future__ import annotations
@@ -64,7 +66,30 @@ def take_record(take: Path, profile: str) -> dict | None:
     edits = _read(take / "edits.json")
     if not log and not (take / "_rushes" / profile).is_dir():
         return None
-    return {"take": take.name, "profile": edits.get("profile") or {}, "log": log, "answers": answers_of(take)}
+    values = {k: v for k, v in (edits.get("profile") or {}).items() if k not in _not_theirs(take, edits["profile"])}
+    return {"take": take.name, "profile": values, "log": log, "answers": answers_of(take)}
+
+
+def _not_theirs(take: Path, values: dict[str, Any]) -> set[str]:
+    """The values of a take that no person chose: worked out by the start page, or last set by a program."""
+    from . import edit_log  # noqa: PLC0415
+    from .serve import start  # noqa: PLC0415
+
+    made = start.worked_out(take)
+    out = {k for k in values if k in made and made[k] == values[k]}
+    if not (take / edit_log.LOG).is_file():
+        return out
+    try:
+        history = edit_log.load(take)
+        state = edit_log.add_up(**history)
+    except (OSError, RushesError):
+        return out
+    off = {*state["undone"], *state["waiting"]}
+    last = {}
+    for op in history["operations"]:
+        for c in op.get("set") or [] if op["op"] not in off else []:
+            last[c["entry"].removeprefix("profile/")] = op["by"]
+    return out | {k for k in values if last.get(k, "person") != "person"}
 
 
 def answers_of(take: Path) -> dict[str, tuple[str, str]]:

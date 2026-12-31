@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from ..broll import FLASH_S
+from .follow import EDGE_S, HOLD_SLACK_S, MIN_S
 from .follow import close as close  # there, so that the sound step reads no more than that
 from .follow import window as window
 
@@ -41,8 +42,6 @@ def _over(b: dict) -> list[dict]:
 def laid(beats: list[dict], rows: list[dict]) -> list[dict]:
     """Every picture over the kept parts on the clock of the video: ``{beat, seen, at, end, early, late}``. ``early`` and
     ``late``: where the build has it, which starts and ends a picture with its part when it is close to that."""
-    from .follow import EDGE_S, HOLD_SLACK_S  # noqa: PLC0415
-
     by_id, out = {b["id"]: k for k, b in enumerate(beats)}, []
     for r in rows:
         if not r["keep"] or r["id"] not in by_id:
@@ -92,8 +91,6 @@ def _run_on(beats: list[dict], rows: list[dict], a: dict, b: dict, length: dict[
     """The first picture goes on until the second one starts, also over the start of the next part. Else why not: its file is too
     short, or a shot that is still to be filmed, or a part too short for any picture, lies between. Where only a moment of the next part would be left for it
     (``follow.MIN_S``: the build shows no picture for less), the second picture starts with that part instead."""
-    from .follow import MIN_S  # noqa: PLC0415
-
     first, gap = a["seen"], b["at"] - a["end"]
     begin, row = float(first.get("from") or 0.0), {r["id"]: r for r in rows}
     until, lasts = b["at"], b["at"] - row[beats[b["beat"]]["id"]]["from"]
@@ -142,14 +139,11 @@ def _run_on(beats: list[dict], rows: list[dict], a: dict, b: dict, length: dict[
 
 
 def _leave_out(beats: list[dict], a: dict, b: dict, why: str) -> None:
+    from .edits import over  # noqa: PLC0415
+
     beat, gone = beats[b["beat"]], b["seen"]
     rest = [s for s in _over(beat) if s is not gone]
-    own = beat["seen"].get("otherwise") or {"kind": "speaker"}
-    if rest:
-        first, *more = [{x: v for x, v in s.items() if x not in ("more", "otherwise")} for s in rest]
-        beat["seen"] = first | ({"more": more} if more else {}) | {"otherwise": own}
-    else:
-        beat["seen"] = own
+    beat["seen"] = over(beat["seen"].get("otherwise") or {"kind": "speaker"}, rest)
     word = f' at "{gone["start"]["word"]}"' if gone.get("start") else ""
     _say(beat, f"{_name(gone)} is left out{word}: it would come {b['at'] - a['end']:.1f} s after {_name(a['seen'])}, and "
          f"{why}.")  # fmt: skip
