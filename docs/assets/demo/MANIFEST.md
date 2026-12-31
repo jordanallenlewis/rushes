@@ -61,7 +61,9 @@ the pictures.
 On 2026-12-28 the maintainer approved the comparison for the README. On 2026-12-30 the maintainer asked for the new
 official graphics of the website in the README, which include the film at the top. The comparison shows an identifiable
 person in the NASA interview and falls under the exception to the usual requirement for a written release. The speaker
-in the film at the top comes from a stock clip.
+in the film at the top comes from a stock clip. Mixkit's licence allows use, changes and distribution in projects. The
+clip is neither CC0 nor public domain, so it is an exception to the repository's media rule. The repository's
+Apache-2.0 licence does not cover the clip itself.
 Gill's Jupiter image requires credit under CC BY and falls outside the repository's usual CC0 or
 public-domain rule. The [source](https://science.nasa.gov/photojournal/jupiter-marble/) gives no licence version.
 
