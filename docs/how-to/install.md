@@ -258,7 +258,7 @@ Extras add optional features. To change them, see [Add a part, update](#add-a-pa
 | `cut`, `audio`, `thumbs`, `graphics`, `cards`, `publish`, `agent` | Alternative cut engine, loudness tools, better thumbnails, on-screen text reading (RapidOCR, Tesseract) for graphics, cards, YouTube upload, MCP server | named in the stage and how-to pages |
 | `cinetic`, `llm-anthropic`, `generate-local` | Cinetic Studio renderer, Anthropic model provider, local image generation | named in the stage and how-to pages |
 | `audiotag` | Naming the kinds of sound in an audio library (ONNX Runtime) | `rushes style audio` |
-| `cuda`, `rocm`, `directml`, `apple` | GPU backends for your vendor | [Hardware](../hardware.md) |
+| `cuda`, `rocm`, `webgpu`, `directml`, `apple` | GPU backends for your vendor | [Hardware](../hardware.md) |
 | `gpu` | PyTorch for skin and bokeh frames on a GPU | [Hardware](../hardware.md) |
 | `all` | `asr`, `align`, `cut`, `audio`, `ocr`, `matte`, `face`, `thumbs`, `graphics`, `cards`, `publish`, `hub`. Not `serve`, `lan`, `discovery`, `agent`, `audiotag`, `cinetic`, `llm-anthropic`, `generate-local`, `gpu` or a vendor's GPU extra. | |
 

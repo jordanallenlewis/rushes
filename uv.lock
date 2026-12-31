@@ -2789,6 +2789,34 @@ wheels = [
 ]
 
 [[package]]
+name = "onnxruntime-webgpu"
+version = "1.27.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "flatbuffers" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "packaging" },
+    { name = "protobuf" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8a/ab/eb352b2c4a437e3140942ec6abb2d3bf2625516d05ade613eb1a7982b1db/onnxruntime_webgpu-1.27.0-cp311-cp311-macosx_14_0_arm64.whl", hash = "sha256:f39aec2f3e252dd445759065e1a7cd11f910fc87ce5de6e2edb1846ef7020034", size = 24068177, upload-time = "2026-06-15T22:35:17.935Z" },
+    { url = "https://files.pythonhosted.org/packages/ad/ad/06acbf27460bcb2fa51e08239323d58f3d1b9ddd89f22d6d01a2f785b0f4/onnxruntime_webgpu-1.27.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:142eb8bdb803c58117bf64164d201f43180bc87229cac14b590aa4ea79e0f70b", size = 25149948, upload-time = "2026-06-15T22:35:56.36Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/5e/6ee7c7b1ba1dd207d63e9666ffedb07ed085a0d84e9fa140898d1d6545d0/onnxruntime_webgpu-1.27.0-cp311-cp311-win_amd64.whl", hash = "sha256:c2de23fb6bb775f86d2eef57e3cac6f885d16289a84e6232d2e78803f84f38c5", size = 27224981, upload-time = "2026-06-15T22:39:40.803Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/1f/be670672fa0dc367fd28113b5e410a6e71cb6ee66c188ed1a8eb1439c941/onnxruntime_webgpu-1.27.0-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:8e6c43281318283a31977ebe752e7b0454db9b2dc42c768ac88641952357196a", size = 24081620, upload-time = "2026-06-15T22:35:21.112Z" },
+    { url = "https://files.pythonhosted.org/packages/24/11/6cd5f840be97819cbd172bacc1868726ab5fa54ceaaa79508c5a64e61233/onnxruntime_webgpu-1.27.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:fe5e49e00ad71bc667316d57670bfbf525438783d4a3468e0d337314ec985cbe", size = 25163729, upload-time = "2026-06-15T22:35:58.969Z" },
+    { url = "https://files.pythonhosted.org/packages/df/28/016260c51c877ba5b3eba823b43107e894659e73e0ecf250eb07e801e3c2/onnxruntime_webgpu-1.27.0-cp312-cp312-win_amd64.whl", hash = "sha256:7ef99275b13e8cb9584bd0db7a6f00ebf76095601eeccf7d34749b89ee991c19", size = 27226899, upload-time = "2026-06-15T22:39:44.206Z" },
+    { url = "https://files.pythonhosted.org/packages/19/73/b087b915380a99c8fe84959799d7b7bff0fa03c13b886906f775fc8e1f18/onnxruntime_webgpu-1.27.0-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:3f4d31350f9dc2c9b03b395c14c80cd95969522c9a6f27b59896916a959c3a18", size = 24082339, upload-time = "2026-06-15T22:35:23.754Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/4e/782b2457b863e1748866b82d918323e61c2d0108a01906a278e7a86a3a55/onnxruntime_webgpu-1.27.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:3eb30b487d2b428d2e5c1ac538177ab6336cce9b204197135dc5a16753b0258e", size = 25163821, upload-time = "2026-06-15T22:36:01.95Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/f3/6294f9617e97035771593d604729a420a848150054cc1c422a47a4915412/onnxruntime_webgpu-1.27.0-cp313-cp313-win_amd64.whl", hash = "sha256:c45377099fcf23ae87427eb52e2b1d35415cabb4e3419dc645f9ee08f730e9aa", size = 27228326, upload-time = "2026-06-15T22:39:47.64Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/f0/d747a7e6c44d6ea8f55e08cae985f17ea058cea8b90e91df09d1fdb109c0/onnxruntime_webgpu-1.27.0-cp313-cp313t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:1d0e46a803baa5c62cad4b53f33d30515e1a645647e6aa77d2c95053bee020a0", size = 25165158, upload-time = "2026-06-15T22:36:04.785Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/04/b36b2e5ed90d451b185d49e06db2652f479388d91465ccfb8cf360eaf704/onnxruntime_webgpu-1.27.0-cp314-cp314-macosx_14_0_arm64.whl", hash = "sha256:decc71e86fbb6cd81247d87ada213059a512a0b0b633c78f0b719cae2f8ceee7", size = 24082285, upload-time = "2026-06-15T22:35:26.63Z" },
+    { url = "https://files.pythonhosted.org/packages/72/f2/35a7e0053122e10297c2550ae1478c614fc171b9ad21ee8a7ab3749f8098/onnxruntime_webgpu-1.27.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:864c9a9f241c3b9971051b1ff995ef7c26d9bee922b02bcf259db1eb8bdf74fd", size = 25164913, upload-time = "2026-06-15T22:36:07.76Z" },
+    { url = "https://files.pythonhosted.org/packages/b2/d2/46b21b90c87e78857b98c273d05656b3eec12f6211fa4cc2d28e98caa704/onnxruntime_webgpu-1.27.0-cp314-cp314-win_amd64.whl", hash = "sha256:e60e9f37d419d5276268b01cb6dcf1cd7e8e31f2399258749fef996871e0972e", size = 27961214, upload-time = "2026-06-15T22:39:50.74Z" },
+    { url = "https://files.pythonhosted.org/packages/22/af/b681388de1e8dae1f4a7b8dd4a1e0d38f646079833ab0878e9c87308559c/onnxruntime_webgpu-1.27.0-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:12b6d41c1f7339272e6c40e4d46f95e50d4e48db8a12eeb2ee25868bfd1b7db2", size = 25164953, upload-time = "2026-06-15T22:36:10.738Z" },
+]
+
+[[package]]
 name = "opencv-contrib-python"
 version = "5.1.0.95"
 source = { registry = "https://pypi.org/simple" }
@@ -4010,6 +4038,9 @@ serve = [
 thumbs = [
     { name = "pymatting" },
 ]
+webgpu = [
+    { name = "onnxruntime-webgpu", marker = "platform_machine != 'ARM64' and platform_machine != 'aarch64'" },
+]
 
 [package.dev-dependencies]
 desktop-cuda = [
@@ -4068,6 +4099,7 @@ requires-dist = [
     { name = "onnxruntime-directml", marker = "sys_platform == 'win32' and extra == 'directml'", specifier = ">=1.18" },
     { name = "onnxruntime-gpu", marker = "extra == 'cuda'", specifier = ">=1.18" },
     { name = "onnxruntime-rocm", marker = "sys_platform == 'linux' and extra == 'rocm'", specifier = ">=1.18" },
+    { name = "onnxruntime-webgpu", marker = "python_full_version >= '3.11' and platform_machine != 'ARM64' and platform_machine != 'aarch64' and extra == 'webgpu'", specifier = ">=1.27" },
     { name = "opencv-python-headless", specifier = ">=4.9" },
     { name = "pillow", specifier = ">=10.0" },
     { name = "playwright", marker = "extra == 'cards'", specifier = ">=1.66.1,<1.67" },
@@ -4097,7 +4129,7 @@ requires-dist = [
     { name = "websockets", marker = "extra == 'serve'", specifier = ">=14" },
     { name = "zeroconf", marker = "extra == 'discovery'", specifier = ">=0.154.1" },
 ]
-provides-extras = ["asr", "cut", "audio", "cinetic", "matte", "ocr", "audiotag", "align", "face", "thumbs", "graphics", "cards", "publish", "llm-anthropic", "generate-local", "gpu", "agent", "discovery", "lan", "hub", "cuda", "rocm", "directml", "apple", "all", "serve"]
+provides-extras = ["asr", "cut", "audio", "cinetic", "matte", "ocr", "audiotag", "align", "face", "thumbs", "graphics", "cards", "publish", "llm-anthropic", "generate-local", "gpu", "agent", "discovery", "lan", "hub", "cuda", "rocm", "directml", "webgpu", "apple", "all", "serve"]
 
 [package.metadata.requires-dev]
 desktop-cuda = [

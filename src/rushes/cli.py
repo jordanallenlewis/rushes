@@ -3798,7 +3798,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--landmarker", help="doctor sync: face_landmarker.task override (default: models registry)")
     p.add_argument(
         "--accel",
-        choices=["auto", "cpu", "cuda", "rocm", "vulkan", "vaapi", "qsv", "amf", "metal", "videotoolbox", "directml", "openvino"],
+        choices=[
+            "auto",
+            "cpu",
+            "cuda",
+            "rocm",
+            "vulkan",
+            "vaapi",
+            "qsv",
+            "amf",
+            "metal",
+            "videotoolbox",
+            "directml",
+            "webgpu",
+            "openvino",
+        ],
     )
     p.add_argument(
         "--taste", "--profile", dest="profile", metavar="TASTE", help="taste whose stage plan to show (default talking-head)"

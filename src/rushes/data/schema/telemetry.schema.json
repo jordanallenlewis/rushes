@@ -50,7 +50,7 @@
     "paired": {
       "type": "array",
       "maxItems": 8,
-      "items": {"enum": ["cpu", "cuda", "rocm", "coreml", "directml", "openvino", "mps", "silent"]},
+      "items": {"enum": ["cpu", "cuda", "rocm", "coreml", "directml", "webgpu", "openvino", "mps", "silent"]},
       "description": "How many paired devices do people use together, and of what kind? One entry per device; `silent` did not answer."
     },
     "footage": {
@@ -103,7 +103,7 @@
             "description": "Which step is this row about?"
           },
           "device": {
-            "enum": ["cpu", "cuda", "rocm", "coreml", "directml", "openvino", "mps", "vaapi", "qsv", "videotoolbox", "amf", "paired", "together", "other"],
+            "enum": ["cpu", "cuda", "rocm", "coreml", "directml", "webgpu", "openvino", "mps", "vaapi", "qsv", "videotoolbox", "amf", "paired", "together", "other"],
             "description": "Which kind of device did the step run on? `paired` is another device, `together` is this one and a paired one."
           },
           "makers": {

@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from rushes.engines.birefnet_graph import NATIVE_OPSET, native_form, native_supported
+from rushes.engines.birefnet_graph import NATIVE_OPSET, native_form, native_supported, webgpu_form
 
 onnx = pytest.importorskip("onnx")
 ort = pytest.importorskip("onnxruntime")
@@ -117,3 +117,20 @@ def test_unexpected_tiles_are_left_alone():
 )
 def test_native_operators_need_a_recent_onnxruntime(version, native):
     assert native_supported(version) is native
+
+
+def test_the_webgpu_form_gives_the_same_result_without_a_long_split_or_a_sum(tmp_path):
+    from onnx import helper
+
+    model, _ = _model(3)
+    out = model.graph.output[0].name
+    last = next(n for n in model.graph.node if out in n.output)
+    last.output[0] = "before"
+    model.graph.node.append(helper.make_node("Sum", ["before", "before", "before"], [out], name="total"))
+    path = tmp_path / "model.onnx"
+    onnx.save_model(model, str(path))
+    new = onnx.load_model_from_string(webgpu_form(path))
+    assert not {"Sum", "Split", "Unsqueeze"} & {n.op_type for n in new.graph.node}
+    x = np.random.default_rng(9).normal(size=(1, 3, SIDE, SIDE)).astype(np.float32)
+    for was, now in zip(_run(model, x), _run(new, x), strict=True):
+        assert np.allclose(was, now, atol=1e-6)

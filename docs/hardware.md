@@ -24,7 +24,7 @@ on the processor while the chosen GPU was free.
 
 | Key | Values |
 |---|---|
-| `hardware.accel` | `auto`, `cpu`, `cuda`, `rocm`, `vulkan`, `vaapi`, `qsv`, `amf`, `metal`, `videotoolbox`, `directml`, `openvino`, `mps`: where models run |
+| `hardware.accel` | `auto`, `cpu`, `cuda`, `rocm`, `vulkan`, `vaapi`, `qsv`, `amf`, `metal`, `videotoolbox`, `directml`, `webgpu`, `openvino`, `mps`: where models run |
 | `hardware.encode` | `auto` (default), `cpu`, `cuda`, `vaapi`, `qsv`, `amf`, `videotoolbox`: the delivery encoder, apart from `accel` |
 | `hardware.schedule` | `dag` (default: stages start as soon as their inputs exist) or `serial` |
 | `hardware.parallel` | stages at once on the CPU lane; 0 (default) = a quarter of the cores, 1 to 4 |
@@ -152,12 +152,18 @@ $USER, then log out and back in`.
 | Vendor | Encode | ASR | Models | Install |
 |---|---|---|---|---|
 | NVIDIA | `h264_nvenc`, `hevc_nvenc`, `av1_nvenc` (RTX 40+) | faster-whisper CUDA, whisper.cpp `-DGGML_CUDA=1` | ONNX Runtime CUDA EP | `pip install "rushes[cuda]"` (CUDA 13 for ONNX Runtime, cuBLAS 12 for speech) |
-| AMD | VAAPI on Linux (`h264_vaapi`, `hevc_vaapi`, `av1_vaapi` on RDNA3+), AMF on Windows | whisper.cpp `-DGGML_VULKAN=1` or `-DGGML_HIP=1` | ONNX Runtime ROCm / MIGraphX | `pip install "rushes[rocm]"` (wheels from AMD's index; see ONNX Runtime docs) |
-| Intel | QSV or VAAPI | whisper.cpp CPU / Vulkan / SYCL | CPU on Linux (no engine uses OpenVINO yet), DirectML on Windows | `pip install "rushes[directml]"` on Windows |
+| AMD | VAAPI on Linux (`h264_vaapi`, `hevc_vaapi`, `av1_vaapi` on RDNA3+), AMF on Windows | whisper.cpp `-DGGML_VULKAN=1` or `-DGGML_HIP=1` | ONNX Runtime WebGPU (Vulkan) on Linux, DirectML on Windows; ROCm / MIGraphX if you build it | `pip install "rushes[webgpu]"` on Linux, `"rushes[directml]"` on Windows |
+| Intel | QSV or VAAPI | whisper.cpp CPU / Vulkan / SYCL | CPU on Linux (no engine uses OpenVINO yet; `rushes[webgpu]` is not tried there), DirectML on Windows | `pip install "rushes[directml]"` on Windows |
 | Apple | VideoToolbox | whisper.cpp (Metal by default), mlx-whisper (roadmap) | ONNX Runtime CoreML EP | `pip install "rushes[apple]"` |
 | CPU | libx264, libx265, SVT-AV1 | faster-whisper int8, whisper.cpp | ONNX Runtime CPU | `pip install "rushes[asr]"` |
 
 Windows DirectML: `pip install "rushes[directml]"`.
+
+`rushes[webgpu]` replaces the plain ONNX Runtime: remove it first (`pip uninstall onnxruntime`), both use one folder. On
+a Radeon AI PRO R9700, cutting out a person takes 0.6 seconds a picture instead of 7.9, and the depth of 32 pictures 0.4
+instead of 5.4, with the same result as on the processor. The sound classes stay on the processor, because WebGPU gets
+them wrong. On the same card (RDNA 4) the ROCm build of ONNX Runtime 1.22 was fast and wrong, so compare it before you
+use it.
 
 ### Desktop app
 

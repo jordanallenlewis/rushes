@@ -98,6 +98,9 @@ MAX_FP16_ALPHA_DIFF = 64 / 255
 ALPHA_HEALTH_VERSION = 4
 BEST_EDGE_VERSION = 2  # close-up selection, blending and guidance in Best edge range keys and timings
 MAX_HEALTH_COMPARISONS = 2
+# WebGPU has no whole-number gather, so the sampling positions of the 20 deformable convolutions are worked out on the
+# processor: 13 to 15 % of a run (Radeon AI PRO R9700). A frame still takes 0.6 s there instead of 7.9.
+WEBGPU_CPU_SHARE = 0.2
 BLACK_ALPHA = 0.05  # an alpha that nowhere exceeds this is all black
 _FP16_LOCK = threading.Lock()
 _NUMERIC_LOCK = threading.Lock()
@@ -485,6 +488,14 @@ def _new_session(model: Path, source: Path, backend: str, threads: int, cuda_alg
     from ..hardware import cuda_arena_limit_mib, gpu_memory_mib, model_backend, ort_session  # noqa: PLC0415
 
     low = model_backend(backend) == "cpu"
+    if model_backend(backend) == "webgpu":
+        from .birefnet_graph import webgpu_form  # noqa: PLC0415
+
+        try:
+            graph = webgpu_form(model)
+        except ImportError as e:
+            raise EngineError("unavailable", "matte/birefnet on WebGPU needs onnx", fix="pip install 'rushes[matte]'") from e
+        return ort_session(model, [backend], threads=threads, graph=graph, cpu_share=WEBGPU_CPU_SHARE)
     if model_backend(backend) != "cuda":
         return ort_session(model, [backend], low_memory=low, threads=threads)
     cuda = {
@@ -905,7 +916,7 @@ def _name(ctx: EngineCtx) -> str:
 @MATTE.engine(
     "matte/birefnet",
     licence="MIT",
-    backends=("cuda", "rocm", "coreml", "directml", "cpu"),
+    backends=("cuda", "rocm", "coreml", "directml", "webgpu", "cpu"),
     params=PARAMS,
     unit="range",
     overlap_s=OVERLAP_S,
