@@ -9,8 +9,9 @@ import pytest
 
 from rushes.artifacts import read_artifact
 from rushes.stages import spokentype as st
-from rushes.storyboard import approve, bind, edits, large_type, pins, read
+from rushes.storyboard import approve, bind, check, edits, large_type, pins, read
 
+from .conftest import answer, became
 from .test_spokentype_stage import FPS, ONE, SENTENCE, run  # noqa: F401 - run is a fixture
 
 WORDS = [{"w": w, "t0": 0.5 + 0.22 * i, "t1": 0.7 + 0.22 * i} for i, w in enumerate(SENTENCE.split())]
@@ -64,7 +65,7 @@ def test_the_render_stands_where_the_storyboard_did(board):
     shown = got["parts"]["b1"]
     assert shown and got["style"]["fonts"] == "editorial"
     doc, rows = follow(ctx, said)
-    assert {r["state"] for r in rows} == {"followed"} and len(rows) == len(shown) + 1
+    assert {became(r) for r in rows} == {"followed"} and len(rows) == len(shown) + 1
     assert [" ".join(w["text"] for w in g["words"]) for g in doc["groups"]] == [g["text"] for g in shown]
     for g, s in zip(doc["groups"], shown):
         assert g["box"] == pytest.approx(s["box"], abs=2e-3)
@@ -88,8 +89,8 @@ def test_a_place_taken_in_the_full_picture_is_left_and_said(board, monkeypatch):
 
     monkeypatch.setattr(st, "look", crowded)
     doc, rows = follow(ctx, said)
-    first = next(r for r in rows if r["key"] == "b1/type0")
-    assert first["state"] in ("adjusted", "not_possible") and first["why"]
+    approved, _, _ = _approved(approve.parts_of(DOC, {}, said), ctx)
+    assert {became(r) for r in rows} == {"followed"} and not check.missing(ctx, "spokentype", approved), "no fault"
     assert all(g["box"][1] != pytest.approx(y, abs=1e-3) for g in doc["groups"] if g["w0"] == 0)
 
 
@@ -102,7 +103,7 @@ def test_a_change_by_hand_shows_in_both(board):
     doc, rows = follow(ctx, said, entry)
     assert " ".join(w["text"] for w in doc["groups"][0]["words"]) == "Something else entirely"
     assert doc["groups"][0]["box"] == pytest.approx(first["box"], abs=2e-3)
-    assert next(r for r in rows if r["key"] == "b1/type0")["state"] == "followed"
+    assert became(next(r for r in rows if r["key"].startswith("b1/type:"))) == "followed"
 
 
 def test_a_block_turned_off_is_in_neither(board):
@@ -297,7 +298,7 @@ def test_an_edited_block_moves_after_rejection_or_keeps_its_words_in_captions(bo
     moved, rows = follow(ctx, said, entry)
     g = moved["groups"][0]
     assert " ".join(w["text"] for w in g["words"]) == text and g["box"] != first["box"]
-    assert next(r for r in rows if r["key"] == "b1/type0")["state"] == "adjusted"
+    assert became(next(r for r in rows if r["key"].startswith("b1/type:"))) == "followed"
     ctx.w("qa-heal.json").write_text(json.dumps({"type": [{**bad, "box": [0, 0, 1, 1]}]}))
     left, rows = follow(ctx, said, entry)
     assert not left["groups"] and "caption" in left["skipped"][0]["why"]
@@ -310,3 +311,129 @@ def test_an_edited_block_moves_after_rejection_or_keeps_its_words_in_captions(bo
     assert " ".join(w[2] for w in shown).startswith(text)
     for ext in ("srt", "vtt"):
         assert text in ctx.o(f"captions.{ext}").read_text(encoding="utf-8")
+
+
+def test_the_approval_answer_is_restored_with_the_words(ctx_factory, monkeypatch):
+    from rushes import kept, pipeline
+
+    ctx = ctx_factory()
+    stage = pipeline.load_stages()["spokentype"]
+    monkeypatch.setattr(kept, "FREE_GB", 0)
+    st._empty(ctx, "off", "off")
+    ask = {"id": "part", "key": "part/type0"}
+    pins.record(ctx, stage.name, [ask])
+    pipeline._record_produced(ctx, stage.name, "first", {}, stage)
+    pipeline.mark(ctx, stage.name, "done", key="first")
+    kept.before_writing(ctx, stage)
+    pins.record(ctx, stage.name, [ask], {ask["key"]: "missing"})
+    assert kept.bring_one(ctx, stage, "first")
+    assert read_artifact(ctx.w("followed/spokentype.json"), "followed")["rows"] == [answer(ask)]
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"off": True},
+        {"text": "New words"},
+        {"shift": 0.1},
+        {"size": 0.9},
+        {"words": 5},
+        {"big": 1},
+        {"lines": [2, 2, 3]},
+        {"place": [0.3, 0.7]},
+    ],
+)
+def test_review_changes_only_the_named_large_words(board, edit):
+    ctx, _, said = board()
+    (ctx.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "type": [{"t": 0.5, **edit}]}))
+    doc, rows = follow(ctx, said)
+    approved, assignments, ingest = _approved(approve.parts_of(DOC, {}, said), ctx)
+    assert not check.missing(ctx, "spokentype", approved)
+    docs = {n: read_artifact(ctx.w(f"{n}.json"), n) for n in ("words", "edl", "ingest", "type")}
+    docs |= {"edits": dict(ctx.edits()), "run": ctx.outdir}
+    cut = [answer(a) for a in bind.pins_of(approved, assignments, ingest)["cut"]]
+    result = check.match(approved, docs, {"cut": cut, "spokentype": rows}, None, {})
+    assert not result["faults"] and result["states"][rows[1]["key"]] == ("off" if edit.get("off") else "done")
+    stale = docs | {"edits": {"type": [{"t": 0.5, "text": "Not made"}]}}
+    assert check.match(approved, stale, {"cut": cut, "spokentype": rows}, None, {})["faults"] == 1
+    assert [d["key"] for d in result["differences"]] == [rows[1]["key"]]
+    if "words" in edit:
+        assert doc["groups"][0]["w1"] + 1 == edit["words"]
+    if edit.get("text"):
+        docs["type"]["groups"][0]["words"][0]["text"] = "Other"
+        assert check.match(approved, docs, {"cut": cut, "spokentype": rows}, None, {})["faults"] == 1
+    if edit.get("off"):
+        assert not any(g["w0"] == 0 for g in doc["groups"])
+        (ctx.take / "edits.json").unlink()
+        assert check.missing(ctx, "spokentype", approved)
+
+
+@pytest.mark.parametrize("loss", ["scene", "clip", "empty clip", "overlay", "master", "words", "moment"])
+def test_large_words_need_their_own_drawing(board, loss):
+    from rushes.artifacts import write_artifact
+
+    ctx, _, said = board()
+    doc, rows = follow(ctx, said)
+    approved, assignments, ingest = _approved(approve.parts_of(DOC, {}, said), ctx)
+    docs = {n: read_artifact(ctx.w(f"{n}.json"), n) for n in ("words", "edl", "ingest")}
+    docs |= {"edits": {}, "run": ctx.outdir, "type": doc, "master": {"overlay_ids": [s["id"] for s in doc["scenes"]]}}
+    cut = [answer(a) for a in bind.pins_of(approved, assignments, ingest)["cut"]]
+    judge = lambda: check.match(approved, docs, {"cut": cut, "spokentype": rows}, None, {})["faults"]  # noqa: E731
+    assert not check.missing(ctx, "spokentype", approved) and not judge()
+    clip = ctx.outdir / doc["scenes"][0]["clip"]
+    if loss == "scene":
+        doc["scenes"] = []
+    elif loss == "clip":
+        clip.unlink()
+    elif loss == "empty clip":
+        clip.write_bytes(b"")
+    elif loss == "overlay":
+        ctx.w("overlays/spokentype.json").unlink()
+    elif loss == "master":
+        docs["master"]["overlay_ids"] = []
+    elif loss == "words":
+        doc["groups"][0]["words"][0]["text"] = "Other"
+    else:
+        doc["groups"][0]["f0"] += 45
+    write_artifact(ctx.w("type.json"), "type", doc)
+    assert judge()
+    if loss != "master":  # the finished video comes later than this step
+        assert "the large words" in check.missing(ctx, "spokentype", approved)[0]
+
+
+def test_repeated_opening_has_its_own_large_words(board):
+    from rushes.artifacts import write_artifact
+    from rushes.stages.cut import timeline
+
+    ctx, _, said = board()
+    (body,) = approve.parts_of(DOC, {}, said)
+    opening = body | {"again": True, "id": "open"}
+    approved, rows, ingest = _approved([opening, body], ctx)
+    asks = bind.pins_of(approved, rows, ingest)["spokentype"]
+    pins.write(ctx.work, {"spokentype": asks})
+    edl = read_artifact(ctx.w("edl.json"), "edl")
+    edl["pieces"].insert(0, edl["pieces"][0] | {"cold_open": True})
+    edl["runtime"] = timeline(edl["pieces"], FPS)
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    st.spokentype(ctx)
+    assert not check.missing(ctx, "spokentype", approved)
+    doc = read_artifact(ctx.w("type.json"), "type")
+    assert [g["id"] for g in doc["groups"]] == [a["key"] for a in asks[1:]]
+    (ctx.take / "edits.json").write_text(
+        json.dumps({"schema": "rushes.edits/2", "type": [{"t": 0.5, "ask": asks[1]["key"], "off": True}]})
+    )
+    st.spokentype(ctx)
+    assert not check.missing(ctx, "spokentype", approved)
+    doc = read_artifact(ctx.w("type.json"), "type")
+    assert [g["id"] for g in doc["groups"]] == [a["key"] for a in asks[2:]]
+    doc["groups"].pop()
+    write_artifact(ctx.w("type.json"), "type", doc)
+    assert check.missing(ctx, "spokentype", approved)
+
+
+def test_large_word_history_identifies_a_repeated_opening():
+    from rushes.edit_log import key_of
+
+    keys = {key_of("type", {"t": 0.5, "ask": f"{name}/type0"}) for name in ("open", "b1")}
+    assert len(keys) == 2
+    assert key_of("type", {"t": 0.5}) == "0.5"

@@ -33,10 +33,24 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import edit_log, hearing, languages, origin, pages, plugin_catalogue, plugin_preferences, procs, sdr, speech_model, util
+from .. import (
+    edit_history,
+    edit_log,
+    hearing,
+    languages,
+    origin,
+    pages,
+    plugin_catalogue,
+    plugin_preferences,
+    procs,
+    sdr,
+    speech_model,
+    util,
+)
 from ..broll import INSERT_DEFAULTS
 from ..cache import atomic_write, file_lock, read_text_shared, rush_hashes
 from ..contract import RushesError
@@ -45,6 +59,7 @@ from ..footage import sources
 from ..scenes.numbers import T
 from ..storyboard import approve, drawn, edits, films, in_time, large_type, numbers, offers, plugins, read, strategy
 from ..storyboard import pages as named
+from ..storyboard.as_made import as_made
 from ..update_catalogue import folder as updates_folder
 from ..util import jsonable, log, now
 from . import guard
@@ -131,11 +146,13 @@ class Boards:
                 p.unlink(missing_ok=True)
 
     def board(
-        self, run: Path, prof: str, entries: dict, rev: str | None = None, *, read_only: bool = False, take: Path | None = None
-    ) -> tuple[dict, str, str] | None:
+        self, run: Path, prof: str, entries: dict, rev: str | None = None, *, read_only: bool = False, take: Path | None = None,
+        profile: Any = None,
+    ) -> tuple[dict, str, str] | None:  # fmt: skip
         """(document, its rev, the newest rev): the version asked for, else the one the person works on, else the newest.
         ``take``: its clips are fitted to the words of their parts as they are now (``in_time.fitted``); who only reads the
-        words of a storyboard leaves it out."""
+        words of a storyboard leaves it out. ``profile``: what no step can make with these settings is changed or left out, and
+        said (``as_made``): what is shown for approval, and what is compared with one."""
         new = self._doc(run / "work/storyboard/proposal.json") if read_only else self.newest(run)
         if new is None:
             return None
@@ -146,7 +163,13 @@ class Boards:
                 doc, shown = got[0], want
         doc = edits.pictured(doc, entries)
         if take is not None:
-            doc = in_time.fitted(doc, entries, self.said(take, doc, shown, self.files(take, prof)))
+            files = self.files(take, prof)
+            said = self.said(take, doc, shown, files)
+            doc = in_time.fitted(doc, entries, said)
+            if profile is not None:
+                profile, asked = approve.settings(take, run, profile), approve.asked_of(doc, entries, said)
+                length = partial(self._length_of, take, run, profile, files)
+                doc = as_made(doc, entries, said, profile, length, _first(doc, files), take) | {"asked": asked}
         return doc, shown, new[1]
 
     def runs_on(self, run: Path) -> bool:
@@ -279,6 +302,12 @@ class Boards:
             known = files.get(row["file"]) or {}
             row |= in_time.ways(row["file"], prof, known.get("run")) | ({"looked": True} if known.get("looked") else {})
         return out
+
+    def _length_of(self, take: Path, run: Path, prof: Any, files: dict[str, dict], name: str) -> float | None:
+        if name in files:
+            return files[name]["duration"]
+        path, _ = self._there(take, run, prof).get(name, (None, ""))
+        return self._seconds(path) if path else None
 
     def _seconds(self, path: Path) -> float | None:
         from ..media import format_duration, probe  # noqa: PLC0415
@@ -500,7 +529,7 @@ def view(
     history = history or {"start": {}, "operations": []}
     entries = edit_log.add_up(**history)["entries"]
     fixed = language != "auto" or entries.get("profile/transcribe.language", "auto") != "auto"
-    doc, shown, newest = boards.board(run, prof, entries, rev, take=take)  # type: ignore[misc]
+    doc, shown, newest = boards.board(run, prof, entries, rev, take=take, profile=p)  # type: ignore[misc]
     said = boards.said(take, doc, shown, files)
     offered = offers.find(doc, entries, said, p, have)
     plays: dict[str, set[int]] = {}
@@ -514,7 +543,6 @@ def view(
     doc = _saved_language(doc, said)
     non_english = any(languages.base(s.get("confirmed")) != "en" for s in doc["made"].get("languages", {}).values())
     captions = p is None or drawn.visible_captions(p, entries) is not None
-    why: dict[str, str] = {}
     first = _first(doc, files)
     frame = _frame(p, entries, first)
     tall = frame["height"] > frame["width"] if frame else _tall(doc, files)
@@ -535,8 +563,8 @@ def view(
         **({"type": large} if large else {}),
         "captions": edits.captions_of(doc, said, tall=tall, fits=fits, fps=float(first.get("fps") or 30)) if captions else {},
         **({"caption_fonts": styles} if styles else {}),
-        "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), boards.films.on(take, p), take, why),
-        "numbers": {"tables": numbers.tables(take), "parts": numbers.view(doc, entries, why, take)},
+        "scenes": drawn.scenes_of(doc, said, entries, p, _first(doc, files), boards.films.on(take, p), take),
+        "numbers": {"tables": numbers.tables(take), "parts": numbers.view(doc, entries, take)},
         **({"frame": frame} if frame else {}),
         "files": files,
         "pictures": have,
@@ -833,6 +861,8 @@ def edit(
         files = boards.files(take, prof)
         said = boards.said(take, doc, rev, files)
         by_op = {r["op"]: r for r in history["operations"]}
+        sent = {r["op"] for r in rows}
+        off = edit_history.out_of_force([r for r in history["operations"] if r["op"] not in sent])
         for row in rows:
             if plugin_change(row):
                 if (
@@ -843,7 +873,8 @@ def edit(
             edits.check(doc, said, row)
             if "set" in row and (needs := {*row.get("needs", []), *edits.leans(entries, row["set"])}):
                 row["needs"] = sorted(needs)
-            if any(by_op[k]["by"] == "file" for k in edit_log.undoes(row) if k in by_op):
+            # one that is undone already only stays so (`edit_history.put_back`)
+            if any(by_op[k]["by"] == "file" and k not in off for k in edit_log.undoes(row) if k in by_op):
                 raise RushesError("usage", "This was changed outside the storyboard.", fix="Change it back where it was made.")
             for change in row.get("set", []):
                 want = (change.get("to") or {}).get("rev") if change["entry"].startswith("storyboard/") else None

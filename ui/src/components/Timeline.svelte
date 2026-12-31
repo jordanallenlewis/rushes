@@ -18,6 +18,8 @@
     /** A change of it waits to be applied. */
     changed?: boolean;
   }
+  /** The name a mark is read out by: it always holds the words written on it, so that both can be asked for. */
+  export const spoken = (m: Marker) => (!m.short || m.label.toLowerCase().includes(m.short.toLowerCase()) ? m.label : `${m.short}: ${m.label}`);
   export const TIMELINE = { min: 140, max: 360, base: 200 };
   const STORE = 'rushes.timeline.height';
 </script>
@@ -440,7 +442,7 @@
     data-mark={m.id}
     style="left:{(a / dur) * 100}%;{b > a ? `width:${((b - a) / dur) * 100}%` : ''}"
     title={m.timed ? `${m.label}. Drag to move it, drag its end to make it longer or shorter` : m.label}
-    aria-label={m.label}
+    aria-label={spoken(m)}
     tabindex="-1"
     onpointerdown={(e) => layerDown(e, m, 'move')}
     onpointermove={move}
@@ -459,7 +461,7 @@
     data-mark={m.id}
     style={place}
     title={m.label}
-    aria-label={m.label}
+    aria-label={spoken(m)}
     tabindex="-1"
     onclick={() => onmarker?.(m.id)}
   >{#if (m.t1 - m.t0) * pxPerS >= 48}{m.short ?? m.label}{/if}</button>
@@ -481,7 +483,7 @@
   </div>
 {/if}
 
-<section class="tl" class:sizing={!!sizing} class:tracks={tracks.length > 0} aria-label="Timeline" style:--tl-h="{Math.max(height, tracks.length ? 140 + tracks.length * 25 : 0)}px" style:--tracks={tracks.length || 1}>
+<section class="tl" class:sizing={!!sizing} class:tracks={tracks.length > 0} class:both={twoRows && !tracks.length} aria-label="Timeline" style:--tl-h="{Math.max(height, tracks.length ? 140 + tracks.length * 25 : 0)}px" style:--tracks={tracks.length || 1}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div class="grip" role="separator" aria-orientation="horizontal" aria-label="Height of the timelines" aria-valuemin={TIMELINE.min} aria-valuemax={TIMELINE.max} aria-valuenow={height} tabindex="0" onpointerdown={sizeDown} onpointermove={sizeMove} onpointerup={() => (sizing = null)} onpointercancel={() => (sizing = null)} ondblclick={() => setHeight(TIMELINE.base)} onkeydown={sizeKey}></div>
   <div class="rows">
@@ -604,7 +606,7 @@
           {#each segments as seg, k (k)}
             <div class="stretch" class:live={!!cutDrag || running} style={segStyle(k)}>
               {#each wordsNear as { w, i } (i)}
-                {#if segOf((w[0] + w[1]) / 2) === k}<i style="left:{pct(w[0])};width:calc({pct(Math.max(w[1] - w[0], 0.04))} - 1px)">{#if (w[1] - w[0]) * pxPerS >= 30}{w[2]}{/if}</i>{/if}
+                {#if segOf((w[0] + w[1]) / 2) === k}{@const fits = (w[1] - w[0]) * pxPerS >= w[2].length * 6.2 + 10}<i class:thin={!fits} style="left:{pct(w[0])};width:calc({pct(Math.max(w[1] - w[0], 0.04))} - 1px)">{#if fits}{w[2]}{/if}</i>{/if}
               {/each}
             </div>
           {/each}
@@ -657,14 +659,16 @@
 </section>
 
 <style>
-  .tl { position: relative; flex: none; height: var(--tl-h); min-height: 0; padding: var(--s-2) var(--s-5) var(--s-2) 0; border-top: 1px solid var(--c-line); background: var(--c-surface); --lab: 88px; --over: 40px; --gap: 3px; }
+  .tl { position: relative; flex: none; height: var(--tl-h); min-height: 0; padding: var(--s-2) var(--s-5) var(--s-2) 0; border-top: 1px solid var(--c-line); background: var(--c-surface); --lab: 88px; --over: 32px; --gap: 3px; --marks: 28px; }
+  /* two rows of decisions: each bar keeps the 20 px a hand can hit */
+  .tl.both { --marks: 42px; }
   .grip { position: absolute; z-index: 4; top: -4px; right: 0; left: 0; height: 8px; cursor: row-resize; touch-action: none; }
   .grip::after { content: ''; position: absolute; top: 3px; right: 0; left: 0; height: 2px; background: transparent; transition: background-color var(--m-fast) var(--ease); }
   .grip:hover::after, .sizing .grip::after { background: var(--c-line-strong); }
   .grip:focus-visible { outline: none; }
   .grip:focus-visible::after { background: var(--c-focus); }
   .rows { display: grid; grid-template-columns: var(--lab) minmax(0, 1fr); grid-template-rows: var(--over) minmax(0, 1fr); row-gap: var(--gap); height: 100%; }
-  .detail { grid-column: 1 / -1; display: grid; grid-template-columns: var(--lab) minmax(0, 1fr); grid-template-rows: 20px minmax(20px, 1fr) 24px 28px 16px; row-gap: var(--gap); min-height: 0; }
+  .detail { grid-column: 1 / -1; display: grid; grid-template-columns: var(--lab) minmax(0, 1fr); grid-template-rows: 20px minmax(20px, 1fr) 24px var(--marks) 16px; row-gap: var(--gap); min-height: 0; }
   .lab { align-self: center; padding-left: var(--s-5); color: var(--c-faint); font-size: var(--fs-micro); font-weight: 600; letter-spacing: 0.06em; line-height: var(--lh-micro); text-transform: uppercase; white-space: nowrap; }
   .overview { position: relative; overflow: hidden; border-radius: var(--r-xs); background: var(--c-raised); cursor: ew-resize; touch-action: none; }
   .overview svg { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -690,7 +694,7 @@
   .overview svg, .tick, .viewport { transition: opacity var(--m-panel) var(--ease); }
   @media (prefers-reduced-motion: reduce) { .blk, .blk span, .overview svg, .tick, .viewport { transition: none; } }
   /* decision ticks: kept is solid, unsure is broken, rejected is hollow */
-  .tick { position: absolute; top: 12px; bottom: 12px; width: 2px; margin-left: -1px; background: var(--c-faint); }
+  .tick { position: absolute; top: 8px; bottom: 8px; width: 2px; margin-left: -1px; background: var(--c-faint); }
   .tick.kept { background: var(--c-text); }
   .tick.unsure { background: repeating-linear-gradient(var(--c-warning) 0 3px, transparent 3px 5px); }
   .tick.rejected { background: transparent; box-shadow: inset 0 0 0 1px var(--c-faint); width: 4px; margin-left: -2px; }
@@ -734,10 +738,12 @@
   .handle::after { content: ''; position: absolute; inset: -8px -12px -8px -2px; }
   .handle.out::after { inset: -8px -2px -8px -12px; }
   .words i { position: absolute; top: 3px; bottom: 3px; overflow: hidden; padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--c-hover); color: var(--c-muted); font-size: var(--fs-micro); font-style: normal; line-height: 18px; white-space: nowrap; }
+  /* a word with no room for its letters is a quiet tick at the foot, not an empty box */
+  .words i.thin { top: auto; bottom: 3px; height: 2px; padding: 0; background: var(--c-line-strong); }
   /* one span per decision; its fill says its state: kept is solid, unsure has a broken edge, rejected is hollow and struck through; the one you picked has the ring in your colour */
-  .mark { position: absolute; top: 4px; height: 20px; min-width: 4px; overflow: hidden; padding: 0 var(--s-2); border: 0; border-radius: var(--r-xs); background: color-mix(in srgb, var(--c-faint) 40%, var(--c-raised)); color: var(--c-text); font-size: var(--fs-micro); line-height: 20px; text-align: left; text-overflow: ellipsis; white-space: nowrap; box-shadow: inset 1px 0 0 var(--c-raised); transition: background-color var(--m-fast) var(--ease); }
-  .two .mark { top: 1px; height: 12px; line-height: 12px; }
-  .two .mark.low { top: 15px; }
+  .mark { position: absolute; top: 4px; height: 20px; min-width: 4px; overflow: hidden; padding: 0 var(--s-2); border: 0; border-radius: var(--r-xs); background: color-mix(in srgb, var(--c-faint) 40%, var(--c-raised)); color: var(--c-text); font-size: var(--fs-sm); line-height: 20px; text-align: left; text-overflow: ellipsis; white-space: nowrap; box-shadow: inset 1px 0 0 var(--c-raised); transition: background-color var(--m-fast) var(--ease); }
+  .two .mark { top: 0; }
+  .two .mark.low { top: 22px; }
   .mark.point { width: 4px; margin-left: -2px; padding: 0; background: var(--c-faint); }
   .mark.kept { background: color-mix(in srgb, var(--c-text) 62%, var(--c-raised)); color: var(--c-bg); }
   .mark.kept.point { background: var(--c-text); }
@@ -779,7 +785,7 @@
     .handle::before { content: ''; position: absolute; left: 2px; width: 10px; top: 0; bottom: 0; border-radius: var(--r-xs); background: var(--c-text); box-shadow: var(--e-pop); }
     .handle.moved { background: transparent; }
     .handle.moved::before { background: var(--c-you); }
-    .detail { grid-template-rows: 20px minmax(44px, 1fr) 24px 28px 16px; }
+    .detail { grid-template-rows: 20px minmax(44px, 1fr) 24px var(--marks) 16px; }
     .tracks .detail { grid-template-rows: 20px minmax(44px, 1fr) 24px repeat(var(--tracks), 22px) 16px; }
     .mark.timed.current { pointer-events: auto; } /* a finger picks a layer first, then drags it */
     .mark .end { width: 28px; }

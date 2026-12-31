@@ -107,14 +107,14 @@ export interface NeedsYou {
   covers: string;
   /** The sign-off to give; null when something else comes first. */
   group: SignoffGroupName | null;
-  /** The one thing to do: sign the group off, approve the storyboard, or build (changes come first, or all is signed). */
-  next: 'sign' | 'board' | 'build';
+  next: 'sign' | 'board' | 'build' | 'retry';
   /** The question is answered already, elsewhere: nothing is left but to go on. */
   resumes?: true;
   steps: { group: SignoffGroupName; label: string; state: 'signed' | 'current' | 'next' | 'stale' }[];
 }
 
 export interface Failure {
+  storyboardMissing?: boolean;
   checks?: FailedCheck[];
   /** #684: the failed checks of a final check, by what fixes them; the most failures first. */
   groups?: CheckGroup[];
@@ -244,7 +244,8 @@ export function checkName(name: string): string {
     privacy_reocr: 'private details in the picture',
     align_coverage: 'words matched to the sound',
     master_speech: 'speech in the finished video',
-    master_speech_timing: 'speech timing in the finished video',
+    master_speech_timing: 'captions against the voice',
+    sound_in_place: 'sound out of sync',
     broll_seams: 'visible edges around a clip',
     skin_change_mean: 'skin changed too much',
   };
@@ -303,8 +304,9 @@ function makeFailure(r: RunView, lastSecs: Record<string, number>, video: boolea
     : 'Rushes stopped before this part of the edit was ready.');
   return {
     title,
-    said: finalCheck ? checksSaid(gates.length, video) : title,
-    why,
+    said: error?.storyboard_missing ? r.storyboardIssues?.[0] || error.message : finalCheck ? checksSaid(gates.length, video) : title,
+    storyboardMissing: error?.storyboard_missing,
+    why: error?.storyboard_missing ? [...(r.storyboardIssues ?? []).slice(1), error.fix].join(' ') : why,
     stoppedAt: r.lastT == null ? '' : new Date(r.lastT * 1000).toISOString(),
     ranSecs: runSeconds(r),
     kept: { done: r.doneCount, total: r.order.length },
@@ -340,9 +342,13 @@ function signoffHold(r: RunView, signoff: SignoffStatus | null, held: boolean): 
   return gate || (held && r.failed === 'render') ? signoffNeed(signoff) : null;
 }
 
-/** The run stopped before the first heavy step because the storyboard is not approved (review.storyboard). */
+/** An older server used a stage error for a missing approval. */
 const BOARD_FIRST = 'The storyboard comes first';
 function boardHold(r: RunView): NeedsYou | null {
+  if (r.waitsFor?.storyboard_missing) {
+    const [first, ...more] = r.storyboardIssues ?? []; // one step at a time says what it misses: the first is the title, the others follow
+    return { title: first || r.waitsFor.message, covers: [...more, r.waitsFor.fix].join(' '), group: null, next: 'retry', steps: [] };
+  }
   if (!r.ended || r.ok !== false) return null;
   if (r.waitsFor?.waits_for === 'storyboard') return { title: 'Waiting for you to approve the storyboard', covers: r.waitsFor.message, group: null, next: 'board', steps: [] };
   const error = r.order.map((name) => r.stages[name]?.error).find((e) => e?.kind === 'gate_failed' && e.title === BOARD_FIRST);
@@ -400,6 +406,8 @@ export function summarize(i: {
     kind = 'checking';
   } else if (i.starting) {
     kind = i.paused ? 'paused' : 'starting';
+  } else if (i.active && i.paused && !r.ended && (hold?.next === 'retry' || failure?.storyboardMissing)) {
+    kind = 'paused'; // what still runs beside the missing item was paused
   } else if (hold) {
     kind = 'needs-you';
     needsYou = hold;
@@ -439,7 +447,7 @@ export function summarize(i: {
     eta: etaView(r, i.lastSecs, i.now, kind === 'running'),
     warnings: r.gates.filter((gate) => !gate.ok && gate.warn_only).length,
     failure: hold ? null : failure,
-    finishing: kind === 'failed' && !!failure && !r.ended,
+    finishing: !r.ended && (kind === 'failed' || needsYou?.next === 'retry'),
     needsYou,
     ...(i.starting && { starting: true }),
   };

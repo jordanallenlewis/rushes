@@ -17,6 +17,7 @@ afterwards. For current behaviour read the [stage pages](../../stages/README.md)
 | [plugins.md](plugins.md) | Plugin installation, storyboard choices and checks in the finished video |
 | [onboarding.md](onboarding.md) | Onboarding: from install to a finished first video |
 | [profile-sharing.md](profile-sharing.md) | Profile sharing: share, rate and improve editing styles |
+| [studio-interface.md](studio-interface.md) | Studio interface: what the audit found and what to change |
 | [v0.3-AUD.md](v0.3-AUD.md) | Task AUD: audio fixes from the clean-install test (findings 12, 13, 14) |
 | [v0.3-BR1.md](v0.3-BR1.md) | Task BR1: B-roll inserts (a short clip over part of a long A-roll) |
 | [v0.3-CI2.md](v0.3-CI2.md) | Task CI2: clean-install findings 4-7 |

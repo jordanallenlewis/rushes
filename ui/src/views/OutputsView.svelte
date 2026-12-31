@@ -444,7 +444,7 @@
 
     <section class="pane" aria-label={current?.label ?? 'Preview'}>
       <header class="head">
-        <h2>{current?.label ?? 'Outputs'}</h2>
+        <h1 class="sr-only">Outputs</h1><h2>{current?.label ?? 'Outputs'}</h2>
         {#if file}<span class="fname mono">{fileName(file.path)}</span><span class="dim num">{bytes(file.size)}</span>{/if}
         <div class="sp"></div>
         {#if more.length}<ProjectMenu label="More for {file ? fileName(file.path) : 'this output'}" items={more} down />{/if}
@@ -636,10 +636,10 @@
   .what { display: flex; align-items: center; gap: var(--s-3); flex: none; white-space: nowrap; }
   .detail { flex: 1; min-width: 0; overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); text-align: right; text-overflow: ellipsis; white-space: nowrap; }
   .emenu [aria-disabled='true'] .detail { color: var(--c-faint); }
-  .stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; background: var(--c-bg); }
+  .stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; background: var(--c-media-bg); }
   .stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   /* place-items also centres the children of a block box: back to normal for the panes that scroll */
-  .stage.scrolls { display: block; place-items: normal; overflow: auto; padding: var(--s-8); }
+  .stage.scrolls { background: var(--c-bg); display: block; place-items: normal; overflow: auto; padding: var(--s-8); }
   .stage.text { background: var(--c-surface); }
   .stage.empty { background: var(--c-surface); }
 

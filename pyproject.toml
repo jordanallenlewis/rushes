@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rushes"
-version = "0.4.7"
+version = "0.4.7.1"
 description = "Rushes is a free, open-source video editor that runs AI on your own machine: you steer every edit, or let it run hands-off. It runs on a CPU and is faster with a GPU."
 # readme: README.md with repository-relative links and images made absolute for PyPI (hatch-fancy-pypi-readme, below)
 dynamic = ["readme"]
@@ -87,6 +87,7 @@ hub = ["cryptography>=42"]                           # Apache-2.0 OR BSD-3-Claus
 cuda = ["faster-whisper>=1.2", "requests>=2.32", "onnxruntime-gpu>=1.18"]   # NVIDIA: CTranslate2 CUDA + ONNX Runtime CUDA EP
 rocm = ["onnxruntime-rocm>=1.18; platform_system == 'Linux'"]  # AMD ROCm EP (wheels from AMD's index; see docs/hardware.md)
 directml = ["onnxruntime-directml>=1.18; platform_system == 'Windows'"]
+webgpu = ["onnxruntime-webgpu>=1.27; python_version >= '3.11' and platform_machine != 'aarch64' and platform_machine != 'ARM64'"]  # MIT; ONNX Runtime on Vulkan (Linux) or Direct3D 12 (Windows): AMD and Intel cards without ROCm
 apple = ["onnxruntime>=1.18"]                        # CoreML EP ships in the default macOS wheel
 all = ["rushes[asr,align,cut,audio,ocr,matte,face,thumbs,graphics,cards,publish,hub]"]
 serve = ["starlette>=1.11.2", "uvicorn>=0.58.0", "websockets>=14", "segno>=1.6", "cryptography>=42"]  # BSD-3 x3, BSD-3 (QR), Apache-2.0 OR BSD-3 (the signed list of shared styles); scripts/licence_check.py

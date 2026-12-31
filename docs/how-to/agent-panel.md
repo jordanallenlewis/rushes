@@ -38,6 +38,19 @@ your first message. An open question leaves the box free for ordinary conversati
 Before a long update, the proposal names the change and estimates the time from earlier runs when it can.
 For example, “Bigger captions” shows “Captions 15 % larger”. The reply tells you what changed.
 
+Type `#` to list the tastes on this computer, including shared tastes you added. Type part of a name,
+move with **↑** and **↓**, then press **Enter** or **Tab** to insert it. **Escape** closes the list.
+Names with spaces get quotes, as in `#"My cuts"`. Delete the name or use **Remove taste** to take it out.
+In a storyboard title such as “Title: Episode #1”, the hash stays in the title.
+
+“Tighter in #vlog” shortens pauses relative to the vlog taste. The reply names the taste. Your next
+request uses the project’s usual taste with the edits you kept. If a name is missing, Rushes leaves the
+video alone. A taste for one request works on the cut, not on a part of the storyboard.
+
+To use a taste across the video, send “Use #vlog”. Rushes asks before applying the taste because
+it may need to remake many parts. **Apply taste** copies the creative settings this project can change.
+Taste locks, services and sign-off stay as they are. **Undo** takes the change back.
+
 Each model request includes the editing skills, your taste rules and your earlier choices. Only older
 messages drop out as the conversation grows. Answers can quote footage and earlier replies. For a change,
 the model gets only your side of the conversation and decision references, actions and values you chose.

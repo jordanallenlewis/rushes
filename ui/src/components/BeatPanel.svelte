@@ -28,7 +28,7 @@
   const words = $derived(part.cut ? tokens(b.doc!, beat, said, part) : []);
   const laid = $derived(part.keep ? laidOver(beat, part).length : 0);
   /** The pictures have rows of their own below. */
-  const seen = $derived.by(() => { const all = seenLines(beat, b.now!.title); return laid ? { missing: false, lines: all.lines.slice(laid) } : all; });
+  const seen = $derived.by(() => { const all = seenLines(beat); return laid ? { missing: false, lines: all.lines.slice(laid) } : all; });
   const unit = $derived(said?.words.length ? 'one word' : 'half a second');
   const asks = $derived(b.doc!.questions.filter((q) => b.doc!.beats[q.beat - 1]?.id === id && part.keep));
   const can = (side: 'start' | 'end', by: number) => step(beat, said, part, side, by) !== null;

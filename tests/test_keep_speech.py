@@ -12,6 +12,7 @@ from rushes.stages.retakes import retakes
 from rushes.stages.transcribe import sentences_from_words
 from rushes.storyboard import board, propose, read
 
+from .conftest import became
 from .storyboard_look import profile, row, shot, words_of
 from .test_privacy_drops import _scan_cut
 from .test_storyboard_bind import cut_of, heard, rows_of
@@ -128,7 +129,7 @@ def test_approved_board(tmp_path, keep):
     lines = ["Eh, es muy muy fácil.", "¿Lo ves?"]
     ctx, edl, said = cut_of(tmp_path, [{"line": i} for i in keep], lines=lines, **{"transcribe.language": "es"})
     assert said == " ".join(lines[i] for i in keep)
-    assert all(r["state"] == "followed" for r in rows_of(ctx))
+    assert all(became(r) == "followed" for r in rows_of(ctx))
     if keep == [0, 1]:
         assert edl["runtime"] == pytest.approx(edl["source_duration"], abs=1 / edl["fps"])
 

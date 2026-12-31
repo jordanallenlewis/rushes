@@ -106,7 +106,7 @@ def test_a_framing_held_over_from_the_cut_before_ends_near_enough_for_a_shot_wit
 def test_a_scale_a_person_chose_stays_and_a_centre_alone_does_not_hold_the_jump():
     durs = [9.0, 8.0]
     free, _ = _plan(durs, asked_push={"a": 0})
-    at = {"kind": "push-in", "t": next(m["src0"] for m in free.moves if m["piece"] == 0)}
+    at = {"kind": "push-in", "ask": "a", "t": next(m["src0"] for m in free.moves if m["piece"] == 0)}
     chosen, _ = _plan(durs, asked_push={"a": 0}, vetoes=[at | {"scale": 1.2}])
     assert next(m for m in chosen.moves if m["piece"] == 0)["scale1"] == 1.2  # and qa says so: it is their choice
     centred, _ = _plan(durs, asked_push={"a": 0}, vetoes=[at | {"centre": [0.55, 0.45]}])

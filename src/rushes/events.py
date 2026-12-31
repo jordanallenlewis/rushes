@@ -513,6 +513,7 @@ class Events:
         detail: str = "",
         reportable: bool = False,
         failed_checks: list[dict] | None = None,
+        storyboard_missing: bool = False,
     ) -> None:
         with self._lock:
             s = self._current(stage)
@@ -533,16 +534,27 @@ class Events:
                 detail=detail or None,
                 reportable=reportable or None,
                 failed_checks=failed_checks,
+                storyboard_missing=storyboard_missing or None,
             )
 
-    def held(self, waits_for: str, message: str, fix: str = "", *, group: str | None = None, stage: str | None = None) -> None:
-        """The stage's terminal ``held``: it did not start because a person decides first. ``waits_for`` is ``signoff``
-        (``group``: the sign-off that comes next) or ``storyboard``; nothing failed."""
+    def held(
+        self,
+        waits_for: str,
+        message: str,
+        fix: str = "",
+        *,
+        group: str | None = None,
+        stage: str | None = None,
+        storyboard_missing: bool = False,
+    ) -> None:
+        """The stage waits for sign-off, storyboard approval or a missing approved item."""
         with self._lock:
             s = self._current(stage)
             if s is None:
                 return
-            said = {"waits_for": waits_for, "group": group, "message": message, "fix": fix}
+            said: dict[str, Any] = {"waits_for": waits_for, "group": group, "message": message, "fix": fix}
+            if storyboard_missing:
+                said["storyboard_missing"] = True
             self._held[s] = said
             lane = self._lane.get(s)
             self.emit("held", s, **said, secs=self._close(s), lane=lane)
@@ -558,10 +570,10 @@ class Events:
             return self._errored[0] if stage in self._held and self._errored else stage
 
     def waits_for(self, stage: str | None) -> dict | None:
-        """What a person has to do before ``stage`` starts (``waits_for``, and ``group`` for a sign-off), or None."""
+        """What a person has to do before the run can continue, or None."""
         with self._lock:
             said = self._held.get(stage or "")
-            return {k: said[k] for k in ("waits_for", "group") if said[k]} if said else None
+            return {k: said[k] for k in ("waits_for", "group", "storyboard_missing") if said.get(k)} if said else None
 
     def abort(self, exc: BaseException) -> None:
         """An exception left the runner while stages were open: give every open stage its ``error`` event."""

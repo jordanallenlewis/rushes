@@ -161,6 +161,17 @@ def test_a_thumbnail_is_a_still_of_the_light_read(tmp_path, monkeypatch):
         assert doc["thumbnail"] == {"shot": 1, "file": "talk.mp4", "time": 1.25, "idea": idea}
 
 
+def test_a_thumbnail_comes_from_a_recording_its_step_uses():
+    """The step makes it of the recording that speaks, never of what is laid over it (#1326)."""
+    row = lambda role, **k: {"file": f"{role}.mp4", "role": role, "still": "a.jpg", "still_t": 1.0, "empty": False, **k}  # noqa: E731
+    shots = {1: row("footage"), 2: row("talk"), 3: row("still"), 4: row("talk", still_t=None)}
+    assert set(board.stills(shots)) == {2}
+    assert set(board.stills({k: shots[k] for k in (1, 3)})) == {1}, "nobody speaks: the footage itself"
+    plan = board.Plan()
+    plan.thumbnail = {"shot": 1, "idea": "The lake"}
+    assert board._thumbnail(plan, shots, [], {})["file"] == "talk.mp4"
+
+
 def test_a_title_joins_the_first_line_and_the_promise(tmp_path, monkeypatch):
     st, plan = story(tmp_path)
     asked = by_kind(monkeypatch, story=understood(ending=last(st)),

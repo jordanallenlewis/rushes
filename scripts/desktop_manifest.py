@@ -108,9 +108,18 @@ def _pep440(version: str) -> str:
     return re.sub(r"-?(alpha|beta|rc)\.?(\d+)$", lambda m: {"alpha": "a", "beta": "b", "rc": "rc"}[m[1]] + m[2], version)
 
 
+def app_version(tag: str) -> str:
+    """The version as the apps compare it: they know three numbers, so v0.4.7.1 is 0.4.8-0.1 (scripts/app_version.py)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from app_version import semver  # noqa: PLC0415 (beside this file)
+
+    version = tag.removeprefix("v")
+    return semver(version) if version.count(".") == 3 and "-" not in version else version
+
+
 def share(before: dict | None, tag: str, percent: int) -> int:
     """The share this release is offered to by now, when it is out already; else ``percent``."""
-    if not before or before.get("version") != tag.removeprefix("v"):
+    if not before or before.get("version") != app_version(tag):
         return percent  # nothing there, or the file of another version (which apps read until this one is written)
     kept = before["rollout"]["percent"]
     if type(kept) is not int or not 0 <= kept <= 100:
@@ -121,7 +130,7 @@ def share(before: dict | None, tag: str, percent: int) -> int:
 def make(files: Path, tag: str, percent: int, pubkey: str, now: datetime | None = None, news: str = "") -> dict:
     if not pubkey:
         raise Refused("tauri.conf.json has no updater public key (docs/desktop.md, Signing setup)")
-    version = tag.removeprefix("v")
+    version = app_version(tag)
     platforms = {}
     for ours, theirs in PLATFORMS.values():
         system = ours.split("-")[0]

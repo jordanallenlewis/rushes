@@ -286,11 +286,9 @@ def package(ctx: Ctx) -> None:
     asked = next(iter(pins.asks(ctx, "package")), None)
     named = asked["title"].strip() if asked else ""
     why_not = ""
-    if named and P["title"] and P["title"] != named:
-        why_not = "the taste gives this video its own title (package.title)"
-    elif len(named) > int(P["title_max"]):
+    if len(named) > int(P["title_max"]):
         why_not = f"it is longer than {P['title_max']} characters (package.title_max)"
-    pins.record(ctx, "package", [pins.row(asked, "not_possible" if why_not else "followed", why_not)] if asked else [])
+    pins.record(ctx, "package", [asked] if asked else [], {"title": why_not})
     if why_not:
         named = ""
     cands = (
@@ -315,7 +313,8 @@ def package(ctx: Ctx) -> None:
     desc = describe(P["description"], lead, chapters, B.get("links") or {}, B.get("credits", ""), P.get("hashtags") or [])
     proper = ctx.p("lint.proper") or {}
     for k, v in proper.items():
-        title = re.sub(rf"\b{re.escape(k)}\b", v, title, flags=re.I)
+        if not named:  # an approved title stays as somebody approved it
+            title = re.sub(rf"\b{re.escape(k)}\b", v, title, flags=re.I)
         desc = re.sub(rf"(?<![/.\w]){re.escape(k)}\b", v, desc, flags=re.I)
     ours = desc  # the word rules are for what Rushes writes, not for the names and titles of others
     if credits := found_credits(ctx, owed.MOST - len(desc) - 2):

@@ -2849,6 +2849,10 @@ paths:
         supply the saved reply id in undo and the original profile. Undo restores the affected values without starting
         a run and refuses a conflicting later edit. The three modes return message, reply, rerun_from, next and run.
         The optional undoable flag on a reply is computed from a local undo record beside the Studio settings.
+        In Studio ask and change messages, a separate #name (or #"My taste") names an installed taste for
+        this request. The profile field still identifies the current run. Unknown names get an unchanged reply.
+        A whole-project request such as "Use #vlog" can return {confirm_style, next: null, run: null} without
+        recording or applying anything. After confirmation repeat the request with that name in confirm_style.
         With during: true a change or an undo said while a run works answers 202 with `waiting`; the run picks it up,
         and GET .../thread lists it under `waiting` until then. Questions can read the latest snapshots during a run.
         For a choice, text names the subject and words contains the person's reply for the conversation. A direct write while busy returns 409.
@@ -2863,6 +2867,7 @@ paths:
                 text: {type: string}
                 profile: {type: string}
                 mode: {type: string, enum: [ask, change, undo]}
+                confirm_style: {type: string, description: "The installed taste approved for the whole project in change mode."}
                 words: {type: string, minLength: 1, maxLength: 2000}
                 undo: {type: string}
                 at: {type: number}
@@ -2935,6 +2940,7 @@ paths:
                 op: {type: string, description: "the change or named version; without it undo and redo take the last one, back also takes `start`"}
                 name: {type: string, minLength: 1, maxLength: 80, description: "for `name`: what this state is called"}
                 agreed: {type: array, items: {type: string}, description: "later changes that may be undone with it"}
+                alone: {type: boolean, description: "undo: only this change; every later one stays"}
                 dry: {type: boolean, description: "only say what would happen"}
                 profile: {type: string}
               additionalProperties: false

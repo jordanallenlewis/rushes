@@ -45,7 +45,7 @@ def take(tmp_path, monkeypatch):
     monkeypatch.delenv(detect.DETECT_ENV, raising=False)
     monkeypatch.delenv("RUSHES_AGENT_GUARD", raising=False)
 
-    def proxy(ctx, *, reviewer, **kw):
+    def proxy(ctx, height=480, *, reviewer, **kw):
         return reviewer(pipeline.Ctx(ctx.take, ctx.outdir, ctx.profile), ctx, {"file": "proxy.mp4", "frames": 240, "fps": 24})
 
     def finish(ctx, *args):
@@ -202,7 +202,7 @@ def test_local_draft_and_gated_run(sample_take, monkeypatch):
     monkeypatch.setattr(llm.Provider, "complete", answer)
     monkeypatch.setattr(llm, "probe", lambda *a, **kw: (True, "test"))
     prepare(ctx, ctx.profile, "run-it")
-    assert seen == ["copilot", "copilot", "critic", "critic"]
+    assert seen[:2] == ["copilot", "copilot"] and set(seen[2:]) == {"critic"}  # once for each group of pictures
     assert read_artifact(sample_take / "edits.json", "edits")["captions"]
     ctx.profile.values["llm.provider"] = "none"
     assert pipeline.run(ctx)

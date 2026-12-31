@@ -49,6 +49,13 @@ export class EditHistory {
     return q ? this.step({ action: 'undo', op: q.op, agreed: q.ask.map((a) => a.op) }) : Promise.resolve(false);
   }
 
+  /** The other answer: only this one, the later changes stay. */
+  onlyThis(): Promise<boolean> {
+    const q = this.asking;
+    this.asking = null;
+    return q ? this.step({ action: 'undo', op: q.op, alone: true }) : Promise.resolve(false);
+  }
+
   /** True when the edit changed. A step asked for while another is on its way is left out: its answer moves the list. */
   async step(step: EditStep): Promise<boolean> {
     if (this.busy) return false;

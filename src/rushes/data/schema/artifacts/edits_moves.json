@@ -17,6 +17,7 @@
       "items": {
         "type": "object",
         "properties": {
+          "ask": {"type": "string", "description": "Which approved camera move or dissolve was edited"},
           "kind": {
             "enum": [
               "push-in",

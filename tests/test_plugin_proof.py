@@ -101,7 +101,7 @@ def drawing(ctx_factory):
         docs,
         None,
         {},
-        {"scene": {"n": 1, "title": "An idea"}},
+        {"parts": [{"id": "scene", "n": 1, "title": "An idea"}]},
         {"cut": []},
         "",
     )
@@ -173,7 +173,7 @@ def test_changed_drawing(drawing, change):
         d.cue["f0"] += 5
     else:
         d.master.pop("overlay_proof")
-    assert d.look.wrong("graphics", d.ask, "followed")
+    assert d.look.wrong("graphics", d.ask)
 
 
 @pytest.mark.parametrize("pixels", ["visible", "painted over", "can't read"])
@@ -188,13 +188,13 @@ def test_samples_the_finished_picture(drawing, monkeypatch, pixels):
         return frame if pixels == "visible" else None if pixels == "can't read" else 255 - frame
 
     d.look.film = SimpleNamespace(frame=finished)
-    monkeypatch.setattr(check, "_rgba", lambda path, t: np.full((100, 100, 4), 255, dtype=np.float32))
-    wrong = d.look.wrong("graphics", d.ask, "followed")
+    monkeypatch.setattr(check, "_still", lambda path, t, *_: np.full((100, 100, 4), 255, dtype=np.float32))
+    wrong = d.look.wrong("graphics", d.ask)
     assert len(frames) == 2 and all(15 <= f < 75 for f in frames)
     (row,) = d.look.plugins
-    assert bool(wrong) == (pixels == "painted over")
+    assert bool(wrong) == (pixels != "visible")
     if pixels == "can't read":
-        assert d.look.unsure and row["comparison"] == "Could not tell" and row["similarity"] is None
+        assert "read" in wrong and row["comparison"] == "Could not tell" and row["similarity"] is None
     else:
         assert row["similarity"] == (1 if pixels == "visible" else 0)
 
@@ -233,9 +233,9 @@ def test_recording_requires_agreement_and_first_choice_gate(drawing, ready):
     d.master.update(overlay_ids=[], overlay_proof={})
     _put(d.ctx.outdir, "work/graphics.json", d.doc)
     _put(d.ctx.outdir, "out/master.json", d.master)
-    assert not d.look.wrong("graphics", d.ask, "adjusted")
+    assert not d.look.wrong("graphics", d.ask)
     d.ask["plugin"]["fallback"] = "stop"
-    assert d.look.wrong("graphics", d.ask, "adjusted")
+    assert d.look.wrong("graphics", d.ask)
     r = SimpleNamespace(ctx=d.ctx, info={}, gates={}, notices=[])
     qa.tools_family(r)
     assert r.gates["first_choice"] is (not ready)
@@ -288,8 +288,8 @@ def test_the_panel_without_the_letters_fails(drawing, monkeypatch):
     card = np.full((100, 100, 4), 255, dtype=np.float32)
     card[15:35, 8:80, :3] = 0
     d.look.film = SimpleNamespace(frame=lambda f: np.full((100, 200, 3), 255, dtype=np.float32))
-    monkeypatch.setattr(check, "_rgba", lambda path, t: card)
-    assert "does not show" in d.look.wrong("graphics", d.ask, "followed")
+    monkeypatch.setattr(check, "_still", lambda path, t, *_: card)
+    assert "does not show" in d.look.wrong("graphics", d.ask)
     assert d.look.plugins[0]["comparison"] == "Different"
 
 
@@ -306,7 +306,7 @@ def test_the_agreed_recording_is_checked_at_the_approved_words(drawing, monkeypa
     monkeypatch.setattr(d.look, "_recorded", lambda f: "recorded")
     monkeypatch.setattr(check, "details", lambda frame: (list(range(check.DETAIL)), None))
     monkeypatch.setattr(check, "spots", lambda x, y: (check.KNOWN if change == "none" else 0, None))
-    wrong = d.look.wrong("graphics", d.ask, "adjusted")
+    wrong = d.look.wrong("graphics", d.ask)
     assert bool(wrong) == (change != "none")
     if change != "overlay":
         assert frames == [45]

@@ -145,7 +145,7 @@ jobs:
           case "$version" in *a[0-9]*|*b[0-9]*|*rc[0-9]*) pre=(--prerelease);; esac
           (cd dist && sha256sum -- * > SHA256SUMS)
           latest() { gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name; }
-          final='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          final='^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$'
           previous=$(latest)
           [[ "$previous" =~ $final ]]
           # Never demote a finished release on a rerun.

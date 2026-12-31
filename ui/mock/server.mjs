@@ -16,6 +16,7 @@ import { PROFILE_QUESTIONS, profileDraft, profileExplain, profileSlug, validateD
 import { statusProfile } from './status-profile.mjs';
 import { localModels } from './local-models.mjs';
 import { hub } from './hub.mjs';
+import { styleIn } from '../src/lib/styleMention.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..');
@@ -588,8 +589,8 @@ function filesOf(take) {
   const master = !disk.length && !listed.length && mock.master ? [{ name: path.basename(mock.master), size: 922378, mtime: 1765000000, kind: 'video' }] : [];
   return [...disk, ...listed, ...master, ...(overlay.get(take) ?? [])];
 }
+const baseProfiles = PROFILE_QUESTIONS.find((q) => q.id === 'base_profile')?.choices ?? ['talking-head'];
 route('GET', '/api/profiles', (req, res) => {
-  const base = PROFILE_QUESTIONS.find((q) => q.id === 'base_profile')?.choices ?? ['talking-head'];
   const descriptions = {
     'talking-head': 'One person to camera with clean cuts and captions.',
     'screen-tutorial': 'Screen recording, voice and optional camera.',
@@ -599,7 +600,7 @@ route('GET', '/api/profiles', (req, res) => {
     'short-vertical': 'Creates a vertical edit for short-form video.',
   };
   const facts = (name) => (new URL(req.url, 'http://x').searchParams.get('facts') === '1' ? { facts: { 'render.width': name === 'short-vertical' ? 1080 : 1920, 'render.height': name === 'short-vertical' ? 1920 : 1080, 'picture.fit': /screen|gameplay/.test(name) ? 'pad' : 'crop', 'captions.max_chars': name === 'short-vertical' ? 18 : 32, 'captions.size': name === 'short-vertical' ? 0.056 : 0.078, 'captions.position': name === 'short-vertical' ? 0.708 : 0.879, 'captions.style': name === 'short-vertical' ? 'highlight' : 'clean', 'cut.max_pause': { gameplay: 0.4, 'short-vertical': 0.45, vlog: 0.6 }[name] ?? 0.9 } } : {});
-  send(res, 200, env('profile list', [...base.map((name) => ({ name, description: descriptions[name] ?? '', ...facts(name) })), ...[...mockProfiles.keys()].map((name) => ({ name, description: abouts.get(name) ?? 'Saved profile' }))]));
+  send(res, 200, env('profile list', [...baseProfiles.map((name) => ({ name, description: descriptions[name] ?? '', ...facts(name) })), ...[...mockProfiles.keys()].map((name) => ({ name, description: abouts.get(name) ?? 'Saved profile' }))]));
 });
 const setupDefaults = {};
 const setupStart = () => ({
@@ -1410,13 +1411,23 @@ route('POST', '/api/takes/{take}/thread', async (req, res, { take }) => {
   const key = take + '/' + input.profile;
   const edits = threadEdits.get(key) ?? new Map();
   threadEdits.set(key, edits);
-  const low = input.text.toLowerCase().trim().replace(/[.!]+$/, '');
+  const style = input.mode !== 'undo' && styleIn(input.text);
+  const multiple = style && styleIn(style.without);
+  const missing = multiple || (style && !baseProfiles.includes(style.name) && !mockProfiles.has(style.name));
+  if (style?.whole && !missing && input.mode === 'change' && style.name !== input.profile && input.confirm_style !== style.name) {
+    return send(res, 200, env('thread say', { confirm_style: style.name, next: null, run: null }));
+  }
+  const low = (style?.without ?? input.text).toLowerCase().trim().replace(/[.!]+$/, '');
   const caption = low.match(/^captions: (every sentence|key lines only|off)(?:, instead of .+)?$/);
   const pick = low.match(/^script line 3: use take ([12])$/);
   const removal = input.id && /^remove (this|zoom at \d+:\d\d)$/.test(low);
-  const field = caption ? 'captions.mode' : pick ? 'line 3' : removal ? input.id : low === 'no music' ? 'sound.music' : null;
-  const value = caption ? caption[1] : pick ? pick[1] : 'removed';
-  if (input.mode === 'ask') reply.text = 'I used the recorded edit to check the timing.';
+  const field = style?.whole ? 'style' : caption ? 'captions.mode' : pick ? 'line 3' : removal ? input.id : low === 'no music' ? 'sound.music' : null;
+  const value = style?.whole ? style.name : caption ? caption[1] : pick ? pick[1] : 'removed';
+  if (missing) {
+    reply.status = 'unchanged';
+    reply.text = multiple ? 'Choose one taste per message. Remove the other # names and try again.'
+      : `I can’t find #${style.name} on this computer. Type # to choose an installed taste.`;
+  } else if (input.mode === 'ask') reply.text = 'I used the recorded edit to check the timing.';
   else if (input.mode === 'undo') {
     const prior = messages.find(m => m.id === input.undo && m.undoable);
     const undo = undoEdits.get(key + '/' + input.undo);
@@ -1435,9 +1446,10 @@ route('POST', '/api/takes/{take}/thread', async (req, res, { take }) => {
     edits.set(field, value);
     reply.status = 'applied';
     reply.undoable = true;
-    reply.rerun_from = caption ? 'captions' : pick ? 'retakes' : input.id?.startsWith('move:') ? 'moves' : removal ? 'cut' : 'audio';
-    reply.text = 'Changed: ' + input.text;
+    reply.rerun_from = caption ? 'captions' : pick ? 'retakes' : input.id?.startsWith('move:') ? 'moves' : removal || field === 'style' ? 'cut' : 'audio';
+    reply.text = 'Changed: ' + (style?.without || input.text);
   }
+  if (style && !missing) reply.text = `I used #${style.name}. ${reply.text}`;
   threads.set(take, [...messages, message, reply]);
   send(res, 200, env('thread say', { message, reply, rerun_from: reply.rerun_from ?? null, next: null, run: null }));
 });
@@ -1504,15 +1516,29 @@ function pastStep(take, b) {
   if (b.action === 'undo') {
     if (off.has(b.op)) return { changed: false, say: `Undone already: ${row.say}.` };
     const later = rows.filter((r) => r.set && !off.has(r.op) && r.needs?.some((k) => row.set.includes(k)));
+    if (b.alone) { push({ undo: [b.op] }); return { changed: true, say: [`Undone: ${row.say}.`, ...(later.length ? [`Not in the video until it is back: ${later.map((r) => r.say).join('; ')}.`] : [])].join(' ') }; }
     if (later.some((r) => !(b.agreed ?? []).includes(r.op))) return { changed: false, say: `${row.say}: one later change goes with it.`, ask: later.map((r) => ({ op: r.op, say: r.say, why: 'It needs a sentence that stays, which this change made.' })) };
     push({ undo: [b.op, ...later.map((r) => r.op)] });
     return { changed: true, say: `Undone: ${row.say}${later.length ? ` and ${later.length} later` : ''}.` };
   }
-  const by = row.set ? [...rows].reverse().find((r) => !off.has(r.op) && r.undo?.includes(b.op)) : row;
-  if (!by || off.has(by.op)) return { changed: false, say: 'This is in place already.' };
-  push({ undo: [by.op] });
-  const back = by.undo.map((op) => rows.find((r) => r.op === op)).filter((r) => r.set);
-  return { changed: true, say: `Back in place: ${back.length === 1 ? back[0].say : `${back.length} changes`}.` };
+  if (row.set ? !off.has(row.op) : off.has(row.op)) return { changed: false, say: 'This is in place already.' };
+  if (!row.set) push({ undo: [row.op] });
+  else {
+    const want = new Set([...rows.filter((r) => !r.undo && !off.has(r.op)).map((r) => r.op), row.op]);
+    const lift = [], hold = [];
+    for (;;) {
+      const now = pastOff([...rows, { op: 'hold', undo: hold }, { op: 'lift', undo: lift }]);
+      const above = rows.filter((r) => !now.has(r.op) && r.undo?.some((k) => want.has(k) && now.has(k)));
+      const others = rows.filter((r) => !r.undo && !now.has(r.op) && !want.has(r.op));
+      if (!above.length && !others.length) break;
+      lift.push(...above.map((r) => r.op));
+      hold.push(...others.map((r) => r.op));
+    }
+    for (const undo of [hold, lift]) if (undo.length) push({ undo });
+  }
+  const after = pastOff(rows);
+  const back = rows.filter((r) => r.set && off.has(r.op) && !after.has(r.op));
+  return { changed: true, say: back.length ? `Back in place: ${back.length === 1 ? back[0].say : `${back.length} changes`}.` : 'Nothing is different.' };
 }
 route('GET', '/api/takes/{take}/edits', (req, res, { take }, url) => {
   if (takeOk(res, take, prof(url))) send(res, 200, env('edits list', pastView(take, prof(url))));

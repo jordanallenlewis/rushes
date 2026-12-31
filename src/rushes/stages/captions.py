@@ -15,6 +15,7 @@ its start), never hidden.
 The take's edits.json ``captions`` overrides (``{t, text?, hide?}``, `apply_overrides`) then change or hide single cues.
 
 Invariants:
+- Each approved name is written where its own words play. Test: tests/test_storyboard_follow.py::test_the_full_transcript_uses_each_approved_spelling
 - Both subtitle modes add the intro only to exported tracks. Test: tests/test_captions_edited_words.py::test_subtitle_tracks_follow_the_intro
 - A following cue waits for the large words to leave. Test: tests/test_spokentype_stage.py::test_a_different_caption_waits_for_the_large_words_to_leave
 - Spoken highlights can advance only within a pause in the same piece. Test: tests/test_captions_edited_words.py::test_highlight_follows_voice_after_pause_only
@@ -576,11 +577,16 @@ def source_indices(words: list[dict], pieces: list[dict], trimmed: set[int] | fr
     ]
 
 
-def caption_stream(words: list[dict], edl: dict, items: list[dict], lang: str = "en") -> tuple[list[list], list[int], set[float]]:
+def caption_stream(
+    words: list[dict], edl: dict, items: list[dict], lang: str = "en", names: Collection[dict] = ()
+) -> tuple[list[list], list[int], set[float]]:
     """Start the surviving copy at the first audible attempt, before chunking and cue timing.
-    Keep the source index of the displayed word. Never reach back across a cut."""
+    Keep the source index of the displayed word. Never reach back across a cut. ``names``: what the approved storyboard
+    writes in its own way; a part of such a name is no filler."""
     english = languages.base(lang) == "en"
     skipped = caption_skip(edl) if english else set(edl.get("trimmed_words") or []) | set(edl.get("stray_words") or [])
+    if names:
+        skipped -= set(edl.get("caption_dropped_words") or []).intersection(i for a in names for i in a["indices"])
     pieces = edl.get("pieces") or []
     by_i = {int(w.get("i", i)): w for i, w in enumerate(words)}
     ow, src, starts = [], [], set()
@@ -2866,7 +2872,6 @@ def _emphasis_captions(
 
 @stage(
     "captions",
-    pins=["captions"],
     edits=("captions", "keep"),
     version=9,
     key_values=lambda ctx, values: {**names_key(ctx, values), "keep": sorted(ctx.edits().get("keep") or [])},
@@ -2891,7 +2896,7 @@ def _emphasis_captions(
         "work/voice.wav",
         "work/analysis.json",
         *("work/plan.json", "work/salience.json", "work/moves.json", "work/screen.json", "work/broll.json"),
-        *("work/layout.json", "work/overlays/*.json", "work/pins/*.json", "work/type.json"),
+        *("work/layout.json", "work/overlays/*.json", "work/type.json"),
     ],
     writes=[
         "work/followed/captions.json",
@@ -2915,7 +2920,8 @@ def captions(ctx: Ctx) -> None:
     items = read_artifact(ctx.w("trims.json"), "trims")["items"] if ctx.w("trims.json").exists() else []
     speech = languages.confirmed(ctx)
     lang = languages.base(speech)
-    ow, src_idx, starts = caption_stream(words, edl, items, lang)
+    asked = pins.asks(ctx, "captions")
+    ow, src_idx, starts = caption_stream(words, edl, items, lang, asked)
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
     cfg = caption_cfg(ctx, W, H)
     C = cfg["captions"]
@@ -2938,10 +2944,6 @@ def captions(ctx: Ctx) -> None:
     broll_text, read_names = _read_broll_text(bspans, C) if reads_broll else (None, [])
     listed, seen = listed_names(ctx), [*run_names(ctx), *names_in(str(edl.get("topic") or "")), *read_names]
     joined = correct(ow, src_idx, listed, seen) if lang == "en" else set()
-    asked = pins.asks(ctx, "captions")
-    for a in asked:
-        joined |= follow.spelled(ow, src_idx, a["spelling"], correct)
-    pins.record(ctx, "captions", follow.answers(asked, {}, pins.row))
     if lang == "en":
         settle_capitals(ow, sentence_starts(src_idx, sents), [*listed, *seen])
         remove_pause_commas(ow)
@@ -2958,11 +2960,16 @@ def captions(ctx: Ctx) -> None:
             ow[a:b] = [w[1:] for w in fallback]
             src_idx[a:b] = [w[0] for w in fallback]
 
+    if asked:
+        joined |= follow.spelled(ow, src_idx, asked, edl)
+
     def write_caption_words(display: list[list]) -> None:
         # Chunks share ow's tokens. Change punctuation after grouping and stutter removal, before hand edits.
         if lang == "en" and trimmed:
             remove_filler_commas(ow, src_idx, words, trimmed, items)
         write_artifact(ctx.w("words_out.json"), "words_out", {"words": display, "cut_hash": cut_hash})
+        unsure = "the full transcript hears something else there, so its own words stay"
+        pins.record(ctx, "captions", asked, more={a["key"]: {"note": unsure} for a in asked if not a["indices"]})
 
     if mode != "running":
         write_caption_words(ow)
@@ -3014,6 +3021,7 @@ def captions(ctx: Ctx) -> None:
         veto = {i for t in items if t.get("why") == "veto" for i in range(t["w0"], t["w1"] + 1)}
         keep = {int(sid) for sid in ctx.edits().get("keep") or []}
         veto.update(i for s in sents if s.get("id") in keep for i in range(s["w0"], s["w1"] + 1))
+        veto.update(i for a in asked for i in a["indices"])
         chunks, spans = clean_caption_chunks(
             chunks,
             src_idx,

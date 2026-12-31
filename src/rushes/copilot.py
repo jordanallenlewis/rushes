@@ -134,6 +134,7 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
     report = ctx._shared["copilot"] = {"level": mode, "suggestions": [], "rounds": [], "applied": []}
     attempts = []
     job = "co-pilot"
+    height = max(draft.HEIGHTS) if cfg.get("frames") else draft.DEFAULT_HEIGHT  # captions are judged from the pictures
 
     def review(shared, proxy, video):
         nonlocal job
@@ -143,9 +144,9 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
         with disclosure.bound(shared):
             data, images = draft_review.evidence(critic, *args)
             if not report["rounds"]:
-                _direct(shared, cfg, pack, data, images, report)
+                _direct(shared, cfg, pack, *draft_review.for_direction(data, images), report)
             job = "critic"
-            findings = draft_review.assess(critic, args[1], data, images) if roles.order(critic) else []
+            findings, seconds = draft_review.look(critic, args[1], data, images) if roles.order(critic) else ([], {})
         suggestions = review_pack.draft_findings(findings, pack["captions"])
         # A finding can flag any caption. Only a small spelling fix can write words into the edit.
         originals = {c["id"]: c["text"] for c in pack["captions"]}
@@ -162,11 +163,11 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
         jobs = shared._shared.setdefault("ai_jobs", [])
         jobs[:0] = attempts
         attempts[:] = [a for a in jobs if a["job"] in ("copilot", "critic")]
-        return {"findings": findings, "ai_jobs": roles.attempts(shared)}
+        return {"findings": findings, "look": seconds, "ai_jobs": roles.attempts(shared)}
 
     try:
         tools.confine({"out": str(ctx.outdir), "dest": str(ctx.outdir / "work" / "draft")}, ctx.take)
-        draft.run_draft(ctx, force=force, reviewer=review)
+        draft.run_draft(ctx, height, force=force, reviewer=review)
         proposals = {}
         for suggestion in [*report["suggestions"], *report["rounds"][0]]:
             if decision := suggestion.get("decision"):
@@ -183,7 +184,7 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
                 fresh = Ctx(ctx.take, ctx.outdir, profile)
                 ctx.profile, ctx.own = fresh.profile, fresh.own
                 if any(a["job"] == "critic" and a["outcome"] == "accepted" for a in attempts):
-                    draft.run_draft(ctx, reviewer=review)
+                    draft.run_draft(ctx, height, reviewer=review)
     except (RushesError, OSError, ValueError, KeyError, TypeError) as exc:
         reason = type(exc).__name__
         if isinstance(exc, RushesError) and exc.kind == "missing_tool":

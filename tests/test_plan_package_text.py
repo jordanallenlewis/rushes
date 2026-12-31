@@ -191,6 +191,18 @@ def test_package_without_model_uses_a_transcript_title(sample_run, tmp_path, mon
     assert [d["message"] for d in seen] == ["video title"]
 
 
+@pytest.mark.parametrize("own", ["A tour of {take}", "Another tour of {take}"])
+def test_the_approved_title_wins_over_the_title_of_the_taste(sample_run, tmp_path, monkeypatch, own):
+    from rushes.storyboard import pins
+
+    take = tmp_path / "kitchen"
+    take.mkdir()
+    ctx = _pkg_ctx(take, sample_run.out, **{"package.title": own})
+    monkeypatch.setattr(pins, "asks", lambda _ctx, _step: [{"key": "title", "id": "", "title": "A tour of the kitchen"}])
+    package(ctx)
+    assert read_artifact(ctx.o("meta.json"), "meta")["snippet"]["title"] == "A tour of the kitchen"
+
+
 def test_package_local_proposal_accepted_and_bad_titles_dropped(sample_run, tmp_path, fake):
     fake.replies = [json.dumps({
         "titles": ["A short sample take about this pipeline and its parts", "Watch what happens when the", "x <b>"],

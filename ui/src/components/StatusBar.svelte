@@ -6,8 +6,11 @@
   import Icon from './Icon.svelte';
 
   const st = $derived(shell.status);
+  // a page with nothing to say gets the room instead of an empty strip
+  const says = $derived(!!st || !!shell.lastMessage || commands.hints.length > 0);
 </script>
 
+{#if says}
 <footer class="statusbar">
   <div class="left">
     {#if st}
@@ -23,6 +26,7 @@
     </ul>
   {/if}
 </footer>
+{/if}
 
 <style>
   .statusbar { flex: none; display: flex; align-items: center; gap: var(--s-6); height: var(--w-statusbar); padding: 0 var(--s-5); border-top: 1px solid var(--c-line); background: var(--c-surface); color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }

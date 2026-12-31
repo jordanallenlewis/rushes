@@ -72,7 +72,7 @@ def package() -> ET.Element:
 
 
 def test_versions_install_in_the_order_people_expect():
-    order = "0.3.1 0.4.0a1 0.4.0b1 0.4.0b2 0.4.0b10 0.4.0rc1 0.4.0 0.4.1b1 0.4.1 0.4.10 0.5.0b1 0.5.0 1.0.0".split()
+    order = "0.3.1 0.4.0a1 0.4.0b1 0.4.0b2 0.4.0b10 0.4.0rc1 0.4.0 0.4.0.1 0.4.0.2 0.4.1a1 0.4.1b1 0.4.1 0.4.10 0.5.0b1 0.5.0 1.0.0".split()
     numbers = [tuple(int(n) for n in app_version.msi_version(v).split(".")) for v in order]
     assert numbers == sorted(set(numbers))
     assert all(a <= 255 and b <= 255 and c <= 65535 for a, b, c in numbers), "Windows Installer's own limits"

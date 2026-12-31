@@ -7,6 +7,44 @@ writes them in below.
 
 <!-- changelog fragments go below this line at release -->
 
+## [0.4.7.1] - 2026-12-31
+
+Rushes 0.4.7.1 makes the video you approved, listens to and looks at its own work more closely, and has a calmer studio.
+
+    pip install -U rushes
+
+### Added
+
+- History: an older change can be undone on its own, also when a later one changed the same thing again. The later one stays (`rushes edits undo --only`).
+- Rushes can use AMD graphics cards on Linux without ROCm to cut people out and to measure depth: install `rushes[webgpu]`.
+- Rushes listens to the finished video before you do. Where the sound does not fit the plan, the speech recogniser reads that place again: a word cut off, a word that is gone, a sentence said twice, a word that was taken out but still sounds, a caption that says something else, or sound that slips against the picture is named with its time. A cut that can be moved is moved, and the check says so. A clean video costs about half a second. `qa.listen = false` switches it off; `qa.retranscribe = true` still reads the whole video.
+- The Windows install guide shows the tested PowerShell restart sequence, doctor output, and troubleshooting steps for missing commands.
+- Type `#` in the Agent message box to choose a taste on this computer, including shared ones you added, for one request. Rushes names the taste in its reply and asks before applying it to the whole project.
+
+### Changed
+
+- Draft review and the co-pilot's critic now look at the whole video: at the cuts, graphics, captions and flashes, in pictures large enough to read, and the report says which seconds nobody saw. ([#1346](https://github.com/jordanallenlewis/rushes/pull/1346))
+- The finished video follows the storyboard you approved: titles, chapters, pictures, sounds and cuts. If a step cannot make something you approved, Rushes asks you once instead of leaving it out, and your yes counts only for that one thing.
+- The studio is easier to read: every page has one clear title, project states have their own marks, the picture gets more room on a laptop and a phone, and Keep and Reject look equal. Deleting counts projects instead of edits, and a discarded taste can be brought back.
+
+### Fixed
+
+- A video no longer opens on a few black frames when the speaker is not looking at the camera yet. The first picture is held instead, and the final check passes.
+- When a shared graphics card cannot blur the background or smooth skin yet, Rushes now always says that it needs the graphics filters, also right after that computer started.
+- Rushes checks each approved picture, chart, card, large word, name, chapter and sound when the step that makes it ends, and tries a failed one once more. A change in Review counts only for the item you chose, also after you approve the storyboard again. What the privacy scan took out stays out until a new scan has looked. If a file or a tool is missing, Studio names it and offers Try again and Edit storyboard. If a step finds no way to make an item, for example a card without room beside the face, Rushes asks once whether to continue without it, and the finished work stays. A camera move, a dissolve, a chapter or the sound of the place that cannot be made is noted and holds nothing. An approval stays valid when a setting, the size or a draft differs, and only what you change is asked about again. ([#1326](https://github.com/jordanallenlewis/rushes/pull/1326))
+- History: **Put back** returns the change you name and no other, also when it was undone together with others, and says what really came back.
+- History: a drawn scene or words shown large in `edits.json` no longer make the history of the whole video unreadable.
+- History: a new order, such as swapped shorts, counts as a difference. Going back restores it, comparing two versions names it, and an undo during a run brings it back when the run ends.
+- History: two graphics of the same kind on one sentence are no longer mixed up. Putting one back after a change by hand in `edits.json` keeps both.
+- With background blur, a narrow gap beside a moving arm flickers less as it widens, even with camera noise or soft edges.
+- `rushes edits` refuses an option or a word that does nothing with the action, such as `--dry-run` with `list` or `--only` with `back`, instead of ignoring it.
+
+### Security
+
+- Undoing an edit no longer brings back speech that the privacy scan took out. If you hide private information and used Undo or an earlier version with 0.4.0 to 0.4.7, listen to the finished video again before you share it.
+- After a privacy scan that was stopped, Rushes also refuses a cut from before it when the steps are named in another order or the list of sentences is missing.
+
+
 ## [0.4.7] - 2026-12-30
 
 Rushes 0.4.7 is a small fix release. We recommend it to everyone.
@@ -15,7 +53,7 @@ Rushes 0.4.7 is a small fix release. We recommend it to everyone.
 
 ### Fixed
 
-- Recordings whose picture begins later or ends earlier than the take are now checked at every moment the edit shows them, the cover included.
+- Private information could stay readable in recordings that start late or whose picture ends early, and in covers. A blur now lasts as long as its picture is on screen, and every such moment is checked, the cover included.
 
 
 ## [0.4.6] - 2026-12-30

@@ -13,7 +13,20 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from . import directions, disclosure, edit_history, edit_log, feedback, job_report, origin, settings, standing, thread
+from . import (
+    directions,
+    disclosure,
+    edit_history,
+    edit_log,
+    feedback,
+    job_report,
+    notes,
+    origin,
+    settings,
+    standing,
+    style_mentions,
+    thread,
+)
 from .artifacts import _check, read_artifact, schema_id, write_artifact
 from .cache import EditsLock, RunLock, file_lock
 from .contract import RushesError
@@ -57,10 +70,13 @@ def _choices(run: Path) -> list[dict]:
     return list(rows)
 
 
-def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str | None) -> str:
+def _answer(
+    ctx: Any, text: str, messages: list, at: float | None, selected: str | None, style: style_mentions.Mention | None = None
+) -> str:
     pack_path = ctx.outdir / "work/draft/review.json"
     pack = read_artifact(pack_path, "review_pack") if pack_path.is_file() else {}
-    kept = standing.standing(ctx.take, ctx.outdir, pack, ctx.profile, messages)
+    guidance = style.for_request(ctx.profile) if style else ctx.profile
+    kept = standing.standing(ctx.take, ctx.outdir, pack, guidance, messages)
     provider = Provider({**ctx.profile.section("llm"), "job": "notes", "talk": kept.talk})
     if not provider.enabled:
         where = "Choose a service in Settings"
@@ -81,6 +97,8 @@ def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str
         "choices": _choices(ctx.outdir),
         "edit": [r[2] for r in sorted(rows, key=lambda r: r[:2])[:40]],
     }
+    if style:
+        context["style"] = {"name": style.name, "settings": style.settings}
     if selected and selected.startswith("board:") and (ctx.outdir / "work/storyboard/proposal.json").is_file():
         from . import edit_log  # noqa: PLC0415
         from .serve.storyboard import Boards  # noqa: PLC0415
@@ -114,7 +132,8 @@ def _answer(ctx: Any, text: str, messages: list, at: float | None, selected: str
                 "properties": {"answer": {"type": "string", "minLength": 1, "maxLength": 4000}},
             }
             payload = json.dumps({"context": context, "question": text})
-            return ask_json(provider, system, payload, schema)["answer"]
+            answer = ask_json(provider, system, payload, schema)["answer"]
+            return f"I used #{style.name}. {answer}" if style else answer
         except NoRoom:
             raise
         except LLMError:
@@ -219,6 +238,8 @@ def turn(
     *,
     seen: dict | None = None,
     meant: list[int] | None = None,
+    profile_dirs: list[str] | None = None,
+    confirm_style: str | None = None,
 ) -> dict:
     """``meant``: the sentences a change named when it was said (`directions.named_in`), for one that waited for a run:
     the video may have another last sentence, and other numbers, by now."""
@@ -245,9 +266,19 @@ def turn(
         }
         reply = {"id": f"m{n + 2}", "from": "rushes", "at": stamp, "reply_to": mine["id"]}
         next_run = None
-        if mode == "ask":
+        problem = ""
+        try:
+            style = style_mentions.resolve(text, profile, profile_dirs) if mode != "undo" else None
+        except style_mentions.Unavailable as error:
+            # on the storyboard a # may be part of the words: an unknown name is left to it
+            style, problem = None, "" if (selected or "").startswith("board:") else str(error)
+        if style:
+            text = style.text
+        if problem:
+            reply.update(status="unchanged", text=problem)
+        elif mode == "ask":
             try:
-                reply["text"] = _answer(ctx, text, msgs, at, selected)
+                reply["text"] = _answer(ctx, text, msgs, at, selected, style)
             except NoRoom as error:
                 reply.update(status="noted", text=error.notice)
         elif mode == "undo":
@@ -256,7 +287,17 @@ def turn(
                 raise RushesError("usage", "Unknown change.", fix="Reload the conversation.")
             _undo(ctx, target)
             reply["text"] = "Undone. Run again to update the video."
-        elif selected and selected.startswith("board:"):
+        elif (
+            style
+            and selected
+            and selected.startswith("board:")
+            and (selected != "board:" or not (ctx.outdir / "work/edl.json").is_file())
+        ):
+            reply.update(
+                status="unchanged",
+                text="A taste works on the cut, not on a part of the storyboard. The storyboard has not changed.",
+            )
+        elif not style and selected and selected.startswith("board:"):
             from .storyboard import words as plain  # noqa: PLC0415
 
             fallback = selected == "board:" and (ctx.outdir / "work/edl.json").is_file()
@@ -266,9 +307,24 @@ def turn(
             reply.update(result)
         elif not (ctx.outdir / "work/edl.json").is_file():
             reply.update(status="unchanged", text="I can't change that yet. There is no cut to edit.")
+        elif style and style.whole and not style.settings:
+            reply.update(status="unchanged", text=f"The project already matches the available settings in #{style.name}.")
         else:
+            guidance = style.for_request(profile) if style else profile
             pick = re.fullmatch(r"Script line ([1-9]\d{0,5}): use take ([1-9]\d{0,5})", text, re.I)
-            parsed, note, unknown = thread.read_change(ctx, profile, text, at, selected, msgs, meant=meant)
+            if style and style.whole:
+                if prompt := style.confirmation(confirm_style):
+                    return prompt
+                change = {"profile": style.settings, "say": "Apply the taste to the whole project"}
+                parsed, note, unknown = {"understood": True, "changes": [change]}, None, False
+            else:
+                parsed, note, unknown = thread.read_change(ctx, guidance, text, at, selected, msgs, meant=meant)
+            # "Tighter in #vlog" counts from the taste's value. Saved as that value, so a later apply agrees.
+            if style and note and notes.intent(note["text"]) in notes.STYLE:
+                setting = notes.resolve(note, {}, None, guidance.get, feedback._bounds)
+                if setting["status"] == "applied" and setting["key"] not in (profile.get("locks") or []):
+                    change = {"profile": {setting["key"]: setting["value"]}, "say": setting["say"]}
+                    parsed, note, unknown = {"understood": True, "changes": [change]}, None, False
             unavailable = parsed.get("unavailable")
             if pick or unavailable:
                 parsed, note = {"understood": True, "changes": []}, None
@@ -278,7 +334,7 @@ def turn(
             elif not pick and unknown:
                 try:
                     parsed = directions.parse_to_run(
-                        ctx, profile, text, at=at, selected=selected, llm=True, structure_only=True, messages=msgs
+                        ctx, guidance, text, at=at, selected=selected, llm=True, structure_only=True, messages=msgs
                     )
                     if parsed["understood"]:
                         note = None
@@ -325,6 +381,8 @@ def turn(
                     answer = directions.TRY_CHANGE
                 elif not result["edits_changed"] and (pick or unavailable or result["conflicts"] or words):
                     status, answer, said = "unchanged", "I can't change that yet. The video has not changed.", []
+                if style:
+                    answer = f"I used #{style.name}. {answer}" if status == "applied" else f"I tried #{style.name}. {answer}"
                 reply.update(
                     text=answer,
                     status=status,

@@ -10,12 +10,12 @@
   import { readPref, writePref } from '../lib/prefs';
   import type { Status, Take, TrashEntry } from '../lib/types';
   import { ago, leadRun, runTime, type RunRow } from '../lib/runs';
-  import { DOCS_URL, FIRST_VIDEO_URL, HOME_FILTERS, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, type HomeFilter, type HomeLayout, type ProjectState } from '../lib/home';
+  import { DOCS_URL, FIRST_VIDEO_URL, HOME_FILTERS, fmtBytes, homeLayout, inFilter, markOf, profileName, projectState, stateTone, type HomeFilter, type HomeLayout, type ProjectState } from '../lib/home';
   import { expiresText, projectName, tabTitle, visibleTakes, type ProjectName } from '../lib/projects';
   import { deleteProjects, hideTake, restoreProjects, type DeleteItem, type DeleteTarget } from '../lib/projectActions';
   import { dragLabel, leftZone, projectFromFiles } from '../lib/dropped';
   import { fmtTime } from '../lib/runModel';
-  import { takeSources } from '../lib/sources';
+  import { ROLE_LABEL, takeSources } from '../lib/sources';
   import { shell } from '../lib/shell.svelte';
   import { starting as early } from '../lib/starting.svelte';
   import { uploads } from '../lib/uploads.svelte';
@@ -25,8 +25,8 @@
   import Icon from '../components/Icon.svelte';
   import ProjectMenu from '../components/ProjectMenu.svelte';
   import RenameDialog from '../components/RenameDialog.svelte';
+  import StateMark from '../components/StateMark.svelte';
   import SkimThumb from '../components/SkimThumb.svelte';
-  import SourceList from '../components/SourceList.svelte';
   import DropZone from '../components/start/DropZone.svelte';
   import ExampleDownload from '../components/start/ExampleDownload.svelte';
   import Toolbar from '../components/Toolbar.svelte';
@@ -147,7 +147,12 @@
     const { t, run } = r;
     const length = run?.length ?? takeSources(t).find((s) => s.duration)?.duration; // the video's own, once there is one
     const n = t.sources?.length ?? t.videos.length;
-    return [uploads.busy(t.take) || (!n && uploads.of(t.take).some((u) => u.state === 'elsewhere')) ? 'On its way' : n ? `${n} file${n === 1 ? '' : 's'}` : 'No footage yet', t.profiles.map(profileName).join(', '), length ? fmtTime(length) : '', run && runTime(run) ? ago(runTime(run)) : ''].filter(Boolean).join(' · ');
+    const roles = [...new Set(takeSources(t).filter((s) => s.role !== 'main').map((s) => ROLE_LABEL[s.role]))];
+    const files = uploads.busy(t.take) || (!n && uploads.of(t.take).some((u) => u.state === 'elsewhere')) ? 'On its way' : n ? `${n} file${n === 1 ? '' : 's'}${roles.length > 1 ? ` (${roles.join(', ')})` : ''}` : 'No footage yet';
+    const tastes = t.profiles.map(profileName);
+    // the length and the day first: they are what tells two videos apart, and a narrow card cuts the end.
+    // The folder comes last, where the project is called something else.
+    return [length ? fmtTime(length) : '', run && runTime(run) ? ago(runTime(run)) : '', files, tastes.length > 2 ? `${tastes.length} tastes` : tastes.join(', '), r.named.name !== t.take ? t.take : ''].filter(Boolean).join(' · ');
   }
   function menuOf(r: Row) {
     const { t, run, named } = r;
@@ -183,16 +188,16 @@
 
 {#snippet trailing()}
   {#if takes?.length && listMenu.length}<ProjectMenu label="List options" items={listMenu} down />{/if}
-  {#if app.caps.new_take && takes?.length}<button class="btn" class:primary={!behind} data-command="project.new" title="New project ({newKeys})" onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" />New project</button>{/if}
+  {#if app.caps.new_take && takes?.length}<button class="btn" class:primary={!behind} data-command="project.new" aria-label="New project" title="New project ({newKeys})" onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" /><span>New<span class="long">{' '}project</span></span></button>{/if}
 {/snippet}
 {#snippet status(state: ProjectState)}
-  <span class="state {stateTone(state.kind)}"><i class="dot" aria-hidden="true"></i><span data-testid="project-status">{state.label}</span></span>
+  <span class="state {stateTone(state.kind)}"><StateMark kind={markOf(state.kind)} /><span data-testid="project-status">{state.label}</span></span>
 {/snippet}
 {#snippet title(r: Row, i: number)}
   <h2 id="take-{i}" title={r.named.name}>{r.named.name}</h2>{#if r.named.untitled && r.run}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}
 {/snippet}
 {#snippet meta(r: Row)}
-  <p class="meta">{#if !r.named.untitled && r.named.source !== 'file' && r.run && r.named.name !== r.t.take}<span class="take-id">{r.t.take}{' · '}</span>{/if}{metaText(r)}</p>
+  <p class="meta" title={metaText(r)}>{metaText(r)}</p>
   {#if r.t.note}<p class="left-alone" data-testid="project-note">{r.t.note}</p>{/if}
 {/snippet}
 {#snippet progress(r: Row)}
@@ -209,9 +214,11 @@
 
 <Toolbar crumbs={[{ label: 'Projects' }]} {trailing} />
 {#if !behind && app.caps.example}<ExampleDownload bind:this={example} bind:busy={trying} />{/if}
+<main class="projects">
 <!-- the row is there while the list loads: the cards do not move down when it has come -->
 {#if takes?.length || (takes === null && !failed)}
   <div class="display">
+    <h1>Projects</h1>
     <div class="filters" role="group" aria-label="Show">
       {#each HOME_FILTERS as f (f.id)}
         <button class="chip" aria-pressed={filter === f.id} data-filter={f.id} onclick={() => (filter = f.id)}>{f.label}{#if f.id !== 'all' && counts[f.id]}<span class="num n">{counts[f.id]}</span>{/if}</button>
@@ -228,7 +235,7 @@
     </div>
   </div>
 {/if}
-<main class="home" class:over ondragover={dragOver} ondragleave={(e) => { if (leftZone(e)) over = ''; }} ondrop={drop}>
+<div class="home" role="presentation" class:over ondragover={dragOver} ondragleave={(e) => { if (leftZone(e)) over = ''; }} ondrop={drop}>
   {#if takes === null && !failed}
     <div class="grid" aria-busy="true">{#each [0, 1, 2] as n (n)}<div class="card"><div class="ph skeleton"></div><div class="line skeleton"></div></div>{/each}</div>
   {:else if failed && takes === null}
@@ -253,7 +260,6 @@
       <p class="docs"><a href={FIRST_VIDEO_URL} target="_blank" rel="noopener noreferrer">Your first video</a> · <a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Documentation</a></p>
     </section>
   {:else if takes}
-    <h1 class="sr-only">Projects</h1>
     {#if app.capsLoaded && !app.caps.new_take}<p class="cap-note">Creating projects is not available on this server. Existing projects remain available.</p>{/if}
     {#if !shown.length}
       <p class="none">No project is in this state. <button class="btn sm" onclick={() => (filter = 'all')}>Show all</button></p>
@@ -268,7 +274,6 @@
               <div class="head">{@render title(r, i)}{@render status(r.state)}</div>
               {@render meta(r)}
               {@render progress(r)}
-              {#if r.t.videos.length > 1 || r.t.sources?.length}<div class="sources"><SourceList sources={takeSources(r.t)} compact /></div>{/if}
             </div>
             <div class="actions">{@render actions(r)}</div>
           </article>
@@ -296,6 +301,7 @@
     {/if}
   {/if}
   {#if over}<div class="dropping" role="status"><p><Icon name="upload" size={20} />{msg('drop.project', { files: over })}</p></div>{/if}
+</div>
 </main>
 {#if selecting}
   {@const picked = (takes ?? []).filter((t) => selected.includes(t.take))}
@@ -310,7 +316,9 @@
 
 <style>
   /* the display row: what is shown, in which order, as a grid or as rows */
-  .display { flex: none; display: flex; align-items: center; gap: var(--s-5); height: 36px; padding: 0 var(--s-8); border-bottom: 1px solid var(--c-line); }
+  .projects { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .display { flex: none; display: flex; align-items: center; gap: var(--s-5); height: 64px; padding: var(--s-5) var(--s-8) 0; }
+  .display h1 { margin-right: var(--s-6); font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); font-variation-settings: 'opsz' 32; }
   .filters { display: flex; align-items: center; gap: var(--s-2); margin-right: auto; min-width: 0; overflow: auto hidden; scrollbar-width: none; }
   .chip { flex: none; border: 0; background: transparent; }
   .chip:hover { color: var(--c-text); }
@@ -328,7 +336,9 @@
   .none { display: flex; align-items: center; gap: var(--s-5); margin-top: var(--s-6); }
 
   /* cards: no border and no fill until pointed at; the picture carries the card */
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--s-6); margin: 0 calc(-1 * var(--s-4)); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: var(--s-7) var(--s-6); margin: 0 calc(-1 * var(--s-4)); }
+  /* a tablet, or half a window: still two in a row */
+  @media (max-width: 1100px) { .grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); } }
   .card, .row { cursor: pointer; }
   .card { position: relative; display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; padding: var(--s-4); border-radius: var(--r-md); background: var(--c-surface); transition: background-color var(--m-fast) var(--ease); }
   .card:hover, .card:focus-within { background: var(--c-raised); }
@@ -337,25 +347,21 @@
   .line { height: 16px; }
   .body { min-width: 0; }
   .head { display: flex; align-items: center; gap: var(--s-4); min-width: 0; }
-  h2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 550; }
+  h2 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 600; }
+  .card h2 { font-size: var(--fs-lg); line-height: var(--lh-lg); }
   /* large text: a card's name and dates wrap instead of being cut */
   .card .body { container-type: inline-size; }
   @container (max-width: 14em) { .head { flex-wrap: wrap; } h2, .meta { overflow-wrap: anywhere; white-space: normal; } }
   .untitled { flex: none; color: var(--c-faint); font-size: var(--fs-sm); font-style: italic; }
   .left-alone { margin: 0; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
   .meta { overflow: hidden; color: var(--c-muted); font-size: var(--fs-sm); line-height: var(--lh-sm); text-overflow: ellipsis; white-space: nowrap; }
-  .take-id { font-family: 'JetBrains Mono Variable', monospace; }
-  /* the state: a dot and a word, not a pill */
-  .state { flex: none; display: inline-flex; align-items: center; gap: var(--s-3); margin-left: auto; color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
-  .state .dot { width: 6px; height: 6px; }
-  .state.run { color: var(--c-text); }
-  .state.run .dot { background: var(--c-text); animation: pulse 1.6s var(--ease) infinite; }
-  .state.ok .dot { background: var(--c-success); }
-  .state.warn .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--c-warning); }
-  .state.ask .dot { background: var(--c-text); }
+  /* the state: a shape of its own and a word, not a pill */
+  .state { flex: none; display: inline-flex; align-items: center; gap: var(--s-2); margin-left: auto; color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
+  .state.run, .state.warn { color: var(--c-text); }
+  /* the one state that waits for a person is the strongest word on the card */
+  .state.ask { color: var(--c-text); font-weight: 600; }
   .bar { height: 2px; margin-top: var(--s-3); border-radius: var(--r-xs); background: var(--c-line); overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--c-text); transition: width var(--m-base) var(--ease); }
-  .sources { margin-top: var(--s-4); }
   .actions { display: flex; align-items: center; gap: var(--s-2); }
   .card .actions { margin-top: auto; }
 
@@ -410,7 +416,10 @@
   }
   @media (max-width: 600px) {
     .home { padding: var(--s-5) var(--s-6) var(--s-10); }
-    .display { padding: 0 var(--s-6); }
+    .display { flex-wrap: wrap; padding: var(--s-5) var(--s-6) 0; }
+    .display h1 { flex: 1 0 100%; margin: 0; }
+    .filters { flex: 1; }
+    .long { display: none; }
     .count, .sort { display: none; }
     .grid { grid-template-columns: 1fr; }
     .first { margin-top: var(--s-9); }

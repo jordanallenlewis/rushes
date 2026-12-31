@@ -648,6 +648,22 @@ def test_cut_holds_the_first_picture_where_the_source_has_no_room(tmp_path):
     assert edl2["lead_pad_s"] == 0.0 and edl2["fade_in_s"] > 0
 
 
+def test_a_held_first_picture_is_never_faded_to_black(tmp_path, monkeypatch):
+    """The face asks for a soft start and the render holds the first picture: with a fade behind it the video opened on
+    black frames, which the last check then refused."""
+    from rushes.stages.cut import build_edl
+
+    monkeypatch.setattr(edges, "clean_inpoint", lambda start, *a, **k: (start, "no eyes-open settled face sample", True))
+    ctx = _cut_ctx(tmp_path, TAKE, VOICE, 12.0, scenes=[1.97])
+    ctx.profile.values["cut.lead_in"] = 0.8
+    edl = build_edl(ctx)
+    assert edl["edges"]["needs_fade_in"] and edl["lead_pad_s"] > 0 and edl["fade_in_s"] == 0.0
+    ctx2 = _cut_ctx(tmp_path / "b", TAKE, VOICE, 12.0, scenes=[1.97])
+    ctx2.profile.values["cut.lead_pad"] = False
+    ctx2.profile.values["review.signoff"] = True
+    assert build_edl(ctx2)["fade_in_s"] > 0  # nothing is held: the few frames of fade stay
+
+
 def test_hands_off_guarantees_the_lead_even_when_padding_was_disabled(tmp_path):
     from rushes.stages.cut import build_edl
 

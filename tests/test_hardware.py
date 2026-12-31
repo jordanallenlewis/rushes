@@ -249,6 +249,30 @@ def test_ort_session_disables_max_cudnn_workspace_by_default(monkeypatch, tmp_pa
     assert cuda["cudnn_conv_use_max_workspace"] == "0"
 
 
+def test_webgpu_asks_for_the_fast_card_and_keeps_its_own_limit_for_the_processor(monkeypatch, tmp_path):
+    last = _fake_ort(monkeypatch, ["WebGpuExecutionProvider", "CPUExecutionProvider"], None)
+    last["dir"], last["profile"] = tmp_path, lambda: ([("Cast_1", "CPUExecutionProvider", 13), ("Conv_1", "WebGpu", 87)], 100)
+    for share, fine in ((0.2, True), (0.05, False)):
+        sess = hardware.ort_session(tmp_path / "m.onnx", ["webgpu"], cpu_share=share)
+        assert last["sess"].provider_options[0] == {"powerPreference": "high-performance"}
+        sess.run(None, {})
+        if fine:
+            sess.run(None, {})
+        else:
+            with pytest.raises(EngineError, match="more than 5 %"):
+                sess.run(None, {})
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux draws Vulkan on the processor")
+def test_webgpu_needs_a_graphics_card_this_user_may_open(monkeypatch):
+    _fake_ort(monkeypatch, ["WebGpuExecutionProvider", "CPUExecutionProvider"], None)
+    monkeypatch.setattr(hardware.importlib.util, "find_spec", lambda name: object())
+    monkeypatch.setattr(hardware.Path, "glob", lambda self, pattern: iter([Path("/dev/dri/renderD128")]))
+    for allowed in (True, False):
+        monkeypatch.setattr(hardware.os, "access", lambda p, mode, allowed=allowed: allowed)
+        assert hardware.ort_backend_available("webgpu") is allowed
+
+
 def test_ort_session_gpu_provider_missing_is_unavailable(monkeypatch, tmp_path):
     _fake_ort(monkeypatch, ["CPUExecutionProvider"], None)
     with pytest.raises(EngineError) as e:

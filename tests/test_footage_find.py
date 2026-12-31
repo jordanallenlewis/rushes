@@ -391,6 +391,9 @@ def test_a_clip_without_half_a_second_to_show_is_not_added(take, run, prof, tmp_
     assert not sources.files(take)
 
 
+ONE = 1 / 30  # the storyboard shows whole pictures of the video, as it will be made
+
+
 @needs_ffmpeg
 def test_each_search_keeps_its_words_and_scores_only_the_seconds_used(film, take, run, prof, tmp_path, monkeypatch):  # noqa: F811
     film((30, None))
@@ -407,11 +410,12 @@ def test_each_search_keeps_its_words_and_scores_only_the_seconds_used(film, take
             got = find.use(take, run, prof, key, 1, seconds=seconds)
             best = got["stretches"][0]
             picture = steer.view(take, run, prof)["parts"][0]["pictures"][0]
-            assert best["seconds"] == picture["seconds"]
+            assert best["seconds"] == pytest.approx(picture["seconds"], abs=ONE)
             assert best["from"] < start + 1 and best["from"] + best["seconds"] > start
         assert page["stretches"] == got["stretches"]
     got = find.use(take, run, prof, mouse, 1, word="harbour")
-    assert got["stretches"][0]["seconds"] == steer.view(take, run, prof)["parts"][0]["pictures"][0]["seconds"]
+    shown = steer.view(take, run, prof)["parts"][0]["pictures"][0]["seconds"]
+    assert got["stretches"][0]["seconds"] == pytest.approx(shown, abs=ONE)
 
 
 def test_preview_command_keeps_a_small_picture_and_link_without_an_edit(take, run, prof, tmp_path, monkeypatch, capsys):  # noqa: F811

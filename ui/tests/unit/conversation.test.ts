@@ -9,6 +9,7 @@ describe('Agent conversation', () => {
   });
   it('removes the technical rerun suffix', () => {
     expect(plain('Changed. The re-run starts at audio.')).toBe('Changed.');
+    expect(plain('I used #plain.spoken. Changed captions.size.')).toBe('I used #plain.spoken. Changed captions size.');
   });
   it('sends questions during a run and holds undo', () => {
     const queue: Pending[] = [{ text: 'Why?', point: { at: 17 }, mode: 'ask' }, { text: 'Undo', mode: 'undo', point: null, undo: 'm2' }];
@@ -189,6 +190,7 @@ describe('what was understood, before a change that takes minutes', () => {
     expect(understoodLine(read({ say: 'Make piece 1 5 s longer', t: 8, decision: { id: 'cut:aaaaaaa', action: 'change', edges: { src1: 15 } } }), pack)).toBe('At 0:08: make piece 1 5 s longer. The video gets about 4.0 s longer.');
   });
   it('says when the length stays, and nothing about it when only the run can tell', () => {
+    expect(understoodLine(read({ say: 'Cut the first sentence' }), pack)).toBe('Cut the first sentence.');
     expect(understoodLine(read({ say: 'Put the captions at the top', profile: { 'captions.position': 0.2 } }), pack)).toBe('Put the captions at the top. The video stays as long as it is.');
     expect(understoodLine(read({ say: 'Remove the opening', decision: { id: 'cold_open:ddddddd', action: 'reject' } }), pack)).toBe('Remove the opening.');
     expect(understoodLine(read({ say: 'Remove piece 2', t: 8, decision: { id: 'cut:bbbbbbb', action: 'reject' } }), null)).toBe('At 0:08: remove piece 2.');

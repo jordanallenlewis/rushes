@@ -51,7 +51,7 @@ def test_amd_built_in_graphics_without_a_model_runtime_exports_video():
     g = gpu(d)
     assert (g["kind"], g["name"], g["builtin"]) == ("Built-in graphics", "AMD Radeon 780M Graphics", True)
     assert (g["does"], g["does_text"]) == ("export", "Exports video")
-    assert "no model runtime for it is installed" in g["why"].lower() and "rushes[rocm]" in g["why"]
+    assert "no model runtime for it is installed" in g["why"].lower() and "rushes[webgpu]" in g["why"]
     assert d["cpu"] == {"cores": 16, "name": RYZEN, "does_text": "Always used"}
 
 
@@ -62,7 +62,7 @@ def test_graphics_hidden_by_the_environment_say_so_instead_of_naming_an_install(
     assert "HIP_VISIBLE_DEVICES" in g["why"] and "pip install" not in g["why"]
     assert g["does_text"] == "Exports video"
     monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0")
-    assert "rushes[rocm]" in gpu(devices.describe(c, accel="auto", encode="auto", usable=None))["why"]
+    assert "rushes[webgpu]" in gpu(devices.describe(c, accel="auto", encode="auto", usable=None))["why"]
 
 
 def test_amd_built_in_graphics_with_a_model_runtime_runs_models_and_exports():

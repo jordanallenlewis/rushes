@@ -9,8 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from typing import Callable
+from typing import Callable, TypeVar
 
+T = TypeVar("T")
 ID_SCHEME = "rushes.decision-id/1"
 HASH_LEN = 10  # hex digits of an id hash (lengthened on a clash)
 REV_LEN = 8
@@ -37,6 +38,22 @@ def decision_key(kind: str, key: list | tuple, n: int | None = None) -> str:
 
 def rev_of(props: object) -> str:
     return digest(props)[:REV_LEN]
+
+
+def reviewed(edits: list[dict], items: dict[str, T], fits: Callable[[dict, T], bool]) -> dict[str, dict]:
+    """Approved item -> the one Review decision about it. A decision that names its item (``ask``) counts for that item only,
+    and only where it still ``fits``. An older one has just a kind and a moment: it is used once, for the first item it fits."""
+    out = {e["ask"]: e for e in reversed(edits) if e.get("ask") in items and fits(e, items[e["ask"]])}
+    for e in edits:
+        same = [k for k, item in items.items() if fits(e, item)] if "ask" not in e else []
+        if same and out.keys().isdisjoint(same):
+            out[same[0]] = e
+    return out
+
+
+def near(edit: dict, t: float, old: float = 0.0015) -> bool:
+    """Whether an edit is about take time ``t``. A new transcript may move the word of an item that is named."""
+    return abs(float(edit["t"]) - t) < (0.5 if "ask" in edit else old)
 
 
 def _ord_key(o: object) -> tuple:

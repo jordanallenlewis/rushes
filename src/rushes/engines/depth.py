@@ -220,7 +220,7 @@ _RELEASE.append(_session.cache_clear)
 @DEPTH.engine(
     "depth/vda-small",
     licence="Apache-2.0",
-    backends=("cuda", "rocm", "coreml", "directml", "cpu"),
+    backends=("cuda", "rocm", "coreml", "directml", "webgpu", "cpu"),
     params=PARAMS,
     unit="range",
     overlap_s=0.5,

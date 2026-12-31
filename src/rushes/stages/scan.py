@@ -7,6 +7,7 @@ screen is blurred by the render instead of failing the run: the stage writes ``w
 ``rushes.redact``) from the OCR hits and from the ``redact`` boxes of ``edits.json``.
 
 Invariants:
+- A scan that rebuilds the cut owns the same files. Test: tests/test_storyboard_bind.py::test_scan_can_restore_every_file_the_rebuilt_cut_writes
 - Read repeated frames once and apply each hit window separately. Test: tests/test_scan_one_pass.py::test_repeated_frames_keep_each_privacy_window
 - Sample the first and last frames of each kept piece for OCR. Test: tests/test_ocr_sampling.py::test_text_at_a_piece_edge_is_always_read
 - Cover text visible for at least one sampling interval with OCR hit windows. Test: tests/test_ocr_sampling.py::test_text_on_longer_than_a_step_is_always_read
@@ -38,6 +39,7 @@ from ..privacy import transcript_digest
 from ..screen_samples import PROXY_FILTER, clock, decode_frames
 from ..timeline import from_dicts, video_offset_s
 from ..util import fhash, jsave, log, mmss, stderr_of
+from .cut import CUT_OUTPUTS, CUT_WRITES, build_edl
 
 # OCR samples of each kept piece (`sample_times`): its first and last frame, a frame every ``[scan] ocr_step`` seconds
 # (default 3), and a frame after every picture change (a scroll, pan, zoom or cut-away: `scene_times`). A hit stands
@@ -430,8 +432,6 @@ def _rebuild(ctx: Ctx, edl: dict, drop: set[int]) -> bool:
     """Rewrite the EDL when the scan's drops differ from the ones the cut applied (``edl.json`` scan_dropped)."""
     if drop == set(edl.get("scan_dropped") or []):
         return False
-    from .cut import build_edl  # noqa: PLC0415
-
     log(f"scan: cutting sentences {sorted(drop)} (policy cut)" if drop else "scan: no sentence to cut any more")
     build_edl(ctx, prohibit=drop)
     return True
@@ -500,7 +500,7 @@ def transcript_hits(ctx: Ctx, sentences: list[dict]) -> dict[int, list[dict]]:
 
 @stage(
     "scan",
-    edits=("cut", "keep", "keep_trims", "cut_words", "cut_spans", "keep_spans", "cold_open", "redact"),
+    edits=("cut", "keep", "keep_trims", "cut_words", "cut_spans", "keep_spans", "cold_open", "chapters", "redact"),
     reads=["scan"],
     # ingest.json: OCR samples the main rush at its picture offset, so a changed video delay re-runs the scan
     inputs=["work/edl.json", "work/sentences.json", "work/ingest.json", TAKE_EDITS],
@@ -508,15 +508,7 @@ def transcript_hits(ctx: Ctx, sentences: list[dict]) -> dict[int, list[dict]]:
     version=2,  # 2: what is read and hidden follows the pictures shown before a recording begins and after it ends
     tool="ffmpeg",
     pins=["cut"],
-    writes=[
-        "work/edl.json",
-        "work/followed/cut.json",
-        "work/music.json",  # the beats the rebuilt cut is laid on (cut.on_beat)
-        "work/scan_frames/**",
-        "work/patches/**",  # the clean-frame stills of patch boxes (#483)
-        "out/timeline.otio",
-        "out/timeline.edl",
-    ],  # scan drops kept sentences that show a secret: it rewrites the EDL
+    writes=[*CUT_OUTPUTS, *CUT_WRITES, "work/scan_frames/**", "work/patches/**"],
 )
 def scan(ctx: Ctx) -> None:
     """Secrets and personal data in the kept transcript (and optionally on screen, via OCR), before any picture work."""
@@ -536,9 +528,12 @@ def _scan(ctx: Ctx) -> None:
         off = {role: "off" for role, _, _ in members(ctx, edl)}
         res = {"enabled": False, "hits": [], "review": [], "redacted": []}
         res["coverage"] = {"transcript": "off", "ocr": off, "records": _records(ctx, edl, off)}
-        write_artifact(ctx.w("scan.json"), "scan", dict(res, **_prohibited(ctx, all_sents, set(), [])))
+        # what an earlier scan took out stays out until a scan says otherwise
+        if drop := privacy.scan_drops(ctx, all_sents):
+            log("scan: switched off; what an earlier scan took out stays out. To decide it anew, run once with the scan on")
+        write_artifact(ctx.w("scan.json"), "scan", dict(res, **_prohibited(ctx, all_sents, drop, [])))
         _refuse_exports(ctx)
-        _rebuild(ctx, edl, set())
+        _rebuild(ctx, edl, drop)
         edl = read_artifact(ctx.w("edl.json"), "edl")
         write_artifact(ctx.w("redact.json"), "redact", {"boxes": build_redactions(ctx, edl, [], False)})
         return

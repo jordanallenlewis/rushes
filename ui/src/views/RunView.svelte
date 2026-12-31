@@ -159,7 +159,7 @@
 </div>
 
 <style>
-  h1 { font-size: var(--fs-xl); }
+  h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); }
   .next { margin: var(--s-2) 0 var(--s-5); color: var(--c-muted); }
   .sources { max-width: 44rem; }
   summary { padding: var(--s-3) 0; color: var(--c-muted); cursor: pointer; }
@@ -171,4 +171,6 @@
   /* what went wrong comes before the picture: it gets the room it needs */
   .top.open { max-height: 72cqh; }
   .preview { min-height: 0; }
+  /* a phone: the picture has its own shape and follows the steps; no black block down to the bar */
+  @media (max-width: 600px) { .run-view { grid-template-rows: auto auto auto; align-content: start; } }
 </style>

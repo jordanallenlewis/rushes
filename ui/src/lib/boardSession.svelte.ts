@@ -2,7 +2,7 @@
 // An edit is shown first and sent after; when the server refuses it, it is taken back and the page says why.
 import type { Client, EditSent } from './api';
 import { ApiError } from './api';
-import { addUp, undoes, type Change, type EditState, type Entries, type Names, type Operation } from './editLog';
+import { addUp, putBack, undoes, type Change, type EditState, type Entries, type Names, type Operation } from './editLog';
 import { colourFilters, useFont } from './livePlan';
 import type { NewTable } from './numbers';
 import * as sb from './storyboard';
@@ -58,7 +58,12 @@ export class BoardSession {
     if (!d) return this.state.entries;
     return this.with([{ entry: `beats/${d.id}/${d.side}`, to: { [d.side === 'start' ? 't0' : 't1']: d.t } }]).entries;
   });
-  readonly doc = $derived(this.answer?.state === 'ready' ? sb.fitted(sb.pictured(this.answer.board, this.entries), this.answer.words, this.entries) : null);
+  /** Once the server has answered to every change, its board is what the steps will make; before that it is put together here. */
+  readonly doc = $derived.by(() => {
+    if (this.answer?.state !== 'ready') return null;
+    const { board, words } = this.answer, made = this.settled && !this.draft;
+    return sb.drawnTitle(made ? board : sb.fitted(sb.pictured(board, this.entries), words, this.entries), this.entries);
+  });
   readonly offers = $derived(sb.openOffers(this.answer?.offers ?? [], this.entries));
   readonly now: sb.Resolved | null = $derived(this.doc && this.answer ? sb.resolve(this.doc, this.answer.words, this.entries) : null);
   readonly beats = $derived(new Map(this.doc ? sb.beatsOf(this.doc).map((b) => [b.id, b]) : []));
@@ -204,12 +209,10 @@ export class BoardSession {
     this.settle();
     if (this.steps.redo) this.push({ undo: this.steps.redo });
   }
-  /** Bring an undone edit back: undo the undo that is in force. */
+  /** Bring an undone edit back, and nothing that was undone with it. */
   putBack(op: string): void {
     this.settle();
-    const off = new Set(this.state.undone);
-    const by = this.operations.filter((r) => undoes(r).includes(op) && !off.has(r.op)).at(-1);
-    if (by) this.push({ undo: by.op });
+    if (this.state.undone.includes(op)) for (const undo of putBack(this.operations, op)) this.push({ undo });
   }
 
   /** The entries after a change, and the change with what fits the clips over its parts to the words. */
@@ -224,7 +227,7 @@ export class BoardSession {
     const own = new Set(more.map((c) => c.entry));
     return { entries: add(now, more), set: [...set.filter((c) => !own.has(c.entry)), ...more] };
   }
-  private push({ table, ...what }: ({ say?: string; set: Change[]; needs?: string[] } | { undo: string }) & { table?: NewTable }): void {
+  private push({ table, ...what }: ({ say?: string; set: Change[]; needs?: string[] } | { undo: string | string[] }) & { table?: NewTable }): void {
     if (!this.answer || this.answer.state !== 'ready') return;
     this.refused = null;
     if ('set' in what) what = { ...what, set: this.with(what.set).set };

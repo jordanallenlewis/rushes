@@ -619,7 +619,7 @@ test.describe('settings', () => {
     await page.goto('#/settings');
     await expect(parts(page).getByRole('link')).toHaveText(SECTIONS);
     await expect(parts(page).getByRole('link', { name: 'General' })).toHaveAttribute('aria-current', 'page');
-    await expect(page.getByRole('heading', { name: 'General', level: 2 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /General$/, level: 1 })).toBeVisible();
     const form = (await page.locator('.form').boundingBox())!;
     expect(form.width).toBeLessThanOrEqual(640);
     // The public-domain credit includes a multiline attribution below the four controls.
@@ -642,7 +642,7 @@ test.describe('settings', () => {
     await page.keyboard.press('ArrowDown');
     await expect(page).toHaveURL(/#\/settings\/appearance$/);
     await expect(parts(page).getByRole('link', { name: 'Appearance' })).toBeFocused();
-    await expect(page.getByRole('heading', { name: 'Appearance', level: 2 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Appearance$/, level: 1 })).toBeVisible();
     await page.keyboard.press('End');
     await expect(page).toHaveURL(/#\/settings\/advanced$/);
     // the devices have their own screen
@@ -837,7 +837,7 @@ test.describe('settings', () => {
     await without(page, 'ai_services', 'setup');
     await page.goto('#/ai');
     await expect(parts(page).getByRole('link')).toHaveText(['General', 'Account', 'Appearance', 'Updates', 'Notices', 'Shortcuts', 'Advanced']);
-    await expect(page.getByRole('heading', { name: 'General', level: 2 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /General$/, level: 1 })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Hardware' })).toHaveCount(0);
   });
 });

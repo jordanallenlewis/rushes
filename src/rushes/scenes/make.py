@@ -189,5 +189,7 @@ def _numbers(
         area = area_of(size, floor, lit_bars=lit_bars)
         score = numbers.build(s, part, f0, f1, fps, style, size, area, text_px, take)
     except ValueError as e:
+        if type(e) not in (ValueError, numbers.T.BadTable):  # not said by the picture: something broke
+            raise
         raise Refused(str(e)[:400]) from None
     return Made(f0, f1, {"data": s.doc["data"]}, score, {"by": "hand", "why": s.why}, check.smallest(score))

@@ -32,9 +32,9 @@ family function there, or, for a picture-layer stage with its own ``<stage>_gate
   false start or doubled word that the profile's word-level trims remove is left in the final captions.
 - ``align_family``: ``align_coverage``: the words aligned on the audio (no stretch spread evenly; a warning under
   ``qa.min_align_coverage``).
-- ``master_speech_family``: with ``qa.retranscribe`` on, ``master_speech`` (no clipped or doubled word at a join, no
-  heard word the plan removed) and ``master_speech_timing`` (a warning: captions match the speech, words within
-  ``qa.max_word_shift_frames`` of the plan), from the master transcribed again (``rushes.speech_check``).
+- ``master_speech_family``: the finished video heard again (``qa.listen``, ``rushes.listen``): ``master_speech`` (no word
+  cut off, gone, said twice or taken out and still heard), ``sound_in_place`` (sound within
+  ``qa.max_word_shift_frames`` of the picture) and ``master_speech_timing`` (a warning: captions match the speech).
 - ``practice_family``: warnings on editing practice (``rushes.practice``): ``starts_soon``,
   ``graphics_on_word``, ``end_screen_captions``; ``master_speech_family`` adds ``words_audible``.
 - ``picture_layer_gates``: each picture stage's own gate function on its artifact when that stage ran (matte, skin,
@@ -143,7 +143,7 @@ from ..contract import RushesError
 from ..exposure import decide as exposure_decide
 from ..exposure import decode_frame, measure_arrays, sample_times
 from ..exposure_match import cut_steps
-from ..failed_checks import check_summary, failed_checks
+from ..failed_checks import check_summary, failed_checks, speech_facts
 from ..footage import owed
 from ..gatehelp import LOWER_MUSIC, failure, pause_where, track_hint
 from ..intro import speech_floor_db
@@ -3030,16 +3030,99 @@ def join_sheet(master: Path, t: float, dst: Path) -> None:
 
 
 def master_speech_family(r: QARun) -> None:
-    """``master_speech`` and ``master_speech_timing`` (#561), with ``qa.retranscribe`` on: the master is transcribed
-    again and lined up with the words the plan keeps (``rushes.speech_check``). ``master_speech`` fails on a planned
-    word at a join that is not heard or heard twice (a clipped first or last word) and on heard words the plan removed
-    (a kept false start); ``master_speech_timing`` warns on caption words the speech no longer matches and on words
-    more than ``qa.max_word_shift_frames`` from their planned time. Each flagged join gets a picture of either side
-    (``out/qa_joins/``). Without a recogniser installed the gates are skipped with a note."""
+    """``master_speech``, ``master_speech_timing`` and ``sound_in_place`` (#561): the finished video heard again and
+    compared with the plan, by two witnesses (``rushes.speech_check.listen_again``). With ``qa.listen`` the sound is
+    measured everywhere and the recogniser reads only the places where it does not fit the plan; ``qa.retranscribe``
+    reads the whole master. ``master_speech`` fails on a word cut off, gone, said twice or taken out and still heard;
+    ``sound_in_place`` on sound more than ``qa.max_word_shift_frames`` off the picture; ``master_speech_timing`` warns on
+    captions that say something else than the voice. Without the recording's own sound the recogniser is the only
+    witness (``_master_speech_by_words``). Each flagged join gets a picture of either side (``out/qa_joins/``)."""
+    from .. import listen  # noqa: PLC0415
     from .. import speech_check as SC  # noqa: PLC0415
 
-    if not r.Q.get("retranscribe"):
+    everything = bool(r.Q.get("retranscribe"))
+    if not everything and not r.Q.get("listen"):
         return
+    words = r.art("work/words.json", "words", []) or []
+    words = words.get("words", []) if isinstance(words, dict) else words
+    cues = (r.art("work/captions.json", "captions", {}) or {}).get("cues") or []
+    if not r.edl:
+        return _master_speech_by_words(r, words, cues) if everything else None
+    edl, offset = r.edl, master_offset_s(r.edl, r.master_json)
+    effects = [(s["t0"], s["t1"]) for s in _sounds_over_speech(r) if s["kind"] == "effect"]
+    limit_s = float(r.Q.get("max_word_shift_frames", 3)) / r.fps
+    got = SC.listen_again(
+        r.ctx, r.master, edl, words, cues, offset=offset, limit_s=limit_s, effects=effects, everything=everything
+    )
+    if got is None:
+        if everything:
+            _master_speech_by_words(r, words, cues)
+        return
+    planned, heard = got.pop("planned"), got.pop("heard", None)
+    slipped, rows = got.pop("slipped"), got.pop("findings")
+    # the time goes to the log only: the same edit must give the same qa.json
+    log(f"qa: heard again in {got.pop('seconds'):.1f} s ({got['places']} places to look at, {got['read_s']:g} s of sound read)")
+    r.gates["sound_in_place"] = not slipped
+    fixes = _speech_fixes(r, got.pop("repairs"), rows)
+    info = {**got, "slipped": [x | {"line": listen.line(x, offset)} for x in slipped]}
+    r.info["master_speech"] = info
+    if got["state"] == "skipped":
+        if everything:
+            r.notices.append(f"master_speech: skipped, {got['why']}")
+        return
+    said = {(f["kind"], f["t"], f["words"]) for f in fixes}
+    for x in rows:
+        x["line"] = listen.line(x, offset)
+        x["repair"] = (x["kind"], round(x["t"], 3), x["words"]) in said
+    wrong = [x for x in rows if x["kind"] in listen.FAULTS]
+    shown = [x for x in rows if x["kind"] not in listen.FAULTS]
+    r.gates["master_speech"] = not wrong
+    r.gates["master_speech_timing"] = not shown
+    r.warn_only.add("master_speech_timing")
+    info |= {
+        "found": wrong,
+        "caption_mismatch": shown,
+        "repairs": fixes,
+        "sheets": _join_sheets(r, [x["t"] for x in wrong], offset),
+    }
+    info["lines"] = [x["line"] for x in [*info["slipped"], *wrong, *shown]]
+    for text in info["lines"]:
+        log(f"qa: heard again: {text}")
+    if wrong and fixes:
+        r.info["speech_heal"] = fixes
+    if heard is not None:
+        words_audible_gate(r, got["engine"], planned, heard)
+
+
+def _speech_fixes(r: QARun, fixes: list[dict], rows: list[dict]) -> list[dict]:
+    """The repairs of this check. A repair the last run already made is reported (``notices``) once its fault is gone,
+    and never asked for again."""
+    from .. import listen  # noqa: PLC0415
+
+    made = r.edl.get("moved_cuts") or []
+    offset = master_offset_s(r.edl, r.master_json)
+    for m in made:
+        if not any(x["words"] == m["words"] and x["kind"] == m["kind"] for x in rows):
+            r.notices.append(listen.line(m, offset, done=True))
+    done = [m.get("move") or m.get("out") for m in made]
+    return [f for f in fixes if (f.get("move") or f.get("out")) not in done]
+
+
+def _join_sheets(r: QARun, times: list[float], offset: float) -> list[str]:
+    d = r.ctx.o("qa_joins")
+    shutil.rmtree(d, ignore_errors=True)
+    sheets = []
+    for k, t in enumerate(dict.fromkeys(times), 1):
+        d.mkdir(parents=True, exist_ok=True)
+        join_sheet(r.master, t + offset, d / f"join_{k:02d}.jpg")
+        sheets.append(f"out/qa_joins/join_{k:02d}.jpg")
+    return sheets
+
+
+def _master_speech_by_words(r: QARun, words: list[dict], captions_cues: list[dict]) -> None:
+    """The recogniser alone, for a master without the recording's own sound beside it (``speech_check.compare``)."""
+    from .. import speech_check as SC  # noqa: PLC0415
+
     eng = SC.speech_engine(r.ctx)
     if eng is None:
         why = 'no speech engine is installed (pip install "rushes[asr]" or whisper.cpp)'
@@ -3047,15 +3130,12 @@ def master_speech_family(r: QARun) -> None:
         r.notices.append(f"master_speech: skipped, {why}")
         return
     edl = r.edl
-    words = r.art("work/words.json", "words", []) or []
-    words = words.get("words", []) if isinstance(words, dict) else words
     planned = SC.planned_words(words, edl["pieces"], set(edl.get("trimmed_words") or []))
     offset = master_offset_s(edl, r.master_json)
     heard = [[t0 - offset, t1 - offset, w] for t0, t1, w in SC.transcribe_master(r.ctx, r.master, eng) if t1 > offset]
-    cues = (r.art("work/captions.json", "captions", {}) or {}).get("cues") or []
     # Emphasis cards have exact word times. Running cues carry the displayed text, including overrides.
     captions = []
-    for cue in cues:
+    for cue in captions_cues:
         if cue.get("words"):
             captions.extend(cue["words"])
         else:
@@ -3069,13 +3149,7 @@ def master_speech_family(r: QARun) -> None:
         fps=r.fps,
         max_shift_frames=float(r.Q.get("max_word_shift_frames", 6)),
     )
-    d = r.ctx.o("qa_joins")
-    shutil.rmtree(d, ignore_errors=True)
-    sheets = []
-    for k, t in enumerate(dict.fromkeys(j["t"] for j in res["joins"]), 1):
-        d.mkdir(parents=True, exist_ok=True)
-        join_sheet(r.master, t + offset, d / f"join_{k:02d}.jpg")
-        sheets.append(f"out/qa_joins/join_{k:02d}.jpg")
+    sheets = _join_sheets(r, [j["t"] for j in res["joins"]], offset)
     for line in res["lines"]:
         log(f"qa: master_speech: {line}")
     r.gates["master_speech"] = not res["joins"] and not res["kept_removed"]
@@ -3181,7 +3255,8 @@ def _anchored_cues(r: QARun, cues: list[dict]) -> list[tuple[dict, float | None]
     rows = []
     for c in cues:
         a = c.get("anchor") or {}
-        if "time" in (_override(edits.get("graphics") or [], str(c.get("kind")), a) or {}):
+        # an approved card is checked against its own word and its own edit (storyboard_match)
+        if c.get("ask") or "time" in (_override(edits.get("graphics") or [], str(c.get("kind")), a) or {}):
             continue
         at = (
             _sentence_start(sents, pieces, int(a["sid"]))
@@ -4745,7 +4820,7 @@ def large_type_family(r: QARun) -> None:
     clear = max(float(g["clear"]) for g in groups)
     clear_of = not (hits or hands or texts)
     faint = {k for k, c in each.items() if c < check.MIN_CONTRAST}
-    complete = n == sum(s["f1"] - s["f0"] for s in doc["scenes"])
+    complete = 0 < n == sum(s["f1"] - s["f0"] for s in doc["scenes"])
     if not complete:
         r.notices.append("Some frames could not be read, so I could not check all the large words.")
     r.gates["large_type"] = complete and not faint and clear_of and phone >= check.PHONE_PX
@@ -5061,18 +5136,38 @@ def features_family(r: QARun) -> None:
 
 
 def storyboard_family(r: QARun) -> None:
-    """``storyboard_match``: the finished video is the storyboard that was approved, part by part, and every difference
-    has a reason (``rushes.storyboard.check``). Without an approved storyboard there is nothing to check."""
-    from .. import plugin_proof  # noqa: PLC0415
+    """Compare the finished video with the approved storyboard. Only agreed differences are allowed."""
     from ..storyboard import approve, check, pins  # noqa: PLC0415
-    from .broll import board_files  # noqa: PLC0415
 
-    approved = approve.load(r.ctx.outdir)
+    approved = approve.load(pins.run_folder(r.ctx))
     if approved is None:
         return
-    names = ("words", "ingest", "edl", "broll", "graphics", "moves", "audio", "words_out", "captions")
+    try:
+        res = _storyboard_result(r, approved)
+    except (RushesError, OSError, ValueError, KeyError, TypeError, IndexError):
+        res = check.failed(approved, "The result for the approved storyboard could not be read.")
+    r.gates["storyboard_match"] = not res["faults"]
+    r.info["storyboard_match"] = res
+    if res.get("plugins"):
+        r.info["plugin_choices"] = res["plugins"]
+    if (res["differences"] or res["unsure"]) and not res["faults"]:
+        r.notices.append(res["text"])
+        r.ctx.events.notice("warning", res["text"])
+    log("qa: " + res["text"])
+
+
+def _storyboard_result(r: QARun, approved: dict) -> dict:
+    from .. import plugin_proof  # noqa: PLC0415
+    from ..storyboard import check, pins  # noqa: PLC0415
+    from .broll import board_files  # noqa: PLC0415
+
+    names = "words ingest edl broll graphics moves audio words_out captions scenes sentences trims".split()
     docs = {n: r.art(f"work/{n}.json", n) for n in names}
+    docs |= {"run": r.ctx.outdir, "edits": dict(r.ctx.edits())}
     docs["master"] = r.master_json
+    docs["pins"] = pins.on_disk(r.ctx.work)
+    if any(p.get("type") for p in approved["parts"]):
+        docs["type"] = r.art("work/type.json", "type")
     if any(p.get("plugin") for p in approved["parts"]):
         record = load_state(r.ctx)["stages"].get("graphics") or {}
         docs["plugin_intact"] = bool(record.get("plugin_proof")) and plugin_proof.intact(r.ctx.outdir, "graphics", record)
@@ -5082,18 +5177,11 @@ def storyboard_family(r: QARun) -> None:
         said[owner] = read_artifact(f, "followed")["rows"] if f.is_file() else None
     lead = round(master_offset_s(r.edl, r.master_json) * r.fps)
     film = check.Film(r.master, r.fps, lead, r.size, voice=r.ctx.w("voice.wav"))
-    res = check.match(
-        approved, docs, said, film, board_files(r.ctx), skipped=set(r.ctx.p("stages.skip") or []),
+    files = board_files(r.ctx) if docs["pins"].get("broll") else {}
+    return check.match(
+        approved, docs, said, film, files, skipped=set(r.ctx.p("stages.skip") or []),
         own_music=Path(str(r.ctx.p("audio.music") or "")).name, inks=_caption_inks(r),
     )  # fmt: skip
-    r.gates["storyboard_match"] = not res["faults"]
-    r.info["storyboard_match"] = res
-    if res.get("plugins"):
-        r.info["plugin_choices"] = res["plugins"]
-    if (res["differences"] or res["unsure"]) and not res["faults"]:
-        r.notices.append(res["text"])
-        r.ctx.events.notice("warning", res["text"])
-    log("qa: " + res["text"])
 
 
 def _caption_inks(r: QARun) -> list[tuple[int, int, int]]:
@@ -5371,11 +5459,14 @@ def _needs(profile: object) -> list[str]:
         "work/words_out.json",
         "work/voice_edit.wav",
         "work/overlays/*.json",
-        *(["work/type.json"] if (profile.get("graphics.type") or {}).get("where", "off") != "off" else []),  # type: ignore[attr-defined]
+        "work/type.json",
         "work/mezz/**",
         "work/matte/**",
         "work/camoverlay/**",
         "work/graphics/**",
+        "work/broll/**",
+        "work/scenes.json",
+        "work/scenes/**",
         "storyboard.json",
         "work/pins/*.json",
     ]
@@ -5453,6 +5544,7 @@ def _facts(r: QARun) -> dict:
         "storyboard_problem": (r.info.get("storyboard_match") or {}).get("text"),
         "min_crest": r.Q.get("min_crest"),
         "edges_problem": edges_problem(r.info.get("edges")),
+        **speech_facts(r.info),
         "delta_db": h.get("delta_db"),
         **_tone_facts(r.info.get("tone")),
         "audio_offset_ms": off.get("value") if isinstance(off, dict) else None,
@@ -5509,16 +5601,21 @@ def _inputs(ctx: Ctx) -> list[Path]:
     )
     present = [p for f in optional if (p := ctx.outdir / f).exists()]
     alpha_files = [*ctx.w("matte").glob("*.mkv"), *ctx.w("camoverlay").glob("*.mov")]
-    if (ctx.outdir / "storyboard.json").is_file():  # an approved storyboard, what was made of it and the files it shows
+    from ..storyboard import pins  # noqa: PLC0415
+
+    if (approval := pins.run_folder(ctx) / pins.FILE).is_file():  # what was made of it and the files it shows
         from ..storyboard.check import OWNERS  # noqa: PLC0415
         from .broll import board_files  # noqa: PLC0415
 
         present += [
-            ctx.outdir / "storyboard.json",
+            approval,
+            *sorted(ctx.w("pins").glob("*.json")),
             *(f for o in sorted(OWNERS) if (f := ctx.w("followed") / f"{o}.json").is_file()),
         ]
-        present += [p for p in board_files(ctx).values() if p is not None]
-        present += sorted(ctx.w("graphics").glob("*.mov"))
+        if pins.path(ctx.work, "broll").is_file():
+            present += [p for p in board_files(ctx).values() if p is not None]
+        clips = [ctx.outdir / o["clip"] for o in overlays_mod.load(ctx, owners=frozenset(OWNERS)) if o.get("clip")]
+        present += [path for path in (ctx.w("type.json"), ctx.w("scenes.json"), *clips) if path.is_file()]
     inputs = [ctx.outdir / f for f in fixed] + present + overlays_mod.files(ctx) + alpha_files + [ctx.take / "edits.json"]
     strip = ctx.w("overlays") / "chapterstrip.json"
     if strip.exists() and strip not in inputs:
@@ -5548,25 +5645,27 @@ def _qa_key_values(ctx: Ctx, values: dict) -> dict:
     values = {**values, "tool_ready": toolreport.settled(ctx.outdir, ready) if ready else ready}
     if soundrun.on_beat_music(ctx) is None:
         values = {k: v for k, v in values.items() if k not in ("audio.music", "sound.library", "sound.music")}
-    if not ctx.p("qa.retranscribe"):
+    everything = bool(ctx.p("qa.retranscribe"))
+    if not everything and not ctx.p("qa.listen"):
         return values
-    from ..speech_check import speech_engine  # noqa: PLC0415
+    from ..speech_check import reader  # noqa: PLC0415
     from .transcribe import _whisper_cpp_model  # noqa: PLC0415
 
-    engine = speech_engine(ctx)
+    engine = reader(ctx, fetch=everything)[0]
     return {**values, "master_speech": (engine, _whisper_cpp_model(ctx) if engine == "whisper.cpp" else None)}
 
 
 def _uses_asr(ctx: Ctx) -> bool:
-    """qa runs the asr engine only to read the master (``qa.retranscribe``) with faster-whisper."""
-    from ..speech_check import speech_engine  # noqa: PLC0415
+    """qa runs the asr engine only to read the master (``qa.listen``, ``qa.retranscribe``) with faster-whisper."""
+    from ..speech_check import reader  # noqa: PLC0415
 
-    return bool(ctx.p("qa.retranscribe")) and speech_engine(ctx) == "faster-whisper"
+    everything = bool(ctx.p("qa.retranscribe"))
+    return (everything or bool(ctx.p("qa.listen"))) and reader(ctx, fetch=everything)[0] == "faster-whisper"
 
 
 @stage(
     "qa",
-    edits=("overlays", "graphics", "cut_spans"),
+    edits=("overlays", "graphics", "cut_spans", "cut", "cut_words", "keep", "cold_open", "type", "broll", "moves", "chapters"),
     version=19,
     reads=[
         *("qa", "audio.target_lufs", "render.width", "render.height", "lint", "platforms"),
@@ -5601,6 +5700,7 @@ def _uses_asr(ctx: Ctx) -> bool:
         "work/qa_audio.wav",
         "work/qa_reocr/**",
         "work/qa_speech16.wav",
+        "work/qa_listen.wav",
         "work/qa_whisper*",
     ],
 )
@@ -5643,6 +5743,8 @@ def qa(ctx: Ctx) -> None:
     if failed:
         if not ctx.p("review.signoff", False):
             heal = _edge_heal(r) if "edges_clean" in failed else {}
+            if "master_speech" in failed and r.info.get("speech_heal"):
+                heal["speech"] = r.info["speech_heal"]
             if "overlays_not_blank" in failed and r.info.get("overlay_heal"):
                 heal["overlays"] = r.info["overlay_heal"]
             if "large_type" in failed and r.info["large_type"]["refused"]:

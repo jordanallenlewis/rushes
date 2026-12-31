@@ -170,3 +170,131 @@ it('offers the missing face model with the caption reply', async () => {
     expect(check).toHaveBeenCalledWith('local', ['yunet']);
   } finally { app.caps = caps; cleanup(); vi.restoreAllMocks(); }
 });
+
+describe('naming a taste in the message', () => {
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+  async function open(active = false) {
+    vi.spyOn(app.client, 'thread').mockResolvedValue({ messages: [] });
+    vi.spyOn(app.client, 'profiles').mockResolvedValue([
+      { name: 'plain', description: 'Local' },
+      { name: 'plain-spoken', description: 'Added from shared tastes' },
+      { name: 'My cuts', description: '' },
+    ]);
+    const say = vi.spyOn(app.client, 'say').mockImplementation(async (_, body) => ({
+      message: { id: 'm1', from: 'you', text: body.text, at },
+      reply: { id: 'm2', from: 'rushes', text: body.text.includes('#missing') ? 'I can’t find #missing.' : 'I used #plain-spoken.', at },
+      rerun_from: null, next: null, run: null,
+    }));
+    const panel = render(ThreadPanel, { take: 't', profile: 'p', active });
+    await screen.findByText(/Say what to change/);
+    const box = screen.getByRole('textbox', { name: 'Message to Rushes' }) as HTMLTextAreaElement;
+    box.focus();
+    const type = (value: string) => fireEvent.input(box, { target: { value } });
+    const key = (key: string) => fireEvent.keyDown(box, { key });
+    return { box, say, type, key, panel };
+  }
+
+  it('announces installed tastes, filters and selects with the keyboard before sending', async () => {
+    const { box, say, type, key } = await open();
+    expect(app.client.profiles).not.toHaveBeenCalled();
+    await type('Cut the intro in #');
+    const list = await screen.findByRole('listbox', { name: 'Tastes' });
+    expect(box).toHaveAttribute('aria-controls', list.id);
+    expect(box).toHaveAttribute('aria-autocomplete', 'list');
+    expect(screen.getByRole('status')).toHaveTextContent('3 available');
+    await type('Cut the intro in #pla');
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+    await key('ArrowDown');
+    const active = screen.getByRole('option', { selected: true });
+    expect(active).toHaveTextContent('#plain-spoken');
+    expect(box).toHaveAttribute('aria-activedescendant', active.id);
+    await key('Enter');
+    expect(say).not.toHaveBeenCalled();
+    expect(box).toHaveValue('Cut the intro in #plain-spoken');
+    expect(box).toHaveFocus();
+    expect(box).not.toHaveAttribute('aria-activedescendant');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    await key('Enter');
+    expect(await screen.findByText('I used #plain-spoken.')).toBeVisible();
+    expect(say).toHaveBeenCalledWith('t', expect.objectContaining({ mode: 'change', text: 'Cut the intro in #plain-spoken', profile: 'p' }));
+    expect(app.client.profiles).toHaveBeenCalledOnce();
+  });
+
+  it('inserts at the caret, quotes spaces and removes the taste without losing the request', async () => {
+    const { box, say, type, key } = await open();
+    await type('Cut #my please');
+    box.setSelectionRange(7, 7);
+    await fireEvent.click(box);
+    await fireEvent.click(await screen.findByRole('option', { name: '#My cuts' }));
+    expect(box).toHaveValue('Cut #"My cuts" please');
+    expect(box.selectionStart).toBe('Cut #"My cuts"'.length);
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove taste #My cuts' }));
+    expect(box).toHaveValue('Cut please');
+    expect(box).toHaveFocus();
+    await type('Cut the intro in #pla');
+    await key('Tab');
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove taste #plain' }));
+    expect(box).toHaveValue('Cut the intro');
+    await key('Enter');
+    await vi.waitFor(() => expect(say).toHaveBeenCalledOnce());
+    expect(say.mock.calls[0][1]).toMatchObject({ text: 'Cut the intro', profile: 'p' });
+    expect(say.mock.calls[0][1]).not.toHaveProperty('confirm_style');
+  });
+
+  it('closes with Escape, allows deletion, and shows the plain reply for an unknown name', async () => {
+    const { box, say, type, key } = await open();
+    await type('Cut the intro in #');
+    await screen.findByRole('listbox');
+    await key('Escape');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(box).toHaveValue('Cut the intro in #');
+    await type('No music');
+    expect(screen.queryByRole('button', { name: /Remove taste/ })).toBeNull();
+    await type('No music in #missing');
+    expect(screen.getByRole('status')).toHaveTextContent('No matching tastes');
+    await key('Enter');
+    expect(await screen.findByText('I can’t find #missing.')).toBeVisible();
+    expect(say).toHaveBeenCalledOnce();
+  });
+
+  it('reads a pasted question without the taste prefix, and never treats an embedded hash as a taste', async () => {
+    const { type, key, say } = await open();
+    await type('Why C#');
+    expect(app.client.profiles).not.toHaveBeenCalled();
+    await type('#plain-spoken, Why this cut');
+    await key('Enter');
+    await vi.waitFor(() => expect(say).toHaveBeenCalledOnce());
+    expect(say.mock.calls[0][1]).toMatchObject({ mode: 'ask', text: '#plain-spoken, Why this cut' });
+  });
+
+  it('honours a confirmation returned by the server when the list is unavailable', async () => {
+    const { type, say, box } = await open();
+    vi.mocked(app.client.profiles).mockRejectedValue(new Error('offline'));
+    say.mockResolvedValueOnce({ confirm_style: 'plain', run: null, next: null });
+    await type('Use #plain');
+    await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText(/Apply #plain to the whole project/)).toBeVisible();
+    expect(screen.getByTestId('agent-question')).toHaveFocus();
+    expect(screen.queryByTestId('thread-message')).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(box).toHaveFocus();
+    expect(say).toHaveBeenCalledOnce();
+    expect(say.mock.calls[0][1]).not.toHaveProperty('confirm_style');
+  });
+
+  it('asks even with no time estimate, allows cancel, and binds approval to one queued request', async () => {
+    const { type, say, panel } = await open(true);
+    await type('Use #plain-spoken for the whole project');
+    await fireEvent.click(screen.getByRole('button', { name: 'Queue' }));
+    await panel.rerender({ active: false });
+    expect(await screen.findByText(/Apply #plain-spoken to the whole project/)).toBeVisible();
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(say).not.toHaveBeenCalled();
+    await type('Apply #plain-spoken');
+    await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Apply taste' }));
+    await vi.waitFor(() => expect(say).toHaveBeenCalledOnce());
+    expect(say.mock.calls[0][1]).toMatchObject({ text: 'Apply #plain-spoken', profile: 'p', confirm_style: 'plain-spoken' });
+  });
+});

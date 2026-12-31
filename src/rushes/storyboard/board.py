@@ -509,7 +509,10 @@ def clean_edges(plan: Plan, by_n: dict[int, dict]) -> None:
 
 
 def stills(shots: dict[int, dict]) -> dict[int, dict]:
-    return {n: s for n, s in shots.items() if s.get("still") and not s["empty"] and s.get("still_t") is not None}
+    """The shots a thumbnail can be made of: of the recordings the video is made from, not of what is laid over them."""
+    seen = {n: s for n, s in shots.items() if s.get("still") and not s["empty"] and s.get("role") != "still"}
+    seen = {n: s for n, s in seen.items() if s.get("still_t") is not None}
+    return {n: s for n, s in seen.items() if s.get("role") == "talk"} or seen
 
 
 def _thumbnail(plan: Plan, shots: dict[int, dict], groups: list[list[int]], by_n: dict) -> dict | None:
@@ -522,12 +525,7 @@ def _thumbnail(plan: Plan, shots: dict[int, dict], groups: list[list[int]], by_n
     if n not in available:
         n, choice = first, {}
     shot = available[n]
-    return {
-        "shot": n,
-        "file": shot["file"],
-        "time": shot["still_t"],
-        "idea": choice.get("idea", ""),
-    }
+    return {"shot": n, "file": shot["file"], "time": shot["still_t"], "idea": choice.get("idea", "")}
 
 
 def waiting_question(plan: Plan) -> dict:

@@ -379,7 +379,7 @@
 {#if (onRun || onOutputs) && !s.loadError}<PublishNote status={s.status} waiting={onOutputs} live={!!s.active} {busy} onupdate={readOnly ? undefined : (what) => void update(what)} />{/if}
 
 <div class="body" class:editing={onRun} class:agent={inspectorOpen}>
-  <div class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
+  <main class="view" class:run={onRun} class:flush={onReview || onOutputs || (onBoard && !shell.phone)}>
     {#if s.loadError}
       <div class="panel missing"><EmptyState icon="warn" title={s.loadError.title}><p class="why">{s.loadError.text}</p><button class="btn primary" onclick={() => app.go({ view: 'takes', take: null })}>Back to projects</button></EmptyState></div>
     {:else if onBoard}<StoryboardView {s} {take} {profile} {readOnly} onbuild={() => startRun()} />
@@ -387,7 +387,7 @@
     {:else if app.route.view === 'outputs'}<OutputsView {s} {runs} {readOnly} onbuild={() => startRun()} onrepeat={readOnly ? undefined : () => void startRun({ retryModel: true })} />
     {:else}
       <RunView oncontrol={() => canPause ? control(paused ? 'resume' : 'pause') : cancelRun()} controlling={busy} {s} {summary} {startRun} {readOnly} master={!!row?.master} />{/if}
-  </div>
+  </main>
   {#snippet conversation()}
     {#if summary.failure?.checks && !onBoard}<FinalCheck failure={summary.failure} master={!!row?.master} onwatch={() => app.go({ view: 'outputs' })} />{/if}
     <div class="agent-panel"><AgentPanel bind:this={panel} bind:count bind:blocking bind:copilot tabbed={!shell.phone && (onReview || onOutputs) && !!shell.slots.item} {s} {readOnly} {summary} onclose={shell.phone ? () => sheet?.close() : undefined} /></div>
@@ -396,7 +396,7 @@
   {#if shell.phone}
     <dialog bind:this={pastSheet} onclose={() => (pastOpen = false)} tabindex="-1" aria-label="History of the edit" style:--keyboard="{keyboard}px">{#if pastOpen}{@render past()}{@render question()}{/if}</dialog>
     {#if (onReview || onOutputs) && shell.slots.item}
-      <div class="phone-item">{@render shell.slots.item()}</div>
+      <section class="phone-item" aria-label={onReview ? 'Selected decision' : 'Selected file'}>{@render shell.slots.item()}</section>
     {/if}
     <dialog bind:this={sheet} onclose={() => panel?.hide()} tabindex="-1" aria-label="Agent" style:--keyboard="{keyboard}px">
       {@render conversation()}
@@ -409,7 +409,7 @@
 </div>
 
 <!-- over the phone's sheet the question has to be inside it: an open dialog covers everything else -->
-{#snippet question()}{#if s.edits.asking}<ConfirmDialog title="Undo {s.edits.asking.ask.length === 1 ? 'both' : `all ${s.edits.asking.ask.length + 1}`}?" message={askText} confirmLabel={s.edits.asking.ask.length === 1 ? 'Undo both' : `Undo all ${s.edits.asking.ask.length + 1}`} cancelLabel="Keep everything" oncancel={() => (s.edits.asking = null)} onconfirm={() => void s.undoTogether()} />{/if}{/snippet}
+{#snippet question()}{#if s.edits.asking}<ConfirmDialog title="Undo {s.edits.asking.ask.length === 1 ? 'both' : `all ${s.edits.asking.ask.length + 1}`}?" message={askText} confirmLabel={s.edits.asking.ask.length === 1 ? 'Undo both' : `Undo all ${s.edits.asking.ask.length + 1}`} otherLabel="Undo only this one" onother={() => void s.undoOnlyThis()} cancelLabel="Keep everything" oncancel={() => (s.edits.asking = null)} onconfirm={() => void s.undoTogether()} />{/if}{/snippet}
 
 <nav class="phone-bar" aria-label="Project controls">
   <div class="phone-tabs" role="tablist" aria-label="Take views">

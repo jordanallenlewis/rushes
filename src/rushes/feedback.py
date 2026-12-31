@@ -442,6 +442,8 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         if anchor is None:
             return [], "the graphic has no anchor in take time (graphics.json from an older run): re-run graphics first"
         match = {"kind": e["kind"], **anchor}
+        if e.get("key") and isinstance(e["key"][-1], str) and "/" in e["key"][-1]:
+            match["ask"] = e["key"][-1]
         if act == "reject":
             upd: dict[str, Any] = {"hide": True}
             ed["graphics"] = _upsert(ed.get("graphics") or [], match, upd)
@@ -465,6 +467,8 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         else:
             return [], "the move has no take-time anchor"
         new: dict[str, Any] = {"kind": kind, "t": round(t, 3)}
+        if len(key) == 4 and isinstance(key[3], str) and key[3].endswith(("/camera", "/join")):
+            new["ask"] = key[3]
         if act == "reject":
             new["hide"] = True
         else:  # a framing: the moves stage gives the move this crop centre and scale (capped by the headroom)
@@ -473,7 +477,17 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
                 new["centre"] = [round(float(v), 4) for v in prm["centre"]]
             if "scale" in prm:
                 new["scale"] = round(float(prm["scale"]), 4)
-        items = [m for m in ed.get("moves") or [] if not (m.get("kind") == new["kind"] and ms(float(m["t"])) == ms(new["t"]))]
+        same = [m for m in ed.get("moves") or [] if "ask" in new and m.get("ask") == new["ask"] and m.get("kind") == kind]
+        if act != "reject" and any(m.get("hide") and ms(float(m["t"])) != ms(new["t"]) for m in same):
+            return [], "another piece of this camera move was taken out, and that takes out the whole move"
+        items = [
+            m
+            for m in ed.get("moves") or []
+            if m.get("ask") != new.get("ask")
+            or m.get("kind") != kind
+            # one rejection of an approved move is about every piece of it
+            or not ("ask" in new and ("hide" in m or "hide" in new) or ms(float(m["t"])) == ms(new["t"]))
+        ]
         ed["moves"] = sorted([*items, new], key=lambda m: (float(m["t"]), canon(m)))
         return [{"path": "moves", "op": "set", "value": new}], None
     if sec == "sound":  # profile values the audio / sfx stages read: a veto re-runs only audio or sfx and the render
@@ -498,7 +512,15 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
         return [{"path": "profile.intro.place", "op": "set", "value": "start"}], None
     if sec == "broll":  # in take time: the broll stage leaves out (or re-times) that insert's span anchored there
         new = {"insert": str(e["insert"]), "t": round(float(e["src"]), 3)}
-        same = [b for b in ed.get("broll") or [] if b.get("insert") == new["insert"] and ms(float(b["t"])) == ms(new["t"])]
+        if len(e.get("key", [])) == 3:  # approved storyboard: a repeated opening can share a file and anchor
+            new["ask"] = e["key"][2]
+        same = [
+            b
+            for b in ed.get("broll") or []
+            if b.get("insert") == new["insert"]
+            and b.get("ask") == new.get("ask")
+            and ("ask" in new or ms(float(b["t"])) == ms(new["t"]))  # one decision about an approved picture, the newest
+        ]
         if act == "reject":
             new["hide"] = True
         else:  # a length (s) and / or a start, on top of one set earlier; the start is given in output seconds and
@@ -1628,11 +1650,12 @@ def apply_to_run(
                     standing(take, run, pack, base_profile),
                 )
             job_report.keep_notes(ctx)
-        steps = _history_rows(edits, new, res, doc, pack, by, sentences or []) if changed else []
-        row_of = {k: r["op"] for r in steps for k in [c["entry"] for c in r["set"]]}
+        steps = _history_rows(take, edits, new, res, doc, pack, by, sentences or []) if changed else []
+        row_of = {c["entry"]: (r["op"], c) for r in steps for c in r["set"]}
+        made = {k: c for k, (_, c) in row_of.items()}
 
         def in_history(changes: list[dict]) -> dict:
-            op = next((row_of[k] for c in changes for k in edit_history._entry_keys(c) if k in row_of), None)
+            op = next((row_of[k][0] for c in changes for k in edit_history.made_by(c, made)), None)
             return {"edit": op} if op else {}
 
         recs = [{**r, "at": now(), **in_history(r["changes"])} for r in res["applied"] + res["approved"]]
@@ -1727,7 +1750,9 @@ def _effect(ctx: Any, edits: dict, new: dict) -> dict | None:
     return edit_effects.effect(ctx, before, new, was=was, asks=asks, waits=waits)
 
 
-def _history_rows(before: dict, after: dict, res: dict, doc: dict, pack: dict, by: dict, sentences: list[dict]) -> list[dict]:
+def _history_rows(
+    take: Path, before: dict, after: dict, res: dict, doc: dict, pack: dict, by: dict, sentences: list[dict]
+) -> list[dict]:
     """The rows of the edit history for one apply: each decision that changed something, in the reviewer's words."""
     from . import directions, edit_history, origin  # noqa: PLC0415
 
@@ -1740,7 +1765,7 @@ def _history_rows(before: dict, after: dict, res: dict, doc: dict, pack: dict, b
         if n["status"] == "applied":
             decided.append((n.get("changes") or [], str(n["text"]).strip(), by.get(n["entry"]) or origin.who()))
     settings = {f"profile/{r['key']}": r["by"] for r in res["settings"] if "by" in r}
-    return edit_history.steps(before, after, decided, origin.who(), sentences, settings)
+    return edit_history.steps(take, before, after, decided, origin.who(), sentences, settings)
 
 
 V2_BUDGET_S = 300  # a batch of notes to a v2 proxy: five minutes on the reference box (N3)

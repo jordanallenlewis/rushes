@@ -13,6 +13,7 @@
 
   let {
     list,
+    loading = false,
     current,
     fb,
     filter = $bindable('all'),
@@ -23,6 +24,8 @@
     onvote,
   }: {
     list: Decision[];
+    /** The answer is not here yet: that is not the same as having no decisions. */
+    loading?: boolean;
     /** Index in `list` of the decision under the playhead; -1 for none. */
     current: number;
     fb: FeedbackState;
@@ -66,14 +69,16 @@
 <section class="dl" aria-label="Decisions">
   <header>
     <h2 class="label">Decisions</h2>
-    <span class="tally num">{counts.approved} kept · {counts.rejected} rejected · {counts.open} open</span>
+    <span class="tally num">{#if !loading}{counts.approved} kept · {counts.rejected} rejected · {counts.open} open{/if}</span>
   </header>
   <div class="filters" role="tablist" aria-label="Which decisions to list">
     {#each FILTERS as f (f.id)}
       <button role="tab" aria-selected={filter === f.id} tabindex={filter === f.id ? 0 : -1} data-filter={f.id} onclick={() => (filter = f.id)} onkeydown={filterKey}>{f.label}{#if badge[f.id] != null}{' '}<span class="n num">{badge[f.id]}</span>{/if}</button>
     {/each}
   </div>
-  {#if !list.length}
+  {#if loading}
+    <div class="waiting" aria-busy="true"><span class="sr-only" role="status">Loading the decisions</span>{#each [0, 1, 2, 3, 4, 5] as n (n)}<div class="skeleton"></div>{/each}</div>
+  {:else if !list.length}
     <p class="empty">No decisions yet: run at least up to the cut.</p>
   {:else if !visible.length}
     <p class="empty">{filter === 'worth' ? 'No review decisions were flagged for a closer look.' : filter === 'unsure' ? 'No review decisions were marked unsure.' : 'No decisions of this kind.'}</p>
@@ -160,6 +165,9 @@
   .yn.yes { color: var(--c-text); background: color-mix(in oklch, var(--c-text) 12%, transparent); }
   .yn.no { color: var(--c-text); box-shadow: inset 0 0 0 1px var(--c-line-strong); }
   .ro { padding: 0 var(--s-3); color: var(--c-faint); font-size: var(--fs-sm); }
+  /* grey rows after a moment: a quick answer never flashes them */
+  .waiting { display: grid; gap: var(--s-4); padding: var(--s-4) var(--s-5); animation: fade-in var(--m-base) var(--ease) 300ms both; }
+  .waiting .skeleton { height: 44px; }
   .empty { padding: var(--s-6) var(--s-5); color: var(--c-muted); }
   @media (pointer: coarse) {
     header { height: auto; padding-top: var(--s-4); }

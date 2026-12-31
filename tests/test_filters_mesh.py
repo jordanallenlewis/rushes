@@ -1,6 +1,8 @@
 """What paired computers hear about the graphics filters, and where skin and blur then run (#1032). A real worker on
 loopback; the filters themselves are only pretended."""
 
+import time
+
 import pytest
 
 from rushes import filters, hardware
@@ -60,6 +62,21 @@ def test_the_step_goes_to_the_card_once_the_filters_are_there(there, ctx_factory
     assert health["graphics_filters"] == "" and "cuda" in health["engines"][f"{family}/torch"]["backends"]
     bound, said = chosen(ctx_factory, monkeypatch, family)
     assert bound.backends[0] == "remote:cuda" and not said
+
+
+def test_the_reason_waits_until_the_other_computer_has_looked_at_its_card(there, ctx_factory, monkeypatch):
+    """It names its engines first and its card a moment later. Asked in between, it said "offers it on no GPU backend"."""
+    real = hardware.detect
+    looked = []
+
+    def slow(**kw):
+        time.sleep(0.4)
+        looked.append(1)
+        return real(**kw)
+
+    monkeypatch.setattr(hardware, "detect", slow)
+    _, said = chosen(ctx_factory, monkeypatch)
+    assert looked and len(said) == 1 and "it needs the graphics filters" in said[0]
 
 
 def test_the_computer_that_is_on_is_named_before_the_one_that_is_off(there, ctx_factory, monkeypatch):

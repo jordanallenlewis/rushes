@@ -103,7 +103,7 @@ If Rushes saved you an edit, a star helps others find it.
 | **B-roll and graphics** | Pictures and cards that arrive on the words they belong to |
 | **Your numbers** | [Charts and maps from a table](docs/stages/data-pictures.md), drawn on the words that talk about them |
 | **Shorts and packaging** | Upright clips, thumbnails, a title, a description and chapters |
-| **[Taste Library](docs/profiles.md)** | Choose a taste for talking head, tutorial, vlog, podcast, gameplay and more, or [make your own](docs/how-to/house-style.md). [Sign in](docs/how-to/account.md) to find website saves and published tastes |
+| **[Taste Library](docs/profiles.md)** | Choose a taste for talking head, tutorial, vlog, podcast, gameplay and more, or [make your own](docs/how-to/house-style.md). [Sign in](docs/how-to/account.md) to find website saves and published tastes. Type `#` in [Agent](docs/how-to/agent-panel.md#ask-or-request-a-change) to choose a taste for one request |
 | **Your editor** | Export from the studio or command line to [DaVinci Resolve, Premiere Pro, Final Cut Pro or Kdenlive](docs/how-to/nle-export.md) |
 | **Your devices** | [Pair your computers](docs/how-to/two-computers.md) and they share the heavy work |
 | **Local models** | [Compare suggestions](docs/models.md#local-models) or [search Hugging Face](docs/models.md#find-more-on-hugging-face). Install and test models here or on a paired computer, then choose which ones edit your video. |

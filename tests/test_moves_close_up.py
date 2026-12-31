@@ -175,7 +175,7 @@ def test_no_dissolve_or_morph_softens_it_however_small_the_face():
         plan, _ = _plan(DURS, SCORES, faces=tiny, min_cut_step=step, asked_dissolve={"a": 2, "b": 3}, asked_frames=8)
         assert [m["piece"] for m in _close(plan)] == [2]
         assert not {pieces[2]["f0"], pieces[3]["f0"]} & {d["f"] for d in plan.dissolves}
-        assert plan.odd["a"][0] == "not_possible" and "closer" in plan.odd["a"][1]
+        assert "closer" in plan.odd["a"]
 
 
 # ------------------------------------------------------------------------------------------------ review and storyboard

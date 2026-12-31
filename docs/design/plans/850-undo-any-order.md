@@ -94,5 +94,10 @@ storyboard asks of each stage before and after an edit (`storyboard/pins.py`); t
 - An undo of a storyboard edit is a change of the storyboard. Before a new approval it gives back the approved one, and
   nothing is left to do. After one it needs an approval as well; the run then brings the earlier results back and starts
   no step.
+- **Put back** names one change. The steps that took it away are undone, and what else they had undone is undone on its own
+  just before, so nothing else returns and Redo can still bring the rest (`edit_history.put_back`, and `putBack` on the
+  storyboard page, held to the same cases).
+- Two things at one place (two graphics on one sentence) are told apart by what they hold, not by where they stand in the
+  list, and a new one never takes the key of one that was undone (`edit_log._entries`).
 - `cut_spans` and `keep_spans` (a dragged edge of a piece without words) are two entries of one change. Two drags that meet
   each other are undone together.

@@ -998,7 +998,7 @@ test('shelves by kind of video, what the site picked first, and never an empty o
   const ids = await page.locator('main .tile').evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.style));
   expect(new Set(ids).size).toBe(ids.length); expect(ids).toHaveLength(9);
   await set(page, { reset: true }); await page.reload();
-  await page.getByRole('button', { name: 'All tastes: You on camera' }).click();
+  await page.getByRole('button', { name: 'See all: You on camera' }).click();
   await expect(page.getByRole('radio', { name: 'You on camera' })).toBeChecked();
   await expect(page.locator('[data-shelf]')).toHaveCount(0); await expect(list(page).locator('.tile')).toHaveCount(5);
   await page.getByRole('radio', { name: 'Any video' }).check();

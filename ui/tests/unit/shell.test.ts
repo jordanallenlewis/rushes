@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { keyName } from '../../src/lib/commands.svelte';
 import { accelerator, detectChrome, detectOs, dragRegion, markPlatform, nativeMenus } from '../../src/lib/platform';
+import { app } from '../../src/lib/app.svelte';
 import { clampWidth, INSPECTOR, shell } from '../../src/lib/shell.svelte';
 
-beforeEach(() => { shell.narrow = false; shell.phone = false; }); // a wide window
+beforeEach(() => { shell.narrow = false; shell.snug = false; shell.phone = false; }); // a wide window
 afterEach(() => localStorage.clear());
 
 describe('shell state', () => {
@@ -50,6 +51,19 @@ describe('shell state', () => {
     shell.toggleSidebar();
     expect(shell.navOpen).toBe(false);
     shell.phone = false;
+  });
+  it('an open project folds the sidebar on a laptop, and a page without a project does not', () => {
+    const was = app.route;
+    shell.snug = true;
+    app.route = { ...was, view: 'takes', take: null };
+    expect(shell.rail).toBe(false);
+    app.route = { ...was, view: 'review', take: 'sample-take' };
+    expect(shell.rail).toBe(true);
+    shell.toggleSidebar();
+    expect(shell.rail).toBe(false);
+    expect(localStorage.getItem('rushes.sidebar')).toBeNull();
+    shell.toggleSidebar();
+    app.route = was;
   });
   it('on a narrow window the sidebar is a rail until it is opened by hand, and the stored choice is left alone', () => {
     shell.narrow = true;

@@ -4,7 +4,7 @@
 set -euo pipefail
 for deb in "$@"; do
   version="$(dpkg-deb -f "$deb" Version)"
-  case "$version" in *-alpha.*|*-beta.*|*-rc.*) ;; *) echo "$deb: $version is fine"; continue ;; esac
+  case "$version" in *-alpha.*|*-beta.*|*-rc.*|*-0.*) ;; *) echo "$deb: $version is fine"; continue ;; esac
   fixed="${version/-/\~}"
   dpkg --compare-versions "$fixed" lt "${version%%-*}"
   at="$(mktemp -d)"

@@ -1166,7 +1166,7 @@ def _refine_piece(
         "cache.range_max_gb",
     ],
     inputs=_inputs,
-    pins=["spokentype"],
+    pins=["spokentype", "captions"],
     outputs=["work/matte.json"],
     tool="ffmpeg",
     engine="matte",

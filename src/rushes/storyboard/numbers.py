@@ -181,21 +181,16 @@ def _with_columns(take: Path, data: dict) -> dict:
         return data
 
 
-def view(doc: dict, entries: dict[str, Any], why: dict[str, str], take: Path) -> dict[str, list[dict]]:
+def view(doc: dict, entries: dict[str, Any], take: Path) -> dict[str, list[dict]]:
     """Part -> its data pictures, for the page and for ``rushes storyboard view``."""
     out = {}
     for b in [*doc["beats"], *doc["left_out"]]:
         if rows := of_part(entries, b):
             out[b["id"]] = [
-                {
-                    "entry": k,
-                    "t": v["t"],
-                    "until": v.get("until"),
-                    "data": _with_columns(take, v["scene"]["data"]),
-                    "problem": why.get(k, ""),
-                }
+                {"entry": k, "t": v["t"], "until": v.get("until"), "data": _with_columns(take, v["scene"]["data"]),
+                 "problem": doc.get("undrawn", {}).get(k, "")}
                 for k, v in rows
-            ]
+            ]  # fmt: skip
     return out
 
 

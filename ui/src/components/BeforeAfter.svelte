@@ -102,7 +102,7 @@
 
 <style>
   .ba { margin-bottom: 12px; }
-  .stack { position: relative; aspect-ratio: 16 / 9; border-radius: var(--r-sm); overflow: hidden; background: var(--c-bg); cursor: ew-resize; touch-action: none; user-select: none; }
+  .stack { position: relative; aspect-ratio: 16 / 9; border-radius: var(--r-sm); overflow: hidden; background: var(--c-media-bg); cursor: ew-resize; touch-action: none; user-select: none; }
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; outline: none; opacity: 0; transition: opacity var(--m-base) var(--ease); }
   .ready img { opacity: 1; }
   .bar { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--c-accent); box-shadow: 0 0 8px rgba(0, 0, 0, 0.6); }

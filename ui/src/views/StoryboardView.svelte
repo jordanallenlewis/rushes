@@ -22,7 +22,7 @@
   import { shell } from '../lib/shell.svelte';
   import { fmtBytes } from '../lib/home';
   import { leftText } from '../lib/uploads.svelte';
-  import { clock, edgeText, nearestLine, type EdgeNote, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type LanguageChoice, type Offer, type Part, whyAgain } from '../lib/storyboard';
+  import { approveLabel, clock, edgeText, nearestLine, type EdgeNote, heard, nameOf, partOf, place, playBoard, promiseOf, seconds, step, TITLE_MOST, type LanguageChoice, type Offer, type Part, whyAgain } from '../lib/storyboard';
 
   let { s, take, profile, readOnly = false, onbuild }: { s?: import('../lib/session.svelte').Session; take: string; profile: string; readOnly?: boolean; onbuild?: () => Promise<void> } = $props();
   // svelte-ignore state_referenced_locally
@@ -315,8 +315,14 @@
 {#snippet decision()}
   {#if approval && deciding_}
     <div class="decide">
-      <button class="btn primary" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>{approval.state === 'changed' ? 'Approve and build again' : 'Approve and build'}</button>
-      <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval.changes) : Object.keys(b.answer?.plugins ?? {}).length ? 'Choosing a plugin makes a preview. Rushes makes the full video once you approve these parts.' : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
+      <button class="btn primary" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>{approveLabel(approval)}</button>
+      <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval) : Object.keys(b.answer?.plugins ?? {}).length ? 'Choosing a plugin makes a preview. Rushes makes the full video once you approve these parts.' : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
+      {#if b.settled && b.answer?.board.adapted?.length}
+        <details class="adapted" open={b.answer.board.adapted.length < 5}>
+          <summary>What changes so that Rushes can make it</summary>
+          <ul>{#each b.answer.board.adapted as row, i (i)}<li>{row.what}</li>{/each}</ul>
+        </details>
+      {/if}
     </div>
   {:else if approval?.state === 'approved'}
     <div class="decide"><p class="approved"><Icon name="check" />{approval.by === 'profile' ? 'Approved by your taste' : approval.by === 'agent' ? 'Approved by your AI agent' : 'Approved'}{#if !readOnly}<button class="btn sm ghost" disabled={!!s?.active} onclick={takeBack}>Take it back</button>{/if}</p></div>
@@ -501,6 +507,9 @@
   .thumb figcaption { color: var(--c-muted); }
   .thumb b { display: block; color: var(--c-text); font-weight: 500; }
   .side-top { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-4); }
+  .adapted { width: 100%; font-size: var(--fs-sm); line-height: var(--lh-sm); }
+  .adapted summary { cursor: pointer; }
+  .adapted ul { margin: var(--s-2) 0 0; padding: 0; list-style: none; display: grid; gap: var(--s-2); overflow-wrap: anywhere; }
   .decide { display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-3); max-width: 340px; text-align: right; text-wrap: pretty; }
   .approved { display: flex; align-items: center; gap: var(--s-3); }
   .approved > :global(svg) { color: var(--c-success); }

@@ -85,7 +85,7 @@ def receipt_problem(cue: dict, master: dict | None = None) -> str:
     return ""
 
 
-def choice_problem(choice: dict, summary: dict, cue: dict, master: dict) -> str:
+def choice_problem(choice: dict, summary: dict, cue: dict, master: dict | None) -> str:
     if problem := receipt_problem(cue, master):
         return problem
     ran = cue["receipt"]

@@ -108,7 +108,7 @@
   {@const k = dom(r.id)}{@const res = results[r.id]}
   <li class="row" data-service={r.id} data-state={r.tone} aria-labelledby="name-{k}">
     <div class="main">
-      <div class="head"><h3 id="name-{k}" tabindex="-1"><ProductLogo id={r.product} />{r.name}</h3>{#if r.tone !== 'ready' || r.id.startsWith('agent:')}<span class="badge {r.tone}">{r.state}</span>{/if}</div>
+      <div class="head"><svelte:element this={setup ? 'h3' : 'h2'} id="name-{k}" class="named" tabindex={-1}><ProductLogo id={r.product} />{r.name}</svelte:element>{#if r.tone !== 'ready' || r.id.startsWith('agent:')}<span class="badge {r.tone}">{r.state}</span>{/if}</div>
       <p class="detail">{r.detail}</p>
       <p class="sends"><Icon name="lock" size={12} />{SENDS_TEXT[r.sends]}</p>
     </div>
@@ -188,19 +188,19 @@
       {#if !profile}<a class="btn" href="#/profiles" title="A taste can have a choice of its own">Choose for one taste</a>
       {:else if data.here}<button class="btn" disabled={saving} title="Take this taste’s own choice out again" onclick={follow}>Follow the settings</button>{/if}
     </section>
-    <div class="bar"><h3 class="group">Models Rushes can ask</h3><button class="btn ghost" disabled={loading} onclick={load}><Icon name="rerun" size={14} />Check again</button></div>
+    <div class="bar"><svelte:element this={setup ? 'h3' : 'h2'} class="group">Models Rushes can ask</svelte:element><button class="btn ghost" disabled={loading} onclick={load}><Icon name="rerun" size={14} />Check again</button></div>
     <p class="hint">{#if profile && data.can_choose}{data.here ? 'Saved in this taste.' : `It follows ${data.own ? 'the taste this one builds on' : 'the choice for all tastes'}.`} Tastes based on this one also inherit No AI unless they have their own choice. A running edit keeps its original choice.{:else if data.own}The taste {profileName(data.profile)} names its own AI service, so change it in its <span class="mono">[llm]</span> section.{:else}The choice is for all tastes that have none of their own.{/if} Rushes never asks for a key or a password.</p>
   {/if}
   <ul class="rows" class:panel={setup} class:flat={!setup}>{#each shown as r (r.id)}{@render row(r)}{/each}</ul>
   {#if setup}
     <details class="missing"><summary>Other services and agent programs</summary>
       {#if later.length}<ul class="rows panel">{#each later as r (r.id)}{@render row(r)}{/each}</ul>{/if}
-      <h3 class="group">Agent programs</h3>
+      <svelte:element this={setup ? 'h3' : 'h2'} class="group">Agent programs</svelte:element>
       {@render agents(groups)}
       <button class="btn" disabled={loading} onclick={load}><Icon name="rerun" size={14} />Check again</button>
     </details>
   {:else}
-    <h3 class="group" id="agents-title">Agent programs</h3>
+    <svelte:element this={setup ? 'h3' : 'h2'} class="group" id="agents-title">Agent programs</svelte:element>
     {@render agents(groups)}
   {/if}
 {/if}
@@ -227,7 +227,7 @@
   .flat .sends { margin-top: 0; }
   .whose { color: var(--c-muted); font-size: var(--fs-sm); white-space: nowrap; }
   .head { display: flex; align-items: center; gap: var(--s-4); flex-wrap: wrap; }
-  .head h3 { display: flex; align-items: center; gap: var(--s-3); font-size: var(--fs-md); }
+  .head .named { display: flex; align-items: center; gap: var(--s-3); font-size: var(--fs-md); }
   .detail { overflow-wrap: anywhere; }
   .sends { display: inline-flex; align-items: center; gap: var(--s-2); margin-top: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); }
   .act { align-self: center; }

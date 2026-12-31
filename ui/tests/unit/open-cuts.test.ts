@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { bars, between, edgeAt, movesOf, openings, sourceTop, toEdit, toView, type Move } from '../../src/lib/openCuts';
 import type { EdlPiece, Peaks } from '../../src/lib/types';

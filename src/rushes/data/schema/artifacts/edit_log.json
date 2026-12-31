@@ -26,7 +26,7 @@
       "type": "object",
       "minProperties": 1,
       "additionalProperties": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/entry"}},
-      "description": "Section to its entries in order, where the order changed."
+      "description": "Section to its entries in order, where the order changed; none for a list changed by hand that kept its order."
     },
     "needs": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/entry"}},
     "set": {

@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_CI = ("lint", "test (3.11)", "test (3.13)", "ui", "secrets", "workflow-lint")
-_VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:(a|b|rc)(\d+))?$")
+_VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:(a|b|rc)(\d+)|\.\d+)?$")
 _DATED_TAG = re.compile(r"^nightly-(\d{8})$")
 
 

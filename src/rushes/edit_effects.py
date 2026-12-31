@@ -179,7 +179,8 @@ def waiting(ctx: Ctx, now: dict) -> dict | None:
 
 
 def _changed(before: dict, now: dict) -> list[dict]:
-    got = difference(_entries(before), _entries(now))
+    was = _entries(before)
+    got = difference(was, _entries(now, was))
     return [*got.get("set", []), *({"entry": k[0]} for k in got.get("lists", {}).values() if k)]
 
 

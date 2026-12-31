@@ -13,12 +13,13 @@
       "minItems": 1,
       "items": {
         "type": "object",
-        "required": ["key", "id", "state", "why"],
+        "required": ["key", "id", "why"],
         "properties": {
           "key": { "type": "string" },
           "id": { "type": "string" },
-          "state": { "enum": ["followed", "adjusted", "not_possible"] },
-          "why": { "type": "string", "description": "the reason in plain words, empty when it was followed" }
+          "why": { "type": "string", "description": "why it is not as approved, in plain words; empty when it is" },
+          "broken": { "type": "boolean", "description": "a missing file or a failed tool is the reason, not a rule of the step" },
+          "note": { "type": "string", "description": "what a person changed about it, or what was agreed" }
         }
       }
     }

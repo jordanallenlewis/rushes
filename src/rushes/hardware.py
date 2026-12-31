@@ -30,7 +30,7 @@ from .util import find_deep_filter, log, user_cache_dir, which
 
 # The backend vocabulary, in one place.
 # Model-runtime backends (ONNX Runtime execution providers, torch devices) an engine may list, best first, CPU last.
-MODEL_BACKENDS: tuple[str, ...] = ("cuda", "rocm", "coreml", "directml", "openvino", "mps", "cpu")
+MODEL_BACKENDS: tuple[str, ...] = ("cuda", "rocm", "coreml", "directml", "webgpu", "openvino", "mps", "cpu")
 # Accel values that only pick ffmpeg encoders/decoders (and whisper.cpp's GGML backends); they leave engines alone,
 # except the explicit aliases below.
 ENCODER_ACCELS: tuple[str, ...] = ("vulkan", "vaapi", "qsv", "amf", "metal", "videotoolbox")
@@ -53,8 +53,11 @@ STAGE_BACKENDS: dict[str, dict[str, list[str]]] = {
         "decode": ["cuda", "videotoolbox", "qsv", "vaapi", "cpu"],
     },
     "shorts": {"encode": ["cuda", "videotoolbox", "qsv", "vaapi", "amf", "cpu"]},
-    "picture": {"onnx": ["cuda", "rocm", "directml", "coreml", "openvino", "cpu"], "torch": ["cuda", "rocm", "mps", "cpu"]},
-    "scan": {"onnx": ["cuda", "rocm", "directml", "coreml", "openvino", "cpu"]},
+    "picture": {
+        "onnx": ["cuda", "rocm", "directml", "coreml", "webgpu", "openvino", "cpu"],
+        "torch": ["cuda", "rocm", "mps", "cpu"],
+    },
+    "scan": {"onnx": ["cuda", "rocm", "directml", "coreml", "webgpu", "openvino", "cpu"]},
     "audio": {"cpu": ["cpu"]},
 }
 
@@ -891,6 +894,7 @@ BACKEND_PROVIDERS: dict[str, tuple[str, ...]] = {
     "rocm": ("MIGraphXExecutionProvider", "ROCMExecutionProvider"),
     "coreml": ("CoreMLExecutionProvider",),
     "directml": ("DmlExecutionProvider",),
+    "webgpu": ("WebGpuExecutionProvider",),  # any graphics card with Vulkan, Direct3D 12 or Metal (onnxruntime-webgpu)
     "openvino": ("OpenVINOExecutionProvider",),
     "mps": (),
     "cpu": ("CPUExecutionProvider",),
@@ -905,9 +909,19 @@ def ort_backend_available(backend: str) -> bool:
     b = model_backend(backend)
     if b == "cpu":
         return True
+    if b == "webgpu" and not _own_graphics():
+        return False
     import onnxruntime as ort  # noqa: PLC0415
 
     return bool(set(BACKEND_PROVIDERS.get(b, ())) & set(ort.get_available_providers()))
+
+
+def _own_graphics() -> bool:
+    """WebGPU has a graphics card to run on. Without one that this user may open, Linux offers Vulkan drawn by the processor,
+    which is slower than the processor by itself."""
+    if platform.system() != "Linux":
+        return True
+    return any(os.access(p, os.R_OK | os.W_OK) for p in Path("/dev/dri").glob("renderD*"))
 
 
 def ort_provider_names(backends: list[str], available: list[str]) -> list[str]:
@@ -938,8 +952,8 @@ class _CpuShareGuard:
 
     CHECK_RUN = 2
 
-    def __init__(self, sess, model: str, gpu: list[str]) -> None:  # noqa: ANN001
-        self._sess, self._model, self._gpu = sess, model, gpu
+    def __init__(self, sess, model: str, gpu: list[str], share: float = 0.05) -> None:  # noqa: ANN001
+        self._sess, self._model, self._gpu, self._share = sess, model, gpu, share
         self._runs = 0
 
     def __getattr__(self, k: str):  # noqa: ANN204
@@ -998,7 +1012,7 @@ class _CpuShareGuard:
             raise EngineError("unavailable", f"onnxruntime ran every node of {self._model} on the CPU, not on {', '.join(self._gpu)}",
                               fix="install the GPU runtime the provider needs (e.g. onnxruntime-gpu[cuda,cudnn]), or set "
                               'hardware.accel = "cpu"')  # fmt: skip
-        limit = _env_share()
+        limit = _env_share(self._share)
         nolimit = os.environ.get("RUSHES_ORT_CPU_NODES", "") in ("1", "true", "yes")
         if not nolimit and share > limit:
             raise EngineError(
@@ -1125,13 +1139,16 @@ def ort_session(
     graph_optimization: str | None = None,
     provider_options: dict[str, dict[str, object]] | None = None,
     prepend_providers: list[str] | None = None,
+    graph: bytes | None = None,
+    cpu_share: float = 0.05,
 ):  # noqa: ANN201
     """An ONNX Runtime session with the CPU memory arena disabled (about 0.4 GB saved per worker).
 
     ``low_memory`` (big vision models such as BiRefNet): no memory pattern pre-planning and no graph optimisation
     (fused graphs keep larger intermediates alive; measured on BiRefNet portrait at 1024 px on CPU: peak 8.2 GB with
     full optimisation, 7.6 GB without, about 15 % slower), one inter-op thread. ``threads`` caps intra-op threads
-    (0 = onnxruntime's default).
+    (0 = onnxruntime's default). ``graph`` is the model to load instead of the file, changed for the backend.
+    ``cpu_share`` is how much of a run may stay on the processor for this model.
 
     When a GPU backend is asked for, the session must really run on one of its providers: onnxruntime silently builds a
     CPU session when the provider is not compiled in or its libraries (CUDA, cuDNN) fail to load, and that is raised
@@ -1179,17 +1196,19 @@ def ort_session(
         limit = cuda_arena_limit_mib(gpu_memory_mib("cuda"))
         if limit is not None:
             cuda.setdefault("gpu_mem_limit", str(limit * (1 << 20)))
+    if "WebGpuExecutionProvider" in names:  # with two graphics cards, the fast one
+        effective_options.setdefault("WebGpuExecutionProvider", {}).setdefault("powerPreference", "high-performance")
     if effective_options:
         kwargs["provider_options"] = [effective_options.get(name, {}) for name in names]
     try:
-        sess = ort.InferenceSession(str(model), **kwargs)
+        sess = ort.InferenceSession(graph or str(model), **kwargs)
     except TypeError as e:
         if "provider_options" not in str(e) or "provider_options" not in kwargs:
             raise
         # Compatibility with old/minimal ORT bindings; the disposable worker child remains the hard memory boundary.
         log("hardware: this onnxruntime build does not accept CUDA provider memory options")
         kwargs.pop("provider_options")
-        sess = ort.InferenceSession(str(model), **kwargs)
+        sess = ort.InferenceSession(graph or str(model), **kwargs)
     if wanted:
         active = list(sess.get_providers() or [])
         if not active or active[0] not in gpu:
@@ -1207,7 +1226,7 @@ def ort_session(
                     alone = {**kwargs, "providers": [names[i] for i in keep]}
                     if "provider_options" in kwargs:
                         alone["provider_options"] = [kwargs["provider_options"][i] for i in keep]
-                    diagnostic = ort.InferenceSession(str(model), **alone)
+                    diagnostic = ort.InferenceSession(graph or str(model), **alone)
                     del diagnostic
                 except Exception as error:  # noqa: BLE001 - this is the provider's own diagnostic
                     reason = _provider_error_reason(error)
@@ -1220,7 +1239,7 @@ def ort_session(
             )
         if "CUDAExecutionProvider" in names:
             sess = _ArenaShrinkSession(sess)
-        return _CpuShareGuard(sess, model.name, gpu)
+        return _CpuShareGuard(sess, model.name, gpu, cpu_share)
     return sess
 
 

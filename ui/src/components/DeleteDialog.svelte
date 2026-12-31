@@ -20,7 +20,11 @@
   const busy = $derived(split.held);
   const total = $derived(sized ? go.reduce((n, i) => n + (sizes[`${i.take}/${i.profile}`] ?? 0), 0) : null);
   const targets = $derived(groupTargets(go));
-  const heading = $derived(go.length === 1 ? `Delete ${go[0].name}?` : `Delete ${go.length} projects?`);
+  // several edits of one recording are one project to the person who made them
+  const several = $derived(targets.length > 1);
+  // an edit without a title has the name of its folder: another edit of the project may know the real one
+  const called = $derived((go.find((i) => i.name !== i.take) ?? go[0])?.name);
+  const heading = $derived(several ? `Delete ${targets.length} projects?` : `Delete ${called}?`);
 
   onMount(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -66,7 +70,7 @@
     </div>
     <div class="actions">
       <button class="btn" bind:this={cancel} onclick={oncancel}>Cancel</button>
-      <button class="btn danger" disabled={!go.length} onclick={() => onconfirm(targets, hide)}>{go.length > 1 ? `Delete ${go.length} projects` : 'Delete project'}</button>
+      <button class="btn danger" disabled={!go.length} onclick={() => onconfirm(targets, hide)}>{several ? `Delete ${targets.length} projects` : go.length > 1 ? `Delete project and its ${go.length} edits` : 'Delete project'}</button>
     </div>
   </div>
 </div>

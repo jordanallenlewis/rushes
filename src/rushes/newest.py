@@ -112,15 +112,17 @@ def system() -> str:
 
 
 def key(version: str) -> tuple | None:
-    """A version to compare: 0.4.0b2, 0.4.0-beta.2 and 0.4.0rc1 come before 0.4.0. None for anything else:
+    """A version to compare: 0.4.0b2, 0.4.0-beta.2 and 0.4.0rc1 come before 0.4.0, and 0.4.0.1 after it. None for anything else:
     the version goes into an address and onto the page, so only letters, digits and single ``-``, ``.``, ``+`` pass."""
     m = re.fullmatch(
-        r"v?([0-9]{1,9})\.([0-9]{1,9})(?:\.([0-9]{1,9}))?(?:[-.]?(a|b|rc|alpha|beta)[-.]?([0-9]{1,9}))?"
+        r"v?([0-9]{1,9})\.([0-9]{1,9})(?:\.([0-9]{1,9}))?(?:[-.]?(a|b|rc|alpha|beta)[-.]?([0-9]{1,9})|\.([0-9]{1,9}))?"
         r"(?:[-.+][0-9a-z]{1,40}){0,8}",
         str(version).lower(),
     )
     if not m:
         return None
+    if m[6]:  # 0.4.7.1
+        return int(m[1]), int(m[2]), int(m[3] or 0), 4, int(m[6])
     stage = {"a": 0, "alpha": 0, "b": 1, "beta": 1, "rc": 2, None: 3}[m[4]]
     return int(m[1]), int(m[2]), int(m[3] or 0), stage, int(m[5] or 0)
 

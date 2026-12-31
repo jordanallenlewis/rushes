@@ -588,3 +588,39 @@ def test_unreadable_change_gives_one_working_example(ctx, monkeypatch):
     assert not got["next"] and reply["status"] == "noted"
     assert reply["text"].count(".") == 1 and "unknown decision" not in reply["text"]
     assert directions.parse(reply["text"].split("“")[1].split("”")[0], {})["understood"]
+
+
+def test_style_settings_respect_the_current_profiles_locks(ctx, tmp_path):
+    (tmp_path / "other.toml").write_text(
+        'extends = "talking-head"\n[cut]\nmax_pause = 0.5\n[captions]\nsize = 0.05\n[hardware]\naccel = "cpu"\n'
+    )
+    ctx.profile.values["locks"] = ["cut.max_pause"]
+    result = conversation.turn(ctx, "change", "Use #other", None, None, None, profile_dirs=[str(tmp_path)], confirm_style="other")
+    assert result["reply"]["undoable"]
+    assert read_artifact(ctx.take / "edits.json", "edits")["profile"] == {"captions.size": 0.05}
+    assert ctx.profile.name == "talking-head" and ctx.profile.get("captions.size") != 0.05
+
+
+def test_style_question_keeps_the_projects_service_and_never_edits(ctx, tmp_path, monkeypatch):
+    import json
+
+    (tmp_path / "other.toml").write_text('extends = "vlog"\n[llm]\nprovider = "none"\n[style]\nnotes = "Use a quiet opening."\n')
+    ctx.profile.values["llm.provider"] = "auto"
+
+    class Service:
+        enabled = True
+
+        def __init__(self, cfg):
+            assert cfg["provider"] == "auto"
+
+        def complete(self, system, user, schema):
+            assert "Use a quiet opening." in system
+            data = json.loads(user)
+            assert data["question"] == "Why this cut?"
+            assert data["context"]["style"]["settings"]["cut.max_pause"] == 1.1
+            return '{"answer":"It leaves time to breathe."}'
+
+    monkeypatch.setattr(conversation, "Provider", Service)
+    result = conversation.turn(ctx, "ask", "#other Why this cut?", 1, None, None, profile_dirs=[str(tmp_path)])
+    assert "#other" in result["reply"]["text"] and "breathe" in result["reply"]["text"]
+    assert not result["next"] and not (ctx.take / "feedback.json").exists() and not (ctx.take / "edits.json").exists()

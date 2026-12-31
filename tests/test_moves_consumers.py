@@ -35,17 +35,13 @@ def test_captions_faces_in_output_map_through_the_moves():
     assert plain == FACE and moved == pytest.approx(moved_box(FACE, [PUSH], 15))
 
 
-def test_graphics_faces_map_through_the_moves(tmp_path):
-    from rushes.pipeline import Ctx
-    from rushes.profiles import load
+def test_graphics_faces_map_through_the_moves():
     from rushes.stages.graphics import _faces
 
-    ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=load("talking-head"))
-    rush = {"faces": [{"t": 1.5, "box": FACE}]}
-    ctx.w("analysis.json").write_text(__import__("json").dumps({"rushes": {"main": rush}}))
+    analysis = {"rushes": {"main": {"faces": [{"t": 1.5, "box": FACE}]}}}
     pieces = [Piece("main", 1.0, 2.0, 0.0, 1.0, 0, 30)]
-    assert _faces(ctx, pieces, 0.0, 1.0) == [tuple(FACE)]
-    assert list(_faces(ctx, pieces, 0.0, 1.0, segs=[PUSH])[0]) == pytest.approx(moved_box(FACE, [PUSH], 15))
+    assert _faces(analysis, pieces, 0.0, 1.0) == [tuple(FACE)]
+    assert list(_faces(analysis, pieces, 0.0, 1.0, segs=[PUSH])[0]) == pytest.approx(moved_box(FACE, [PUSH], 15))
 
 
 @pytest.mark.parametrize("stage", ["captions", "graphics", "camoverlay"])

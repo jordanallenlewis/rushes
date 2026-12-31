@@ -1135,7 +1135,6 @@ def _framing_decision(view: dict, moves: list[dict], pieces: list[dict]) -> dict
 
 @stage(
     "moves",
-    pins=["moves"],
     edits=("moves",),
     reads=[
         "moves",
@@ -1194,6 +1193,9 @@ def moves(ctx: Ctx) -> None:
         cfg["asked_push"] = follow.pushes([a for a in asked if a["key"].endswith("/camera")], clock)
         cfg["asked_still"] = follow.stills([a for a in asked if a["key"].endswith("/still")], clock)
         cfg["asked_dissolve"] = follow.dissolves([a for a in asked if a["key"].endswith("/join")], clock)
+        cfg["vetoes"] = M.name_edits(
+            cfg["vetoes"], {"push-in": cfg["asked_push"], "dissolve": cfg["asked_dissolve"]}, edl["pieces"]
+        )
         cfg["asked_frames"] = max(M.DISSOLVE_FRAMES, round((J.join_s(ctx.p, "layout") or 0.25) * fps))
     screen_doc, screen_moves, screen_pieces = screen_plan(ctx, ing, edl, an, words, head, src, fps, edits=cfg["vetoes"],
                                                          asked=set((cfg.get("asked_push") or {}).values()) if style != "off" else set())  # fmt: skip
@@ -1272,7 +1274,7 @@ def moves(ctx: Ctx) -> None:
     doc["screen_max_zoom"] = float(screen_doc["max_zoom"])
     write_artifact(ctx.w("screen.json"), "screen", screen_doc)
     write_artifact(ctx.w("moves.json"), "moves", doc)
-    pins.record(ctx, "moves", follow.answers(asked, plan.odd, pins.row))
+    pins.record(ctx, "moves", asked, plan.odd)
     kinds = {}
     for m in plan.moves:
         kinds[m["kind"]] = kinds.get(m["kind"], 0) + 1

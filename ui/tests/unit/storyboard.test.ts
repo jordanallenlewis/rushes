@@ -20,10 +20,10 @@ it('removes the ordinary title card from the sketch after choosing Cinetic or th
   const doc = structuredClone(board);
   doc.beats[0].cards = [{ kind: 'title-card', text: 'Opening' }, { kind: 'callout', text: 'Eleven years' }];
   for (const decision of ['scene', 'use']) {
-    const shown = sb.pictured(doc, { [`beats/${A}/plugin`]: { id: 'graphics/cinetic', decision } });
+    const shown = sb.drawnTitle(doc, { [`beats/${A}/plugin`]: { id: 'graphics/cinetic', decision } });
     expect(shown.beats[0].cards).toEqual([{ kind: 'callout', text: 'Eleven years' }]);
   }
-  expect(sb.pictured(doc, {}).beats[0].cards).toHaveLength(2);
+  expect(sb.drawnTitle(doc, {}).beats[0].cards).toHaveLength(2);
 });
 const files: Record<string, sb.FileInfo> = {
   'harbour.mov': { key: 'h', kind: 'video', duration: 40, width: 1920, height: 1080, fps: 30, voice: true, light: [true, false] },
@@ -175,13 +175,13 @@ describe('playing', () => {
     expect(film.box).toBeUndefined();
     expect(got.sources[(film.picture as { source: string }).source].light).toEqual([media.light('k', 0)]);
   });
-  it('puts the board’s title on the title card, also after the title was changed', () => {
+  it('says a new title on the title card, and else what the card will really say', () => {
     const carded = { ...board, beats: board.beats.map((b, i) => (i ? b : { ...b, cards: [{ kind: 'title-card' as const, text: 'Words the engine wrote' }] })) };
     const card = (entries = {}) => {
-      const now = sb.resolve(carded, words, entries);
-      return sb.playBoard(carded, now, { files, captions: data.captions }, media).cards?.find((c) => c.look === 'title')?.title;
+      const doc = sb.pictured(carded, entries), now = sb.resolve(doc, words, entries);
+      return sb.playBoard(doc, now, { files, captions: data.captions }, media).cards?.find((c) => c.look === 'title')?.title;
     };
-    expect(card()).toBe(board.title);
+    expect(card()).toBe('Words the engine wrote');
     expect(card({ title: 'A new name' })).toBe('A new name');
   });
   it('drops captions of what is cut away', () => {
@@ -304,9 +304,16 @@ it('undo and redo walk through the edits in any mix', () => {
 it('why the approval waits is said in a sentence', () => {
   const odd = { id: 'a', n: 4, title: 'We measured it', what: 'unsupported' as const, why: 'no words are heard there' };
   const other = { id: 'b', n: 5, title: 'The end', what: 'changed' as const };
-  expect(sb.whyAgain([other])).toBe('Changed since you approved it: “The end”. Only what depends on that is made again.');
-  expect(sb.whyAgain([odd])).toBe('Part 4 (“We measured it”) does not fit the recording: no words are heard there. Change it, or approve it as it is.');
-  expect(sb.whyAgain([odd, { ...odd, id: 'c' }, other])).toContain('1 more part has the same problem. Also changed: “The end”.');
+  expect(sb.whyAgain({ changes: [other] })).toBe('Changed since you approved it: “The end”. Only what depends on that is made again.');
+  expect(sb.whyAgain({ changes: [odd] })).toBe('Part 4 (“We measured it”) does not fit the recording: no words are heard there. Change it, or approve it as it is.');
+  expect(sb.whyAgain({ changes: [odd, { ...odd, id: 'c' }, other] })).toContain('1 more part has the same problem. Also changed: “The end”.');
+  const item = { ...odd, what: 'item' as const }, question = 'Part 1: the card “Back” has no room beside the face. Continue without it?';
+  const asks = { state: 'changed' as const, seen: '', at: null, by: null, question };
+  expect(sb.whyAgain({ ...asks, changes: [item] })).toBe(question);
+  expect(sb.approveLabel({ ...asks, changes: [item] })).toBe('Continue without it');
+  expect(sb.approveLabel({ ...asks, changes: [item, item] })).toBe('Continue without them');
+  expect(sb.whyAgain({ ...asks, changes: [other, item] })).toBe(`Changed since you approved it: “The end”. Only what depends on that is made again. ${question}`);
+  expect(sb.approveLabel({ ...asks, changes: [other, item] })).toBe('Approve and build again');
 });
 
 describe('the pictures of a part', () => {

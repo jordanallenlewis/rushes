@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import pack from '../../mock/fixtures/root/sample-take/_rushes/talking-head/work/draft/review.json';
 import { addNote, currentIndex, decisions, emptyFeedback, fromFeedback, nextToSign, outdated, removeNote, signoffView, tally, toFeedback, vote, openRejects } from '../../src/lib/reviewModel';
 import type { ReviewPack, SignoffGroup } from '../../src/lib/types';

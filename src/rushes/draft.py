@@ -209,13 +209,14 @@ def place_placeholders(dctx: Ctx, full_size: tuple[int, int]) -> list[dict]:
     dw, dh = int(dctx.p("render.width")), int(dctx.p("render.height"))
     todo, _skipped = G._cues(dctx)  # noqa: SLF001 - the stage's own cue rules, without its renderer
     segs = G.load_segments(dctx)  # placed as the graphics stage places them: clear of the moved face
+    track = G._read(dctx, "analysis", {})  # noqa: SLF001
     done = []
     dctx.stage = "graphics"  # overlays.register files the entries under the owning stage
     try:
         for c in todo:
             box = G.place(
                 c,
-                G._faces(dctx, pieces, c["out0"], c["out1"], segs),
+                G._faces(track, pieces, c["out0"], c["out1"], segs),
                 overlays.boxes_between(dctx, c["out0"], c["out1"]),
                 W,
                 H,

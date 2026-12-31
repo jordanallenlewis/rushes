@@ -123,6 +123,23 @@ it('asks once whether to do or explain a request phrased as a question', async (
   await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text: 'Could you cut the intro?', mode: 'ask' })));
 });
 
+it.each([
+  ['Title:', 'Episode #1'],
+  ['Call it', 'Spring #vlog'],
+  ['Change the title to', '#"My cuts" #2'],
+])('keeps hashes in the storyboard title for %s %s', async (prefix, title) => {
+  const { s } = open();
+  const board = new BoardSession(app.client, s.take, s.profile);
+  board.answer = { ...examples, state: 'ready', rev: 'abc', log: { start: {}, operations: [] } } as unknown as BoardAnswer;
+  vi.spyOn(app.client, 'storyboardEdit').mockImplementation(() => new Promise(() => {}));
+  vi.spyOn(app.client, 'profiles').mockResolvedValue([{ name: 'vlog', description: '' }]);
+  s.board = board;
+  await send(prefix + ' ' + title);
+  await waitFor(() => expect(board.now!.title).toBe(title));
+  expect(app.client.say).not.toHaveBeenCalled();
+  expect(app.client.profiles).not.toHaveBeenCalled();
+});
+
 it('uses the selected storyboard part and the existing board undo log', async () => {
   const { s } = open();
   const board = new BoardSession(app.client, s.take, s.profile);
@@ -574,6 +591,22 @@ it('says what it understood before it asks to spend minutes on it', async () => 
   await send('Make it feel warmer');
   expect(await screen.findByTestId('understood')).toHaveTextContent('I could not tell yet what to change.');
   expect(app.client.say).not.toHaveBeenCalled();
+});
+
+it('estimates a change that names a taste without the name, and sends it with it', async () => {
+  const { s } = open();
+  s.lastSecs = { render: 90 };
+  const text = 'Cut the first sentence in #plain-spoken';
+  vi.spyOn(app.client, 'profiles').mockResolvedValue([{ name: 'plain-spoken', description: '' }]);
+  const parse = vi.spyOn(app.client, 'parseDirection').mockResolvedValue({ understood: true, via: 'rules', message: '', changes: [{ say: 'Cut the first sentence', stage: 'cut', t: null }] });
+  vi.spyOn(app.client, 'reviewPack').mockResolvedValue({ cuts: [], removed: [] } as never);
+  await fireEvent.input(screen.getByLabelText('Message to Rushes'), { target: { value: text } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByTestId('understood')).toHaveTextContent(/^Cut the first sentence\.$/);
+  expect(parse.mock.calls[0][2]).toMatchObject({ text: 'Cut the first sentence' });
+  expect(app.client.say).not.toHaveBeenCalled();
+  await fireEvent.click(screen.getByText('Make change'));
+  await waitFor(() => expect(app.client.say).toHaveBeenCalledWith('take', expect.objectContaining({ text })));
 });
 
 it('says each notice in plain words with its time, once, and leaves the rest to the log', async () => {
