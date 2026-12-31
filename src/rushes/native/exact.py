@@ -2,6 +2,8 @@
 
 Every function here returns None when Python has to do the work: without the library, after a failed call, and for input
 the library does not take (a number that is not a float, half a surrogate pair, whatever Python answers with an error).
+No step calls them yet: an edit asks for one word or one instant at a time, and then a call into the library takes longer
+than the whole answer in Python. They wait for the code that calls them to move (``blood/README.md``).
 
 Invariants:
 - No answer differs from Python's, in value or in type. Test: tests/test_native_exact.py::test_words_are_pythons
