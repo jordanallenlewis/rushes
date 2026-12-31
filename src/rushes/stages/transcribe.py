@@ -40,8 +40,6 @@ from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..contract import RushesError
 from ..media import holds_nothing
-from ..native.exact import pick
-from ..native.exact import sentences as _blood_sentences
 from ..pipeline import Ctx, StageFailed, stage
 from ..storyboard import pins
 from ..timeline import video_offset_s
@@ -432,14 +430,6 @@ def sentences_from_words(words: list[dict], gap: float = 1.6, end_t: float | Non
     hesitation the speaker resumes from (``_resumes``). ``end_t`` (the
     source's duration): a last sentence that runs to it is split at its last long pause (``edges.split_open_tail``), so
     the cut can drop the cut-off part and keep the complete thought before it."""
-    return pick(
-        "sentences",
-        lambda: _blood_sentences(words, gap, end_t, languages.base(lang)),
-        lambda: _sentences_python(words, gap, end_t, lang),
-    )
-
-
-def _sentences_python(words: list[dict], gap: float, end_t: float | None, lang: str) -> list[dict]:
     english = languages.base(lang) == "en"
     sents, cur = [], []
     for i, w in enumerate(words):

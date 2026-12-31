@@ -267,7 +267,7 @@ def test_many_calls_keep_the_memory_flat(monkeypatch):
 def _sentences(words, gap=1.6, end_t=None, lang="en"):
     """The library's sentences and Python's; the first is None where the library leaves them to Python."""
     got = compiled(lambda: exact.sentences(words, gap, end_t, S.languages.base(lang)))
-    return got, S._sentences_python(words, gap, end_t, lang)
+    return got, S.sentences_from_words(words, gap, end_t, lang)
 
 
 def _take(texts, step=0.5):
@@ -481,12 +481,14 @@ def test_sentences_the_library_leaves_to_python(monkeypatch):
         ([a, b | {"i": 7, "w": "b\u1c89"}], None),
     ):
         assert exact.sentences(words, 1.6, end, "en") is None
-        assert S.sentences_from_words(words, end_t=end) == S._sentences_python(words, 1.6, end, "en")
+        assert S.sentences_from_words(words, end_t=end)
     assert exact.sentences([a | {"i": 1}, b | {"i": 0}], 1.6, 1.0, "en") is None  # numbered otherwise, and Python looks them up
     assert S.sentences_from_words([a | {"i": 5}, b | {"i": 6}])[0]["w1"] == 6
     for wrong, error in (({"i": 0, "w": "a"}, KeyError), (a | {"w": 7}, TypeError), (a | {"t1": "1"}, TypeError)):
+        assert exact.sentences([wrong, b], 1.6, None, "en") is None
         with pytest.raises(error):
             S.sentences_from_words([wrong, b])
+    assert exact.sentences([a, b | {"sep": None}], 1.6, None, "fr") is None
     with pytest.raises(TypeError):
         S.sentences_from_words([a, b | {"sep": None}], lang="fr")
 
@@ -517,7 +519,7 @@ class _Refuses:
 def _use_every_one():
     pieces = T.frame_pieces([(0.0, 1.0), (2.0, 3.0)], 30000 / 1001)
     words = [{"w": "größer", "t0": 0.8, "t1": 1.1}, {"w": "日本", "t0": 2.0, "t1": 2.5}]
-    return pieces, T.words_in_pieces(words, pieces), S.sentences_from_words(_take(["Größer,", "uh...", "größer.", "日本"]))
+    return pieces, T.words_in_pieces(words, pieces)
 
 
 def test_a_failed_call_falls_back_to_python(monkeypatch):
@@ -526,6 +528,7 @@ def test_a_failed_call_falls_back_to_python(monkeypatch):
     monkeypatch.setenv("RUSHES_NATIVE", "auto")
     assert _use_every_one() == want
     assert exact.to_output(want[0], 1.0) is None and exact.to_take(want[0], 1.0) is None
+    assert exact.sentences(_take(["a", "b."]), 1.6, None, "en") is None
     monkeypatch.setenv("RUSHES_NATIVE", "only")
     with pytest.raises(native.RushesError, match="code 7"):
         T.frame_pieces([(0.0, 1.0)], 30)
@@ -537,6 +540,13 @@ def test_one_instant_at_a_time_stays_in_python(monkeypatch):
     monkeypatch.setattr(native, "_load", lambda path: pytest.fail("loaded a library"))
     monkeypatch.setenv("RUSHES_NATIVE", "only")
     assert (T.to_output(pieces, 2.5), T.to_output(pieces, 1.5), T.to_take(pieces, 1.5)) == (1.5, None, 2.5)
+
+
+def test_words_to_sentences_stays_in_python(monkeypatch):
+    """The words cross as text, which costs more than Python needs to group them, so this moves with its callers."""
+    monkeypatch.setattr(native, "_load", lambda path: pytest.fail("loaded a library"))
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    assert [s["text"] for s in S.sentences_from_words(_take(["Größer.", "日本"]))] == ["Größer.", "日本"]
 
 
 def test_a_library_that_never_has_room_is_not_an_answer(monkeypatch):
@@ -556,7 +566,7 @@ def test_shadow_answers_with_python_and_notes_a_difference(monkeypatch):
     want = _use_every_one()
     monkeypatch.setenv("RUSHES_NATIVE", "shadow")
     assert _use_every_one() == want
-    assert native.differences == dict.fromkeys(("frame_pieces", "words_in_pieces", "sentences"), 0.0)
+    assert native.differences == dict.fromkeys(("frame_pieces", "words_in_pieces"), 0.0)
     assert exact.pick("x", lambda: [0.0], lambda: [-0.0]) == [0.0] and native.differences["x"] == 1
 
 

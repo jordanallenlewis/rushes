@@ -47,8 +47,9 @@ does not change together with what it checks.
 - [x] Time and clips: `frame_pieces` and `words_in_pieces` (`timeline.py`)
 - [ ] `to_output` and `to_take`: written and compared, but Python still answers. A call into the library costs more than one
       answer in Python, so each moves with the code that calls it
-- [x] Words to sentences: `sentences_from_words` (`stages/transcribe.py`), with the fillers it looks past, the space between
-      two words and the split of an open last sentence
+- [ ] Words to sentences: `sentences_from_words` (`stages/transcribe.py`), with the fillers it looks past, the space between
+      two words and the split of an open last sentence. Written and compared, but Python still answers: with the words
+      crossing as JSON, English takes 1.5 to 3.3 times as long through the library. It moves with the code that calls it
 - [ ] The other word functions: `join_words`, the rest of `timeline.py`, which reads the edit's rows, and `clip_time.py`, which
       reads words
 - [ ] Caption text and files

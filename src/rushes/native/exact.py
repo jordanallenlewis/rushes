@@ -99,7 +99,8 @@ def _seconds(x: object) -> float:
 
 
 def sentences(words: Sequence[dict], gap: float, end_t: float | None, language: str) -> list[dict] | None:
-    """``language`` is a base language ("en"). The rows are made from ``words``, so numbers keep the type they came with."""
+    """``language`` is a base language ("en"). The rows are made from ``words``, so numbers keep the type they came with.
+    No step asks for it yet: the call takes longer than ``stages.transcribe.sentences_from_words``."""
     if library() is None or not _listed(words):
         return None
     english, end = language == "en", None if language != "en" or end_t is None else end_t

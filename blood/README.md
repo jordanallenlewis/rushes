@@ -108,8 +108,9 @@ Times, words, captions, layout, cuts and profiles have to come out the same as P
 1. Put the function in `kernels/`, its exported form in `abi.blood`, and raise `rushes_abi` and `ABI` together.
 2. Add the call to `native/exact.py`. Return None for every input the library does not take, so Python's own answer or
    error comes out.
-3. Keep the Python version as `_<name>_python` and choose with `exact.pick`. A function that is called once per instant or
-   word stays in Python until its callers move: one call into the library takes longer than its answer.
+3. Keep the Python version as `_<name>_python` and choose with `exact.pick`. Measure it on short and long
+   input first: a function that takes longer through the library stays in Python until its callers move. That is so for
+   every function called once per instant or word.
 4. Compare both by `repr` in `tests/test_native_exact.py`: empty, very long, fractions, NTSC rates and non-Latin text.
    Then break a rule in the Blood code and see a test fail.
 5. Import as `from .native.exact import name`. These answers are Python's, so no cache key names the library, and any
