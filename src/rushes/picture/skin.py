@@ -25,6 +25,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import ndimage as ndi
 
+from .. import native
+
 __all__ = [
     "CARRY",
     "FEATURES",
@@ -141,7 +143,8 @@ def _grow(m: np.ndarray, r: float) -> np.ndarray:
     on = m > 0.5
     if r < 0.5 or not on.any():
         return on.astype(np.float32)
-    return (ndi.distance_transform_edt(~on) <= r).astype(np.float32)
+    near = native.pick("grow", lambda: native.grow(on, r), lambda: ndi.distance_transform_edt(~on) <= r)
+    return near.astype(np.float32)
 
 
 def _blur(x: np.ndarray, sigma: float) -> np.ndarray:

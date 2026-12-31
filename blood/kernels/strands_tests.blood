@@ -1,0 +1,25 @@
+namespace rushes_kernels.strands
+
+test "the smallest value around, also at the edges" {
+    let field: Vec<f32> = [5.0, 4.0, 3.0, 9.0, 9.0, 9.0, 9.0, 1.0]
+    smallest_around(mut field, 8, 1)
+    assert field[0] == 4.0 && field[1] == 3.0 && field[4] == 9.0 && field[7] == 1.0 && field[6] == 1.0
+    let tall: Vec<f32> = [5.0, 9.0, 9.0, 2.0]
+    smallest_around(mut tall, 1, 2)
+    assert tall[0] == 5.0 && tall[1] == 2.0 && tall[3] == 2.0
+}
+
+test "the ramp starts after the gap" {
+    let ramp: Vec<f32> = Vec.filled(6, 9.0)
+    let l = Limits { core: 0.5, background: 0.05, gap: 1.0, fade: 2.0, reach: 1, tolerance: 0.1 }
+    ramp_of([1.0, 0.0, 0.0, 0.0, 0.0, 0.0], mut ramp, 6, l)
+    assert ramp[0] == 0.0 && ramp[1] == 0.0 && ramp[2] == 0.5 && ramp[3] == 1.0 && ramp[5] == 1.0
+}
+
+test "only low values get thinner, and sizes that do not fit are refused" {
+    let out: Vec<u16> = [100, 60000, 100, 100]
+    assert thin(mut out, [0.5, 0.5], 4, 2, 0, 0, 30000)
+    assert out[0] == 50 && out[1] == 60000 && out[2] == 100
+    assert !thin(mut out, [0.5, 0.5], 4, 2, 3, 0, 30000)
+    assert !thin(mut out, [0.5, 0.5], 4, 2, 0, 1, 30000)
+}

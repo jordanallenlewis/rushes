@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 3 }
+pub fn c_abi() -> u32 { 8 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -20,6 +20,59 @@ pub fn c_temporal(now: [f32], before: [f32], alpha: [f32], last: [f32], mut out:
 @export("rushes_guided")
 pub fn c_guided(alpha: [f32], guide: [f32], mut out: [f32], h: u64, w: u64, r: u64, eps: f32) -> i32 {
     if rushes_kernels.guided.maps(alpha, guide, mut out, h, w, r, eps) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_enlarge")
+pub fn c_enlarge(maps: [f32], light: [f32], r0: [u32], r1: [u32], rp: [f32], c0: [u32], c1: [u32], cp: [f32], mut out: [f32], w: u64, side: u64) -> i32 {
+    if rushes_kernels.finish.enlarge(maps, light, r0, r1, rp, c0, c1, cp, mut out, w, side) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_soften")
+pub fn c_soften(tiles: [f32], weights: [f32], mut out: [u16], side: u64) -> i32 {
+    if rushes_kernels.finish.soften(tiles, weights, mut out, side) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_median")
+pub fn c_median(pictures: [f32], hide: [u8], mut out: [f32], n: u64, w: u64, c: u64, from: u64) -> i32 {
+    if rushes_kernels.median.over_time(pictures, hide, mut out, n, w, c, from) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_grow")
+pub fn c_grow(on: [u8], mut out: [u8], w: u64, r: f64) -> i32 {
+    if rushes_kernels.grow.by(on, mut out, w, r) { 1 } else { 0 }
+}
+
+/// `map` holds the eight numbers of `Map` in its order. 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_warp")
+pub fn c_warp(from: [f32], mut out: [f32], map: [f64], from_w: u64, w: u64, c: u64, x0: i64, y0: i64) -> i32 {
+    if map.len() != 8 { return 0 }
+    let m = rushes_kernels.warp.Map {
+        xx: map[0], xy: map[1], x0: map[2], yx: map[3], yy: map[4], y0: map[5], left: map[6], top: map[7],
+    }
+    if rushes_kernels.warp.affine(from, mut out, from_w, w, c, x0, y0, m) { 1 } else { 0 }
+}
+
+/// `limits`: core, background, gap, fade and tolerance. 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_strand_evidence")
+pub fn c_strand_evidence(
+    alpha: [f32], rgb: [f32], mut ramp: [f32], mut support: [f32], mut known: [u8], limits: [f64], w: u64, reach: u64,
+) -> i32 {
+    if limits.len() != 5 { return 0 }
+    let l = rushes_kernels.strands.Limits {
+        core: limits[0].to_f32(), background: limits[1].to_f32(), gap: limits[2], fade: limits[3], reach: reach,
+        tolerance: limits[4].to_f32(),
+    }
+    if rushes_kernels.strands.evidence(alpha, rgb, mut ramp, mut support, mut known, w, l) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_strand_thin")
+pub fn c_strand_thin(mut out: [u16], part: [f32], w: u64, part_w: u64, x0: u64, y0: u64, low: u32) -> i32 {
+    if rushes_kernels.strands.thin(mut out, part, w, part_w, x0, y0, low) { 1 } else { 0 }
 }
 
 /// `rushes.timeline.frame_pieces`: 1 when done, 3 when Python has to answer (rushes_kernels.text).

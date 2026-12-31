@@ -1,0 +1,1 @@
+- The compiled matte clean-up (`RUSHES_NATIVE`, off by default) now also covers the enlarging to full size, the soft edge and the 16-bit step.

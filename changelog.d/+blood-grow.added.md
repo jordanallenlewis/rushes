@@ -1,0 +1,1 @@
+- The compiled maths (`RUSHES_NATIVE`, off by default) now also widens the masks around the subject and the face, with the same result as Python.

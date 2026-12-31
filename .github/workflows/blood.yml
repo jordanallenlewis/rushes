@@ -1,5 +1,5 @@
 name: Blood
-# Builds the compiled kernels (blood/README.md) with the pinned Blood version and compares them with Python's.
+# Builds the compiled kernels and engines (blood/README.md) with the pinned Blood version and compares them with Python's.
 # Always GitHub-hosted, like every job a pull request can start (ci.yml, "Where jobs run").
 on:
   push:
@@ -8,11 +8,22 @@ on:
       - "blood/**"
       - "src/rushes/native/**"
       - "src/rushes/picture/alpha.py"
+      - "src/rushes/picture/dropout.py"
+      - "src/rushes/picture/plate.py"
+      - "src/rushes/picture/skin.py"
+      - "src/rushes/picture/strands.py"
+      - "src/rushes/stages/skin.py"
+      - "src/rushes/picture/alpha_health.py"
+      - "src/rushes/engines/ports.py"
+      - "src/rushes/engines/qa_alpha.py"
+      - "src/rushes/engines/subprocess_adapter.py"
+      - "src/rushes/engines/testing.py"
       - "src/rushes/timeline.py"
       - "tests/test_native.py"
       - "tests/test_native_exact.py"
       - "tests/test_timeline.py"
       - "tests/test_alpha.py"
+      - "tests/test_blood_engine.py"
       - "uv.lock"
       - ".github/workflows/blood.yml"
   pull_request:
@@ -44,7 +55,7 @@ jobs:
           mkdir blood
           tar -xzf "$file" -C blood
           dirname "$(find "$RUNNER_TEMP/blood" -type f -name blood -perm -u+x | head -1)" >> "$GITHUB_PATH"
-      - name: Check, test and build the kernels
+      - name: Check, test and build the kernels and engines
         run: |
           clang --version | head -1
           blood/build.sh
@@ -53,3 +64,9 @@ jobs:
       - name: Python and Blood compared (every call goes to the library)
         env: {RUSHES_NATIVE: only}
         run: RUSHES_NATIVE_LIB="$PWD/blood/dist/librushes_kernels.so" uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_alpha.py tests/test_timeline.py
+      - name: System tools (ffmpeg makes the engine's test matte)
+        run: command -v ffmpeg > /dev/null || { .github/scripts/apt-install.sh ffmpeg; }
+      - name: The engines against Python's
+        run: |
+          test -x blood/dist/rushes-engine-screen-blood  # without it the tests would skip
+          uv run pytest -q tests/test_blood_engine.py

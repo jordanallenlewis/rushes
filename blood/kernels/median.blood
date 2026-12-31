@@ -1,0 +1,86 @@
+namespace rushes_kernels.median
+
+/// Pixels handled together, so that all their pictures stay in the fast memory.
+const RUN: u64 = 128
+
+/// The smaller of each pair goes to `a`, the larger to `b`.
+fn order(mut a: [f32], mut b: [f32]) {
+    for x in 0..a.len() {
+        let p = a[x]
+        let q = b[x]
+        a[x] = std.f32.min(p, q)
+        b[x] = std.f32.max(p, q)
+    }
+}
+
+/// Sort every column of `rows`, all columns at once: Batcher's odd-even merge sort, whose pairs do not depend on the values.
+fn sort(mut rows: Vec<Vec<f32>>) {
+    let n = rows.len()
+    let most: u64 = 1
+    while most * 2 < n { most = most * 2 }
+    let p = most
+    while p > 0 && n > 1 {
+        let q = most
+        let r: u64 = 0
+        let d = p
+        loop {
+            for i in 0..n - std.num.min(d, n) {
+                if (i & p) == r {
+                    let a = std.mem.take(mut rows[i])
+                    let b = std.mem.take(mut rows[i + d])
+                    order(mut a, mut b)
+                    rows[i] = move a
+                    rows[i + d] = move b
+                }
+            }
+            if q == p { break }
+            d = q - p
+            q = q / 2
+            r = p
+        }
+        p = p / 2
+    }
+}
+
+/// For every value of rows `from..` the median over `n` pictures of `h` x `w` pixels with `c` values each, without the
+/// pictures whose `hide` is not 0 at that pixel. Not a number where all are hidden. `out` holds whole rows.
+/// False when the sizes do not fit together; `out` is then left alone.
+pub fn over_time(pictures: [f32], hide: [u8], mut out: [f32], n: u64, w: u64, c: u64, from: u64) -> bool {
+    if n == 0 || n > 4096 || w == 0 || w > 65536 || c == 0 || c > 16 || from > 65536 { return false }
+    let h = hide.len() / (n * w)
+    let rows = out.len() / (w * c)
+    if h > 65536 || hide.len() != n * h * w || pictures.len() != hide.len() * c { return false }
+    if out.len() != rows * w * c || from + rows > h { return false }
+    let run: Vec<Vec<f32>> = Vec.new()
+    for _ in 0..n { run.push(Vec.filled(RUN * c, 0.0)) }
+    let seen: Vec<u64> = Vec.filled(RUN, 0)
+    for y in 0..rows {
+        let start: u64 = 0
+        while start < w {
+            let size = std.num.min(RUN, w - start)
+            for x in 0..RUN { seen[x] = 0 }
+            for k in 0..n {
+                let at = (k * h + from + y) * w + start
+                let off = hide[at..at + size]
+                let src = pictures[at * c..(at + size) * c]
+                for x in 0..size {
+                    let on = off[x] == 0
+                    if on { seen[x] += 1 }
+                    for j in 0..c { run[k][x * c + j] = if on { src[x * c + j] } else { std.f32.INFINITY } }
+                }
+            }
+            sort(mut run)
+            let to = (y * w + start) * c
+            for x in 0..size {
+                let count = seen[x]
+                for j in 0..c {
+                    out[to + x * c + j] = if count == 0 { std.f32.NAN } else {
+                        (run[(count - 1) / 2][x * c + j] + run[count / 2][x * c + j]) / 2.0
+                    }
+                }
+            }
+            start += size
+        }
+    }
+    true
+}

@@ -1,0 +1,1 @@
+- The compiled maths (`RUSHES_NATIVE`, off by default) now also finds stray strands in the cut-out, with the same result as Python.
