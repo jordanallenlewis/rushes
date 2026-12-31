@@ -30,15 +30,30 @@ import numpy as np
 
 from ..contract import RushesError
 
-__all__ = ["ABI", "MODES", "differences", "guided", "library", "luma_rgb", "made_by", "mode", "pick", "temporal"]
+__all__ = [
+    "ABI",
+    "MODES",
+    "differences",
+    "enlarge",
+    "guided",
+    "library",
+    "luma_rgb",
+    "made_by",
+    "mode",
+    "pick",
+    "soften",
+    "temporal",
+]
 
-ABI = 2  # rushes_abi() in blood/kernels/abi.blood
+ABI = 3  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 log = logging.getLogger(__name__)
 differences: dict[str, float] = {}  # shadow: the largest difference seen, by function
 _lock = threading.Lock()
 
 _U8 = ctypes.POINTER(ctypes.c_uint8)
+_U16 = ctypes.POINTER(ctypes.c_uint16)
+_U32 = ctypes.POINTER(ctypes.c_uint32)
 _F32 = ctypes.POINTER(ctypes.c_float)
 _N = ctypes.c_size_t
 
@@ -68,6 +83,11 @@ def _load(path: str) -> ctypes.CDLL | str:
         lib.rushes_temporal.restype = ctypes.c_int32
         lib.rushes_guided.argtypes = [_F32, _N] * 3 + [ctypes.c_uint64] * 3 + [ctypes.c_float]
         lib.rushes_guided.restype = ctypes.c_int32
+        taps = [_U32, _N, _U32, _N, _F32, _N]
+        lib.rushes_enlarge.argtypes = [_F32, _N] * 2 + taps * 2 + [_F32, _N, ctypes.c_uint64, ctypes.c_uint64]
+        lib.rushes_enlarge.restype = ctypes.c_int32
+        lib.rushes_soften.argtypes = [_F32, _N] * 2 + [_U16, _N, ctypes.c_uint64]
+        lib.rushes_soften.restype = ctypes.c_int32
     except (OSError, AttributeError) as e:
         return str(e)
     return lib
@@ -162,6 +182,34 @@ def guided(alpha: np.ndarray, guide: np.ndarray, r: int, eps: float) -> np.ndarr
     a, g = _f32(alpha), _f32(guide)
     status = lib.rushes_guided(*_view(a, _F32), *_view(g, _F32), *_view(out, _F32), h, w, r, eps)
     return out if _done(lib, "guided", status) else None
+
+
+Taps = tuple[np.ndarray, np.ndarray, np.ndarray]  # per tile and line: first neighbour, second, how far between them
+
+
+def enlarge(maps: np.ndarray, light: np.ndarray, rows: Taps, cols: Taps) -> np.ndarray | None:
+    """The guided matte of a stack of square tiles from ``guided``'s maps and the tiles' brightness ``(n, t, t)``. None
+    when Python has to do it."""
+    lib = library()
+    if lib is None or not light.size or light.shape[1] != light.shape[2]:
+        return None
+    out = np.empty(light.shape, np.float32)
+    ins = [_view(x, _F32) for x in (_f32(maps), _f32(light))]
+    for first, second, part in (rows, cols):
+        ins += [_view(np.ascontiguousarray(x, np.uint32), _U32) for x in (first, second)] + [_view(_f32(part), _F32)]
+    status = lib.rushes_enlarge(*(v for pair in ins for v in pair), *_view(out, _F32), maps.shape[1], light.shape[1])
+    return out if _done(lib, "enlarge", status) else None
+
+
+def soften(tiles: np.ndarray, weights: np.ndarray, side: int) -> np.ndarray | None:
+    """Blur a stack of tiles ``(n, side + 2 r, side + 2 r)`` with ``weights`` (``2 r + 1`` of them) both ways, as the
+    16-bit matte ``(n, side, side)``. None when Python has to do it."""
+    lib = library()
+    if lib is None or not tiles.size:
+        return None
+    out = np.empty((len(tiles), side, side), np.uint16)
+    status = lib.rushes_soften(*_view(_f32(tiles), _F32), *_view(_f32(weights), _F32), *_view(out, _U16), side)
+    return out if _done(lib, "soften", status) else None
 
 
 def pick(name: str, compiled: Callable[[], np.ndarray | None], python: Callable[[], np.ndarray]) -> np.ndarray:

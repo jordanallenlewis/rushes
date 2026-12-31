@@ -24,7 +24,8 @@ newer, and FFmpeg, the model libraries, HyperFrames and Node as separate tools. 
 - [ ] Full takes in `shadow`, with the largest difference written down
 
 ### 2. More maths, and one engine
-- [ ] The rest of `MattePost`: the full-resolution half of the guided filter, feather, the 16-bit step
+- [x] The rest of `MattePost`: the full-resolution half of the guided filter (no difference), feather and the 16-bit step
+      (at most 1 level of 65,535)
 - [ ] What the profile puts next, one function per change. Candidates: `picture/pockets.py`, `picture/dropout.py`, `audio/beats.py`
 - [ ] One whole `rushes-engine-<id>` in Blood that passes `rushes.testing.engine_contract`
 - [ ] Built libraries in an optional package, with their hashes in `components/registry.yaml`
