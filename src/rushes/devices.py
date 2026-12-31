@@ -124,7 +124,7 @@ def _no_runtime(kind: str, os_name: str) -> str:
     if kind in ("amd", "intel") and os_name == "Windows":
         install = "rushes[directml]"
     elif kind == "amd" and os_name == "Linux":
-        install = "rushes[rocm]"
+        install = "rushes[webgpu]"
     if kind == "nvidia" and hardware.nvidia_download_mb():
         return "Models run on the processor. NVIDIA support is available in Hardware."
     if os.getenv("RUSHES_DESKTOP"):

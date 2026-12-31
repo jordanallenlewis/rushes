@@ -165,22 +165,32 @@ def _patches(g: _Graph) -> tuple[dict[int, list], list]:
     return out, constants
 
 
-def native_form(model):  # noqa: ANN001, ANN201 - onnx.ModelProto
-    """``model`` (an ``onnx.ModelProto``, changed in place) with both rewrites at opset `NATIVE_OPSET`, or None when no
-    deformable convolution was recognised or the result is not a valid model at that opset."""
+def _chained_sums(g: _Graph) -> dict[int, list]:
+    """``id(Sum) -> [Add, ...]``: WebGPU has no ``Sum``, so each of them would go to the processor and back."""
+    from onnx import helper  # noqa: PLC0415 - optional matte dependency
+
+    out: dict[int, list] = {}
+    for n in g.nodes:
+        if n.op_type != "Sum" or len(n.input) < 2:
+            continue
+        chain, so_far = [], n.input[0]
+        for k, term in enumerate(n.input[1:], 1):
+            to = n.output[0] if k == len(n.input) - 1 else f"/rushes/{n.output[0]}/{k}"
+            chain.append(helper.make_node("Add", [so_far, term], [to], name=f"/rushes/{n.name or n.output[0]}/Add_{k}"))
+            so_far = to
+        out[id(n)] = chain
+    return out
+
+
+def _replace(model, g: _Graph, replaced: dict[int, list], constants: list) -> None:  # noqa: ANN001
+    """Put the new nodes where the old ones were, and drop what only those read."""
     import onnx  # noqa: PLC0415 - optional matte dependency
 
     graph = model.graph
-    g = _Graph(graph)
-    replaced = _deformable(g)
-    if not replaced:
-        return None
-    patches, constants = _patches(g)
-    replaced |= patches
     nodes = [new for n in g.nodes for new in replaced.get(id(n), [n])]
     live = {o.name for o in graph.output}
     kept = []
-    for n in reversed(nodes):  # drop what only the replaced nodes read
+    for n in reversed(nodes):
         if any(o in live for o in n.output):
             kept.append(onnx.NodeProto.FromString(n.SerializeToString()))
             live.update(i for i in n.input if i)
@@ -188,6 +198,33 @@ def native_form(model):  # noqa: ANN001, ANN201 - onnx.ModelProto
     del graph.node[:], graph.initializer[:], graph.value_info[:]
     graph.node.extend(reversed(kept))
     graph.initializer.extend(tensors)
+
+
+def webgpu_form(path) -> bytes:  # noqa: ANN001 - a path
+    """The export at ``path`` as WebGPU can run it: the patches are not one split and concat of up to 1024 parts, which is more
+    than a graphics card binds at once, and every step stays on the card. The values are the same."""
+    import onnx  # noqa: PLC0415 - optional matte dependency
+
+    model = onnx.load_model(str(path))
+    g = _Graph(model.graph)
+    patches, constants = _patches(g)
+    _replace(model, g, patches | _chained_sums(g), constants)
+    onnx.checker.check_model(model)
+    return model.SerializeToString()
+
+
+def native_form(model):  # noqa: ANN001, ANN201 - onnx.ModelProto
+    """``model`` (an ``onnx.ModelProto``, changed in place) with both rewrites at opset `NATIVE_OPSET`, or None when no
+    deformable convolution was recognised or the result is not a valid model at that opset."""
+    import onnx  # noqa: PLC0415 - optional matte dependency
+
+    g = _Graph(model.graph)
+    replaced = _deformable(g)
+    if not replaced:
+        return None
+    patches, constants = _patches(g)
+    replaced |= patches
+    _replace(model, g, replaced, constants)
     for o in model.opset_import:
         if o.domain in ("", "ai.onnx"):
             o.version = max(o.version, NATIVE_OPSET)
