@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 5 }
+pub fn c_abi() -> u32 { 6 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -44,4 +44,14 @@ pub fn c_median(pictures: [f32], hide: [u8], mut out: [f32], n: u64, w: u64, c: 
 @export("rushes_grow")
 pub fn c_grow(on: [u8], mut out: [u8], w: u64, r: f64) -> i32 {
     if rushes_kernels.grow.by(on, mut out, w, r) { 1 } else { 0 }
+}
+
+/// `map` holds the eight numbers of `Map` in its order. 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_warp")
+pub fn c_warp(from: [f32], mut out: [f32], map: [f64], from_w: u64, w: u64, c: u64, x0: i64, y0: i64) -> i32 {
+    if map.len() != 8 { return 0 }
+    let m = rushes_kernels.warp.Map {
+        xx: map[0], xy: map[1], x0: map[2], yx: map[3], yy: map[4], y0: map[5], left: map[6], top: map[7],
+    }
+    if rushes_kernels.warp.affine(from, mut out, from_w, w, c, x0, y0, m) { 1 } else { 0 }
 }

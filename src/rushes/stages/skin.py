@@ -48,7 +48,7 @@ from pathlib import Path
 import numpy as np
 from scipy import ndimage as ndi
 
-from .. import mezzanine
+from .. import mezzanine, native
 from ..artifacts import read_artifact, write_artifact
 from ..cache import hashes_memo, read_text_shared, rush_hash
 from ..engines.matte import PREROLL_S, TAIL_CLONE, read_alpha
@@ -654,9 +654,13 @@ def _affine(src_pts: np.ndarray, dst_pts: np.ndarray) -> np.ndarray:
 def warp_prev(prev: np.ndarray, pbox, prev_pts: np.ndarray, box, pts: np.ndarray) -> np.ndarray:  # noqa: ANN001
     """The previous frame's change layer (over ``pbox``) warped onto this frame's ``box`` by the face's motion: an
     affine fit on the stable landmarks, sampled bilinearly (0 where the previous layer has no data)."""
+    A = _affine(prev_pts, pts)
+    return native.pick("warp", lambda: native.warp(prev, A, pbox[:2], box), lambda: _warp_python(prev, A, pbox, box))
+
+
+def _warp_python(prev: np.ndarray, A: np.ndarray, pbox, box) -> np.ndarray:  # noqa: ANN001
     x0, y0, x1, y1 = box
     px0, py0 = pbox[0], pbox[1]
-    A = _affine(prev_pts, pts)
     yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float64)
     sx = xx * A[0, 0] + yy * A[1, 0] + A[2, 0] - px0
     sy = xx * A[0, 1] + yy * A[1, 1] + A[2, 1] - py0

@@ -1,0 +1,1 @@
+- The compiled maths (`RUSHES_NATIVE`, off by default) now also follows the face when it measures how steady the skin retouch is, with the same result as Python.
