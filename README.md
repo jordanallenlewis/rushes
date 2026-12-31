@@ -179,6 +179,7 @@ Thanks to everyone who has made Rushes better.
     <tr>
       <td align="center" valign="top" width="20%"><a href="https://github.com/vidde7"><img src="https://github.com/vidde7.png?size=100" width="100px;" alt="vidde7"/><br /><sub><b>vidde</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3Avidde7" title="Code">code</a></td>
       <td align="center" valign="top" width="20%"><a href="https://github.com/pkray2012"><img src="https://github.com/pkray2012.png?size=100" width="100px;" alt="pkray2012"/><br /><sub><b>pkray2012</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3Apkray2012" title="Tests">tests</a></td>
+      <td align="center" valign="top" width="20%"><a href="https://github.com/Subhadip-Paul2006"><img src="https://github.com/Subhadip-Paul2006.png?size=100" width="100px;" alt="Subhadip-Paul2006"/><br /><sub><b>Subh</b></sub></a><br /><a href="https://github.com/jordanallenlewis/rushes/pulls?q=is%3Apr+is%3Amerged+author%3ASubhadip-Paul2006" title="Documentation">docs</a></td>
     </tr>
   </tbody>
 </table>
