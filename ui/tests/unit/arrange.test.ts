@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { arrangeable, CORNERS, CORNERS4, nearest, PLACES, placeBox, resized, SIZE_MAX, SIZE_MIN, step } from '../../src/lib/arrange';
 
 const lt = { x: 0.04, y: 0.74, w: 0.36, h: 0.14 };
