@@ -408,9 +408,14 @@ unsafe fn shape(factory: &ID2D1Factory) -> Result<ID2D1PathGeometry> {
     let geometry = factory.CreatePathGeometry()?;
     let sink = geometry.Open()?;
     let p = |x: f32, y: f32| Vector2 { X: x, Y: y };
-    for step in mark::steps() {
+    for (i, step) in mark::steps().into_iter().enumerate() {
         match step {
-            Step::Move(x, y) => sink.BeginFigure(p(x, y), D2D1_FIGURE_BEGIN_FILLED),
+            Step::Move(x, y) => {
+                if i > 0 {
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                }
+                sink.BeginFigure(p(x, y), D2D1_FIGURE_BEGIN_FILLED);
+            }
             Step::Line(x, y) => sink.AddLine(p(x, y)),
             Step::Curve([a, b, c, d, x, y]) => sink.AddBezier(&D2D1_BEZIER_SEGMENT {
                 point1: p(a, b),

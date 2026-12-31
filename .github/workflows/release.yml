@@ -37,13 +37,15 @@ jobs:
         run: |
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-      # Public API, no token. A PR, a manual run or a different green commit cannot authorize this tag.
+      # A PR, a manual run or a different green commit cannot authorize this tag. The API is public; the job's read-only
+      # token is there because GitHub turns away anonymous requests from a busy shared address (403, v0.4.7.1).
       - name: The tagged commit passed the full CI push on main
         if: github.event_name == 'push'
+        env: {GITHUB_TOKEN: "${{ github.token }}"}
         run: |
           set -o pipefail
           sha=$(git rev-parse HEAD)
-          curl -fsSL --retry 3 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$sha&per_page=100" |
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GITHUB_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$sha&per_page=100" |
             jq -e --arg sha "$sha" '
               [.workflow_runs[] | select(.event == "push" and .head_branch == "main" and .head_sha == $sha)]
               | max_by(.id) | .status == "completed" and .conclusion == "success"

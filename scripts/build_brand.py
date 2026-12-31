@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Draw every Rushes mark from one shape: the ``r`` of the wordmark.
+"""Draw every Rushes mark and icon.
 
 ``docs/assets/brand/rushes-wordmark.svg`` is the source. The mark is its first letter with the same lean, only scaled
-and moved. Run this script after changing the wordmark. ``--check`` fails when a file no longer matches.
+and moved. The icons of Rushes itself are the ``r`` with its ring (``rushes-ring.svg``, and ``rushes-ring-small.svg``
+for 48 px and less), those of Rushes Cloud the plain ``r`` in the cloud (``rushes-cloud-mark.svg``). Run this script after changing one of them. ``--check`` fails when a file no longer matches.
 
     uv run python scripts/build_brand.py [--check]
 """
@@ -60,6 +61,28 @@ def letter_r() -> list[Segment]:
     return out
 
 
+def drawing(name: str) -> list[list[Segment]]:
+    """The figures of a file whose one path has only absolute M, L, C and Z."""
+    path = re.search(r' d="([^"]+)"', (BRAND / name).read_text(encoding="utf-8"))
+    if not path:
+        raise SystemExit(f"build_brand: no path in {name}")
+    figures: list[list[Segment]] = []
+    for cmd, numbers in re.findall(r"([MLCZ])([^MLCZ]*)", path[1]):
+        n = [float(t) for t in re.findall(r"-?\d+(?:\.\d+)?", numbers)]
+        if cmd == "M":
+            figures.append([])
+        figures[-1].append((cmd, list(zip(n[::2], n[1::2], strict=True))))
+    return figures
+
+
+def across(figures: list[list[Segment]], width: float, cx: float, cy: float) -> list[Segment]:
+    """The figures scaled to ``width`` with the middle of their common box at (cx, cy)."""
+    pts = [p for f in figures for p in outline(f)]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    s, mx, my = width / (max(xs) - min(xs)), (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    return [(c, [(cx + (x - mx) * s, cy + (y - my) * s) for x, y in p]) for f in figures for c, p in f]
+
+
 def outline(shape: list[Segment], steps: int = 48) -> list[Point]:
     """The shape as one polygon."""
     pts: list[Point] = []
@@ -112,15 +135,20 @@ def d(shape: list[Segment], digits: int = 1) -> str:
     return "".join(c + " ".join(f"{round(v, digits):g}" for q in p for v in q) for c, p in shape)
 
 
-def png(shape: list[Segment], size: int, share: float, ink: str, ground: str | None) -> bytes:
-    """The mark alone in a square tile, ``share`` of its height, optically centred."""
-    from PIL import Image, ImageDraw
+def png(figures: list[list[Segment]], size: int, share: float, ink: str, ground: str | None) -> bytes:
+    """The drawing alone in a square tile, ``share`` of its width, in the middle. The parts of a figure that lie in
+    another one are holes."""
+    from PIL import Image, ImageChops, ImageDraw
 
     k = 8
-    mask = Image.new("L", (size * k, size * k))
-    tile = fit(shape, size * k * share, size * k / 2, size * k / 2, "optical")
-    ImageDraw.Draw(mask).polygon(outline(tile), fill=255)
-    mask = mask.resize((size, size), Image.Resampling.LANCZOS)
+    mask = Image.new("1", (size * k, size * k))
+    shape = across(figures, size * k * share, size * k / 2, size * k / 2)
+    starts = [i for i, (c, _) in enumerate(shape) if c == "M"] + [len(shape)]
+    for i, j in zip(starts, starts[1:], strict=False):
+        one = Image.new("1", mask.size)
+        ImageDraw.Draw(one).polygon(outline(shape[i:j]), fill=1)
+        mask = ImageChops.logical_xor(mask, one)
+    mask = mask.convert("L").resize((size, size), Image.Resampling.LANCZOS)
     img = Image.new("RGBA", (size, size), ground or (0, 0, 0, 0))
     img.paste(Image.new("RGBA", (size, size), ink), (0, 0), mask)
     if not ground:
@@ -131,7 +159,7 @@ def png(shape: list[Segment], size: int, share: float, ink: str, ground: str | N
     return buf.getvalue()
 
 
-def mac_icon(shape: list[Segment]) -> str:
+def mac_icon(figures: list[list[Segment]]) -> str:
     """The app icon for a Mac, which draws an icon as it is: a tile of 824 on 1024 with Apple's corner, not a full
     square. A hairline keeps the dark tile's edge on a dark desktop."""
 
@@ -152,7 +180,7 @@ def mac_icon(shape: list[Segment]) -> str:
             )
         return "M" + "L".join(corners) + "Z"
 
-    mark = d(fit(shape, 824 * 0.58, 512, 512, "optical"))
+    mark = d(across(figures, 824 * 0.72, 512, 512))
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" '
         f'aria-label="Rushes">\n  <path fill="#0b0b0c" d="{tile(0)}"/>\n'
@@ -161,25 +189,27 @@ def mac_icon(shape: list[Segment]) -> str:
     )
 
 
-def ico(shape: list[Segment]) -> bytes:
+def ico(figures: list[list[Segment]]) -> bytes:
     from PIL import Image
 
-    imgs = [Image.open(io.BytesIO(png(shape, n, TAB, "#000000", None))) for n in (48, 32, 16)]
+    imgs = [Image.open(io.BytesIO(png(figures, n, TAB, "#000000", None))) for n in (48, 32, 16)]
     buf = io.BytesIO()
     imgs[0].save(buf, "ICO", sizes=[(48, 48), (32, 32), (16, 16)], append_images=imgs[1:])
     return buf.getvalue()
 
 
-# Share of the tile's height the r fills. The browser-tab sizes keep less clear space, like rushes-mark-16.svg; the
-# others keep a quarter of the r's height on every side after the optical shift.
-TAB = 0.8
-ICONS = {  # file: (size, share, ink, ground)
-    "apple-touch-icon-180.png": (180, 0.5, "#ffffff", "#000000"),
-    "github-avatar-500.png": (500, 0.5, "#ffffff", "#000000"),
-    "icon-512.png": (512, 0.61, "#000000", "#ffffff"),
-    "icon-512-dark.png": (512, 0.61, "#ffffff", "#000000"),
-    "favicon-16.png": (16, TAB, "#000000", None),
-    "favicon-32.png": (32, TAB, "#000000", None),
+# Share of the tile's width the drawing fills. The browser-tab sizes keep less clear space.
+TAB = 0.93
+RING, SMALL, CLOUD = "rushes-ring.svg", "rushes-ring-small.svg", "rushes-cloud-mark.svg"
+ICONS = {  # file: (drawing, size, share, ink, ground)
+    "apple-touch-icon-180.png": (RING, 180, 0.7, "#ffffff", "#000000"),
+    "icon-512.png": (RING, 512, 0.74, "#000000", "#ffffff"),
+    "icon-512-dark.png": (RING, 512, 0.74, "#ffffff", "#000000"),
+    "favicon-16.png": (SMALL, 16, TAB, "#000000", None),
+    "favicon-32.png": (SMALL, 32, TAB, "#000000", None),
+    "cloud-apple-touch-icon-180.png": (CLOUD, 180, 0.72, "#ffffff", "#000000"),
+    "cloud-icon-512-dark.png": (CLOUD, 512, 0.74, "#ffffff", "#000000"),
+    "cloud-favicon-32.png": (CLOUD, 32, TAB, "#000000", None),
 }
 
 
@@ -187,7 +217,7 @@ def texts() -> dict[Path, str]:
     """Every vector file, by path."""
     r = letter_r()
     big, small = d(fit(r, 342, 256, 256)), d(fit(r, 12.8, 8, 8), 2)
-    tab = d(fit(r, 16 * TAB, 8, 8, "optical"), 2)
+    ring, tight = drawing(RING), drawing(SMALL)
     out: dict[Path, str] = {}
 
     def svg(size: int, label: str, body: str) -> str:
@@ -201,9 +231,15 @@ def texts() -> dict[Path, str]:
     out[BRAND / "rushes-mark-white.svg"] = out[ROOT / "site/assets/brand/rushes-mark-white.svg"] = white
     out[BRAND / "rushes-mark-16.svg"] = svg(16, "Rushes mark for 16 pixels", f'<path fill="#000000" d="{small}"/>')
     style = "<style>path{fill:#000000}@media (prefers-color-scheme:dark){path{fill:#ffffff}}</style>"
+    tab = d(across(tight, 16 * TAB, 8, 8), 2)
     for p in (BRAND / "favicon.svg", ROOT / "site/assets/brand/favicon.svg", ROOT / "ui/public/favicon.svg"):
         out[p] = svg(16, "Rushes", f'{style}\n  <path d="{tab}"/>')
-    out[BRAND / "icon-mac.svg"] = mac_icon(r)
+    cloud = d(across(drawing(CLOUD), 16 * TAB, 8, 8), 2)
+    out[BRAND / "cloud-favicon.svg"] = svg(16, "Rushes Cloud", f'{style}\n  <path fill-rule="evenodd" d="{cloud}"/>')
+    for name in ("rushes-ring", "rushes-cloud-mark"):
+        black = (BRAND / f"{name}.svg").read_text(encoding="utf-8")
+        out[BRAND / f"{name}-white.svg"] = black.replace('fill="#000000"', 'fill="#ffffff"')
+    out[BRAND / "icon-mac.svg"] = mac_icon(ring)
     word = (BRAND / "rushes-wordmark.svg").read_text(encoding="utf-8")
     white = word.replace('fill="#000000"', 'fill="#ffffff"')
     out[BRAND / "rushes-wordmark-white.svg"] = out[ROOT / "site/assets/brand/rushes-wordmark-white.svg"] = white
@@ -214,17 +250,16 @@ def texts() -> dict[Path, str]:
     drawn = f'<g fill="currentColor"{letters[1]}</g>'
     out[name] = re.sub(r"<g .*</g>", lambda _: drawn, name.read_text(encoding="utf-8"), flags=re.S)
     logo = ROOT / "ui/src/components/Logo.svelte"
-    out[logo] = re.sub(r'(<path fill="currentColor" d=")[^"]+', rf"\g<1>{big}", logo.read_text(encoding="utf-8"))
+    out[logo] = re.sub(r'(<path fill="currentColor" d=")[^"]+', rf"\g<1>{d(across(tight, 484, 256, 256))}", logo.read_text(encoding="utf-8"))
     return out
 
 
 def rasters() -> dict[Path, bytes]:
-    r = letter_r()
-    out = {BRAND / name: png(r, *spec) for name, spec in ICONS.items()}
+    out = {BRAND / name: png(drawing(file), *spec) for name, (file, *spec) in ICONS.items()}
     for p in (ROOT / "site/assets/brand/apple-touch-icon-180.png", ROOT / "ui/public/apple-touch-icon-180.png"):
         out[p] = out[BRAND / "apple-touch-icon-180.png"]
     out[ROOT / "site/assets/brand/favicon-32.png"] = out[BRAND / "favicon-32.png"]
-    icon = ico(r)
+    icon = ico(drawing(SMALL))
     for p in (BRAND / "favicon.ico", ROOT / "site/assets/brand/favicon.ico", ROOT / "ui/public/favicon.ico"):
         out[p] = icon
     return out

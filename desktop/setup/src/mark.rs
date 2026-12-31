@@ -1,6 +1,6 @@
-//! The Rushes mark, read from the brand's own SVG when this is built, so there is no second drawing of it.
+//! The Rushes icon, the r with its ring, read from the brand's own SVG when this is built, so there is no second drawing of it.
 
-const SVG: &str = include_str!("../../../docs/assets/brand/rushes-mark-white.svg");
+const SVG: &str = include_str!("../../../docs/assets/brand/rushes-ring-white.svg");
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
@@ -12,10 +12,11 @@ pub enum Step {
 /// The canvas of the mark, which includes its clear space.
 pub const CANVAS: f32 = 512.0;
 
-/// The mark's one path. scripts/build_brand.py writes only absolute M, L, C and a final Z.
+/// The figures of the drawing, one after the other. scripts/build_brand.py reads the same file: absolute M, L, C and Z.
 pub fn steps() -> Vec<Step> {
     let path = SVG.split(" d=\"").nth(1).and_then(|s| s.split('"').next());
     let mut out = Vec::new();
+    let mut letter = ' ';
     for part in path
         .unwrap_or_default()
         .split_inclusive(|c: char| c.is_ascii_alphabetic())
@@ -26,15 +27,15 @@ pub fn steps() -> Vec<Step> {
             .split([' ', ','])
             .filter_map(|x| x.parse().ok())
             .collect();
-        if n.is_empty() {
-            continue;
+        if !n.is_empty() {
+            out.push(match (letter, n.as_slice()) {
+                ('M', [x, y]) => Step::Move(*x, *y),
+                ('L', [x, y]) => Step::Line(*x, *y),
+                ('C', [a, b, c, d, e, f]) => Step::Curve([*a, *b, *c, *d, *e, *f]),
+                _ => return Vec::new(), // another kind of path: no mark is better than a wrong one, and the test says so
+            });
         }
-        out.push(match (out.is_empty(), n.as_slice()) {
-            (true, [x, y]) => Step::Move(*x, *y),
-            (false, [x, y]) => Step::Line(*x, *y),
-            (false, [a, b, c, d, e, f]) => Step::Curve([*a, *b, *c, *d, *e, *f]),
-            _ => return Vec::new(), // another kind of path: no mark is better than a wrong one, and the test says so
-        });
+        letter = part.chars().last().unwrap_or(' ');
     }
     out
 }
@@ -54,6 +55,7 @@ mod tests {
         let count = letters.chars().filter(|c| "MLC".contains(*c)).count();
         assert_eq!(steps.len(), count, "{letters}");
         assert!(count > 8 && letters.ends_with('Z'));
-        assert_eq!(steps[0], Step::Move(80.4, 404.1));
+        let figures = steps.iter().filter(|s| matches!(s, Step::Move(..)));
+        assert_eq!(figures.count(), 2, "the r and its ring");
     }
 }
