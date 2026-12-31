@@ -550,3 +550,30 @@ assert pipeline.run(ctx)
     runs.prefix = [sys.executable, "-c", script]
     run = runs.start(folder.name, "talking-head", out, [str(out), graphic["id"], graphic["rev"]], events=False)
     assert run.done.wait(30) and run.exit_code == 0, run.stderr_tail()
+
+
+@pytest.mark.parametrize("rounds", [0, 3])
+def test_the_loop_runs_only_when_it_is_asked_for(take, monkeypatch, rounds):
+    from rushes import better, copilot, draft_review, roles
+    from rushes.profiles import load
+
+    folder, run, _ = take
+    prof = load("talking-head", overrides=[f"review.rounds={rounds}", "llm.frames=true"])
+    shots = {
+        "times": [1.0],
+        "pictures": [{"time": 1.0, "why": "a card", "view": "full"}],
+        "cuts": [],
+        "captions": [],
+        "sound": {},
+    }
+    monkeypatch.setattr(draft_review, "inputs", lambda *a: (run / "p.mp4", 10.0, [], [], {}, 0.0, {"fps": 24}))
+    monkeypatch.setattr(draft_review, "evidence", lambda *a: (shots, ["x"]))
+    monkeypatch.setattr(draft_review, "look", lambda *a: ([], {}))
+    answered = {"job": "critic", "outcome": "accepted", "sent": True}
+    monkeypatch.setattr(copilot, "_direct", lambda shared, *a: shared._shared.setdefault("ai_jobs", []).append(answered))
+    monkeypatch.setattr(roles, "order", lambda cfg: ["cli:x"])
+    seen = []
+    monkeypatch.setattr(better, "improve", lambda *a, **kw: seen.append(kw["rounds"]) or {"rounds": []})
+    ctx = pipeline.Ctx(folder, run, prof)
+    copilot.prepare(ctx, prof, "run-it")
+    assert seen == ([rounds] if rounds else []), ctx._shared["copilot"].get("stopped")

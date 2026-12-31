@@ -136,6 +136,14 @@ def for_direction(data: dict, images: list[str]) -> tuple[dict, list[str]]:
     ]
 
 
+def near(data: dict, images: list[str], times: list[float], within: float = 8.0) -> tuple[dict, list[str]]:
+    """The pictures around ``times`` alone: what a repair changed is looked at again, not the whole video."""
+    some = [k for k, p in enumerate(data["pictures"]) if any(abs(p["time"] - t) <= within for t in times)][: 2 * GROUP]
+    return {**data, "times": [data["times"][k] for k in some], "pictures": [data["pictures"][k] for k in some]}, [
+        images[k] for k in some
+    ]
+
+
 def seen(duration: float, data: dict, answered: list[dict]) -> dict:
     """``{seen, unseen, of, pictures, no_room}``: whole seconds, counted only where a picture was answered about."""
     strip = float(data.get("strip_s") or 0.0)

@@ -621,6 +621,7 @@ proper = {}
 [review]
 signoff = false  # opt-in: hold the render until cut, look and package are signed off (rushes signoff)
 storyboard = "off"  # ask | auto | off: approve the storyboard before anything heavy starts (rushes storyboard)
+rounds = 0  # the co-pilot looks at the draft again, mends the weakest thing and keeps it only when better: at most this often
 level = ""  # how much the studio asks at first: hands-off | guided | hands-on; empty = as you chose last. Never shared.
 
 [generate]

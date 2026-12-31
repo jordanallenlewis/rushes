@@ -1,0 +1,1 @@
+The co-pilot can improve a draft by itself: it names the weakest thing, makes one repair and keeps it only when a fresh look prefers the new draft twice. It is off until you set `review.rounds`, for example with `--set review.rounds=5`.

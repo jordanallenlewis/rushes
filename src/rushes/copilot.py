@@ -13,7 +13,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
-from . import disclosure, draft, draft_review, llm, review_pack, roles
+from . import better, disclosure, draft, draft_review, edit_log, llm, review_pack, roles, standing
 from .agent import tools
 from .artifacts import read_artifact
 from .contract import RushesError
@@ -121,6 +121,13 @@ def _direct(ctx: Ctx, cfg: dict, pack: dict, data: dict, images: list[str], repo
         report["suggestions"].append(item)
 
 
+def _request(ctx: Ctx, profile, pack: dict) -> str:
+    """What the person asked for, in their words: the brief of this video, the taste's notes and what they decided."""
+    brief = str(edit_log.snapshot(Path(ctx.take)).get("brief") or "").strip()
+    wishes = standing.standing(Path(ctx.take), Path(ctx.outdir), pack, profile)
+    return "\n".join(x for x in (brief, wishes.rules, wishes.decided) if x)[:4000]
+
+
 def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
     cfg = ctx.profile.section("llm")
     if mode not in ("advise", "run-it"):
@@ -134,10 +141,13 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
     report = ctx._shared["copilot"] = {"level": mode, "suggestions": [], "rounds": [], "applied": []}
     attempts = []
     job = "co-pilot"
+    side: better.Side | None = None
+    around: list[float] | None = None  # in the loop only what a repair changed is looked at again; None: all of it
+    better.settle(ctx)
     height = max(draft.HEIGHTS) if cfg.get("frames") else draft.DEFAULT_HEIGHT  # captions are judged from the pictures
 
     def review(shared, proxy, video):
-        nonlocal job
+        nonlocal job, side
         pack = tools.draft_tool("rushes_review_pack", shared, profile)
         critic = roles.for_job(cfg, "critic")
         args = draft_review.inputs(shared, proxy, video)
@@ -146,7 +156,8 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
             if not report["rounds"]:
                 _direct(shared, cfg, pack, *draft_review.for_direction(data, images), report)
             job = "critic"
-            findings, seconds = draft_review.look(critic, args[1], data, images) if roles.order(critic) else ([], {})
+            part = (data, images) if around is None else draft_review.near(data, images, around)
+            findings, seconds = draft_review.look(critic, args[1], *part) if roles.order(critic) and around != [] else ([], {})
         suggestions = review_pack.draft_findings(findings, pack["captions"])
         # A finding can flag any caption. Only a small spelling fix can write words into the edit.
         originals = {c["id"]: c["text"] for c in pack["captions"]}
@@ -158,12 +169,27 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
                 changed = sum(max(i1 - i0, j1 - j0) for tag, i0, i1, j0, j1 in match.get_opcodes() if tag != "equal")
                 if not new.isprintable() or changed > 2 or match.ratio() < 0.8:
                     item.pop("decision")
-        report["rounds"].append(suggestions)
+        if around is None:
+            report["rounds"].append(suggestions)
+        side = better.Side(args[0], args[1], args[5], args[6]["fps"], pack, data, images, suggestions)
         # The next draft has a fresh context. Retain both rounds in the existing attempts record.
         jobs = shared._shared.setdefault("ai_jobs", [])
         jobs[:0] = attempts
         attempts[:] = [a for a in jobs if a["job"] in ("copilot", "critic")]
         return {"findings": findings, "look": seconds, "ai_jobs": roles.attempts(shared)}
+
+    def answered() -> bool:
+        return any(a["job"] == "critic" and a["outcome"] == "accepted" for a in attempts)
+
+    def reload() -> None:
+        fresh = Ctx(ctx.take, ctx.outdir, profile)
+        ctx.profile, ctx.own = fresh.profile, fresh.own
+
+    def again(at: float | None) -> better.Side:
+        nonlocal around
+        around = [] if at is None else [at]
+        draft.run_draft(ctx, height, reviewer=review)
+        return side
 
     try:
         tools.confine({"out": str(ctx.outdir), "dest": str(ctx.outdir / "work" / "draft")}, ctx.take)
@@ -181,10 +207,22 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
             ]
             report["warnings"] = result["warnings"]
             if result["edits_changed"]:
-                fresh = Ctx(ctx.take, ctx.outdir, profile)
-                ctx.profile, ctx.own = fresh.profile, fresh.own
-                if any(a["job"] == "critic" and a["outcome"] == "accepted" for a in attempts):
+                reload()
+                if answered():
                     draft.run_draft(ctx, height, reviewer=review)
+        if mode == "run-it" and (rounds := int(ctx.p("review.rounds", 0) or 0)) and side and side.images and answered():
+            job = "critic"
+            with disclosure.bound(ctx):
+                report["loop"] = better.improve(
+                    ctx,
+                    profile,
+                    roles.for_job(cfg, "critic"),
+                    side,
+                    again,
+                    _request(ctx, profile, side.pack),
+                    reload,
+                    rounds=rounds,
+                )
     except (RushesError, OSError, ValueError, KeyError, TypeError) as exc:
         reason = type(exc).__name__
         if isinstance(exc, RushesError) and exc.kind == "missing_tool":

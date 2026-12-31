@@ -1469,6 +1469,7 @@ def apply_to_run(
     dry_run: bool = False,
     llm: bool = False,
     decisions: list[dict] | None = None,
+    settings: dict | None = None,
     copilot_action: str | None = None,
     direction: dict | None = None,
     prior_notes: tuple | list = (),
@@ -1494,6 +1495,10 @@ def apply_to_run(
         doc = direction
     elif decisions is not None:
         doc = {"schema": schema_id("feedback"), "decisions": decisions}
+        if settings:  # a model's step within the settings it may propose, for this video alone
+            if refused := set(settings) - set(model_keys(base_profile)):
+                raise _usage(f"{', '.join(sorted(refused))} is not a setting a model may change.", "Change it yourself.")
+            doc["profile"] = settings
     else:
         doc = load(take)
     if decisions is not None or direction is not None:

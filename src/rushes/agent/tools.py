@@ -624,7 +624,7 @@ def _run_child(
     return envelope(argv[0], False, {}, err)
 
 
-def draft_tool(name: str, ctx, profile, *, decisions: list[dict] | None = None) -> dict:
+def draft_tool(name: str, ctx, profile, *, decisions: list[dict] | None = None, settings: dict | None = None) -> dict:
     """Two MCP commands in process for a draft already held by Rushes.
 
     Supply the take and profile ourselves. Only a scoped batch can be applied, so pending
@@ -643,6 +643,6 @@ def draft_tool(name: str, ctx, profile, *, decisions: list[dict] | None = None) 
             lines=int(ctx.p("captions.lines", 1)),
             live=lambda owner: live(ctx, owner),
         )
-    if name == "rushes_feedback_apply" and decisions:
-        return feedback.apply_to_run(ctx, profile, decisions=decisions)
+    if name == "rushes_feedback_apply" and (decisions or settings):
+        return feedback.apply_to_run(ctx, profile, decisions=decisions or [], settings=settings)
     raise _refuse("unexpected draft tool", "use the review pack or scoped feedback")

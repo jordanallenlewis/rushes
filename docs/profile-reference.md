@@ -710,6 +710,7 @@ then from `base`. `rushes taste explain <name>` prints each value and the file i
 
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
+| `rounds` | integer | 0..8 | How often the co-pilot may improve the draft by itself (`--copilot run-it`): it names the weakest thing, makes one repair and keeps it only when a fresh look prefers the new draft twice. 0: never. It stops earlier when nothing important is left or two repairs in a row were no better. |
 | `signoff` | boolean |  | Ask for cut approval before picture and sound work. Wait for look and package approval before rendering (`rushes signoff`, docs/how-to/sign-off.md). `rushes run --no-signoff` skips both stops for one run. |
 | `storyboard` | string | `ask`, `auto`, `off` | Whether the storyboard is approved before the edit is made. ask: only the light steps (reading the recordings and the words) run until a person approved it. auto: the taste approves it once the full words are there. off: nobody is asked. An approved storyboard is followed in each case, and the finished video is checked against it. An agent can neither approve nor change this. |
 | `level` | string | ``, `hands-off`, `guided`, `hands-on` | How often the studio asks for decisions with this taste: hands-off (it decides and writes down why), guided (at most two questions) or hands-on (one thing at a time). What you choose in the studio wins. Empty = the level you chose last. It is yours alone: a shared taste never holds it, and the command line does not read it. |

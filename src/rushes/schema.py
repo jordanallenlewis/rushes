@@ -2824,6 +2824,13 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
     },
     "review": {
+        "rounds": (
+            I,
+            "How often the co-pilot may improve the draft by itself (`--copilot run-it`): it names the weakest thing, makes "
+            "one repair and keeps it only when a fresh look prefers the new draft twice. 0: never. It stops earlier when "
+            "nothing important is left or two repairs in a row were no better.",
+            {"minimum": 0, "maximum": 8},
+        ),
         "signoff": (
             B,
             "Ask for cut approval before picture and sound work. Wait for look and package approval before rendering "

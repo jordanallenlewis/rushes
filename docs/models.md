@@ -438,6 +438,13 @@ It leaves pending feedback in place. Check `copilot.applied` for the decision ID
 To revise one change, use [feedback](how-to/feedback.md) on that decision in the current review pack.
 For example, reject the corresponding removed line to put it back. Run again with the co-pilot off.
 After an edit, a successful critic can check a second draft. The second review is advisory.
+
+Set `review.rounds` (0 to 8, off by default) to let it go on by itself: `--set review.rounds=5`. Each round names the
+weakest thing, tries one repair and draws the draft again. Two questions, each with the two drafts in another order,
+decide whether the new one stays; it has to win both, and a new flash, a new black picture, clipped sound or a much
+shorter video loses without a question. It stops when nothing important is left, after two repairs in a row that were
+no better, or after 15 minutes. You can stop the run at any time: the edit is always the best version so far.
+`copilot.loop` in `out/qa.json` says for each round what was weak, what was tried and whether it stayed.
 Normal sign-offs and final quality gates still apply. Neither job can publish.
 
 Without saved job choices the co-pilot uses local routing. To allow another service, choose it under
