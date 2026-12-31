@@ -1,0 +1,154 @@
+"""The compiled maths (blood/kernels) against the Python it stands in for."""
+
+import ctypes
+import os
+
+import numpy as np
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from rushes import native
+from rushes.contract import RushesError
+from rushes.picture import alpha as A
+
+LIB = os.environ.get("RUSHES_NATIVE_LIB", "")
+built = pytest.mark.skipif(not LIB, reason="RUSHES_NATIVE_LIB is not set (blood/build.sh makes the library)")
+LEVEL = 1 / 65535  # one step of the 16-bit matte
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    monkeypatch.delenv("RUSHES_NATIVE", raising=False)
+    native.differences.clear()
+
+
+def test_off_by_default(monkeypatch):
+    monkeypatch.setattr(native, "_load", lambda path: pytest.fail("loaded a library"))
+    assert native.mode() == "off" and native.library() is None
+    assert native.pick("x", lambda: pytest.fail("ran compiled code"), lambda: np.ones(1)).tolist() == [1]
+
+
+def test_an_unknown_setting_is_named(monkeypatch):
+    monkeypatch.setenv("RUSHES_NATIVE", "fast")
+    with pytest.raises(RushesError, match="fast"):
+        native.mode()
+
+
+def test_a_library_that_does_not_load(monkeypatch, tmp_path):
+    bad = tmp_path / "bad.so"
+    bad.write_bytes(b"not a library")
+    monkeypatch.setenv("RUSHES_NATIVE_LIB", str(bad))
+    monkeypatch.setenv("RUSHES_NATIVE", "auto")
+    rgb = np.full((2, 2, 3), 255, np.uint8)
+    assert native.library() is None and A._luma_rgb(rgb).shape == (2, 2)
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    with pytest.raises(RushesError, match="cannot be used"):
+        native.library()
+
+
+class _Refuses:
+    """A library whose calls all stop early."""
+
+    @staticmethod
+    def rushes_luma_rgb(*_):
+        return 0
+
+    @staticmethod
+    def blood_last_trap_code():
+        return 7
+
+
+def test_a_refused_call_is_not_an_answer(monkeypatch):
+    monkeypatch.setattr(native, "_load", lambda path: _Refuses)
+    rgb = np.full((2, 2, 3), 255, np.uint8)
+    monkeypatch.setenv("RUSHES_NATIVE", "auto")
+    np.testing.assert_allclose(A._luma_rgb(rgb), 1.0, atol=1e-6)
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    with pytest.raises(RushesError, match="code 7"):
+        A._luma_rgb(rgb)
+
+
+@built
+def test_luma_has_the_same_bits(monkeypatch):
+    v = np.arange(0, 256, 5, dtype=np.uint8)
+    rgb = np.stack(np.meshgrid(v, v, v), axis=-1)
+    want = A._luma_rgb(rgb)
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    np.testing.assert_array_equal(A._luma_rgb(rgb), want)
+    np.testing.assert_array_equal(A._luma_rgb(rgb[::2, 1::3]), want[::2, 1::3])
+
+
+def _clip(seed: int, n: int, h: int, w: int) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """A soft-edged subject that moves over noise, with a still half."""
+    rng = np.random.default_rng(seed)
+    y, x = np.mgrid[:h, :w].astype(np.float32)
+    base = rng.integers(0, 256, (h, w, 3), dtype=np.uint8)
+    rgbs, alphas = [], []
+    for i in range(n):
+        a = np.clip((w / 4 - np.hypot(x - w / 3 - 5 * i, y - h / 2)) / 6 + 0.5, 0, 1).astype(np.float32)
+        rgb = base.copy()
+        rgb[:, : w // 2] = np.clip(rgb[:, : w // 2].astype(int) + rng.integers(-9, 10, (h, w // 2, 3)), 0, 255)
+        rgbs.append(rgb)
+        alphas.append(np.clip(a + rng.normal(0, 0.02, a.shape), 0, 1).astype(np.float32))
+    return alphas, rgbs
+
+
+def _post(alphas, rgbs, strength):
+    post = A.MattePost(alphas[0].shape, alphas[0].shape, 4, 1e-4, strength, 0.0)
+    return [post.push(a, rgb).astype(int) for a, rgb in zip(alphas, rgbs)]
+
+
+@built
+@settings(max_examples=25, deadline=None)
+@given(st.integers(0, 2**32 - 1), st.sampled_from([0.0, 1e-300, 0.4, 1.0]), st.sampled_from([(70, 131), (64, 64), (97, 80)]))
+def test_a_whole_matte_is_within_two_levels(seed, strength, shape):
+    alphas, rgbs = _clip(seed, 4, *shape)
+    with pytest.MonkeyPatch.context() as mp:
+        want = _post(alphas, rgbs, strength)
+        mp.setenv("RUSHES_NATIVE", "only")
+        got = _post(alphas, rgbs, strength)
+    assert max(int(np.abs(a - b).max()) for a, b in zip(want, got)) <= 2
+
+
+@built
+@settings(max_examples=25, deadline=None)
+@given(st.integers(0, 2**32 - 1), st.sampled_from([0, 1, 4, 20]), st.sampled_from([(1, 1), (1, 9), (7, 2), (40, 33), (60, 128)]))
+def test_the_guided_maps_have_the_same_bits(seed, r, shape):
+    rng = np.random.default_rng(seed)
+    a, g = (rng.random(shape, np.float32) for _ in range(2))
+    with pytest.MonkeyPatch.context() as mp:
+        want = A._guided_maps(a, g, r, 1e-4)
+        mp.setenv("RUSHES_NATIVE", "only")
+        np.testing.assert_array_equal(A._guided_maps(a, g, r, 1e-4), want)
+
+
+@built
+def test_shadow_returns_python_and_notes_the_difference(monkeypatch):
+    alphas, rgbs = _clip(3, 3, 80, 90)
+    want = _post(alphas, rgbs, 1.0)
+    monkeypatch.setenv("RUSHES_NATIVE", "shadow")
+    for a, b in zip(want, _post(alphas, rgbs, 1.0)):
+        np.testing.assert_array_equal(a, b)
+    assert native.differences["luma_rgb"] == 0 and native.differences["temporal"] <= 2 * LEVEL
+
+
+@built
+def test_sizes_that_do_not_fit_are_refused():
+    lib = ctypes.CDLL(LIB)
+    out = (ctypes.c_float * 2)()
+    assert lib.rushes_luma_rgb((ctypes.c_uint8 * 3)(), ctypes.c_size_t(3), out, ctypes.c_size_t(2)) == 0
+
+
+@built
+def test_many_calls_keep_the_memory_flat(monkeypatch):
+    resource = pytest.importorskip("resource")
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    small, big = np.zeros((4, 64, 64), np.float32), np.zeros((4, 72, 72), np.float32)
+    for _ in range(200):
+        native.temporal(big, big, small, small, 1.0)
+    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    for _ in range(10_000):
+        native.temporal(big, big, small, small, 1.0)
+    grown = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before
+    assert grown < 8 * (1 << 20 if os.uname().sysname == "Darwin" else 1 << 10)  # 8 MiB; KiB on Linux, bytes on a Mac

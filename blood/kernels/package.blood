@@ -1,0 +1,6 @@
+/// Array maths for Rushes, built as a C library that Python loads (src/rushes/native).
+Package {
+    name: "rushes_kernels"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["rushes_*"] }
+}

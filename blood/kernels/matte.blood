@@ -1,0 +1,82 @@
+namespace rushes_kernels.matte
+
+/// Side of the box that averages the change around a pixel, and the rows it reads on each side.
+const BOX: u64 = 9
+pub const HALO: u64 = 4
+
+// The same numbers as rushes.picture.alpha: a test there compares both.
+const HOLD_DELTA: f32 = 0.05
+const STEP_MOTION: f32 = 0.0019607843137254902
+const STEP_FROM: f32 = 0.2
+const STEP_RANGE: f32 = 0.3
+const W_MIN: f32 = 0.5
+const W_GAIN: f32 = 8.0
+
+@inline
+priv fn unit(x: f32) -> f32 { std.f32.min(std.f32.max(x, 0.0), 1.0) }
+
+/// Brightness 0..1 of packed 8-bit RGB pixels. The order of the sums is Python's, so the bits are too.
+pub fn luma(rgb: [u8], mut out: [f32]) -> bool {
+    let n = out.len()
+    if rgb.len() != n * 3 { return false }
+    for i in 0..n {
+        let p = rgb[i * 3..i * 3 + 3]
+        let y = p[0].to_f32() * 0.299 + p[1].to_f32() * 0.587
+        out[i] = (y + p[2].to_f32() * 0.114) / 255.0
+    }
+    true
+}
+
+/// How much of the new frame a pixel takes. `diff` is its own change in brightness, `motion` the average around it.
+@inline
+pub fn weight(diff: f32, motion: f32, delta: f32, strength: f32) -> f32 {
+    let base = std.f32.min(std.f32.max(W_MIN + W_GAIN * motion, W_MIN), 1.0)
+    let w = 1.0 - strength * (1.0 - base)
+    if strength <= 0.0 { return w }
+    let size = std.f32.abs(delta)
+    if diff <= std.f32.EPSILON && size < HOLD_DELTA { return 0.0 }
+    if motion > STEP_MOTION { std.f32.max(w, unit((size - STEP_FROM) / STEP_RANGE)) } else { w }
+}
+
+/// Smooth one tile over time. The brightness tiles carry `HALO` extra pixels on every side; the mattes do not.
+/// `sums` holds one row of nine-pixel sums for every brightness row.
+fn tile(now: [f32], before: [f32], alpha: [f32], last: [f32], mut out: [f32], mut sums: [f32], h: u64, w: u64, strength: f32) {
+    let wide = w + 2 * HALO
+    for y in 0..h + 2 * HALO {
+        let a = now[y * wide..y * wide + wide]
+        let b = before[y * wide..y * wide + wide]
+        for x in 0..w {
+            let s: f32 = 0.0
+            for k in 0..BOX { s += std.f32.abs(a[x + k] - b[x + k]) }
+            sums[y * w + x] = s
+        }
+    }
+    for y in 0..h {
+        let mid = (y + HALO) * wide + HALO
+        for x in 0..w {
+            let s: f32 = 0.0
+            for k in 0..BOX { s += sums[(y + k) * w + x] }
+            let i = y * w + x
+            let delta = alpha[i] - last[i]
+            let diff = std.f32.abs(now[mid + x] - before[mid + x])
+            out[i] = unit(last[i] + weight(diff, s / 81.0, delta, strength) * delta)
+        }
+    }
+}
+
+/// Smooth a stack of `h` x `w` tiles. False when the sizes do not fit together; `out` is then left alone.
+pub fn temporal(now: [f32], before: [f32], alpha: [f32], last: [f32], mut out: [f32], h: u64, w: u64, strength: f32) -> bool {
+    if h == 0 || w == 0 || h > 65536 || w > 65536 { return false }
+    let small = h * w
+    let big = (h + 2 * HALO) * (w + 2 * HALO)
+    let n = out.len() / small
+    if out.len() != n * small || alpha.len() != out.len() || last.len() != out.len() { return false }
+    if now.len() != n * big || before.len() != now.len() { return false }
+    let sums: Vec<f32> = Vec.filled((h + 2 * HALO) * w, 0.0)
+    for i in 0..n {
+        let s = i * small
+        let b = i * big
+        tile(now[b..b + big], before[b..b + big], alpha[s..s + small], last[s..s + small], mut out[s..s + small], mut sums, h, w, strength)
+    }
+    true
+}

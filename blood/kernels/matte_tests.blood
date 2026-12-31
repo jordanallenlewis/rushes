@@ -1,0 +1,33 @@
+namespace rushes_kernels.matte
+
+test "white is one and black is zero" {
+    let out: Vec<f32> = Vec.filled(2, 0.5)
+    assert luma([255, 255, 255, 0, 0, 0], mut out)
+    assert std.f32.abs(out[0] - 1.0) < 0.000001
+    assert out[1] == 0.0
+}
+
+test "sizes that do not fit are refused" {
+    let out: Vec<f32> = Vec.filled(2, 0.5)
+    assert !luma([1, 2, 3], mut out)
+    assert !temporal([], [], [0.0, 0.0], [0.0, 0.0], mut out, 1, 2, 1.0)
+    assert !temporal([], [], [0.0, 0.0], [0.0, 0.0], mut out, 0, 2, 1.0)
+    assert out[0] == 0.5
+}
+
+test "a small change on a still pixel is held, a large step in motion is taken whole" {
+    assert weight(0.0, 0.0, 0.04, 1.0) == 0.0
+    assert weight(0.0, 0.0, 0.06, 1.0) == 0.5
+    assert weight(0.1, 0.01, 0.6, 1.0) == 1.0
+}
+
+test "the result stays between the last matte and the new one" (seed: u64, mut random: std.Tape) {
+    let a = random.pick(1001).to_f32() / 1000.0
+    let b = random.pick(1001).to_f32() / 1000.0
+    let grey = random.pick(1001).to_f32() / 1000.0
+    let out: Vec<f32> = Vec.filled(1, 0.0)
+    let before: Vec<f32> = Vec.filled(81, 0.5)
+    let now: Vec<f32> = Vec.filled(81, grey)
+    assert temporal(now, before, [a], [b], mut out, 1, 1, 1.0)
+    assert out[0] >= std.f32.min(a, b) - 0.000001 && out[0] <= std.f32.max(a, b) + 0.000001
+}
