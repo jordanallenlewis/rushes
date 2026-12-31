@@ -74,6 +74,7 @@ class Memory:
     run_args: dict[str, dict] = field(default_factory=dict)  # project -> how it was run last
     looked: dict[str, str] = field(default_factory=dict)  # project -> the draft that was looked at
     blind: set[str] = field(default_factory=set)  # projects whose draft came without its pictures
+    mended: set[str] = field(default_factory=set)  # projects whose finished video was looked at for its weakest thing
     answered: set[tuple[str, str]] = field(default_factory=set)  # (project, question): offered once is enough
     broken: list[str] = field(default_factory=list)  # answers this module could not read (a fault of its own; the tests look)
     since: dict[str, float] = field(default_factory=dict)  # project -> when it was found busy
@@ -563,7 +564,15 @@ class Guide:
             return [step("rushes_storyboard", own, "Its words, its questions and the version to approve.")]
         if d["of"] == "recording":
             return self._stand(args)
-        return [s for s in self._stand(args) if s.get("tool") != "rushes_look"]
+        rest = [s for s in self._stand(args) if s.get("tool") != "rushes_look"]
+        if d["of"] == "video" and not self._unseen and self._key(args) not in self.memory.mended:
+            self.memory.mended.add(self._key(args))  # like the co-pilot: what the finished video shows goes back once
+            read = (
+                "The check says that the video is correct, not that it is good. Name the one thing a viewer would notice most. "
+                "If one listed decision mends it, change that and run again, once. If not, leave the video as it is."
+            )
+            return [step("rushes_review_pack", own, read), *rest]
+        return rest
 
     def done_signoff(self, args: dict, d: dict) -> list[dict]:
         return self._stand(args)

@@ -902,3 +902,15 @@ def test_being_content_with_what_one_read_leads_to_the_persons_sign_off(ways, mo
     it.unread = lambda task: None
     judge, theirs = it.after("rushes_guide", {"task": "feedback"}, envelope("g", True, {"task": "feedback", "next": None}))
     assert judge["tool"] == "rushes_feedback" and "studio" in theirs["ask_person"]
+
+
+def test_what_the_finished_video_shows_goes_back_once(ways):
+    guide = ways()
+    args, env = {"take": "harbour", "of": "video"}, {"ok": True, "data": {"of": "video"}}
+    first = guide.after("rushes_look", args, env)
+    assert first[0]["tool"] == "rushes_review_pack" and "once" in first[0]["why"]
+    again = guide.after("rushes_look", args, env)
+    assert not any("weakest" in str(s) or "notice most" in str(s) for s in again), "one trip back, not a circle"
+    unseen = {"ok": True, "data": {"of": "video"}, "warnings": ["The pictures stay on this computer."]}
+    other = guide.after("rushes_look", {"take": "other", "of": "video"}, unseen)
+    assert not any("notice most" in str(s) for s in other), "nobody saw it, so nobody judges it"
