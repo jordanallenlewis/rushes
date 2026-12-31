@@ -1,5 +1,7 @@
 # Moving Rushes to Blood
 
+Tracked in [#1357](https://github.com/jordanallenlewis/rushes/issues/1357).
+
 The decision and its limits are in [ADR 0029](../adr/0029-blood-behind-a-switch.md). How to build and add a function is
 in [blood/README.md](../../../blood/README.md).
 
@@ -13,8 +15,8 @@ newer, and FFmpeg, the model libraries, HyperFrames and Node as separate tools. 
 - [x] Loader, switch, trap check and fallback (`src/rushes/native`)
 - [x] Brightness of RGB pixels and the matte's smoothing over time (`picture/alpha.py`)
 - [x] The guided filter's low-resolution half (`guided_lo`)
-- [x] Builds and passes on Linux x86-64 (the first two functions) and Windows x86-64 (all three)
-- [ ] A build on a Mac, and the guided filter on Linux
+- [x] Builds and passes on Linux x86-64 and Windows x86-64
+- [ ] A build on a Mac
 - [ ] Profile the sample take, a 10-minute 1080p take and a 4K take with a matte. Rank functions by time in Python and NumPy
 - [ ] A CI job that builds the library on Linux and runs `tests/test_native.py`
 - [ ] The version that made a matte in its cache key
