@@ -351,8 +351,20 @@ def test_exact_face_frames_up_to_buckets():
             assert abs(res.share - share) <= c["share_band"] + 1e-9, (share, res.share, sorted(band)[:3])
 
 
+def _cues_then_spacing(res, c: dict) -> tuple[int, float]:  # noqa: ANN001
+    """Ranks (3) and (4) of docs/stages/layout.md for a plan, worked out here and not by the solver."""
+    face = [(s["f0"], s["f1"]) for s in res.timeline if s["layout"] == "face"]
+    cues = sum(u.cue_int * (u.f1 - u.f0) for u in res.units if any(a <= u.f0 and u.f1 <= b for a, b in face))
+    gaps = [(b0 - a1) / FPS / c["target_gap_s"] for (_, a1), (b0, _) in zip(face, face[1:])]
+    held = [(b - a) / FPS / c["max_s"] for a, b in face]
+    off = abs(sum(b - a for a, b in face) - c["share"] * res.timeline[-1]["f1"]) / FPS
+    cost = sum(c["spread"] * x**2 + x**4 / 4 for x in gaps) + sum(2 * x**2 for x in held) + off / 4
+    return cues, -cost - 1e-6 * len(res.timeline)
+
+
 @settings(max_examples=1000, deadline=None)
 @example(n=31, seed=319)
+@example(n=30, seed=9872)
 @given(n=st.integers(min_value=30, max_value=60), seed=st.integers(min_value=0, max_value=10_000))
 def test_a_third_spreads_over_the_runtime(n, seed):
     """share 0.33 on a long take: no gap between beats over max_screen_s, and beats in the middle, not only the ends."""
@@ -367,7 +379,12 @@ def test_a_third_spreads_over_the_runtime(n, seed):
     assert all(g <= 40.0 + 1e-6 for g in gaps), gaps
     mid = [a for a in face if runtime / 3 <= (a[0] + a[1]) / 2 <= 2 * runtime / 3]
     assert len(mid) >= 1, face
-    assert max(gaps) <= 3 * min(gaps) + 12.0, gaps  # roughly even, not piled at the ends
+    even = 3 * min(gaps) + 12.0  # roughly even, not piled at the ends
+    if max(gaps) > even:  # cues come before spacing and can set the smallest gap: then no evener plan may be better
+        evener = L.solve(words, sentences, pieces, [], runtime, FPS, {**cfg, "max_screen_s": even})
+        c = L.config(cfg)
+        (cues, spacing), (other_cues, other_spacing) = _cues_then_spacing(res, c), _cues_then_spacing(evener, c)
+        assert (cues, spacing + 1e-9) >= (other_cues, other_spacing), (gaps, evener.appearances)
 
 
 def _cue_face_time(res) -> float:  # noqa: ANN001
