@@ -14,6 +14,7 @@ lowercase lettering. Use these files as they are. After a change to `rushes-word
 | `rushes-wordmark.svg`, `rushes-wordmark-white.svg` | The wordmark, black and white (README header, docs, site, studio) |
 | `rushes-wordmark-strands.webp` | The wordmark drawn in strands of light, transparent, for dark backgrounds only (README header). On light backgrounds use `rushes-wordmark.svg` |
 | `rushes-ring-strands.webp`, `rushes-ring.svg` | The `r` with its ring, as on rushes.cloud: in strands of light for dark backgrounds, in plain black for light ones |
+| `rushes-wordmark-ring.svg`, `rushes-wordmark-ring-white.svg`, `rushes-wordmark-ring-strands.webp` | The wordmark with the ring around its `r`, in black, white and strands of light (dark backgrounds only). For large places: a film's opening, a banner, a title picture. At 200 px wide or larger; below that use the wordmark |
 | `favicon.svg` | Browser-tab icon: the 16 px mark, optically centred, black on light tab strips and white on dark ones |
 | `favicon.ico`, `favicon-16.png`, `favicon-32.png` | Favicon fallbacks (the ICO holds 16, 32 and 48 px) |
 | `apple-touch-icon-180.png`, `icon-512.png`, `icon-512-dark.png` | App and home-screen icons |
