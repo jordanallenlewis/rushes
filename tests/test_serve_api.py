@@ -609,6 +609,20 @@ def test_data_words_edl_qa(served):
     assert c.get("/api/takes/take/data/secrets", headers=AUTH).status_code == 404
 
 
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_the_check_results_of_a_video_with_a_storyboard_load(served):
+    file = next((served / "take" / "_rushes").glob("*/out/qa.json"))
+    before = file.read_bytes()
+    qa = json.loads(before)
+    qa["info"] = (qa.get("info") or {}) | {"storyboard_match": {"faults": 0, "differences": [], "how": [], "states": {}}}
+    try:
+        file.write_text(json.dumps(qa), encoding="utf-8")
+        got = make_client(served).get("/api/takes/take/qa", headers=AUTH)
+        assert got.status_code == 200 and got.json()["data"]["info"]["storyboard_match"]["faults"] == 0
+    finally:
+        file.write_bytes(before)
+
+
 def test_data_missing_has_fix(root):
     r = make_client(root).get("/api/takes/take1/data/edl", headers=AUTH)
     assert r.status_code == 404 and "--to cut" in r.json()["error"]["fix"]

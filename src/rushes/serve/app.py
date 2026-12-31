@@ -1474,7 +1474,7 @@ def build_app(cfg: Config) -> Starlette:
         if match := (qa.get("info") or {}).get("storyboard_match"):  # the title and the thumbnail are made after the check
             from .. import pipeline  # noqa: PLC0415
             from ..artifacts import read_artifact  # noqa: PLC0415
-            from ..profiles import load, profile_dirs  # noqa: PLC0415
+            from ..profiles import load  # noqa: PLC0415
             from ..storyboard import check  # noqa: PLC0415
 
             edited = folder / "edits.json"
