@@ -1024,7 +1024,7 @@ class Story:
                 self.refuse(f'"{card}" on the screen: {bad}')
             elif not note.get("cards"):
                 note["cards"] = [{"kind": "callout", "text": card, "sub": ""}]
-        if row.get("move_in") and self.prof.get("moves.enabled", True) is not False:
+        if row.get("move_in") and self.prof.get("moves.style", "off") != "off":
             note["push"] = True
         if "picture" in row and not note.get("seen"):
             self.set_picture(plan, part, row["picture"], row["from_word"], "", options, source)

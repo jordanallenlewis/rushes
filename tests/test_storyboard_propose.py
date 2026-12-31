@@ -472,6 +472,23 @@ def test_no_card_unless_the_person_asks(tmp_path, monkeypatch, notes, kinds):
     assert ("words_on_screen" in json.dumps(asked[-1]["schema"])) == ("callout" in kinds)
 
 
+@pytest.mark.parametrize(("style", "push"), [("off", False), ("subtle", True)])
+def test_a_taste_without_camera_moves_gets_none_in_the_storyboard(tmp_path, monkeypatch, style, push):
+    st, plan = story(tmp_path, **{"moves.style": style})
+    row = {
+        "beat": 1,
+        "title": "The boat",
+        "why": "",
+        "picture": "filmed",
+        "from_word": "",
+        "words_on_screen": "",
+        "move_in": True,
+    }
+    by_kind(monkeypatch, story=understood(ending=last(st)), beats={"beats": [row]})
+    new = st.pictures(st.understand(plan))
+    assert any(n.get("push") for n in new.notes.values()) == push
+
+
 def test_an_answer_that_slipped_goes_to_its_own_beat(tmp_path):
     st, plan = story(tmp_path)
     groups = board.group(st.by_n, st.settle(plan))

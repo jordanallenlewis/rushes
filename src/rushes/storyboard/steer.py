@@ -42,9 +42,9 @@ WORDS_MOST = 2000
 
 # What a storyboard is made from in a style. Another value makes the storyboard on disk an old one.
 STYLE_KEYS = (
-    "audio.music", "broll.enabled", "broll.inserts", "broll.library", "cut.false_starts", "cut.filler_words",
+    "audio.music", "broll.enabled", "broll.inserts", "broll.library", "cut.engine", "cut.silence_db", "cut.false_starts", "cut.filler_words",
     "cut.fillers", "cut.loud_max_s", "cut.loud_moments", "cut.max_pause", "cut.repeats", "cut.selector", "cut.selector_target_s", "cut.shot_max_s", "cut.target_s",
-    "description", "graphics.callouts", "graphics.end_card", "graphics.title_card", "moves.enabled", "plan.chapter_every",
+    "description", "graphics.callouts", "graphics.end_card", "graphics.title_card", "moves.style", "plan.chapter_every",
     "retakes.editor_phrases", "retakes.enabled", "retakes.filler_words", "retakes.min_shared_words", "sound.music",
     "sound.music_mood", "sound.music_where", "style.notes", "transcribe.language", "transcribe.sentence_gap",
     "transitions.style", "graphics.enabled", "graphics.engine", "graphics.type", "graphics.style", "graphics.phrase_cards",
@@ -162,7 +162,8 @@ def style_changes(doc: dict, ctx: Any) -> list[str]:
     was, now = doc["made"], style_of(ctx)
     if "style" not in was:
         return []
-    out = [k for k in STYLE_KEYS if was["style"].get(k) != jsonable(now["style"][k])]
+    # a setting that was not compared yet when it was made is no change
+    out = [k for k in STYLE_KEYS if k in was["style"] and was["style"][k] != jsonable(now["style"][k])]
     new = [n for n in now["clips"] if n not in was.get("clips", [])]
     gone = [n for n in was.get("clips", []) if n not in now["clips"]]
     return out + [f"new clip {n}" for n in new] + [f"clip {n} is gone" for n in gone]
