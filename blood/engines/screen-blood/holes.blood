@@ -1,0 +1,187 @@
+namespace rushes_screen.holes
+
+// The numbers of rushes.picture.alpha_health, as 16-bit matte levels: tests/test_blood_engine.py compares the answers.
+/// The greatest level that is not above 0.5.
+const HALF: u16 = 32767
+/// The greatest level below 0.9.
+const SOFT: u16 = 58981
+/// The largest share of soft pixels inside the subject that passes.
+const LIMIT: f64 = 0.0005
+
+// What a pixel is.
+pub const GAP: u8 = 0
+pub const DIM: u8 = 1
+pub const SOLID: u8 = 2
+
+// What can be reached from the frame's edge.
+const OUTSIDE: u8 = 1
+const OPENING: u8 = 2
+
+/// The longest side and the most pixels of a frame. A distance to the outside then fits in one byte.
+pub const MAX_SIDE: u64 = 16384
+pub const MAX_PIXELS: u64 = 67108864
+
+/// Pixels `x0..x1` of rows `y0..y1`.
+@derive(Copy)
+pub struct Crop { pub y0: u64, pub y1: u64, pub x0: u64, pub x1: u64 }
+
+/// Working memory for frames of one size.
+pub struct Desk {
+    pub w: u64,
+    pub h: u64,
+    /// GAP, DIM or SOLID for every pixel of the frame.
+    pub kinds: Vec<u8>,
+    reach: Vec<u8>,
+    far: Vec<u8>,
+    line: Vec<u8>,
+    cover: Vec<i32>,
+    todo: Vec<u32>,
+    /// `widths[v]`: how far to each side an outside pixel `v` rows away still counts as near.
+    widths: Vec<u64>,
+}
+
+/// The greatest squared distance that is still inside the margin. Compared in f32, as OpenCV's distances are.
+priv fn near_squared(h: u64, w: u64) -> u64 {
+    let short = std.num.min(h, w).to_f64()
+    let margin = (std.f64.max(1.0, 0.015 * short) - 0.01).to_f32()
+    let k: u64 = 0
+    while std.f32.sqrt((k + 1).to_f32()) <= margin { k += 1 }
+    k
+}
+
+/// `h` and `w` are at least 1 and within the limits above.
+pub fn Desk.new(h: u64, w: u64) -> Desk {
+    let k = near_squared(h, w)
+    let n = h * w
+    Desk {
+        w, h,
+        kinds: Vec.filled(n, GAP),
+        reach: Vec.filled(n, 0u8),
+        far: Vec.filled(n, 0u8),
+        line: Vec.filled(w, 0u8),
+        cover: Vec.filled(w + 1, 0i32),
+        todo: Vec.new<u32>(),
+        widths: [std.u64.isqrt(k - v * v) for v in 0..std.u64.isqrt(k) + 1],
+    }
+}
+
+pub fn kind_of(level: u16) -> u8 {
+    if level <= HALF { GAP } else if level <= SOFT { DIM } else { SOLID }
+}
+
+/// Note the first pixel of every stretch in `from..to` that can be entered and was not reached yet.
+fn note_stretches(kinds: [u8], reach: [u8], from: u64, to: u64, most: u8, bit: u8, mut todo: Vec<u32>) {
+    let before = false
+    for i in from..to {
+        let enter = kinds[i] <= most && reach[i] & bit == 0
+        if enter && !before { todo.push(i.to_u32()) }
+        before = enter
+    }
+}
+
+/// Mark everything connected to pixel `start` through pixels of kind `most` or less, by sides and not by corners.
+fn spread(kinds: [u8], mut reach: [u8], mut todo: Vec<u32>, w: u64, start: u64, most: u8, bit: u8) {
+    todo.push(start.to_u32())
+    while todo.len() > 0 {
+        let at = todo[todo.len() - 1].to_u64()
+        todo.truncate(todo.len() - 1)
+        if reach[at] & bit != 0 { continue }
+        let row = at / w * w
+        let from = at
+        while from > row && kinds[from - 1] <= most { from -= 1 }
+        let to = at + 1
+        while to < row + w && kinds[to] <= most { to += 1 }
+        for i in from..to { reach[i] = reach[i] | bit }
+        if row > 0 { note_stretches(kinds, reach, from - w, to - w, most, bit, mut todo) }
+        if row + w < kinds.len() { note_stretches(kinds, reach, from + w, to + w, most, bit, mut todo) }
+    }
+}
+
+/// Mark what the gaps on the frame's edge reach through pixels of kind `most` or less.
+fn spread_from_edge(kinds: [u8], mut reach: [u8], mut todo: Vec<u32>, w: u64, most: u8, bit: u8) {
+    let last = kinds.len() - w
+    for x in 0..w {
+        if kinds[x] == GAP { spread(kinds, mut reach, mut todo, w, x, most, bit) }
+        if kinds[last + x] == GAP { spread(kinds, mut reach, mut todo, w, last + x, most, bit) }
+    }
+    for y in 0..kinds.len() / w {
+        let left = y * w
+        if kinds[left] == GAP { spread(kinds, mut reach, mut todo, w, left, most, bit) }
+        if kinds[left + w - 1] == GAP { spread(kinds, mut reach, mut todo, w, left + w - 1, most, bit) }
+    }
+}
+
+/// For every pixel the rows to the nearest outside pixel of its column, up to `cap`.
+fn column_distances(reach: [u8], mut far: [u8], mut line: [u8], w: u64, cap: u8) {
+    let h = reach.len() / w
+    for x in 0..w { line[x] = cap }
+    for y in 0..h {
+        for x in 0..w {
+            let d = if reach[y * w + x] & OUTSIDE != 0 { 0 } else { std.num.min(line[x] + 1, cap) }
+            line[x] = d
+            far[y * w + x] = d
+        }
+    }
+    for x in 0..w { line[x] = cap }
+    for y in 0..h {
+        let row = (h - 1 - y) * w
+        for x in 0..w {
+            let d = std.num.min(far[row + x], std.num.min(line[x] + 1, cap))
+            line[x] = d
+            far[row + x] = d
+        }
+    }
+}
+
+/// `cover[x]` summed up to `x` is the number of outside pixels near pixel `x` of this row; 0 is well inside.
+fn cover_row(far: [u8], widths: [u64], mut cover: [i32]) {
+    let w = far.len()
+    for x in 0..w + 1 { cover[x] = 0 }
+    for x in 0..w {
+        let v = far[x].to_u64()
+        if v < widths.len() {
+            let r = widths[v]
+            cover[x - std.num.min(x, r)] += 1
+            cover[std.num.min(x + r + 1, w)] -= 1
+        }
+    }
+}
+
+/// 1 for every pixel of row `y` that is shown.
+fn shown_row(shown: Option<Vec<Crop>>, y: u64, mut line: [u8]) {
+    let w = line.len()
+    let all = shown.is_none()
+    for x in 0..w { line[x] = if all { 1 } else { 0 } }
+    if shown is .Some(crops) {
+        for c in crops {
+            if c.y0 <= y && y < c.y1 {
+                for x in c.x0..c.x1 { line[x] = 1 }
+            }
+        }
+    }
+}
+
+/// Whether the frame in `d.kinds` cannot fail the check, whatever its picture shows: the answer of `dip_bound` in
+/// rushes.picture.alpha_health against its limit. `shown` holds the crops somebody sees, or nothing for the full frame.
+pub fn clears(mut d: Desk, shown: Option<Vec<Crop>>) -> bool {
+    let w = d.w
+    for i in 0..d.reach.len() { d.reach[i] = 0 }
+    spread_from_edge(d.kinds, mut d.reach, mut d.todo, w, GAP, OUTSIDE)
+    spread_from_edge(d.kinds, mut d.reach, mut d.todo, w, DIM, OPENING)
+    column_distances(d.reach, mut d.far, mut d.line, w, d.widths.len().to_u8())
+    let solid: u64 = 0
+    let dips: u64 = 0
+    for y in 0..d.h {
+        let row = y * w
+        cover_row(d.far[row..row + w], d.widths, mut d.cover)
+        shown_row(shown, y, mut d.line)
+        let near: i32 = 0
+        for x in 0..w {
+            near += d.cover[x]
+            if near == 0 && d.line[x] == 1 {
+                if d.kinds[row + x] == SOLID { solid += 1 } else if d.reach[row + x] & OPENING == 0 { dips += 1 }
+            }
+        }
+    }
+    dips.to_f64() / std.num.max(solid, 1).to_f64() <= LIMIT
+}

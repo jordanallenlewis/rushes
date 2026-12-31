@@ -1,0 +1,74 @@
+namespace rushes_screen
+
+/// Why a request gets no result. `kind` is one of the protocol's: bad_input, unavailable, failed or protocol.
+pub struct Refusal { pub kind: str, pub message: str }
+
+/// Rushes stopped listening.
+@derive(Copy)
+pub struct Gone {}
+
+/// Crops for one frame: more than any layout has.
+const MAX_CROPS: u64 = 256
+/// No side or position in a crop is larger, so sums of two cannot overflow.
+const MAX_NUMBER: i64 = 1073741824
+
+/// `x, y, w, h` as they were sent.
+@derive(Copy)
+pub struct Box4 { pub x: i64, pub y: i64, pub w: i64, pub h: i64 }
+
+/// What is asked: frames `f0..f1` of `alpha`, and what is shown of each (nothing: the whole frame).
+pub struct Ask { pub alpha: str, pub f0: u64, pub f1: u64, pub visible: Vec<Option<Vec<Box4>>> }
+
+fn bad(message: str) -> Refusal { Refusal { kind: "bad_input", message: message.clone() } }
+
+priv fn whole(n: std.json.DocNode, name: str) -> u64 fails { Refusal } {
+    let .Some(f) = n.get(name) else { fail bad("the request has no $name") }
+    let .Some(v) = f.as_u64() else { fail bad("$name must be a whole number from 0") }
+    v
+}
+
+priv fn number_at(n: std.json.DocNode, i: u64) -> i64 fails { Refusal } {
+    if n.at(i) is .Some(v) {
+        if v.as_i64() is .Some(k) {
+            if k >= -MAX_NUMBER && k <= MAX_NUMBER { return k }
+        }
+    }
+    fail bad("a shown area must be four whole numbers: x, y, width, height")
+}
+
+priv fn crops_of(n: std.json.DocNode) -> Option<Vec<Box4>> fails { Refusal } {
+    if n.is_null() { return .None }
+    if !n.is_array() || n.len() > MAX_CROPS { fail bad("the shown areas of a frame must be null or a list of at most $MAX_CROPS") }
+    let out: Vec<Box4> = []
+    let it = n.elems()
+    while it.next(n) is .Some(c) {
+        if !c.is_array() || c.len() != 4 { fail bad("a shown area must be four whole numbers: x, y, width, height") }
+        out.push(Box4 { x: number_at(c, 0)?, y: number_at(c, 1)?, w: number_at(c, 2)?, h: number_at(c, 3)? })
+    }
+    .Some(move out)
+}
+
+/// The request of a `run`, checked. Unknown fields such as `out_dir` are left alone: nothing is written.
+pub fn ask_of(req: std.json.DocNode) -> Ask fails { Refusal } {
+    let path: Option<std.json.DocNode> = req.get("alpha")
+    let .Some(node) = path else { fail bad("the request has no alpha") }
+    let .Some(alpha) = node.as_str() else { fail bad("alpha must be a file name") }
+    let f0 = whole(req, "f0")?
+    let f1 = whole(req, "f1")?
+    let .Some(list) = req.get("visible") else { fail bad("the request has no visible") }
+    if !list.is_array() || f0 >= f1 || list.len() != f1 - f0 { fail bad("the frame range and the shown areas do not match") }
+    let visible: Vec<Option<Vec<Box4>>> = []
+    let it = list.elems()
+    while it.next(list) is .Some(n) { visible.push(crops_of(n)?) }
+    Ask { alpha: move alpha, f0, f1, visible: move visible }
+}
+
+/// Where Python's slice `[at:at + len]` of `n` items starts and ends: a negative position counts from the end.
+pub fn slice_of(at: i64, len: i64, n: u64) -> (u64, u64) {
+    (edge(at, n.to_i64()), edge(at + len, n.to_i64()))
+}
+
+priv fn edge(at: i64, n: i64) -> u64 {
+    let v = if at < 0 { at + n } else { at }
+    std.num.clamp(v, 0, n).to_u64()
+}

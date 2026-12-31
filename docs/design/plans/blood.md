@@ -31,7 +31,9 @@ newer, and FFmpeg, the model libraries, HyperFrames and Node as separate tools. 
 - [x] Growing a mask by a round distance in `picture/plate.py` and `picture/skin.py` (no difference)
 - [x] The last change layer moved with the face in `stages/skin.py`, which measures shimmer (no difference)
 - [ ] What the profile puts next, one function per change. Candidates: `picture/pockets.py`, `picture/dropout.py`, `audio/beats.py`
-- [ ] One whole `rushes-engine-<id>` in Blood that passes `rushes.testing.engine_contract`
+- [x] One whole `rushes-engine-<id>` in Blood that passes `rushes.engines.testing.engine_contract`:
+      `qa_alpha/screen-blood`, which says which frames of a matte cannot fail the check for holes. No accepted difference
+- [ ] The check for holes can use it: Rushes hands it the matte as PGM frames when a taste chooses it
 - [ ] Built libraries in an optional package, with their hashes in `components/registry.yaml`
 - [ ] `auto` as the default, one system at a time, after a release in `shadow`
 
