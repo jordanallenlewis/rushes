@@ -1153,6 +1153,7 @@ def test_the_plates_median_is_numpys_and_runs_on_every_core(monkeypatch, n):
     hide = rng.random((n, 77, 40)) < 0.5
     hide[0] &= ~hide.all(0)  # one frame at least shows every pixel, as `clean_plate` guarantees
     used, take = set(), np.take_along_axis
+    monkeypatch.setenv("RUSHES_NATIVE", "off")  # it is Python's own bands that are counted
     monkeypatch.setattr(np, "take_along_axis", lambda *a, **k: (used.add(threading.current_thread().name), take(*a, **k))[1])
     got = plate._hidden_median(F, hide)
     monkeypatch.undo()
