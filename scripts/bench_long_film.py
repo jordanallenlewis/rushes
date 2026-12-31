@@ -119,12 +119,11 @@ def main() -> None:
     ap.add_argument("--frames", action="store_true", help="also a checksum of the finished pictures")
     a = ap.parse_args()
     import rushes
-    from rushes.compute import available_cores
     from rushes.stages.render import render
 
     make(a.work, a.minutes, a.size, a.pieces)
     ctx = project(a.work, a.minutes, a.size, a.out_size or a.size, a.pieces, a.threads)
-    pieces_done: list[float] = []
+    marks: list[tuple[float, float]] = []
     peak, over = [0.0], threading.Event()
 
     def watch() -> None:
@@ -132,13 +131,7 @@ def main() -> None:
             peak[0] = max(peak[0], tree_mb(os.getpid()))
 
     told = ctx.events.progress
-
-    def progress(**fields: object) -> None:
-        if fields.get("piece") is not None:
-            pieces_done.append(time.monotonic())
-        told(**fields)
-
-    ctx.events.progress = progress
+    ctx.events.progress = lambda **k: (marks.append((time.monotonic(), k.get("fraction") or 0)), told(**k))[1]
     t = threading.Thread(target=watch)
     t.start()
     t0 = time.monotonic()
@@ -149,12 +142,8 @@ def main() -> None:
         over.set()
         t.join()
     master = json.loads(ctx.o("master.json").read_text())
-    row = {
-        "rushes": str(Path(rushes.__file__).parent),
-        "cores": available_cores(),
-        "minutes": a.minutes,
-        "seconds": round(secs, 1),
-    }
+    pieces_done = [at for at, f in marks if f <= 0.8]
+    row = {"rushes": str(Path(rushes.__file__).parent), "cores": os.cpu_count(), "minutes": a.minutes, "seconds": round(secs, 1)}
     row |= {"pieces_seconds": round(max(pieces_done, default=t0) - t0, 1), "peak_mb": round(peak[0]), "frames": master["frames"]}
     if a.frames:
         cmd = ["ffmpeg", "-v", "error", "-i", str(ctx.o("master.mp4")), "-map", "0:v", "-f", "framemd5", "-"]

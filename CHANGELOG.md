@@ -34,7 +34,6 @@ Rushes 0.4.7.1 makes the video you approved, listens to and looks at its own wor
 - History: a drawn scene or words shown large in `edits.json` no longer make the history of the whole video unreadable.
 - History: a new order, such as swapped shorts, counts as a difference. Going back restores it, comparing two versions names it, and an undo during a run brings it back when the run ends.
 - History: two graphics of the same kind on one sentence are no longer mixed up. Putting one back after a change by hand in `edits.json` keeps both.
-- Long renders can fit smaller pieces beside larger ones and keep every picture after successive dissolves. When shrinking a recording, Rushes can prepare just the areas covered by cards of the same size, even when the cards are translucent or appear in different places. CUDA and VA-API decoding require two complete samples that match the software decode.
 - With background blur, a narrow gap beside a moving arm flickers less as it widens, even with camera noise or soft edges.
 - `rushes edits` refuses an option or a word that does nothing with the action, such as `--dry-run` with `list` or `--only` with `back`, instead of ignoring it.
 

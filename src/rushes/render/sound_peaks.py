@@ -1,13 +1,13 @@
 """Hold the peaks of a finished video's sound: a lossy encode adds a little to them, and now and then a lot.
 
-The mix is limited to ``audio.true_peak``. A viewer hears the AAC made from it. `hold` decodes that sound and compares
-its true peak with the mix's only if it exceeds `QUIET`. Where the encode went more than `ALLOWED_DB` over the mix's
-loudest peak, the mix is turned down for those few hundredths of a second only. The sound is encoded again and the
-picture is copied.
+The mix is limited to ``audio.true_peak``; what a viewer hears is the AAC made from it. `hold` decodes that sound and
+compares its true peak with the mix's. Where the encode went more than `ALLOWED_DB` over the mix's loudest peak, the mix
+is turned down for those few hundredths of a second only (so the loudness stays) and the sound is encoded again; the
+picture is copied, not encoded again.
 
 Invariants:
 - An encode that raised a peak is made again with that moment turned down, and the picture stays bit for bit. Test: tests/test_sound_peaks.py::test_a_raised_peak_is_turned_down_and_the_picture_stays
-- A quiet encode needs no second scan, and sound that kept its peaks is left alone. Test: tests/test_sound_peaks.py::test_a_sound_that_kept_its_peaks_is_left_alone
+- A sound that kept its peaks is left alone. Test: tests/test_sound_peaks.py::test_a_sound_that_kept_its_peaks_is_left_alone
 """
 
 from __future__ import annotations
@@ -74,6 +74,9 @@ def hold(video: Path, mix: Path, seconds: float, bitrate: str) -> bool:
     except (OSError, sf.LibsndfileError):
         return False
     n = round(seconds * info.samplerate)
+    own = _peaks(mix, n)
+    aim = float(own.max()) if own.size else 0.0
+    limit = max(QUIET, aim * 10 ** (ALLOWED_DB / 20))
     d = video.with_name(video.stem + ".sound")  # beside the film: declared by render and shorts, and too big for a RAM /tmp
     shutil.rmtree(d, ignore_errors=True)  # a stopped run's
     d.mkdir()
@@ -88,11 +91,6 @@ def hold(video: Path, mix: Path, seconds: float, bitrate: str) -> bool:
 
         got = heard(video)
         first = best = float(got.max()) if got.size else 0.0
-        if best <= QUIET:
-            return False
-        own = _peaks(mix, n)
-        aim = float(own.max()) if own.size else 0.0
-        limit = max(QUIET, aim * 10 ** (ALLOWED_DB / 20))
         if best <= limit:
             return False
         made, source = None, mix

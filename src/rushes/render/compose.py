@@ -5,7 +5,7 @@ cuts by frame index with ``trim=start_pts:end_pts``; input seeking (``-ss`` with
 never moves a cut. Inside a window: base picture (mezzanine or source pieces, redaction blurs on the source frame first, then the picture filter plan,
 then the camera moves of ``work/moves.json`` per run, at source resolution before the fit, ``rushes.render.camera``),
 then the camera picture-in-picture, then the overlays bottom to top, each PTS-shifted so its own frame 0 lands on its
-``out0``, then captions (ASS, output time) last. Temporary parts use lossless FFV1. The joined picture is encoded once.
+``out0``, then captions (ASS, output time) last. Windows are lossless FFV1 parts; the joined picture is encoded once.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ from ..media import (
 from ..pipeline import StageFailed
 from ..stages.picture import fit_chain
 from ..timeline import TAIL_CLONE
-from ..util import any_of, filter_script_flag, log, put_in_place
+from ..util import filter_script_flag, log, put_in_place
 from . import ff, sound_peaks
 from .aside import Framing, framing_filter
 from .camera import Seg, move_filter
@@ -149,10 +149,8 @@ def dissolve_pair(
     lines = [_fan(a, ([f"{n}ah"] if head else []) + [f"{n}al"]), _fan(b, [f"{n}bf"] + ([f"{n}bt"] if tail else []))]
     if head:
         lines.append(f"[{n}ah]trim=end_frame={na - mix},setpts=PTS-STARTPTS[{n}head]")
-    # A previous concat rounded timestamps to microseconds. Pair frames by index on the same clock
-    # or blend can emit an extra picture between ticks. The joined runs get their output times later.
-    lines.append(f"[{n}al]trim=start_frame={na - mix},settb=AVTB,setpts=N,{_fan('', last).lstrip()}")
-    lines.append(f"[{n}bf]trim=end_frame={mix},settb=AVTB,setpts=N,{_fan('', first).lstrip()}")
+    lines.append(f"[{n}al]trim=start_frame={na - mix},setpts=PTS-STARTPTS,{_fan('', last).lstrip()}")
+    lines.append(f"[{n}bf]trim=end_frame={mix},setpts=PTS-STARTPTS,{_fan('', first).lstrip()}")
     if tail:
         lines.append(f"[{n}bt]trim=start_frame={mix},setpts=PTS-STARTPTS[{n}tail]")
     denominator = 2 * mix + 1
@@ -344,11 +342,10 @@ def compose_window(
     n, card = w.frames, sources.hwdec
     asked, held = sources, []
     # the count is right too without the other half of a dissolve, and without the camera in the corner
-    if read_span(w, sources, "base") != (w.f0, w.f1) or (sources.cam and sources.pip):
+    if _read_span(w, sources, "base") != (w.f0, w.f1) or (sources.cam and sources.pip):
         sources, held = _held_to_the_end(w, asked)
     r, got = _write_window(w, sources, ass, enc, dst, threads=threads, hwdec=card)
-    # At -v error, stderr can flag a damaged decode even when ffmpeg writes the expected count and exits successfully.
-    if card and (r.returncode != 0 or got != n or r.stderr.strip()):
+    if (r.returncode != 0 or got != n) and card:  # this window asked the card, whatever one beside it found out meanwhile
         log(f"render: window {w.f0}-{w.f1} did not come out with the GPU's decoder; the rest is decoded in software")
         asked.hwdec = {}
         r, got = _write_window(w, sources, ass, enc, dst, threads=threads)
@@ -385,7 +382,7 @@ class _Held:
     f1: int
 
 
-def read_span(w: Window, sources: WindowSources, which: str) -> tuple[int, int]:
+def _read_span(w: Window, sources: WindowSources, which: str) -> tuple[int, int]:
     """The output frames window ``w`` reads of the ``base`` or ``cam`` runs. A window that intersects a crossfade reads the
     whole crossfade; it is trimmed back after the mix. This also makes a many-frame dissolve identical whether an overlay
     split put its cut on a window boundary or inside it."""
@@ -412,7 +409,7 @@ def _held_to_the_end(w: Window, sources: WindowSources) -> tuple[WindowSources, 
     longer: dict[str, list[tuple[int, Source]] | None] = {"base": sources.base, "cam": sources.cam}
     for which, runs in longer.items():
         new = []
-        lo, hi = read_span(w, sources, which)
+        lo, hi = _read_span(w, sources, which)
         for at, s in runs or []:
             a, b = max(lo, at), min(hi, at + s.frames)  # the part of the run this window reads
             first, last = (s.start, s.start + 1) if s.hold else (s.start + a - at, s.start + b - at)
@@ -473,14 +470,6 @@ def _part(dst: Path) -> Path:
     return dst.with_name(dst.stem + ".part" + dst.suffix)
 
 
-def _box(o: dict, sources: WindowSources, gx: int, gy: int) -> tuple[int, int, int, int]:
-    box = o.get("box") or {"x": 0, "y": 0, "w": 1, "h": 1}
-    W, H = sources.width, sources.height
-    bw, bh = max(2, round(float(box["w"]) * W / 2) * 2), max(2, round(float(box["h"]) * H / 2) * 2)
-    bx, by = round(float(box["x"]) * W) // gx * gx, round(float(box["y"]) * H) // gy * gy
-    return bx, by, bw, bh
-
-
 def _write_window(
     w: Window,
     sources: WindowSources,
@@ -505,7 +494,7 @@ def _write_window(
         return len(inputs) - 1
 
     def picture(which: str, per_run: str | Callable[[int, int], str]) -> str:
-        lo, hi = read_span(w, S, which)
+        lo, hi = _read_span(w, S, which)
         runs = S.runs(which, lo, hi)
         if sum(r.frames for r in runs) != hi - lo:
             raise StageFailed(f"window {w.f0}-{w.f1}: the {which} runs cover {sum(r.frames for r in runs)} of {hi - lo} frames")
@@ -614,7 +603,9 @@ def _write_window(
             raise StageFailed(f"overlay {oid!r}: clip {clip!r} not found", fix="re-run the stage that registered the overlay")
         k0 = w.f0 - round(float(o["out0"]) * fps)  # the overlay's own frame 0 sits on its out0 (PTS shift)
         i = add(str(clip), k0, still=_is_still(str(clip)))
-        bx, by, bw, bh = _box(o, S, gx, gy)
+        box = o.get("box") or {"x": 0, "y": 0, "w": 1, "h": 1}
+        bw, bh = max(2, round(float(box["w"]) * W / 2) * 2), max(2, round(float(box["h"]) * H / 2) * 2)
+        bx, by = round(float(box["x"]) * W) // gx * gx, round(float(box["y"]) * H) // gy * gy
         g.append(
             f"[{i}:v]{cfr_filter(fps)},trim=start_pts={k0}:end_pts={k0 + n},{output_pts(S.rate, w.f0)},"
             f"scale={bw}:{bh}:flags=lanczos:{S.col.to_rgb_overlay()},format={ov_fmt}{fade_filters(o)}[ov{k}]"
@@ -878,99 +869,6 @@ def edge_fades(
     return out
 
 
-def card_box(windows: list[Window], sources: WindowSources) -> tuple[str, str] | None:
-    """Cards of one size can share a stream. Place each at its own position in the final encode."""
-    if sources.pix_fmt != "yuv420p":
-        return None
-    boxes = []
-    for w in windows:
-        if not w.overlays:
-            continue
-        o = sources.overlays[w.overlays[0]]
-        if len(w.overlays) != 1 or o.get("plate") or o.get("fade") or not o.get("clip") or _is_still(o["clip"]):
-            return None
-        box = _box(o, sources, 2, 2)
-        x, y, width, height = box
-        if x + width > sources.width or y + height > sources.height:
-            return None
-        boxes.append((w, box))
-    if len({box[2:] for _, box in boxes}) != 1:
-        return None
-    _, _, width, height = boxes[0][1]
-    if width * height >= sources.width * sources.height:
-        return None
-
-    def position(axis: int) -> str:
-        if len({box[axis] for _, box in boxes}) == 1:
-            return str(boxes[0][1][axis])
-        # Some overlay versions count positions from one and enabled frames from zero.
-        return any_of([f"between(round(t*{sources.rate}),{w.f0},{w.f1 - 1})*{box[axis]}" for w, box in boxes])
-
-    return position(0), position(1)
-
-
-def prepare_card(w: Window, sources: WindowSources, enc: EncoderChoice, dst: Path, threads: int) -> bool:
-    """An opaque card needs no recording. For a translucent one, blend only the rectangle it covers."""
-    oid = w.overlays[0]
-    o = sources.overlays[oid]
-    x, y, width, height = _box(o, sources, 2, 2)
-    start = w.f0 - round(float(o["out0"]) * sources.fps)
-    graph = (
-        f"[0:v]{cfr_filter(sources.fps)},trim=start_pts={start}:end_pts={start + w.frames},setpts=PTS-STARTPTS,"
-        f"scale={width}:{height}:flags=lanczos:{sources.col.to_rgb_overlay()},format=yuva444p,split[p][a];"
-        "[a]alphaextract,signalstats,metadata=mode=print:key=lavfi.signalstats.YMIN:file=-,nullsink;"
-        "[p]scale=flags=area,format=yuv420p[v]"
-    )
-    each = ["-threads", str(threads)]
-    cmd = ["ffmpeg", "-v", "error", "-y", "-copyts", "-start_at_zero", "-filter_complex_threads", str(threads)]
-    cmd += [*each, *_input(o["clip"], start, sources.fps), "-filter_complex", graph, "-map", "[v]", "-an"]
-    result = ff.ffmpeg([*cmd, *enc.cargs, *each, *sources.col.args(), "-fps_mode", "passthrough", str(dst)])
-    if result.returncode or result.stderr.strip():
-        return False
-    alpha = re.findall(r"^lavfi\.signalstats\.YMIN=(\d+)$", result.stdout, re.MULTILINE)
-    if len(alpha) != w.frames or len(set(alpha)) != 1:
-        return False
-    if alpha[0] != "255":
-        # Crop after fitting so the scaling and the 2x2 chroma samples match the full picture.
-        patch = replace(
-            sources,
-            base_size=(sources.width, sources.height),
-            width=width,
-            height=height,
-            post=[f"crop={width}:{height}:{x}:{y}"],
-            overlays={oid: o | {"box": None}},
-        )
-        compose_window(w, patch, None, enc, dst, threads=threads)
-    return True
-
-
-def direct_picture(windows: list[Window], sources: WindowSources, box: tuple[str, str] | None = None) -> tuple[str, str]:
-    """At the original output indices, insert a card's rectangle or an entire picture."""
-    plain = [w for w in windows if not w.overlays]
-    cards = [w for w in windows if w.overlays]
-    runs = [r for _, r in sources.base] if box else [r for w in plain for r in sources.runs("base", w.f0, w.f1)]
-    keep = any_of([f"between(n,{r.start},{r.start + r.frames - 1})" for r in runs])
-
-    def times(parts: list[Window]) -> str:
-        gaps, at, end = [], 0, 0
-        for w in parts:
-            if w.f0 > end:
-                gaps.append(f"gte(N,{at})*{w.f0 - end}")
-            at += w.frames
-            end = w.f1
-        return f"settb=1/({sources.rate}),setpts='N+{any_of(gaps) or '0'}'"
-
-    last = runs[-1]
-    base = run_chain("2:v", 0, last.start + last.frames, sources.fps, "take", sources.col, tail_clone=last.tail_clone)
-    fit = fit_chain(sources.fit, sources.width, sources.height)
-    graph = f"{base};[take]select='{keep}'[in];{fit};[out]format={sources.pix_fmt},"
-    if box:
-        active = any_of([f"between(n,{w.f0},{w.f1 - 1})" for w in cards])
-        graph += f"{times(windows)}[film];[0:v]{times(cards)}[cards];"
-        return last.path, graph + f"[film][cards]overlay='{box[0]}':'{box[1]}':eof_action=pass:enable='{active}',"
-    return last.path, graph + f"{times(plain)}[plain];[0:v]{times(cards)}[cards];[plain][cards]interleave,"
-
-
 def encode_delivery(
     src: Path,
     audio: Path,
@@ -983,8 +881,6 @@ def encode_delivery(
     colour: Colour | None = None,
     fades: list[str] | None = None,
     mark: str | None = None,
-    direct: tuple[str, str] | None = None,
-    filter_threads: int = 2,
 ) -> None:
     """The single lossy encode: the lossless picture (an ffconcat list of parts, or one file), re-stamped on the
     exact CFR grid, plus the finished audio padded or cut to the picture's duration; colour tags on the output.
@@ -998,17 +894,8 @@ def encode_delivery(
         vf = [f"{output_pts(rate, 0)}[wm_in];{mark};[wm_out]{vf[1]}", *vf[2:]]
     tmp = dst.with_name(dst.stem + ".part" + dst.suffix)
     demux = ["-f", "concat", "-safe", "0"] if Path(src).suffix == ".ffconcat" else []
-    cmd = ["ffmpeg", "-v", "error", "-y", *enc.pre, *demux, "-i", str(src), "-i", str(audio)]
-    if direct:
-        path, graph = direct
-        script = src.with_suffix(".filter")
-        script.write_text(graph + ",".join(vf) + "[v]", encoding="utf-8")
-        if enc.accel == "cpu":
-            cmd += ["-filter_complex_threads", str(filter_threads)]
-        cmd += ["-i", path, filter_script_flag(), str(script), "-map", "[v]", "-map", "1:a"]
-    else:
-        cmd += ["-map", "0:v", "-map", "1:a", "-vf", ",".join(vf)]
-    cmd += [*enc.cargs, *(colour.args() if colour else []), "-r", rate, "-frames:v", str(frames)]
+    cmd = ["ffmpeg", "-v", "error", "-y", *enc.pre, *demux, "-i", str(src), "-i", str(audio), "-map", "0:v", "-map", "1:a"]
+    cmd += ["-vf", ",".join(vf), *enc.cargs, *(colour.args() if colour else []), "-r", rate, "-frames:v", str(frames)]
 
     def build(bitrate: str) -> list[str]:
         aud = ["-af", "apad", *ff.AAC, "-b:a", bitrate, "-ar", "48000", "-ac", "2", "-t", f"{frames / float(r):.6f}"]
@@ -1018,13 +905,5 @@ def encode_delivery(
     if res.returncode != 0:
         tmp.unlink(missing_ok=True)
         raise StageFailed(f"delivery encode with {enc.encoder} failed:\n{res.stderr[-1500:]}")
-    if direct:
-        try:
-            complete = not res.stderr.strip() and count_frames(tmp) == frames
-        except (OSError, ValueError, subprocess.CalledProcessError):
-            complete = False
-        if not complete:
-            tmp.unlink(missing_ok=True)
-            raise StageFailed("Rushes could not verify the pictures read from the recording.")
     sound_peaks.hold(tmp, audio, frames / float(r), audio_bitrate)
     put_in_place(tmp, dst)

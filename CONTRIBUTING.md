@@ -90,22 +90,6 @@ uv run rushes profile schema --markdown > docs/profile-reference.md
 
 After changing `components/registry.yaml`: `uv run rushes deps docs`.
 
-### Page pictures in Chromium
-
-The `page-pictures` CI job runs these tests on Linux and fails on any skip. You need FFmpeg and a Linux host
-that lets Rushes create unprivileged user and network namespaces. The tests serve their own pages. Each test
-gets a fresh cache, so set an absolute browser path **before installing Chromium** and keep it set for pytest.
-
-```bash
-uv sync --locked --group dev --extra cards --extra serve
-export PLAYWRIGHT_BROWSERS_PATH="$PWD/.venv/ms-playwright"
-uv run --no-sync playwright install --with-deps chromium
-uv run --no-sync python -m pytest -q -rs -n auto --dist worksteal tests/test_pages.py tests/test_storyboard_pages.py
-```
-
-Playwright may ask for sudo to install system libraries and fonts. Check for zero skips in the pytest summary.
-`-rs` prints the reason for each skip. For the fast tier, add `-m "not budget and not e2e and not smoke"`.
-
 ### Real footage regressions
 
 When a bug depends on camera noise, compression or a change of view that generated frames miss, add a small

@@ -68,7 +68,6 @@ jobs:
     env:
       TEST_FILES: ${{ needs.lint.outputs.files }}
       RUSHES_TEST_SHARD: ${{ matrix.shard }}/${{ needs.lint.outputs.slices }}
-      TIMES: times-${{ matrix.python }}-${{ matrix.shard }}
       # Slice 1 also runs the budgets below in the full tier: so many seconds less of the suite.
       RUSHES_TEST_FIRST_SHARD_EXTRA_S: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event.action == 'labeled') && '210' || '0' }}
     strategy:
@@ -118,23 +117,19 @@ jobs:
           echo "tier: $([ "$FULL_CI" = true ] && echo full || echo fast) (-m \"$m\")" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Tests
         if: ${{ !matrix.coverage }}
-        run: uv run python -m pytest -p scripts.ci.test_times --times-file "$TIMES.json" -q -n auto --dist worksteal -m "$PYTEST_MARKERS" --durations=0 --durations-min=0.5
+        run: uv run pytest -q -n auto --dist worksteal -m "$PYTEST_MARKERS" --durations=0 --durations-min=0.5
       - name: Tests with coverage
         if: ${{ matrix.coverage }}
         # sysmon: Python 3.12+ tells coverage about each line once instead of calling it for every one that runs
         env: {COVERAGE_FILE: ".coverage.shard${{ matrix.shard }}", COVERAGE_CORE: sysmon}
         run: |
           read -ra files <<< "$TEST_FILES"  # validated paths, empty for the entire suite
-          uv run --with 'pytest-cov==7.1.0' python -m pytest -p scripts.ci.test_times --times-file "$TIMES.json" -q -n auto --dist worksteal -m "$PYTEST_MARKERS" --durations=0 --durations-min=0.5 --cov=rushes "${files[@]}"
+          uv run --with 'pytest-cov==7.1.0' pytest -q -n auto --dist worksteal -m "$PYTEST_MARKERS" --durations=0 --durations-min=0.5 --cov=rushes "${files[@]}"
       - name: Time and CPU budgets (full tier; alone, after the parallel suite; once per Python, on shard 1)
         if: ${{ env.FULL_CI == 'true' && matrix.shard == 1 }}
         env:
           RUSHES_TEST_SHARD: ""  # all budget tests, not one slice
-        run: uv run python -m pytest -q -m budget -p scripts.ci.test_times --times-file "$TIMES-budget.json"
-      - name: Keep this slice's test times
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: {name: "${{ env.TIMES }}", path: "${{ env.TIMES }}*.json", if-no-files-found: error, retention-days: 1}
+        run: uv run pytest -q -m budget
       - name: Keep this slice's coverage data for the aggregator
         if: matrix.coverage && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -153,7 +148,7 @@ jobs:
     needs: shard
     if: ${{ always() }}
     runs-on: ubuntu-latest
-    permissions: {contents: read}
+    permissions: {}
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -165,57 +160,6 @@ jobs:
         run: |
           echo "slices: $RESULT"
           [ "$RESULT" = success ] || exit 1
-      - if: ${{ !cancelled() }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false, sparse-checkout: scripts/ci}
-      - if: ${{ !cancelled() }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: {pattern: "times-${{ matrix.python }}-*", path: timings, merge-multiple: true}
-      - name: Total test time and 20 slowest tests across slices
-        if: ${{ !cancelled() }}
-        env: {VERSION: "${{ matrix.python }}"}
-        run: python3 scripts/ci/test_times.py --summary "$VERSION" timings >> "$GITHUB_STEP_SUMMARY"
-
-  page-pictures:
-    # Install Chromium once, outside the shards where the browser tests skip.
-    needs: lint
-    if: ${{ needs.lint.outputs.files == '' || contains(needs.lint.outputs.files, 'tests/test_pages.py') || contains(needs.lint.outputs.files, 'tests/test_storyboard_pages.py') }}
-    runs-on: ubuntu-latest
-    concurrency:
-      group: ci-page-pictures-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}${{ github.event.action == 'labeled' && '-full-ci' || '' }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    permissions: {contents: read}
-    timeout-minutes: 20
-    env:
-      # Each test gets a new home and cache. The browser worker needs the same path as the installer.
-      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.venv/ms-playwright
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false}
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with: {python-version: "3.13", enable-cache: true, cache-dependency-glob: uv.lock}
-      - name: Install the page and storyboard dependencies
-        run: |
-          .github/scripts/apt-install.sh ffmpeg fonts-dejavu-core fontconfig
-          uv sync --locked --group dev --extra cards --extra serve
-          uv run --no-sync playwright install --with-deps chromium
-      - name: Let the browser supervisor create its isolated network
-        # Where Ubuntu restricts user namespaces, grant them only to this job's Python.
-        run: |
-          if ! .venv/bin/python -c 'from rushes.closed import unshare_network; unshare_network()'; then
-            sudo apparmor_parser -r <<EOF
-          abi <abi/4.0>,
-          profile rushes-pages "$(readlink -f .venv/bin/python)" flags=(unconfined) {
-            userns,
-          }
-          EOF
-          fi
-      - name: Page pictures in Chromium
-        run: |
-          if [ "$FULL_CI" = true ]; then m="not budget"; else m="not budget and not e2e and not smoke"; fi
-          uv run --no-sync python -m pytest -q -rs -n auto --dist worksteal -m "$m" --junitxml="$RUNNER_TEMP/pages.xml" \
-            tests/test_pages.py tests/test_storyboard_pages.py
-          grep -q ' skipped="0"' "$RUNNER_TEMP/pages.xml" || { echo "::error::Page picture tests must not skip"; exit 1; }
 
   oldest:
     # This job owns test (3.11) only on ordinary PRs. In full runs both names come from test.

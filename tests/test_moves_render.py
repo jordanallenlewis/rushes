@@ -204,50 +204,6 @@ def test_the_window_path_dissolves_the_join_of_two_runs_and_keeps_the_frame_coun
 
 
 @ffmpeg_only
-@pytest.mark.parametrize("rate", ["30", "30000/1001"])
-def test_consecutive_dissolves_leave_every_other_picture_in_place(tmp_path, rate):
-    from fractions import Fraction
-
-    from rushes.hardware import mezzanine_encoder
-    from rushes.render.compose import Source, WindowSources, compose_window
-
-    take, dst = tmp_path / "take.mp4", tmp_path / "w.mkv"
-    _ff("-f", "lavfi", "-i", f"testsrc2=s=64x36:r={rate}:d=12", "-c:v", "libx264", "-g", 30, "-sc_threshold", 0, "-bf", 3, take)
-    runs = [(at, Source(str(take), start, n)) for at, start, n in [(0, 0, 75), (75, 200, 125), (200, 100, 85)]]
-    fps = float(Fraction(rate))
-    src = WindowSources(fps, rate, 64, 36, "yuv420p", runs, dissolves={75: 6, 200: 6})
-    compose_window(Window(0, 285 / fps, 0, 285, ()), src, None, mezzanine_encoder(), dst)
-
-    def frames(path):
-        cmd = ["ffmpeg", "-v", "error", "-i", str(path), "-f", "framemd5", "-"]
-        lines = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.splitlines()
-        return [line.split(",")[-1] for line in lines if not line.startswith("#")]
-
-    original, made = frames(take), frames(dst)
-    assert len(made) == 285
-    assert made[:69] == original[:69]
-    assert made[81:194] == original[206:319]
-    assert made[206:] == original[106:185]
-
-
-@ffmpeg_only
-def test_two_dissolves_keep_the_last_shot_in_the_finished_video(tmp_path, monkeypatch):
-    from rushes.pipeline import Ctx
-
-    from . import test_render_timing as timing
-
-    fps = 30
-    ranges = [(0, 35), (100, 156), (60, 90)]
-    pieces = [{"src0": a / fps, "src1": b / fps, "sids": [i]} for i, (a, b) in enumerate(ranges)]
-    monkeypatch.setattr(timing, "RATE", str(fps))
-    monkeypatch.setattr(Ctx, "compute_threads", lambda self: 4)
-    monkeypatch.setattr("rushes.stages.render.load_dissolves", lambda ctx: {35: 3, 91: 6})
-    _, master, path = timing._render(tmp_path, pieces=pieces, values={"hardware.max_memory_gb": 3})
-    assert master["frames"] == 121
-    assert timing._frame_numbers(path)[97:] == list(range(66, 90))
-
-
-@ffmpeg_only
 def test_a_dissolve_on_a_window_boundary_is_drawn_across_both_windows(tmp_path):
     """Overlay edges and the eight-run split can put a covered cut between two windows: each side still carries its
     blended frame, and the windows together equal one window over the same frames."""
