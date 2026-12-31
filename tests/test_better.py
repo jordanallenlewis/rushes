@@ -155,3 +155,8 @@ def test_what_the_person_decided_is_never_offered_again(desk):
     desk.says = [{"repair": desk.card}]
     got = desk.improve()
     assert got["rounds"][0]["result"].startswith("it could not be done") and not hidden(desk)
+
+
+def test_a_long_answer_is_cut_at_a_sentence_and_never_an_id():
+    got = better._short({"weak": "The card covers the face. " + "and " * 90, "cause": "x " * 200, "repair": "graphic:abc"})
+    assert got["weak"] == "The card covers the face." and len(got["cause"]) <= 241 and got["repair"] == "graphic:abc"

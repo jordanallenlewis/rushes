@@ -292,6 +292,8 @@ def prepare(
         if isinstance(exc, RushesError) and exc.kind == "missing_tool":
             reason = f"{job}: {exc.message} {exc.fix}".strip()
             ctx.events.notice("warning", f"{job}: {exc.message}", fix=exc.fix)
+        elif isinstance(exc, RushesError) and exc.kind in ("locked", "usage"):  # about the folder or the call, never footage
+            reason = f"{reason}: {exc.message}"
         report["stopped"] = reason
         log(f"co-pilot stopped ({reason}), continuing with the normal run")
     report["seconds"] = round(time.monotonic() - started, 2)
