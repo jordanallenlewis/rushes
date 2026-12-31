@@ -34,7 +34,7 @@ def held(run, *, draft=False):
 
 
 def parts(run):
-    return json.loads((run.out / "work/storyboard/proposal.json").read_text())["beats"]
+    return json.loads((run.out / "work/storyboard/proposal.json").read_text(encoding="utf-8"))["beats"]
 
 
 OWN = [{}, {"cut.max_pause": 0.2}, {"cut.max_pause": 3.0}, {"thumbnails.count": 0}, {"moves.style": "off"}, UPRIGHT]
@@ -64,9 +64,9 @@ def test_the_page_says_what_the_settings_of_this_video_mean(sample_run, capsys):
     """The sentences come from the settings in force, not from the taste's alone."""
     board(sample_run, capsys)
     path = sample_run.out / "work/storyboard/proposal.json"
-    doc = json.loads(path.read_text())
+    doc = json.loads(path.read_text(encoding="utf-8"))
     doc["thumbnail"] = {"file": doc["beats"][0]["at"]["file"], "time": 1.0, "idea": "x", "shot": 1}
-    path.write_text(json.dumps(doc))
+    path.write_text(json.dumps(doc), encoding="utf-8")
     edit(sample_run, "profile/thumbnails.count", 0, "own")
     said = [r["what"] for r in approve_on_page(sample_run)["board"].get("adapted", [])]
     assert "The thumbnail idea is not used, because this taste makes no thumbnails." in said
@@ -75,11 +75,11 @@ def test_the_page_says_what_the_settings_of_this_video_mean(sample_run, capsys):
 def _without_the_new_hash(run):
     """An approval as earlier versions wrote it."""
     path = run.out / pins.FILE
-    doc = json.loads(path.read_text())
+    doc = json.loads(path.read_text(encoding="utf-8"))
     doc.pop("asked", None)
     for p in doc["parts"]:
         p.pop("asked", None)
-    path.write_text(json.dumps(doc))
+    path.write_text(json.dumps(doc), encoding="utf-8")
 
 
 @pytest.mark.parametrize("old", [False, True])
@@ -106,7 +106,7 @@ def test_a_changed_card_or_chapter_is_named(sample_run, capsys):
     """These have no edit of their own: another proposal brings them."""
     board(sample_run, capsys)
     path = sample_run.out / "work/storyboard/proposal.json"
-    plain = path.read_text()
+    plain = path.read_text(encoding="utf-8")
     first = json.loads(plain)["beats"][0]
     for key, name in (
         ("cards", "part 1"),
@@ -114,7 +114,7 @@ def test_a_changed_card_or_chapter_is_named(sample_run, capsys):
         ("spelling", "how a name is written"),
         ("thumbnail", "the thumbnail"),
     ):
-        path.write_text(plain)
+        path.write_text(plain, encoding="utf-8")
         approve_on_page(sample_run)
         doc = json.loads(plain)
         if key == "cards":
@@ -125,7 +125,7 @@ def test_a_changed_card_or_chapter_is_named(sample_run, capsys):
                 "spelling": [{"heard": "camera", "write": "Camera"}],
                 "thumbnail": {"file": first["at"]["file"], "time": 1.0, "idea": "x", "shot": 1},
             }[key]
-        path.write_text(json.dumps(doc))
+        path.write_text(json.dumps(doc), encoding="utf-8")
         assert name in held(sample_run), key
 
 
