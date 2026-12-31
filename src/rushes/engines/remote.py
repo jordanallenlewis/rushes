@@ -989,7 +989,8 @@ class Client:
             return self._health[1]
         h = self._ask_health(wait_s, live=live)
         end = now + self.cfg.probe_timeout if deadline is None else deadline
-        while not live and still_looking(h) and (left := end - time.monotonic()) > 0:
+        told = min(end, now + FILTERS_SAID_S)
+        while not live and (left := (end if still_looking(h) else told if _filters_unsaid(h) else now) - time.monotonic()) > 0:
             time.sleep(min(LOOK_AGAIN_S, left))
             if time.monotonic() >= end:
                 break
@@ -1305,6 +1306,16 @@ def checking(health: Mapping[str, Any]) -> list[str]:
     """The worker may still be checking its engines, device names or installed models."""
     said = health.get("checking")
     return [c for c in said if c in ("engines", "devices", "models")] if isinstance(said, list) else []
+
+
+def _filters_unsaid(health: Mapping[str, Any]) -> bool:
+    """It has named its engines, skin and blur only on its processor, and still looks at the card: in a moment it says
+    whether they only lack the graphics filters. Without that the run would give another reason."""
+    if "devices" not in checking(health) or health.get("graphics_filters"):
+        return False
+    offers = health.get("engines") or {}
+    mine = [offers[e].get("backends") or () for e in filters.ENGINES if e in offers]
+    return bool(mine) and not any(b != "cpu" for backends in mine for b in backends)
 
 
 def still_looking(health: Mapping[str, Any]) -> bool:
@@ -2850,6 +2861,7 @@ def _order(rb: tuple[str, ...], backends: tuple[str, ...], acc: str, named: bool
 # read) gets this long, so a slow trickling answer can take longer in total.
 DOCTOR_PROBE_S = 5.0
 LOOK_AGAIN_S = 0.25  # a worker that answers and still looks at its graphics card is asked again after this
+FILTERS_SAID_S = 3.0  # the longest it waits to hear whether another computer lacks the graphics filters
 NOT_KNOWN = "it answers, and its graphics card is not known yet"
 NOT_HTTP = "(not an http(s) URL)"
 # control characters, Unicode bidi overrides/isolates and line/paragraph separators
