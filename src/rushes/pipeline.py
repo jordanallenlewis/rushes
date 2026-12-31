@@ -2434,7 +2434,7 @@ def _run(
             asks_cut = upto != stands or bool(signoff.holding(ctx, groups=("cut",)))
         to_make = [n for n in names if n not in done]
         off = ctx.p("stages.skip") or []
-        past = "scan" in STAGE_NAMES and names[-1] in STAGE_NAMES[STAGE_NAMES.index("scan") :]
+        past = "scan" in STAGE_NAMES and bool({*names} & {*STAGE_NAMES[STAGE_NAMES.index("scan") :]})  # in any order
         if past and not any(n in names and n not in off for n in ("cut", "scan")):
             if importlib.import_module(".kept", __package__).private_again(ctx):  # neither step that leaves it out runs
                 raise RushesError(

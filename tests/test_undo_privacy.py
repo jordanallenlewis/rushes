@@ -119,6 +119,27 @@ def test_no_later_step_starts_from_such_a_cut(scanned, capsys):
     assert rc and "privacy scan" in doc["error"]["message"] and "--from cut" in doc["error"]["fix"]
 
 
+def test_neither_does_one_in_another_order(scanned, capsys):
+    scanned.scanned(False)
+    stopped(scanned)
+    scanned.go_only = ("picture", "audio", "render", "plan")
+    rc, doc = go(scanned, capsys, "--only", *scanned.go_only, *SKIP)
+    assert rc and "the privacy scan took out" in json.dumps(doc)
+
+
+@pytest.mark.parametrize("gone", [True, False])
+def test_without_the_sentences_nothing_is_vouched_for(scanned, gone):
+    scanned.scanned(False)
+    stopped(scanned)
+    path = scanned.out / "work/sentences.json"
+    if gone:
+        path.unlink()
+    else:
+        write_artifact(path, "sentences", [])
+    ctx = ctx_of(scanned)
+    assert kept.private_again(ctx)
+
+
 def asked(run, own, key):
     a = approve.load(run.out)
     row = {"id": own, "key": key, "why": "it has no room", "rev": approve._versions(a)[key], "accepted": False}  # noqa: SLF001

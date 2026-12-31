@@ -192,7 +192,10 @@ def private_again(ctx: Ctx, name: str = "cut", files: Path | None = None) -> boo
     try:
         with _pipeline().as_runner():
             sents = read_artifact(ctx.w("sentences.json"), "sentences") if ctx.w("sentences.json").is_file() else []
-            drops = privacy.scan_drops(ctx, sents) & {s["id"] for s in sents if isinstance(s, dict)}
+            ids = {s["id"] for s in sents if isinstance(s, dict)}
+            if not ids and privacy._scan(ctx).get("dropped_sentences"):  # noqa: SLF001
+                return True  # the scan took something out, and without the sentences nobody can say whether it is gone
+            drops = privacy.scan_drops(ctx, sents) & ids
             return bool(drops) and not drops <= set(read_artifact(edl, "edl").get("scan_dropped") or [])
     except (OSError, ValueError, RushesError):
         return True

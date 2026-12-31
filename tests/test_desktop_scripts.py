@@ -28,7 +28,13 @@ import desktop_stage  # noqa: E402
 
 @pytest.mark.parametrize(
     ("python", "sem"),
-    [("0.4.0", "0.4.0"), ("0.4.0rc1", "0.4.0-rc.1"), ("1.0.0b12", "1.0.0-beta.12"), ("1.0.0a2", "1.0.0-alpha.2"), ("0.4.7.1", "0.4.8-0.1")],
+    [
+        ("0.4.0", "0.4.0"),
+        ("0.4.0rc1", "0.4.0-rc.1"),
+        ("1.0.0b12", "1.0.0-beta.12"),
+        ("1.0.0a2", "1.0.0-alpha.2"),
+        ("0.4.7.1", "0.4.8-0.1"),
+    ],
 )
 def test_versions_are_written_both_ways(python, sem):
     assert app_version.semver(python) == sem
