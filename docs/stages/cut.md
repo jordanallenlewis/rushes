@@ -185,7 +185,7 @@ Alternatives:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `cut.engine` | `"words"` | `words`, `silence`, `auto-editor`, `highlights` or `none`. |
+| `cut.engine` | `"words"` | `words`, `silence`, `auto-editor`, `highlights` or `none`. After an approved storyboard, `none` keeps every pause between neighbouring approved words and `silence` cuts only the quiet ones; every other engine cuts by the words. |
 | `cut.target_s` | `60` | `highlights` engine: the length of the edit (seconds). |
 | `cut.shot_min_s` | `2.0` | `highlights` engine: the shortest shot (seconds). |
 | `cut.shot_max_s` | `6.0` | `highlights` engine: the longest shot (seconds); a shot grows past it only to hold a whole sentence. |
