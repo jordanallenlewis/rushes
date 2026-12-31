@@ -14,7 +14,7 @@ import re
 import sys
 from pathlib import Path
 
-_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$")
+_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+)|\.(\d+))?$")
 _PRE = {"alpha": "a", "beta": "b", "rc": "rc"}
 
 
@@ -22,10 +22,10 @@ def tag_to_version(tag: str) -> str:
     """``v0.3.0-rc.1`` -> ``0.3.0rc1``; ``v1.2.3`` -> ``1.2.3``. ValueError for anything else."""
     m = _TAG.match(tag.strip())
     if not m:
-        raise ValueError(f"tag {tag!r} is not vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N")
-    major, minor, patch, pre, n = m.groups()
+        raise ValueError(f"tag {tag!r} is not vX.Y.Z, vX.Y.Z.N or vX.Y.Z-(alpha|beta|rc).N")
+    major, minor, patch, pre, n, small = m.groups()
     base = f"{int(major)}.{int(minor)}.{int(patch)}"
-    return base + (f"{_PRE[pre]}{int(n)}" if pre else "")
+    return base + (f"{_PRE[pre]}{int(n)}" if pre else f".{int(small)}" if small else "")
 
 
 def is_prerelease(version: str) -> bool:

@@ -57,8 +57,8 @@ export function workWords(kinds: readonly string[]): { it: string; when: string 
 
 export type ShellAsk = 'hello' | 'check' | 'install' | 'stop' | 'later' | 'auto-on' | 'auto-off';
 
-/** The Python way to write a version: the app says 0.4.0-beta.2 where the engine says 0.4.0b2. */
-export const plainVersion = (v: string): string => v.replace(/^v/, '').replace(/-?(alpha|beta|rc)\.?(\d+)$/, (_, s: string, n: string) => (s === 'rc' ? 'rc' : s[0]) + n);
+/** The Python way to write a version: the app says 0.4.0-beta.2 where the engine says 0.4.0b2, and 0.4.8-0.1 for 0.4.7.1. */
+export const plainVersion = (v: string): string => v.replace(/^v/, '').replace(/\.(\d+)-0\.(\d+)$/, (_, z: string, n: string) => `.${+z - 1}.${n}`).replace(/-?(alpha|beta|rc)\.?(\d+)$/, (_, s: string, n: string) => (s === 'rc' ? 'rc' : s[0]) + n);
 export const notesOf = (v: string): string => `${REPO_URL}/releases/tag/v${plainVersion(v)}`;
 
 const looked = (t: number | null, ago: (t: number) => string) => (t ? `Checked ${ago(t)}.` : '');

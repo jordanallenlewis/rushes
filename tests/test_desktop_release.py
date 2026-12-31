@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -160,6 +161,7 @@ echo "probe ${url##*/}" >> events
     for tool in bin_.iterdir():
         tool.chmod(0o755)
     (tmp_path / "scripts" / "desktop_manifest.py").write_text(manifest)
+    shutil.copy(ROOT / "scripts" / "app_version.py", tmp_path / "scripts")
     env = {
         "PATH": f"{bin_}:{os.environ['PATH']}",
         "TAG": "v1.2.3",

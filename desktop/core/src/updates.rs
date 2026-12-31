@@ -15,8 +15,12 @@ use crate::links::decode;
 /// Where releases are. `releases/latest` never names a pre-release.
 pub const RELEASES: &str = "https://github.com/jordanallenlewis/rushes/releases";
 
-/// The update manifest of one version, to go back to it.
+/// The update manifest of one version, to go back to it. Its tag is the version as people read it: 0.4.8-0.1 is v0.4.7.1.
 pub fn manifest_of(version: &str) -> String {
+    let version = match version.contains("-0.") {
+        true => crate::compat::python_version(version),
+        false => version.to_string(),
+    };
     format!("{RELEASES}/download/v{version}/latest.json")
 }
 

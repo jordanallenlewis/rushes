@@ -7,6 +7,9 @@
 pyproject.toml has the number. The Python package, the studio and the desktop app are one product built from one commit
 (docs/desktop.md, "Always in sync"), so they never have numbers of their own. Cargo and npm write a pre-release the
 SemVer way: 0.4.0rc1 is 0.4.0-rc.1 there. The Windows installer needs three plain numbers (msi_version below).
+
+A small release between two others has a fourth number: 0.4.7.1. Cargo and npm have no room for one, so there it is
+0.4.8-0.1: after 0.4.7, before 0.4.8 and everything that leads up to it. People only ever read 0.4.7.1.
 """
 
 from __future__ import annotations
@@ -17,15 +20,29 @@ from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-_PYTHON = re.compile(r"(\d+\.\d+\.\d+)(?:(a|b|rc)(\d+))?")
+_PYTHON = re.compile(r"(\d+\.\d+\.\d+)(?:(a|b|rc|\.)(\d+))?")
 _SEMVER = {"a": "alpha", "b": "beta", "rc": "rc"}
+
+
+def _patch(base: str, by: int) -> str:
+    major, minor, patch = (int(n) for n in base.split("."))
+    if patch + by < 0:
+        raise ValueError(f"there is no version before {base}")
+    return f"{major}.{minor}.{patch + by}"
+
+
+def shown(version: str) -> str:
+    """As people read it, in the list of installed programs."""
+    return version if version.count(".") == 3 else semver(version)
 
 
 def semver(version: str) -> str:
     m = _PYTHON.fullmatch(version)
     if not m:
-        raise ValueError(f"{version!r} is not X.Y.Z, X.Y.ZaN, X.Y.ZbN or X.Y.ZrcN")
+        raise ValueError(f"{version!r} is not X.Y.Z, X.Y.Z.N, X.Y.ZaN, X.Y.ZbN or X.Y.ZrcN")
     base, kind, n = m.groups()
+    if kind == ".":
+        return f"{_patch(base, 1)}-0.{int(n)}"
     return f"{base}-{_SEMVER[kind]}.{n}" if kind else base
 
 
@@ -34,6 +51,8 @@ def python_version(sem: str) -> str:
     if not pre:
         return base
     word, _, n = pre.partition(".")
+    if word == "0" and n.isdigit():
+        return f"{_patch(base, -1)}.{n}"
     short = {v: k for k, v in _SEMVER.items()}
     if word not in short:
         raise ValueError(f"{sem!r} is not a version of Rushes")
@@ -42,18 +61,22 @@ def python_version(sem: str) -> str:
 
 # Windows Installer compares three numbers and knows no word like beta. The third one is Z * 1000 plus this, so a
 # version is always larger than the ones before it: 0.4.0-beta.1 is 0.4.301, 0.4.0 is 0.4.999, 0.4.1-beta.1 is 0.4.1301.
-_MSI = {"a": 0, "b": 300, "rc": 600}
+# 0.4.0.1 comes after 0.4.0: 0.4.1001, below the first alpha of 0.4.1.
+_MSI = {"a": 100, "b": 300, "rc": 600}
 
 
 def msi_version(version: str) -> str:
     m = _PYTHON.fullmatch(version)
     if not m:
-        raise ValueError(f"{version!r} is not X.Y.Z, X.Y.ZaN, X.Y.ZbN or X.Y.ZrcN")
+        raise ValueError(f"{version!r} is not X.Y.Z, X.Y.Z.N, X.Y.ZaN, X.Y.ZbN or X.Y.ZrcN")
     major, minor, patch = (int(n) for n in m[1].split("."))
-    if m[2] and not 1 <= int(m[3]) <= 299:
-        raise ValueError(f"{version!r}: Windows Installer has room for {m[2]}1 to {m[2]}299")
+    most = {".": 99, "a": 199}.get(m[2], 299)
+    if m[2] and not 1 <= int(m[3]) <= most:
+        raise ValueError(f"{version!r}: Windows Installer has room for {m[2]}1 to {m[2]}{most}")
     if major > 255 or minor > 255 or patch > 64:
         raise ValueError(f"{version!r}: Windows Installer has room for 255.255.64")
+    if m[2] == ".":
+        return f"{major}.{minor}.{(patch + 1) * 1000 + int(m[3])}"
     return f"{major}.{minor}.{patch * 1000 + (_MSI[m[2]] + int(m[3]) if m[2] else 999)}"
 
 
@@ -78,7 +101,7 @@ PLACES: list[Place] = [
     ("desktop/package-lock.json", _LOCK_ROOT, semver),
     ("desktop/Cargo.lock", _CARGO_LOCK, semver),
     ("desktop/src-tauri/tauri.conf.json", _MSI_NUMBER, msi_version),
-    ("desktop/src-tauri/windows/setup.wxs", _MSI_NAME, semver),
+    ("desktop/src-tauri/windows/setup.wxs", _MSI_NAME, shown),
 ]
 OPTIONAL = {"desktop/Cargo.lock"}  # written by the first cargo build
 

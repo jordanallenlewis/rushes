@@ -429,7 +429,7 @@ jobs:
           WITHOUT_MAC: ${{ inputs.without_mac }}
         run: |
           set -euo pipefail
-          final='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          final='^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$'
           if [[ ! "$TAG" =~ $final ]]; then exit 0; fi
           required=(Rushes-linux-x86_64.AppImage Rushes-linux-x86_64.deb Rushes-windows-x64.msi
                     SHA256SUMS-desktop.txt SHA256SUMS-desktop.txt.minisig latest.json)

@@ -33,7 +33,7 @@ MAX_AGE = timedelta(days=13)  # desktop-release.yml keeps the engine's package a
 RUNS = {
     "Nightly": ({"schedule", "push"}, "main"),
     "Fresh install": ({"schedule", "push"}, "main"),
-    "Desktop release": ({"workflow_dispatch"}, r"main|v\d+\.\d+\.\d+([-.]?[a-z]+[.\d]*)?"),
+    "Desktop release": ({"workflow_dispatch"}, r"main|v\d+\.\d+\.\d+(\.\d+|[-.]?[a-z]+[.\d]*)?"),
 }
 
 

@@ -18,7 +18,7 @@ const card = () => notices.list.find((n) => n.key === 'update');
 describe('words', () => {
   const i = { checking: false, oldPage: false, work: [], ago: () => '5 min ago' };
   it('one spelling of a version', () => {
-    expect(['0.4.0-beta.2', 'v0.4.0', '0.4.0-rc.1', '0.4.0b2'].map(plainVersion)).toEqual(['0.4.0b2', '0.4.0', '0.4.0rc1', '0.4.0b2']);
+    expect(['0.4.0-beta.2', 'v0.4.0', '0.4.0-rc.1', '0.4.0b2', '0.4.8-0.1'].map(plainVersion)).toEqual(['0.4.0b2', '0.4.0', '0.4.0rc1', '0.4.0b2', '0.4.7.1']);
   });
   it('every state without the app', () => {
     const t = (v: Partial<VersionState>, x = {}) => standing({ ...here, ...v }, null, { ...i, ...x }).title;

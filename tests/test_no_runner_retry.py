@@ -122,7 +122,7 @@ def desktop(attempt=1, branch="v0.4.0", event="workflow_dispatch", **more):
     return a_run(attempt, "Desktop release", event, branch, **more)
 
 
-@pytest.mark.parametrize("ref", ["main", "v0.4.0", "v1.12.3", "v0.4.0-beta.2", "v0.4.0rc1"])
+@pytest.mark.parametrize("ref", ["main", "v0.4.0", "v1.12.3", "v0.4.0-beta.2", "v0.4.0rc1", "v0.4.7.1"])
 def test_a_desktop_release_without_a_mac_is_tried_again(monkeypatch, tmp_path, ref):
     assert _asked(monkeypatch, tmp_path, [desktop(branch=ref)], 1, MAC) == (1, 0, "")
 

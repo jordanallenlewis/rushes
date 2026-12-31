@@ -3877,7 +3877,7 @@ wheels = [
 
 [[package]]
 name = "rushes"
-version = "0.4.7"
+version = "0.4.7.1"
 source = { editable = "." }
 dependencies = [
     { name = "jsonschema" },

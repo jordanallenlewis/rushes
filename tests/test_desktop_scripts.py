@@ -28,7 +28,7 @@ import desktop_stage  # noqa: E402
 
 @pytest.mark.parametrize(
     ("python", "sem"),
-    [("0.4.0", "0.4.0"), ("0.4.0rc1", "0.4.0-rc.1"), ("1.0.0b12", "1.0.0-beta.12"), ("1.0.0a2", "1.0.0-alpha.2")],
+    [("0.4.0", "0.4.0"), ("0.4.0rc1", "0.4.0-rc.1"), ("1.0.0b12", "1.0.0-beta.12"), ("1.0.0a2", "1.0.0-alpha.2"), ("0.4.7.1", "0.4.8-0.1")],
 )
 def test_versions_are_written_both_ways(python, sem):
     assert app_version.semver(python) == sem
@@ -64,7 +64,7 @@ def test_set_writes_every_copy_and_nothing_else(tree):
         assert 1 <= len(changed) <= 3, name
         # the release number only: npm and Cargo write a pre-release the SemVer way (0.4.0b1 is 0.4.0-beta.1), and Windows
         # Installer as one number (0.4.301)
-        olds = (re.match(r"\d+\.\d+\.\d+", old)[0], app_version.msi_version(old))
+        olds = (re.match(r"\d+\.\d+\.\d+", old)[0], app_version.semver(old), app_version.msi_version(old))
         assert all(any(o in a for o in olds) and "9.8.7" in b for a, b in changed), name
 
 
@@ -217,6 +217,12 @@ def test_linux_and_windows_and_a_whole_mac_app_or_nothing(files, part):
     _without(files, part)
     with pytest.raises(dm.Refused, match="missing: "):
         dm.make(files, "v1.2.3", 10, _minisign(KEY, False))
+
+
+def test_the_apps_get_a_small_release_with_three_numbers(files):
+    m = dm.make(files, "v0.4.7.1", 10, _minisign(KEY, False))
+    assert m["version"] == "0.4.8-0.1" and m["notes"].endswith("/tag/v0.4.7.1")
+    assert dm.share({"version": "0.4.8-0.1", "rollout": {"percent": 40}}, "v0.4.7.1", 10) == 40
 
 
 @pytest.mark.parametrize(

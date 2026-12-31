@@ -44,6 +44,12 @@ pub fn python_version(semver: &str) -> String {
         return semver.to_string();
     };
     let (kind, number) = pre.split_once('.').unwrap_or((pre, "0"));
+    // A small release: 0.4.8-0.1 comes after 0.4.7 and is 0.4.7.1 (scripts/app_version.py).
+    if let ("0", Some((front, Ok(patch @ 1..)))) =
+        (kind, base.rsplit_once('.').map(|(a, z)| (a, z.parse::<u32>())))
+    {
+        return format!("{front}.{}.{number}", patch - 1);
+    }
     let kind = match kind {
         "alpha" => "a",
         "beta" => "b",
@@ -77,5 +83,6 @@ mod tests {
         assert_eq!(python_version("0.4.0-rc.1"), "0.4.0rc1");
         assert_eq!(python_version("1.0.0-beta.12"), "1.0.0b12");
         assert_eq!(python_version("1.0.0-alpha.2"), "1.0.0a2");
+        assert_eq!(python_version("0.4.8-0.1"), "0.4.7.1");
     }
 }

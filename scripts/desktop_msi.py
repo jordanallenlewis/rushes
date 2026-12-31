@@ -96,7 +96,7 @@ def png(width: int, height: int, bgra: bytes) -> bytes:
 def following(version: str) -> str:
     """A version after this one, the Python way. Another patch number, so its program has a higher number too: Windows does
     not know a beta from the next one there."""
-    m = re.fullmatch(r"(\d+\.\d+\.)(\d+)(?:(?:a|b|rc)\d+)?", version)
+    m = re.fullmatch(r"(\d+\.\d+\.)(\d+)(?:(?:a|b|rc|\.)\d+)?", version)
     if not m:
         raise Failed(f"{version!r} is not a version")
     return f"{m[1]}{int(m[2]) + 1}b1"
