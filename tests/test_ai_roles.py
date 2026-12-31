@@ -134,9 +134,9 @@ def test_sample_review(tmp_path, monkeypatch):
         import base64
 
         findings = []
-        if data["captions"][0]["text"] == "Welcom":
+        if data["captions"] and data["captions"][0]["text"] == "Welcom":
             findings.append({"kind": "caption", "time": 0.56, "reason": "Welcom misses e", "replacement": "Welcome"})
-        if data["cuts"][0] == 1.7 and data["sound"]["I"] == -16:
+        if data["cuts"] == [1.7] and data["sound"].get("I") == -16:
             findings.append({"kind": "cut", "time": 1.7, "reason": "Cuts through sample"})
         for t, image in zip(data["times"], content[1:], strict=True):
             jpg = base64.b64decode(image["image_url"]["url"].split(",")[1])
@@ -147,9 +147,10 @@ def test_sample_review(tmp_path, monkeypatch):
     monkeypatch.setattr(llm._DIRECT, "open", answer)
     monkeypatch.setattr(llm, "probe", lambda *a, **kw: (True, "demo"))
     with disclosure.bound(ctx):
-        got = review(cfg, master, 4, [1.7], [{"t0": 0.56, "t1": 1.1, "text": "Welcom"}], {"I": -16})
+        got, seen = review(cfg, master, 4, [1.7], [{"t0": 0.56, "t1": 1.1, "text": "Welcom"}], {"I": -16})
     assert {f["kind"] for f in got} == {"picture", "caption", "cut"}
-    assert got[0]["replacement"] == "Welcome"
+    assert next(f for f in got if f["kind"] == "caption")["replacement"] == "Welcome"
+    assert seen["unseen"] == [] and seen["pictures"] > 8
 
 
 def test_studio(tmp_path, monkeypatch):
@@ -334,11 +335,13 @@ def test_draft_audit(sample_take, tmp_path, monkeypatch):
         }
     )
 
+    asked = []
+
     def answer(req, **kw):
         body = json.loads(req.data)
         parts = body["messages"][1]["content"]
         assert len(parts) > 1
-        assert json.loads(parts[0]["text"])["sound"]["I"]
+        asked.append(json.loads(parts[0]["text"]))
         return BytesIO(json.dumps({"choices": [{"message": {"content": '{"findings":[]}'}}]}).encode())
 
     monkeypatch.setattr(llm._DIRECT, "open", answer)
@@ -346,6 +349,8 @@ def test_draft_audit(sample_take, tmp_path, monkeypatch):
     rec = run_draft(ctx)
     audit = json.loads(ctx.w("draft/qa.json").read_text())
     assert audit["ai_jobs"] == rec["ai_jobs"]
+    assert asked[0]["sound"]["I"] and not any(a["sound"] for a in asked[1:])  # measured over the whole video: asked once
+    assert audit["look"]["seen"] and audit["look"]["pictures"] == sum(len(a["pictures"]) for a in asked)
     from rushes.skill_guides import guidance
 
     assert rec["ai_jobs"][-1] == {

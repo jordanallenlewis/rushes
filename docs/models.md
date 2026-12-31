@@ -299,8 +299,12 @@ programs receive text only. A model server still needs a model that understands 
 
 To try a draft review, enable frames, set **Draft review** to **Automatic**, save and render a draft.
 In Review, open **Draft suggestions**. Jump to a time, dismiss a finding, add a note, or propose a caption
-correction. Apply uses the existing feedback path. One review runs per draft, with at most two service attempts
-and no automatic re-render. Sampling can miss brief faults. The regular QA gates still check the finished edit.
+correction. Apply uses the existing feedback path. Code picks what the reviewer sees (`rushes.moments`): the opening and the end, both
+sides of cuts over the whole length, every graphic, card and B-roll picture, the longest view in which nothing changes,
+the captions that are hardest to read, and flashes and black pictures. It gets them six at a time, 960 pixels across
+where the draft has them (use the 720p draft), with one view as small as a phone and short strips of frames in a row. The
+draft's report (`look`) says which seconds were seen and which were not. The review changes nothing by itself, and the
+regular QA gates still check the finished edit.
 
 The equivalent local taste is
 
