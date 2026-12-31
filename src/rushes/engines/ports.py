@@ -31,7 +31,6 @@ from typing import TYPE_CHECKING, Any, Callable, Generic, Literal, Protocol, Typ
 
 import jsonschema
 
-from .. import native
 from ..contract import ERROR_KINDS, RushesError
 from ..hardware import MODEL_BACKENDS
 from ..util import fhash, log
@@ -263,12 +262,15 @@ def engine_cache_material(engine: Any, backend: str, *, params: dict[str, Any] |
     return material
 
 
+MADE_BY: dict[str, Callable[[], str | None]] = {}  # family -> names the compiled library behind its results
+# Filled by the family's own module (engines.matte). An import here would put the library's loader in every stage's key.
+
+
 def compiled_material(engine: Any) -> dict[str, Any]:
-    """The compiled library that cleans up a matte on this machine (`native.made_by`). Empty when Python does the work."""
-    if getattr(getattr(engine, "manifest", None), "family", None) != "matte":
-        return {}
-    by = native.made_by()
-    return {"native": by} if by else {}
+    """The compiled library that finishes this engine's results on this machine. Empty when Python does the work."""
+    by = MADE_BY.get(getattr(getattr(engine, "manifest", None), "family", ""))
+    name = by() if by else None
+    return {"native": name} if name else {}
 
 
 def remote_engine_cache_material(engine: Any, backend: str) -> dict[str, Any]:

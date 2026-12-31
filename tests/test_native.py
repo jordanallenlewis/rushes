@@ -181,6 +181,13 @@ def test_the_mattes_key_names_the_library(monkeypatch, tmp_path):
     assert key() == python
 
 
+def test_only_the_steps_that_use_it_carry_the_loader():
+    from rushes.cache import fingerprint_modules
+
+    for stage, uses in {"ingest": False, "matte": True}.items():  # else a change to the loader makes every step again
+        assert ("rushes.native" in fingerprint_modules(f"rushes.stages.{stage}")) is uses
+
+
 def test_a_workers_matte_is_named_after_the_workers_library(monkeypatch, tmp_path):
     from rushes.engines import BoundEngine
     from rushes.engines import remote as rm
