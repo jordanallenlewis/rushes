@@ -1,5 +1,6 @@
 name: Container image
-# Tags vX.Y.Z[-rc.N]: build the CPU image for linux/amd64 and linux/arm64 and push it to ghcr.io/<owner>/rushes with
+# Tags vX.Y.Z[-rc.N] and vX.Y.Z.N (four parts are not SemVer, so they have their own rule in `tags`): build the CPU
+# image for linux/amd64 and linux/arm64 and push it to ghcr.io/<owner>/rushes with
 # OCI labels, an SBOM and build provenance. `latest` moves only on a final release (metadata-action's latest=auto).
 # Before pushing, a tag build checks the tagged commit is on main, builds amd64, and runs --version (must match the tag),
 # doctor and the CC0 sample take in it. A push to main that touches the image runs the same test without pushing.
@@ -80,6 +81,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
+            type=match,pattern=^v(\d+\.\d+\.\d+\.\d+)$,group=1
           flavor: latest=auto
           labels: |
             org.opencontainers.image.title=Rushes
