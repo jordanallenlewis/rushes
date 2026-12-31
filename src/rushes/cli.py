@@ -161,6 +161,15 @@ def _whose_project(take: Path, outdir: Path, prof: Any, *, no_signoff: bool = Fa
     signoff.settle_request(take, outdir, prof, no_signoff=no_signoff)
 
 
+def _words_waiting(args: argparse.Namespace, ctx: Any, prof: Any) -> dict | None:
+    """Blunt words about this video that no run looked into yet; only a full run does, once there is a video to look at."""
+    from . import complaints  # noqa: PLC0415
+
+    if args.tier != "full" or args.only or args.from_ or args.to or args.replay or not ctx.w("edl.json").is_file():
+        return None
+    return complaints.waiting(ctx.take, ctx.outdir, prof.name)
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     from . import signoff  # noqa: PLC0415
     from .canvas import crop_warning  # noqa: PLC0415
@@ -223,10 +232,11 @@ def cmd_run(args: argparse.Namespace) -> int:
 
         ctx.events = Events(sinks=[open_target(args.events)])
     try:
-        if mode != "off":
+        words = _words_waiting(args, ctx, prof) if mode != "advise" else None
+        if mode != "off" or words:
             from .copilot import prepare  # noqa: PLC0415
 
-            prepare(ctx, prof, mode, force=args.force)
+            prepare(ctx, prof, "run-it" if words else mode, force=args.force, words=words)
         ok = run(ctx, args.from_, args.to, args.force, args.only)
         if ok and mode == "run-it" and ctx.p("review.rounds"):
             from .copilot import finish  # noqa: PLC0415

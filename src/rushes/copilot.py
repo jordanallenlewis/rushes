@@ -14,7 +14,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
-from . import better, disclosure, draft, draft_review, edit_log, job_report, llm, review_pack, roles, standing
+from . import better, complaints, disclosure, draft, draft_review, edit_log, job_report, llm, review_pack, roles, standing
 from .agent import tools
 from .artifacts import read_artifact
 from .contract import RushesError
@@ -176,11 +176,18 @@ def _request(ctx: Ctx, profile, pack: dict) -> str:
     """What the person asked for, in their words: the brief of this video, the taste's notes and what they decided."""
     brief = str(edit_log.snapshot(Path(ctx.take)).get("brief") or "").strip()
     wishes = standing.standing(Path(ctx.take), Path(ctx.outdir), pack, profile)
-    return "\n".join(x for x in (brief, wishes.rules, wishes.decided) if x)[:4000]
+    said = [f"- “{c['text']}”" for c in complaints.said(ctx.take, profile.name)[-5:]]
+    told = "\n".join(["What they said about earlier versions:", *said]) if said else ""
+    return "\n".join(x for x in (brief, wishes.rules, wishes.decided, told) if x)[:4000]
 
 
-def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False, found: list[dict] | None = None) -> None:
-    """The draft before the run. ``found``: what the look at the finished video named; only that is worked on then."""
+def prepare(
+    ctx: Ctx, profile, mode: str, *, force: bool = False, found: list[dict] | None = None, words: dict | None = None
+) -> None:
+    """The draft before the run. ``found``: what the look at the finished video named; only that is worked on then.
+    ``words``: what the person said about the look (``rushes.complaints``), looked into without any direction of our own."""
+    if words:
+        found = []
     cfg = ctx.profile.section("llm")
     if mode not in ("advise", "run-it"):
         return
@@ -267,15 +274,19 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False, found: list[di
                 reload()
                 if answered():
                     draft.run_draft(ctx, height, reviewer=review)
-        rounds = int(ctx.p("review.rounds", 0) or 0) if mode == "run-it" else 0
+        rounds = 3 if words else int(ctx.p("review.rounds", 0) or 0) if mode == "run-it" else 0
         if rounds and side and side.images and (found is not None or answered()):
             job = "critic"
             critic = roles.for_job(cfg, "critic")
             with disclosure.bound(ctx):
                 asked_for = _request(ctx, profile, side.pack)
-                rounds = rounds if found is None else min(rounds, SENT_BACK)
-                done = better.improve(ctx, profile, critic, side, again, asked_for, reload, rounds=rounds)
-            report["loop" if found is None else "loop_after"] = done
+                rounds = rounds if found is None or words else min(rounds, SENT_BACK)
+                said, before = (words or {}).get("text", ""), complaints.tried(ctx.outdir)
+                done = better.improve(
+                    ctx, profile, critic, side, again, asked_for, reload, rounds=rounds, words=said, tried=before
+                )
+            complaints.record(ctx.outdir, done, words)
+            report["loop" if found is None or words else "loop_after"] = done
     except (RushesError, OSError, ValueError, KeyError, TypeError) as exc:
         reason = type(exc).__name__
         if isinstance(exc, RushesError) and exc.kind == "missing_tool":

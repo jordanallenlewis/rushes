@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import draft_review, edit_history, feedback, llm, moments, origin, risks, roles
+from . import complaints, draft_review, edit_history, feedback, llm, moments, origin, risks, roles
 from .agent import tools
 from .cache import atomic_write
 from .contract import RushesError
@@ -118,7 +118,8 @@ def repairs(side: Side, profile: Any, get: Callable[[str], Any], found: list[dic
             value = type(now)(round(value, 3)) if isinstance(now, float) else max(1, round(value))
             if name and value != now and not feedback.profile_errors({key: value}):
                 menu[f"{key}={value}"] = {"what": name, "t0": 0.0, "t1": side.duration, "setting": {key: value}}
-    return {k: v for k, v in menu.items() if k not in tried}
+    gone = {k.partition("=")[0] for k in tried}  # a setting that was tried is not tried a step further
+    return {k: v for k, v in menu.items() if k not in tried and ("=" not in k or k.partition("=")[0] not in gone)}
 
 
 def weakest(cfg: dict, side: Side, menu: dict[str, dict], request: str, tried: list[dict], deadline: float) -> dict | None:
@@ -149,6 +150,27 @@ def weakest(cfg: dict, side: Side, menu: dict[str, dict], request: str, tried: l
         "graphics that are not drawn yet: do not judge how they look.",
         data, [side.images[k] for k in some], schema, deadline,
     )  # fmt: skip
+
+
+def causes(cfg: dict, side: Side, words: str, deadline: float) -> list[dict]:
+    """Two or three things in the picture or sound that make somebody say ``words``, as findings with their times."""
+    some = [round(k * (len(side.images) - 1) / max(1, 2 * CLOSE - 1)) for k in range(min(len(side.images), 2 * CLOSE))]
+    one = _obj(
+        time={"type": "number", "minimum": 0, "maximum": side.duration},
+        kind={"enum": ["caption", "cut", "picture", "sound"]},
+        reason=TEXT,
+    )
+    got = _ask(
+        cfg,
+        "Somebody watched this video and said the words in `said`. Name the two or three things that can be seen or heard in it "
+        "and make them say that, each with its time. Only what is really there. Flat grey boxes stand for graphics that are not drawn yet.",
+        {
+            "said": words, "bar": BAR, "length": round(side.duration, 1), "pictures": [side.data["pictures"][k] for k in some],
+            "cuts": side.data["cuts"], "captions": side.data["captions"][:120], "sound": side.data["sound"],
+        },
+        [side.images[k] for k in some], _obj(causes={"type": "array", "minItems": 1, "maxItems": 3, "items": one}), deadline,
+    )  # fmt: skip
+    return got["causes"] if got else []
 
 
 # --------------------------------------------------------------------------------------------------------- old or new
@@ -249,16 +271,23 @@ def settle(ctx: Any) -> None:
 def improve(
     ctx: Any, profile: Any, cfg: dict, best: Side, draw: Callable[[float | None], Side], request: str,
     reload: Callable[[], None], *, rounds: int = ROUNDS, limit_s: float = LIMIT_S,
+    words: str = "", tried: set[str] | None = None,
 ) -> dict:  # fmt: skip
     """The loop on the draft. ``draw`` renders the edit as it is now and looks at it around
     a time (None: at nothing), ``reload`` reads the edit again.
-    ``{rounds: [...], stopped, seconds}``; every round says what was seen, what was done and what came of it."""
+    ``{rounds: [...], stopped, seconds}``; every round says what was seen, what was done and what came of it.
+    ``words``: what the person said about the look; its causes are looked for first. ``tried``: repairs not to offer again."""
     started = time.monotonic()
     deadline = started + limit_s
     rows: list[dict] = []
-    tried: set[str] = set()
+    tried = set(tried or ())
     misses, why, drawn = 0, "the most rounds", True
-    if roles.order(cfg) and best.images:
+    if words and roles.order(cfg) and best.images:
+        best.findings = causes(cfg, best, words, deadline)
+        request = f"{request}\nAbout this video the person said: “{words}”".strip()
+    if words and not best.findings:
+        why = "nothing was found that explains the words"
+    elif roles.order(cfg) and best.images:
         for _ in range(rounds):
             if time.monotonic() >= deadline:
                 why = "the time limit"
@@ -280,7 +309,7 @@ def improve(
                 row["result"], why = "no repair that Rushes can make by itself", "what is left needs a person"
                 break
             choice = menu[got["repair"]]
-            row["repair"] = choice["what"]
+            row["id"], row["repair"] = got["repair"], choice["what"]
             tried.add(got["repair"])
             if not drawn:  # the last repair was taken back: the files beside the edit follow it first
                 reload()
@@ -310,6 +339,7 @@ def improve(
                         row["kept"], row["why"] = prefers(cfg, request, keep, new, at, deadline)
                         row["result"] = "better" if row["kept"] else "no better"
                     if row["kept"]:
+                        row["pictures"] = _keep(ctx, cfg, keep, new, at)
                         best, misses = new, 0
                         _note(ctx, [])
                         ops = []
@@ -328,6 +358,16 @@ def improve(
     else:
         why = "nobody who may look at pictures"
     return {"rounds": rows, "stopped": why, "seconds": round(time.monotonic() - started, 1)}
+
+
+def _keep(ctx: Any, cfg: dict, old: Side, new: Side, at: float) -> list[str]:
+    """The kept repair to look at: the same moment before and after."""
+    a, b = pairs(old, new, at)[1]
+    shots = [_shown(side, [t])[1] for side, t in ((old, a), (new, b))]
+    try:
+        return complaints.keep_pictures(Path(ctx.outdir), (shots[0][0], shots[1][0])) if all(shots) else []
+    except (OSError, ValueError):
+        return []
 
 
 def _aside(side: Side) -> Side:

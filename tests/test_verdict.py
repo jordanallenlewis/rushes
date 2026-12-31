@@ -28,7 +28,7 @@ def desk(take, monkeypatch):  # noqa: F811
     monkeypatch.setattr(draft_review, "look", lambda *a: (seen["looks"].pop(0) if seen["looks"] else [], {"seen": [[0, 2]]}))
     monkeypatch.setattr(copilot, "_direct", lambda *a: seen.update(directed=True))
 
-    def improve(ctx, profile, cfg, side, draw, request, reload, *, rounds):
+    def improve(ctx, profile, cfg, side, draw, request, reload, *, rounds, **_):
         seen["sent"].append((side.findings, rounds))
         return {"rounds": [{"kept": seen.get("kept", True)}]}
 

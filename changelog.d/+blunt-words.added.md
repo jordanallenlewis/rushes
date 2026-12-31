@@ -1,0 +1,1 @@
+Tell Rushes "this looks cheap" in the chat. It keeps your words, and the next run looks for what makes the video look that way, mends it step by step and keeps each step only when it is better. Say it again and it tries another way.

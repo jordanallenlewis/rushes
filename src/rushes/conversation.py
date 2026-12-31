@@ -13,7 +13,20 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from . import directions, disclosure, edit_history, edit_log, feedback, job_report, origin, settings, standing, thread
+from . import (
+    complaints,
+    directions,
+    disclosure,
+    edit_history,
+    edit_log,
+    feedback,
+    job_report,
+    origin,
+    settings,
+    signoff,
+    standing,
+    thread,
+)
 from .artifacts import _check, read_artifact, schema_id, write_artifact
 from .cache import EditsLock, RunLock, file_lock
 from .contract import RushesError
@@ -273,9 +286,14 @@ def turn(
             if pick or unavailable:
                 parsed, note = {"understood": True, "changes": []}, None
             refused = bool(parsed.get("refused"))
+            judged = not pick and unknown and not refused and complaints.blunt(words or text)
+            if judged:
+                note = {**note, "text": words or text} if note else note  # word for word, for the run that looks into it
+                reply.update(status="noted", text=complaints.answer(ctx))
+                next_run = f"rushes run {signoff.where(ctx)}"
             if refused:
                 reply.update(status="unchanged", text=parsed["message"])
-            elif not pick and unknown:
+            elif not pick and unknown and not judged:
                 try:
                     parsed = directions.parse_to_run(
                         ctx, profile, text, at=at, selected=selected, llm=True, structure_only=True, messages=msgs
@@ -339,6 +357,6 @@ def turn(
                     receipt.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                     jsave(receipt, {"profile": profile.name, "delta": diff, "history": result["history"]})
         write_artifact(thread.path(take), "thread", {"messages": [*msgs, mine, reply][-thread.MAX_MESSAGES :]})
-        if next_run:
+        if next_run and reply.get("status") != "noted":
             reply["undoable"] = True
         return {"message": mine, "reply": reply, "rerun_from": reply.get("rerun_from"), "next": next_run, "run": None}
