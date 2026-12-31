@@ -1,0 +1,1 @@
+- The compiled maths (`RUSHES_NATIVE`, off by default) now also finds the background behind the subject, with the same result as Python.

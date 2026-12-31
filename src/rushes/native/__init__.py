@@ -39,13 +39,14 @@ __all__ = [
     "library",
     "luma_rgb",
     "made_by",
+    "median",
     "mode",
     "pick",
     "soften",
     "temporal",
 ]
 
-ABI = 3  # rushes_abi() in blood/kernels/abi.blood
+ABI = 4  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 log = logging.getLogger(__name__)
 differences: dict[str, float] = {}  # shadow: the largest difference seen, by function
@@ -88,6 +89,8 @@ def _load(path: str) -> ctypes.CDLL | str:
         lib.rushes_enlarge.restype = ctypes.c_int32
         lib.rushes_soften.argtypes = [_F32, _N] * 2 + [_U16, _N, ctypes.c_uint64]
         lib.rushes_soften.restype = ctypes.c_int32
+        lib.rushes_median.argtypes = [_F32, _N, _U8, _N, _F32, _N] + [ctypes.c_uint64] * 4
+        lib.rushes_median.restype = ctypes.c_int32
     except (OSError, AttributeError) as e:
         return str(e)
     return lib
@@ -212,6 +215,21 @@ def soften(tiles: np.ndarray, weights: np.ndarray, side: int) -> np.ndarray | No
     return out if _done(lib, "soften", status) else None
 
 
+def median(pictures: np.ndarray, hide: np.ndarray, rows: slice | None = None) -> np.ndarray | None:
+    """Per value the median over the pictures ``(n, h, w, c)`` that ``hide`` ``(n, h, w)`` leaves in, for some ``rows`` or
+    all; NaN where none is left. None when Python has to do it."""
+    lib = library()
+    if lib is None or pictures.dtype != np.float32 or hide.dtype != bool or not pictures.size:
+        return None
+    if not (pictures.flags.c_contiguous and hide.flags.c_contiguous):
+        return None  # a copy for every band of rows would cost more than it saves
+    n, h, w, c = pictures.shape
+    first, last, _ = (rows or slice(None)).indices(h)
+    out = np.empty((last - first, w, c), np.float32)
+    status = lib.rushes_median(*_view(pictures, _F32), *_view(hide, _U8), *_view(out, _F32), n, w, c, first)
+    return out if _done(lib, "median", status) else None
+
+
 def pick(name: str, compiled: Callable[[], np.ndarray | None], python: Callable[[], np.ndarray]) -> np.ndarray:
     """The answer of the version ``RUSHES_NATIVE`` asks for."""
     m = mode()
@@ -220,7 +238,8 @@ def pick(name: str, compiled: Callable[[], np.ndarray | None], python: Callable[
         return got
     want = python()
     if got is not None:
-        gap = float(np.max(np.abs(np.asarray(got, np.float64) - want), initial=0.0))
+        off = np.abs(np.asarray(got, np.float64) - want)
+        gap = float(np.max(off, where=~(np.isnan(got) & np.isnan(want)), initial=0.0))
         with _lock:
             differences[name] = max(differences.get(name, 0.0), gap)
     return want

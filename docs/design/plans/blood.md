@@ -26,6 +26,8 @@ newer, and FFmpeg, the model libraries, HyperFrames and Node as separate tools. 
 ### 2. More maths, and one engine
 - [x] The rest of `MattePost`: the full-resolution half of the guided filter (no difference), feather and the 16-bit step
       (at most 1 level of 65,535)
+- [x] The median over time in `picture/plate.py` and `picture/dropout.py` (no difference): the two functions that took the
+      most Python time on an interview
 - [ ] What the profile puts next, one function per change. Candidates: `picture/pockets.py`, `picture/dropout.py`, `audio/beats.py`
 - [ ] One whole `rushes-engine-<id>` in Blood that passes `rushes.testing.engine_contract`
 - [ ] Built libraries in an optional package, with their hashes in `components/registry.yaml`

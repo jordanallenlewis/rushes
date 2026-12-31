@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from scipy import ndimage as ndi
 
+from .. import native
 from ..compute import thread_count
 
 __all__ = [
@@ -124,13 +125,16 @@ def _hidden_median(F: np.ndarray, hide: np.ndarray) -> np.ndarray:
     sorts bands of rows on every core."""
     out = np.empty(F.shape[1:], F.dtype)
 
-    def band(y: int) -> None:
-        rows = slice(y, y + BAND_ROWS)
+    def sort(rows: slice) -> np.ndarray:
         s = np.where(hide[:, rows, :, None], np.inf, F[:, rows])
         s.sort(axis=0)
         n = (~hide[:, rows]).sum(0)[None, ..., None]
         lo, hi = (np.take_along_axis(s, i, axis=0)[0] for i in ((n - 1) // 2, n // 2))
-        out[rows] = (lo + hi) / F.dtype.type(2)
+        return (lo + hi) / F.dtype.type(2)
+
+    def band(y: int) -> None:
+        rows = slice(y, y + BAND_ROWS)
+        out[rows] = native.pick("median", lambda: native.median(F, hide, rows), lambda: sort(rows))
 
     with ThreadPoolExecutor(thread_count(), thread_name_prefix="rushes-plate") as pool:
         list(pool.map(band, range(0, F.shape[1], BAND_ROWS)))
