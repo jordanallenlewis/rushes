@@ -298,6 +298,9 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#1328](https://github.com/jordanallenlewis/rushes/issues/1328) Cinetic and HyperFrames on Windows and Mac  
   _no milestone_  
   Settings → Plugins on Windows and Mac says "has no tested build for this system and processor" for Cinetic and HyperFrames.
+- [#1345](https://github.com/jordanallenlewis/rushes/issues/1345) **in progress, do not start** Rushes looks at its own edit, fixes the weakest thing and repeats until it is good  
+  _no milestone_  
+  Rushes looks at its own storyboard, fixes the weakest thing and keeps only what is better.
 
 ## P2: Planned for an upcoming milestone.
 
