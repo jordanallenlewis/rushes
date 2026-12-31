@@ -114,6 +114,7 @@ def build_pieces(words: list[dict], kept_sids: set[int], sents: list[dict], E: d
     """Kept words -> pieces [{src0, src1, sids}]. Pauses above max_pause are tightened; cut speech is never re-included.
     After a key point (``E["key_sids"]``, see ``rushes.edges.KeyPoints``) a pause up to ``E["key_pause"]`` stays whole, and
     a longer one is tightened to ``E["key_post"]`` of quiet instead of ``post_roll``.
+    ``E["quiet"]`` (a taste that cuts by silence): only these stretches go, whatever the length of the pause.
     A tightened pause never keeps more than its limit: rolls that add up to more share it in proportion (#901)."""
     sent_of = {}
     for s in sents:
@@ -126,6 +127,7 @@ def build_pieces(words: list[dict], kept_sids: set[int], sents: list[dict], E: d
     cutw = sorted((w["t0"], w["t1"]) for w in words if sent_of.get(w["i"]) not in kept_sids)
     pre, post, maxp = E["pre_roll"], E["post_roll"], E["max_pause"]
     keys = E.get("key_sids") or set()
+    quiet = E.get("quiet")
     key_max, key_post = max(maxp, E.get("key_pause", maxp)), max(post, E.get("key_post", post))
 
     def lo_bound(t: float) -> float:
@@ -150,6 +152,12 @@ def build_pieces(words: list[dict], kept_sids: set[int], sents: list[dict], E: d
             continue
         p = cur["last"]
         contiguous = all(i in silent for i in range(p["i"] + 1, w["i"]))
+        if contiguous and quiet is not None:  # the longest quiet stretch between them goes; any other sound stays
+            a, b = max(((max(x, p["t1"]), min(y, w["t0"])) for x, y in quiet), key=lambda s: s[1] - s[0], default=(0.0, 0.0))
+            if b - a > 0.05:
+                pieces.append(cur | {"src1": a})
+                cur = {"src0": b, "sids": [sid], "last": w}
+                continue
         gap = w["t0"] - p["t1"]
         key = sent_of[p["i"]] in keys and sid != sent_of[p["i"]]  # the pause after a key point's last word
         most, tail, lead = key_max if key else maxp, key_post if key else post, pre
@@ -2214,7 +2222,8 @@ def build_edl(
     choice: HighlightChoice | None = None
     env, floor, frag, key_sids = None, edgelib.FLOOR_MIN, {"start": None, "end": None}, set()
     raw = None
-    if eng == "words" and ctx.w("voice.wav").exists():
+    by_words = eng == "words" or (english and any(a.get("cutting") == eng for a in asked))  # its parts have clean edges too
+    if by_words and ctx.w("voice.wav").exists():
         raw = trimlib.envelope_file(ctx.w("voice.wav"), edgelib.HOP)
         env = without_background(raw, speech_spans(ctx.w("voice.wav")))
         floor = edgelib.speech_relative_floor(env)
@@ -2334,10 +2343,12 @@ def build_edl(
         return cut, warn_edges
 
     board = whole_board = None
+    cutting = ""
     if asked:
         on = lambda ws: bool(speech_on(avoid, ws, float(ing["fps"])))  # noqa: E731
         taken_out = {int(x) for x in ed.get("cut", [])} - keep_ids
         board = Board(asked, words, sents, keep=keep_ids, cut=taken_out, private=prohibit, damaged=on)
+        cutting = board.cutting if board.cutting == eng else ""  # the person may have changed it since
         eng = "words" if board.rows else "none"
         for why, rows in (extra_why or {}).items():
             board.drop(rows, why)
@@ -2349,6 +2360,17 @@ def build_edl(
                 whole_board, board, eng = board, None, "none"
             else:
                 E["max_pause"] = ing["duration"]
+        elif cutting and board.rows:
+            everything = {i for r in board.rows for i in range(r["w0"], r["w1"] + 1)} == set(range(len(words)))
+            if everything and not board.moved and not board.front:
+                whole_board, board, eng = board, None, cutting  # nothing was left out or moved: the taste's own cut
+                env = raw = falls = voice = None
+                frag, E["key_sids"] = {"start": None, "end": None}, set()
+            else:
+                if cutting == "silence":
+                    loud = silence_pieces(ctx.w("voice.wav"), ing["duration"], E, float(ctx.p("cut.silence_db", -35)))
+                    E["quiet"] = [(a["src1"], b["src0"]) for a, b in zip(loud, loud[1:])]
+                E["max_pause"] = E["key_pause"] = ing["duration"]
     cut, warn_edges = decide(set()) if board is None else (set(extra_cut or ()), [])
     use_selector = english and _selector and board is None and selector.enabled(ctx, eng)
     if use_selector:
@@ -2418,7 +2440,7 @@ def build_edl(
         word_trims(
             ctx, words, sent_of, kept, ed, E, board and board.sure, board.back if board else set(), env=raw, misheard=misheard
         )
-        if eng == "words"
+        if eng == "words" and not (board is not None and cutting)
         else ([], set(), "none", [])
     )
     silent = E["silent"] = {i for i, why in misheard.items() if why == "quiet"}
@@ -3140,7 +3162,7 @@ CUT_WRITES = [
 @stage(
     "cut",
     edits=("cut", "keep", "keep_trims", "cut_words", "cut_spans", "keep_spans", "cold_open", "chapters", "redact?"),
-    version=13,
+    version=14,
     reads=[
         "cut",
         "scan.enabled",

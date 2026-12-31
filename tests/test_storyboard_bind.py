@@ -149,13 +149,13 @@ def test_several_recordings_joined_and_a_second_camera():
 
 
 # ------------------------------------------------------------------------------------------------------------- the cut
-def cut_of(tmp_path, parts, *, chapters=(), edits=None, duration=None, prohibit=None, lines=SAID, **values):
+def cut_of(tmp_path, parts, *, chapters=(), edits=None, duration=None, prohibit=None, lines=SAID, cutting="", **values):
     spec, at = script(lines)
     ctx = _cut_ctx(tmp_path, spec, at, duration or at[-1][1] + 1.0, edits=edits)
     ctx.profile.values.update(values)
     got = [part(k + 1, *(at[p["line"]] if "line" in p else p["span"]), **{a: b for a, b in p.items() if a not in ("line", "span")})
            for k, p in enumerate(parts)]  # fmt: skip
-    doc = ctx.approved = approved(got, spec, chapters)
+    doc = ctx.approved = approved(got, spec, chapters) | ({"cutting": cutting} if cutting else {})
     words = read_artifact(ctx.w("words.json"), "words")
     pins.write(ctx.work, bind.pins_of(doc, bind.fit(doc, words, read_artifact(ctx.w("ingest.json"), "ingest"))))
     edl = build_edl(ctx, prohibit=prohibit)

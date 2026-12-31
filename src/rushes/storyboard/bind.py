@@ -387,6 +387,8 @@ def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None, *, bea
             place["front"] = True  # its copy at the start, not its own place
         where.append(place)
         ask = {"key": identity(p, "words"), **{a: b for a, b in place.items() if a != "front"}, "sure": r["sure"]}
+        if approved.get("cutting"):
+            ask["cutting"] = approved["cutting"]
         out["cut"].append(ask | ({"again": True} if p["again"] else {}))
     for p in parts:
         out["cut"] += [{"key": identity(p, "chapter", c), "id": p["id"], "title": c["title"]} for c in _chapters(approved, p)]

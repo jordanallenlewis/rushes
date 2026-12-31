@@ -188,6 +188,15 @@ def loud_parts(row: dict, most: float) -> list[dict]:
     return [{"kept": inward(*m.kept), "rest": [[*inward(a, b), why] for a, b, why in m.rest]} for m in found]
 
 
+def quiet_parts(row: dict, prof: Any) -> list[tuple[float, float]]:
+    """What a taste that cuts by silence takes out of a file, by the rule of the cut itself."""
+    from ..stages.cut import silence_pieces  # noqa: PLC0415
+
+    E = {k: float(prof.get(f"cut.{k}")) for k in ("max_pause", "pre_roll", "post_roll")}
+    kept = silence_pieces(voice_files(row)[1], float(row["duration"]), E, float(prof.get("cut.silence_db", -35)))
+    return [(a["src1"], b["src0"]) for a, b in zip(kept, kept[1:])]
+
+
 def edge_words(row: dict, words: list[dict], prof: Any) -> dict[str, dict[str, str]]:
     """The words of a file the video could not start or end on, by the rule of the final check (``edges.unclean_words``):
     ``{"starts": {"12": why}, "ends": {...}}``, kept beside the words for the page."""
@@ -668,6 +677,8 @@ class Reader:
                     self.tell("problem", file=r["name"], message=not_understood(r))
                 if self.ctx.p("cut.loud_moments", True):
                     r["loud"] = loud_parts(r, float(self.ctx.p("cut.loud_max_s", 8.0)))
+                if self.ctx.p("cut.engine", "words") == "silence":
+                    r["quiet"] = quiet_parts(r, self.ctx.profile)
                 if got["words"]:
                     r["edges"] = edge_words(r, got["words"], self.ctx.profile)
                 if got["timing"] == "asr" and got["words"] and (r["language"] or "").startswith("en"):

@@ -70,6 +70,7 @@ class Board:
         self.asks = asks
         self.parts = [a for a in asks if a["key"].endswith("/words")]
         self.chapters = [a for a in asks if "/chapter:" in a["key"]]
+        self.cutting = next((a["cutting"] for a in self.parts if a.get("cutting")), "")  # the taste's own way of cutting
         self.end_card = any(a["key"] == "end" for a in asks)
         self.of_word = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
         self.private, self.cut, self.keep = private, cut, keep

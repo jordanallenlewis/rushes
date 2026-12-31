@@ -49,6 +49,7 @@
     "$ref": "#/$defs/left"
    }
   },
+  "cutting": { "enum": ["none", "silence"], "description": "How the taste cuts, where that is not by the words; the cut keeps to it." },
   "chapters": {
    "type": "array",
    "items": {

@@ -278,6 +278,7 @@ def _frozen(got: tuple, old: dict | None, prof: str, by: str) -> dict:
         "proposal": rev,
         "parts": parts,
         **every,
+        **({"cutting": doc["cutting"]} if doc.get("cutting") else {}),
         "strategy": strategy.record(doc, said, entries),
         "heard": {n: [[w["w"], edits.r3(w["t0"]), edits.r3(w["t1"])] for w in heard.get(n, [])] for n in sorted(files)},
         "without_words": without_words(doc),
