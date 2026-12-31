@@ -1,0 +1,23 @@
+namespace rushes_kernels
+
+/// Raised with every change to a function below. Python refuses a library with another number.
+@export("rushes_abi")
+pub fn c_abi() -> u32 { 2 }
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_luma_rgb")
+pub fn c_luma_rgb(rgb: [u8], mut out: [f32]) -> i32 {
+    if rushes_kernels.matte.luma(rgb, mut out) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_temporal")
+pub fn c_temporal(now: [f32], before: [f32], alpha: [f32], last: [f32], mut out: [f32], h: u64, w: u64, strength: f32) -> i32 {
+    if rushes_kernels.matte.temporal(now, before, alpha, last, mut out, h, w, strength) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_guided")
+pub fn c_guided(alpha: [f32], guide: [f32], mut out: [f32], h: u64, w: u64, r: u64, eps: f32) -> i32 {
+    if rushes_kernels.guided.maps(alpha, guide, mut out, h, w, r, eps) { 1 } else { 0 }
+}

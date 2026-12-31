@@ -1,0 +1,116 @@
+namespace rushes_kernels.guided
+
+/// `at + step - back`, kept inside `0..n`: past an edge the edge pixel repeats.
+@inline
+priv fn inside(at: u64, step: u64, back: u64, n: u64) -> u64 {
+    let i = at + step
+    if i < back { 0 } else { std.num.min(i - back, n - 1) }
+}
+
+/// The next row of sums: `enters` joins every column, `leaves` drops out.
+fn slide_down(enters: [f32], leaves: [f32], mut out: [f32], mut sums: [f64], d: f64) {
+    for x in 0..out.len() {
+        sums[x] += enters[x].to_f64() - leaves[x].to_f64()
+        out[x] = (sums[x] / d).to_f32()
+    }
+}
+
+/// The part of a row where the whole box is inside it. Returns the running sum.
+fn middle(enters: [f32], leaves: [f32], mut out: [f32], sum: f64, d: f64) -> f64 {
+    let s = sum
+    for x in 0..out.len() {
+        s += enters[x].to_f64() - leaves[x].to_f64()
+        out[x] = (s / d).to_f32()
+    }
+    s
+}
+
+/// The mean along one row.
+fn along(row: [f32], mut out: [f32], r: u64, d: f64) {
+    let w = row.len()
+    let s: f64 = 0.0
+    for k in 0..2 * r + 1 { s += row[inside(0, k, r, w)].to_f64() }
+    out[0] = (s / d).to_f32()
+    // Only near the ends does the box reach past the row.
+    let from = std.num.min(r + 1, w)
+    let to = std.num.max(from, w - std.num.min(r, w))
+    for x in 1..from {
+        s += row[inside(x, r, 0, w)].to_f64() - row[inside(x, 0, r + 1, w)].to_f64()
+        out[x] = (s / d).to_f32()
+    }
+    if from < to {
+        let n = to - from
+        s = middle(row[from + r..from + r + n], row[from - r - 1..from - r - 1 + n], mut out[from..to], s, d)
+    }
+    for x in to..w {
+        s += row[inside(x, r, 0, w)].to_f64() - row[inside(x, 0, r + 1, w)].to_f64()
+        out[x] = (s / d).to_f32()
+    }
+}
+
+/// Mean of the `2r + 1` square around every pixel. Running sums in f64, rounded to f32 between the two directions:
+/// the same steps as scipy's `uniform_filter`, so the bits are the same as well.
+fn mean(src: [f32], mut mid: [f32], mut dst: [f32], mut sums: [f64], h: u64, w: u64, r: u64) {
+    let size = 2 * r + 1
+    let d = size.to_f64()
+    for x in 0..w { sums[x] = 0.0 }
+    for k in 0..size {
+        let y = inside(0, k, r, h) * w
+        let row = src[y..y + w]
+        for x in 0..w { sums[x] += row[x].to_f64() }
+    }
+    for x in 0..w { mid[x] = (sums[x] / d).to_f32() }
+    for y in 1..h {
+        let a = inside(y, r, 0, h) * w
+        let b = inside(y, 0, r + 1, h) * w
+        slide_down(src[a..a + w], src[b..b + w], mut mid[y * w..y * w + w], mut sums, d)
+    }
+    for y in 0..h { along(mid[y * w..y * w + w], mut dst[y * w..y * w + w], r, d) }
+}
+
+/// The guided filter's four maps, side by side for every pixel: factor, offset, and the least and greatest matte value
+/// of the 3 x 3 around it. False when the sizes do not fit together; `out` is then left alone.
+pub fn maps(alpha: [f32], guide: [f32], mut out: [f32], h: u64, w: u64, r: u64, eps: f32) -> bool {
+    if h == 0 || w == 0 || h > 65536 || w > 65536 || r > 4096 { return false }
+    let n = h * w
+    if alpha.len() != n || guide.len() != n || out.len() != 4 * n { return false }
+    let sums: Vec<f64> = Vec.filled(w, 0.0)
+    let mid: Vec<f32> = Vec.filled(n, 0.0)
+    let part: Vec<f32> = Vec.filled(n, 0.0)
+    let mi: Vec<f32> = Vec.filled(n, 0.0)
+    let mp: Vec<f32> = Vec.filled(n, 0.0)
+    let cov: Vec<f32> = Vec.filled(n, 0.0)
+    let va: Vec<f32> = Vec.filled(n, 0.0)
+    mean(guide, mut mid, mut mi, mut sums, h, w, r)
+    mean(alpha, mut mid, mut mp, mut sums, h, w, r)
+    for i in 0..n { part[i] = guide[i] * alpha[i] }
+    mean(part, mut mid, mut cov, mut sums, h, w, r)
+    for i in 0..n { part[i] = guide[i] * guide[i] }
+    mean(part, mut mid, mut va, mut sums, h, w, r)
+    for i in 0..n {
+        let factor = (cov[i] - mi[i] * mp[i]) / (va[i] - mi[i] * mi[i] + eps)
+        cov[i] = factor
+        part[i] = mp[i] - factor * mi[i]
+    }
+    mean(cov, mut mid, mut va, mut sums, h, w, r)
+    mean(part, mut mid, mut mp, mut sums, h, w, r)
+    for y in 0..h {
+        let up = alpha[inside(y, 0, 1, h) * w..inside(y, 0, 1, h) * w + w]
+        let here = alpha[y * w..y * w + w]
+        let down = alpha[inside(y, 1, 0, h) * w..inside(y, 1, 0, h) * w + w]
+        for x in 0..w {
+            mi[x] = std.f32.min(std.f32.min(up[x], here[x]), down[x])
+            part[x] = std.f32.max(std.f32.max(up[x], here[x]), down[x])
+        }
+        for x in 0..w {
+            let a = inside(x, 0, 1, w)
+            let b = inside(x, 1, 0, w)
+            let i = y * w + x
+            out[4 * i] = va[i]
+            out[4 * i + 1] = mp[i]
+            out[4 * i + 2] = std.f32.min(std.f32.min(mi[a], mi[x]), mi[b])
+            out[4 * i + 3] = std.f32.max(std.f32.max(part[a], part[x]), part[b])
+        }
+    }
+    true
+}

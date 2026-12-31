@@ -18,6 +18,8 @@ from collections.abc import Iterable, Iterator
 import numpy as np
 from scipy import ndimage as ndi
 
+from .. import native
+
 try:  # the matte extra brings it (mediapipe); its filters release the GIL and are SIMD, scipy's fallback is exact too
     import cv2 as _cv2
 except ImportError:  # pragma: no cover - depends on the environment
@@ -126,6 +128,15 @@ def guided_lo(a: np.ndarray, g_lo: np.ndarray, r: int, eps: float) -> tuple[np.n
     return coef, off, ndi.minimum_filter(a, size=3, mode="nearest"), ndi.maximum_filter(a, size=3, mode="nearest")
 
 
+def _guided_maps(a: np.ndarray, g_lo: np.ndarray, r: int, eps: float) -> np.ndarray:
+    """`guided_lo`'s four maps in one array ``(h, w, 4)``."""
+    return native.pick(
+        "guided",
+        lambda: native.guided(a, g_lo, r, eps),
+        lambda: np.stack(guided_lo(a, g_lo, r, eps), axis=-1),
+    )
+
+
 def _temporal_weight(diff: np.ndarray, motion: np.ndarray, delta: np.ndarray, strength: float) -> np.ndarray:
     """Hold small model fluctuations at unchanged pixels without trapping earlier alpha errors."""
     w = np.clip(_W_MIN + _W_GAIN * motion, _W_MIN, 1.0)
@@ -184,6 +195,10 @@ _LUMA = (np.float32(0.299), np.float32(0.587), np.float32(0.114))
 def _luma_rgb(rgb: np.ndarray) -> np.ndarray:
     """Luma 0..1 (float32) of uint8 RGB ``(..., 3)``, element by element (so a tile's luma is bit-identical to the
     whole frame's): ``(0.299 R + 0.587 G + 0.114 B) / 255``."""
+    return native.pick("luma_rgb", lambda: native.luma_rgb(rgb), lambda: _luma_rgb_python(rgb))
+
+
+def _luma_rgb_python(rgb: np.ndarray) -> np.ndarray:
     r, g, b = _LUMA
     y = rgb[..., 0].astype(np.float32)
     y *= r
@@ -216,6 +231,27 @@ def _gauss_tiles(x: np.ndarray, px: float, rad: int) -> np.ndarray:
         k = 2 * rad + 1
         return _cv2.GaussianBlur(flat, (k, k), px, sigmaY=px, borderType=_cv2.BORDER_REPLICATE).reshape(n, h, w)
     return ndi.gaussian_filter(x, sigma=(0.0, px, px), mode="nearest")
+
+
+def _temporal_tiles(now: np.ndarray, before: np.ndarray, alpha: np.ndarray, last: np.ndarray, strength: float) -> np.ndarray:
+    """`temporal_filter`'s step for a stack of tiles ``(n, h, w)``: the new alpha from this frame's and the last result.
+    ``now`` and ``before`` are the tiles' luma with a halo of ``_MOTION_BLUR // 2`` on every side."""
+    return native.pick(
+        "temporal",
+        lambda: native.temporal(now, before, alpha, last, strength),
+        lambda: _temporal_tiles_python(now, before, alpha, last, strength),
+    )
+
+
+def _temporal_tiles_python(
+    now: np.ndarray, before: np.ndarray, alpha: np.ndarray, last: np.ndarray, strength: float
+) -> np.ndarray:
+    h = _MOTION_BLUR // 2
+    diff = np.abs(now - before)
+    motion = _box_tiles(diff, _MOTION_BLUR)[:, h:-h, h:-h]
+    delta = alpha - last
+    w = _temporal_weight(diff[:, h:-h, h:-h], motion, delta, strength)
+    return np.clip(last + w * delta, 0.0, 1.0).astype(np.float32, copy=False)
 
 
 def _quant(a: np.ndarray) -> np.ndarray:
@@ -399,8 +435,8 @@ class MattePost:
         """The low-resolution half of a frame: the guided filter's maps and the constant tiles. Independent of other
         frames and thread-safe, so a pipeline runs it ahead on a pool; `push` takes the result."""
         a = np.clip(np.asarray(alpha_lo, dtype=np.float32), 0.0, 1.0)
-        coef, off, mn, mx = guided_lo(a, g_lo, self.r, self.eps)
-        return np.stack([coef, off, mn, mx], axis=-1), self._flat(mn, mx)  # (lo_h, lo_w, 4): one gather per tap
+        maps = _guided_maps(a, g_lo, self.r, self.eps)
+        return maps, self._flat(maps[..., 2], maps[..., 3])  # (lo_h, lo_w, 4): one gather per tap
 
     def push_guided(self, alpha: np.ndarray, rgb: np.ndarray, *, reset: bool = False) -> np.ndarray:
         """An already guided full-resolution matte still gets the same temporal history, feather and quantisation."""
@@ -488,12 +524,8 @@ class MattePost:
                 ot = at
             else:
                 assert prev_a is not None and prev_l is not None
-                diff = np.abs(self._lum(l, ry, cx) - self._lum(prev_l, ry, cx))
-                dd = _box_tiles(diff, _MOTION_BLUR)[:, h:-h, h:-h]
                 pa = self._gather(prev_a, iy, ix)
-                delta = at - pa
-                w = _temporal_weight(diff[:, h:-h, h:-h], dd, delta, self.s)
-                ot = np.clip(pa + w * delta, 0.0, 1.0).astype(np.float32, copy=False)
+                ot = _temporal_tiles(self._lum(l, ry, cx), self._lum(prev_l, ry, cx), at, pa, self.s)
             self._put(out, chunk, ot)
             mask = self._mask(chunk)
             v = np.where(mask, ot, ot[:, :1, :1])  # the padding takes the tile's first pixel, always inside

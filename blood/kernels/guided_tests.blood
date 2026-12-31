@@ -1,0 +1,19 @@
+namespace rushes_kernels.guided
+
+test "a flat matte keeps its value" {
+    let out: Vec<f32> = Vec.filled(4 * 12, 9.0)
+    let alpha: Vec<f32> = Vec.filled(12, 0.25)
+    let guide: Vec<f32> = Vec.filled(12, 0.5)
+    assert maps(alpha, guide, mut out, 3, 4, 2, 0.0001)
+    for i in 0..12u64 {
+        assert std.f32.abs(out[4 * i] * 0.5 + out[4 * i + 1] - 0.25) < 0.00001
+        assert out[4 * i + 2] == 0.25 && out[4 * i + 3] == 0.25
+    }
+}
+
+test "sizes that do not fit are refused by the guided filter" {
+    let out: Vec<f32> = Vec.filled(4, 9.0)
+    assert !maps([0.5, 0.5], [0.5], mut out, 1, 1, 1, 0.1)
+    assert !maps([], [], mut out, 0, 1, 1, 0.1)
+    assert out[0] == 9.0
+}
