@@ -240,6 +240,7 @@ def engine_cache_material(engine: Any, backend: str, *, params: dict[str, Any] |
     material = get(backend) if callable(get) else {}
     if not isinstance(material, dict):
         raise TypeError("engine cache_material must return a dict")
+    advertised = material
     request_get = getattr(engine, "request_cache_material", None)
     if req is not None and callable(request_get):
         specific = request_get(req, backend, params or {}, material)
@@ -253,8 +254,23 @@ def engine_cache_material(engine: Any, backend: str, *, params: dict[str, Any] |
         if not isinstance(specific, dict):
             raise TypeError("request engine_cache_material must return a dict")
         material = {**material, **specific}
+    if not backend.startswith("remote:"):
+        material = {**material, **compiled_material(engine)}
+    elif "native" in advertised:  # the worker's library, from its health answer: its engine's request choices leave it out
+        material = {**material, "native": advertised["native"]}
     json.dumps(material, sort_keys=True)
     return material
+
+
+MADE_BY: dict[str, Callable[[], str | None]] = {}  # family -> names the compiled library behind its results
+# Filled by the family's own module (engines.matte). An import here would put the library's loader in every stage's key.
+
+
+def compiled_material(engine: Any) -> dict[str, Any]:
+    """The compiled library that finishes this engine's results on this machine. Empty when Python does the work."""
+    by = MADE_BY.get(getattr(getattr(engine, "manifest", None), "family", ""))
+    name = by() if by else None
+    return {"native": name} if name else {}
 
 
 def remote_engine_cache_material(engine: Any, backend: str) -> dict[str, Any]:

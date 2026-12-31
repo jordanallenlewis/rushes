@@ -10,6 +10,8 @@ errors still have known gaps, and the library runs inside the Rushes process.
 Invariants:
 - Without the setting nothing is loaded and Python does the work. Test: tests/test_native.py::test_off_by_default
 - A missing or foreign library falls back to Python, except with ``only``. Test: tests/test_native.py::test_a_library_that_does_not_load
+- What the library made has a cache key of its own, so stored and new parts of one film come from one version. Test:
+  tests/test_native.py::test_the_mattes_key_names_the_library
 - A failed call falls back to Python and is never taken for an answer. Test: tests/test_native.py::test_a_refused_call_is_not_an_answer
 """
 
@@ -17,25 +19,49 @@ from __future__ import annotations
 
 import ctypes
 import functools
+import hashlib
 import logging
 import os
 import threading
 from collections.abc import Callable
+from pathlib import Path
+from typing import TypeVar
 
 import numpy as np
 
 from ..contract import RushesError
 
-__all__ = ["ABI", "MODES", "differences", "guided", "library", "luma_rgb", "mode", "pick", "temporal"]
+__all__ = [
+    "ABI",
+    "MODES",
+    "differences",
+    "enlarge",
+    "grow",
+    "guided",
+    "library",
+    "luma_rgb",
+    "made_by",
+    "median",
+    "mode",
+    "pick",
+    "soften",
+    "strand_evidence",
+    "strand_thin",
+    "temporal",
+    "warp",
+]
 
-ABI = 2  # rushes_abi() in blood/kernels/abi.blood
+ABI = 7  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 log = logging.getLogger(__name__)
 differences: dict[str, float] = {}  # shadow: the largest difference seen, by function
 _lock = threading.Lock()
 
 _U8 = ctypes.POINTER(ctypes.c_uint8)
+_U16 = ctypes.POINTER(ctypes.c_uint16)
+_U32 = ctypes.POINTER(ctypes.c_uint32)
 _F32 = ctypes.POINTER(ctypes.c_float)
+_F64 = ctypes.POINTER(ctypes.c_double)
 _N = ctypes.c_size_t
 
 
@@ -64,6 +90,21 @@ def _load(path: str) -> ctypes.CDLL | str:
         lib.rushes_temporal.restype = ctypes.c_int32
         lib.rushes_guided.argtypes = [_F32, _N] * 3 + [ctypes.c_uint64] * 3 + [ctypes.c_float]
         lib.rushes_guided.restype = ctypes.c_int32
+        taps = [_U32, _N, _U32, _N, _F32, _N]
+        lib.rushes_enlarge.argtypes = [_F32, _N] * 2 + taps * 2 + [_F32, _N, ctypes.c_uint64, ctypes.c_uint64]
+        lib.rushes_enlarge.restype = ctypes.c_int32
+        lib.rushes_soften.argtypes = [_F32, _N] * 2 + [_U16, _N, ctypes.c_uint64]
+        lib.rushes_soften.restype = ctypes.c_int32
+        lib.rushes_median.argtypes = [_F32, _N, _U8, _N, _F32, _N] + [ctypes.c_uint64] * 4
+        lib.rushes_median.restype = ctypes.c_int32
+        lib.rushes_grow.argtypes = [_U8, _N, _U8, _N, ctypes.c_uint64, ctypes.c_double]
+        lib.rushes_grow.restype = ctypes.c_int32
+        lib.rushes_warp.argtypes = [_F32, _N, _F32, _N, _F64, _N] + [ctypes.c_uint64] * 3 + [ctypes.c_int64] * 2
+        lib.rushes_warp.restype = ctypes.c_int32
+        lib.rushes_strand_evidence.argtypes = [_F32, _N] * 4 + [_U8, _N, _F64, _N] + [ctypes.c_uint64] * 2
+        lib.rushes_strand_evidence.restype = ctypes.c_int32
+        lib.rushes_strand_thin.argtypes = [_U16, _N, _F32, _N] + [ctypes.c_uint64] * 4 + [ctypes.c_uint32]
+        lib.rushes_strand_thin.restype = ctypes.c_int32
     except (OSError, AttributeError) as e:
         return str(e)
     return lib
@@ -84,6 +125,19 @@ def library() -> ctypes.CDLL | None:
         )
     _say_once(path, got)
     return None
+
+
+@functools.lru_cache(maxsize=4)
+def _content(path: str) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+
+
+def made_by() -> str | None:
+    """Names the library whose answers are used, by its content: another compiler version can change the last bits.
+    None when Python's answers are used (``off``, ``shadow``, or no library), so those cache keys stay as they were."""
+    if mode() in ("off", "shadow") or library() is None:
+        return None
+    return f"blood-{_content(os.environ['RUSHES_NATIVE_LIB'])}"
 
 
 @functools.lru_cache(maxsize=16)
@@ -147,15 +201,118 @@ def guided(alpha: np.ndarray, guide: np.ndarray, r: int, eps: float) -> np.ndarr
     return out if _done(lib, "guided", status) else None
 
 
-def pick(name: str, compiled: Callable[[], np.ndarray | None], python: Callable[[], np.ndarray]) -> np.ndarray:
-    """The answer of the version ``RUSHES_NATIVE`` asks for."""
+Taps = tuple[np.ndarray, np.ndarray, np.ndarray]  # per tile and line: first neighbour, second, how far between them
+
+
+def enlarge(maps: np.ndarray, light: np.ndarray, rows: Taps, cols: Taps) -> np.ndarray | None:
+    """The guided matte of a stack of square tiles from ``guided``'s maps and the tiles' brightness ``(n, t, t)``. None
+    when Python has to do it."""
+    lib = library()
+    if lib is None or not light.size or light.shape[1] != light.shape[2]:
+        return None
+    out = np.empty(light.shape, np.float32)
+    ins = [_view(x, _F32) for x in (_f32(maps), _f32(light))]
+    for first, second, part in (rows, cols):
+        ins += [_view(np.ascontiguousarray(x, np.uint32), _U32) for x in (first, second)] + [_view(_f32(part), _F32)]
+    status = lib.rushes_enlarge(*(v for pair in ins for v in pair), *_view(out, _F32), maps.shape[1], light.shape[1])
+    return out if _done(lib, "enlarge", status) else None
+
+
+def soften(tiles: np.ndarray, weights: np.ndarray, side: int) -> np.ndarray | None:
+    """Blur a stack of tiles ``(n, side + 2 r, side + 2 r)`` with ``weights`` (``2 r + 1`` of them) both ways, as the
+    16-bit matte ``(n, side, side)``. None when Python has to do it."""
+    lib = library()
+    if lib is None or not tiles.size:
+        return None
+    out = np.empty((len(tiles), side, side), np.uint16)
+    status = lib.rushes_soften(*_view(_f32(tiles), _F32), *_view(_f32(weights), _F32), *_view(out, _U16), side)
+    return out if _done(lib, "soften", status) else None
+
+
+def median(pictures: np.ndarray, hide: np.ndarray, rows: slice | None = None) -> np.ndarray | None:
+    """Per value the median over the pictures ``(n, h, w, c)`` that ``hide`` ``(n, h, w)`` leaves in, for some ``rows`` or
+    all; NaN where none is left. None when Python has to do it."""
+    lib = library()
+    if lib is None or pictures.dtype != np.float32 or hide.dtype != bool or not pictures.size:
+        return None
+    if not (pictures.flags.c_contiguous and hide.flags.c_contiguous):
+        return None  # a copy for every band of rows would cost more than it saves
+    n, h, w, c = pictures.shape
+    first, last, _ = (rows or slice(None)).indices(h)
+    out = np.empty((last - first, w, c), np.float32)
+    status = lib.rushes_median(*_view(pictures, _F32), *_view(hide, _U8), *_view(out, _F32), n, w, c, first)
+    return out if _done(lib, "median", status) else None
+
+
+def grow(on: np.ndarray, r: float) -> np.ndarray | None:
+    """Where a mark of ``on`` (bool, ``(h, w)``) is at most ``r`` pixels away. None when Python has to do it."""
+    lib = library()
+    if lib is None or on.dtype != bool or on.ndim != 2 or not on.size:
+        return None
+    src = np.ascontiguousarray(on)
+    out = np.empty(on.shape, bool)
+    return out if _done(lib, "grow", lib.rushes_grow(*_view(src, _U8), *_view(out, _U8), on.shape[1], r)) else None
+
+
+def warp(prev: np.ndarray, affine: np.ndarray, corner: tuple[int, int], box: tuple[int, int, int, int]) -> np.ndarray | None:
+    """The layer ``prev`` ``(h, w, c)`` with its first pixel at ``corner`` (x, y), read bilinearly where ``affine``
+    ``(3, 2)`` takes every pixel of ``box``; 0 outside. None when Python has to do it."""
+    lib = library()
+    if lib is None or prev.dtype != np.float32 or prev.ndim != 3 or not prev.size or affine.shape != (3, 2):
+        return None
+    x0, y0, x1, y1 = (int(v) for v in box)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    src = np.ascontiguousarray(prev)
+    move = np.array([*affine[:, 0], *affine[:, 1], *corner], np.float64)
+    out = np.empty((y1 - y0, x1 - x0, prev.shape[2]), np.float32)
+    sizes = prev.shape[1], x1 - x0, prev.shape[2], x0, y0
+    return out if _done(lib, "warp", lib.rushes_warp(*_view(src, _F32), *_view(out, _F32), *_view(move, _F64), *sizes)) else None
+
+
+def strand_evidence(
+    alpha: np.ndarray, rgb: np.ndarray, limits: tuple[float, float, float, float, float], reach: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """``picture.strands._evidence`` for a matte that has a subject. ``limits``: core, background, gap, fade, tolerance.
+    None when Python has to do it."""
+    lib = library()
+    if lib is None or alpha.dtype != np.float32 or rgb.dtype != np.float32 or rgb.shape[:2] != alpha.shape or not alpha.size:
+        return None
+    a, c = np.ascontiguousarray(alpha), np.ascontiguousarray(rgb)
+    ramp, support, known = np.empty(a.shape, np.float32), np.empty(a.shape, np.float32), np.empty(a.shape, bool)
+    views = *_view(a, _F32), *_view(c, _F32), *_view(ramp, _F32), *_view(support, _F32), *_view(known, _U8)
+    status = lib.rushes_strand_evidence(*views, *_view(np.array(limits, np.float64), _F64), a.shape[1], reach)
+    return (ramp, support, known) if _done(lib, "strand_evidence", status) else None
+
+
+def strand_thin(matte: np.ndarray, part: np.ndarray, corner: tuple[int, int], low: int) -> np.ndarray | None:
+    """A copy of the 16-bit ``matte``, times ``part`` from ``corner`` (y, x) on wherever it is below ``low``. None when
+    Python has to do it."""
+    lib = library()
+    if lib is None or matte.dtype != np.uint16 or part.dtype != np.float32 or not part.size:
+        return None
+    out, p = np.array(matte, order="C"), np.ascontiguousarray(part)
+    sizes = matte.shape[1], part.shape[1], int(corner[1]), int(corner[0]), low
+    return out if _done(lib, "strand_thin", lib.rushes_strand_thin(*_view(out, _U16), *_view(p, _F32), *sizes)) else None
+
+
+T = TypeVar("T", np.ndarray, tuple[np.ndarray, ...])
+
+
+def _gap(got: np.ndarray, want: np.ndarray) -> float:
+    off = np.abs(np.asarray(got, np.float64) - np.asarray(want, np.float64))
+    return float(np.max(off, where=~(np.isnan(got) & np.isnan(want)), initial=0.0))
+
+
+def pick(name: str, compiled: Callable[[], T | None], python: Callable[[], T]) -> T:
+    """The answer of the version ``RUSHES_NATIVE`` asks for: one array, or several."""
     m = mode()
     got = None if m == "off" else compiled()
     if got is not None and m != "shadow":
         return got
     want = python()
     if got is not None:
-        gap = float(np.max(np.abs(np.asarray(got, np.float64) - want), initial=0.0))
+        gap = max(map(_gap, got, want)) if isinstance(got, tuple) else _gap(got, want)
         with _lock:
             differences[name] = max(differences.get(name, 0.0), gap)
     return want

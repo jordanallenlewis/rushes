@@ -1,0 +1,167 @@
+namespace rushes_screen
+
+/// The longest request, as long as Rushes sends to a program it manages.
+const MAX_LINE: u64 = 1048576
+/// Frames between two progress lines.
+const REPORT: u64 = 32
+/// The name Blood gives standard output in an error.
+const STDOUT: str = "<stdout>"
+
+const MANIFEST: str = r#"{"ok": true, "manifest": {"id": "qa_alpha/screen-blood", "family": "qa_alpha", "version": "1.0.0", "licence": "Apache-2.0", "isolation": "subprocess", "backends": ["cpu"], "params_schema": {"type": "object", "additionalProperties": false, "properties": {}}, "weights": [], "unit": "whole", "overlap_s": 0.0, "mem_gb": 1.0}}"#
+
+fn say(line: str) needs { std.sys.Stdio } fails { Gone, std.sys.IoError } {
+    try { std.sys.Stdio.write_out_no_sigpipe("$line\n")? } catch {
+        std.sys.IoError { kind, path } => { if kind is .BrokenPipe { fail Gone {} } else { fail std.sys.IoError { kind, path } } },
+    }
+}
+
+/// Append `len` bytes of the file from `at` to `data`, which is emptied first. False when the file ends before.
+fn read_part(fd: std.os.Fd, at: u64, len: u64, mut data: std.bytes.Bytes) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    data.clear()
+    std.sys.Fs.read_at(fd, at, len, mut data)? == len
+}
+
+/// The header at `at`, with a size this program takes and all its pixels in the file.
+fn frame_at(fd: std.os.Fd, at: u64, size: u64, mut data: std.bytes.Bytes) -> pgm.Header needs { std.sys.Fs } fails { Refusal, std.sys.IoError } {
+    let _ = read_part(fd, at, std.num.min(pgm.HEADER, size - at), mut data)?
+    let .Some(f) = pgm.header(data) else { fail bad("alpha is not a file of 16-bit PGM frames") }
+    if f.w == 0 || f.h == 0 || f.w > holes.MAX_SIDE || f.h > holes.MAX_SIDE || f.w * f.h > holes.MAX_PIXELS {
+        fail bad("alpha has frames of ${f.w}x${f.h}, which is not a size this program takes")
+    }
+    if size - at < f.pixels + 2 * f.w * f.h { fail bad("alpha ends in the middle of a frame") }
+    f
+}
+
+fn crops_in(boxes: Option<Vec<Box4>>, h: u64, w: u64) -> Option<Vec<holes.Crop>> {
+    let .Some(list) = boxes else { return .None }
+    let out: Vec<holes.Crop> = []
+    for b in list {
+        let (y0, y1) = slice_of(b.y, b.h, h)
+        let (x0, x1) = slice_of(b.x, b.w, w)
+        out.push(holes.Crop { y0, y1, x0, x1 })
+    }
+    .Some(move out)
+}
+
+/// The frames of the open file that cannot fail. A file with fewer frames than asked for ends the list early, as in Python.
+fn screen(ask: Ask, fd: std.os.Fd) -> Vec<u64> needs { std.sys.Fs, std.sys.Stdio } fails { Refusal, Gone, std.sys.IoError } {
+    let stat = std.sys.Fs.stat_fd(fd)?
+    if !(stat.kind is .File) || stat.len == 0 { fail bad("alpha is not a file of 16-bit PGM frames") }
+    let data = std.bytes.Bytes.new()
+    let first = frame_at(fd, 0, stat.len, mut data)?
+    let desk = holes.Desk.new(first.h, first.w)
+    let clear: Vec<u64> = []
+    let at: u64 = 0
+    let index: u64 = 0
+    while index < ask.f1 && at < stat.len {
+        let f = frame_at(fd, at, stat.len, mut data)?
+        if f.w != first.w || f.h != first.h { fail bad("alpha has frames of more than one size") }
+        let bytes = 2 * f.w * f.h
+        if index >= ask.f0 {
+            if !read_part(fd, at + f.pixels, bytes, mut data)? { fail bad("alpha ends in the middle of a frame") }
+            let levels = data.view_of()
+            for i in 0..f.w * f.h { desk.kinds[i] = holes.kind_of(std.bytes.load_u16_be(levels, 2 * i)) }
+            let done = index - ask.f0
+            if holes.clears(mut desk, crops_in(ask.visible[done], f.h, f.w)) { clear.push(index) }
+            if (done + 1) % REPORT == 0 {
+                let part = (done + 1).to_f64() / (ask.f1 - ask.f0).to_f64()
+                say("{\"progress\": $part}")?
+            }
+        }
+        at += f.pixels + bytes
+        index += 1
+    }
+    move clear
+}
+
+fn open_and_screen(ask: Ask) -> Vec<u64> needs { std.sys.Fs, std.sys.Stdio } fails { Refusal, Gone, std.sys.IoError } {
+    let fd = std.sys.Fs.open(ask.alpha, .ReadNonBlock)? // a pipe must not hold it up
+    defer std.sys.Fs.close_quiet(move fd)
+    screen(ask, fd)?
+}
+
+fn run(msg: std.json.DocNode) needs { std.sys.Fs, std.sys.Stdio } fails { Refusal, Gone, std.sys.IoError } {
+    let .Some(req) = msg.get("req") else { fail bad("the request has no req") }
+    if !is_cpu(msg) { fail Refusal { kind: "unavailable", message: "this program runs on the processor only" } }
+    let ask = ask_of(req)?
+    let clear = try { open_and_screen(ask)? } catch {
+        std.sys.IoError { kind, path } => { if path == STDOUT { fail std.sys.IoError { kind, path } } else { fail bad("cannot read alpha: $kind") } },
+        _ => ?,
+    }
+    let names = std.text.join([std.text.show(i) for i in clear], ", ")
+    say("{\"ok\": true, \"res\": {\"clear\": [$names]}}")?
+}
+
+fn is_cpu(msg: std.json.DocNode) -> bool {
+    let .Some(b) = msg.get("backend") else { return false }
+    (b.as_str() ?? "") == "cpu"
+}
+
+fn protocol(message: str) -> Refusal { Refusal { kind: "protocol", message: message.clone() } }
+
+/// Answer one request line.
+fn answer(line: [u8]) needs { std.sys.Fs, std.sys.Stdio } fails { Refusal, Gone, std.sys.IoError } {
+    let doc = try { std.json.Doc.parse_bytes(line)? } catch { std.json.Bad { .. } => { fail protocol("the request is not JSON") } }
+    let msg = doc.root()
+    let .Some(version) = msg.get("rushes_engine") else { fail protocol("the request has no rushes_engine") }
+    if (version.as_u64() ?? 0) != 1 { fail protocol("this program speaks version 1 of the protocol") }
+    let .Some(node) = msg.get("op") else { fail protocol("the request has no op") }
+    let op = node.as_str() ?? ""
+    if op == "manifest" {
+        say(MANIFEST)?
+    } else if op == "probe" {
+        say("{\"ok\": true, \"available\": ${is_cpu(msg)}}")?
+    } else if op == "run" {
+        run(msg)?
+    } else {
+        fail protocol("unknown op")
+    }
+}
+
+/// Send the refusal as the protocol's error line.
+fn refuse(r: Refusal) needs { std.sys.Stdio } fails { Gone, std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    std.json.push_str(mut out, r.message)
+    let text = out.to_str() ?? "\"\""
+    say("{\"ok\": false, \"error\": {\"kind\": \"${r.kind}\", \"message\": $text}}")?
+}
+
+/// One line in, one result out. Nothing on stdin means nobody asks.
+fn serve() needs { std.sys.Fs, std.sys.Stdio } fails { Gone, std.sys.IoError } {
+    let input = std.io.StdinLineReader.new(std.io.Options.bounded(MAX_LINE))
+    try {
+        let line = input.next_line_bytes()?
+        if line is .Some(l) { answer(l)? }
+    } catch {
+        Refusal { kind, message } => refuse(Refusal { kind, message })?,
+        std.io.TooLong { .. } => refuse(protocol("the request is longer than $MAX_LINE bytes"))?,
+        _ => ?,
+    }
+}
+
+/// The program's exit status.
+fn start() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { Gone, std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() == 0 {
+        serve()?
+        return 0
+    }
+    if args[0] == "--licence" {
+        say("rushes-engine-screen-blood is part of Rushes: Apache-2.0, https://github.com/jordanallenlewis/rushes")?
+        return 0
+    }
+    std.sys.Stdio.eprintln("Rushes starts this program and sends one JSON line on stdin. --licence prints its licence.")
+    2
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv } {
+        try { start()? } catch {
+            Gone {} => 0, // nobody is listening any more
+            std.sys.IoError { kind, path } => {
+                std.sys.Stdio.eprintln("$path: $kind")
+                1
+            },
+        }
+    }
+}

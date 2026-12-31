@@ -32,5 +32,6 @@ memory errors has known gaps, and its Windows version is experimental.
 
 ## Consequences
 - Moved functions are maintained twice until gate B, and a change to one version needs the same change in the other.
-- With the switch on, a matte can differ from Python's in the last bits. Before `auto` becomes the default, the
-  matte's cache key has to name the version that made it, or one film could mix both.
+- With the switch on, a matte can differ from Python's in the last bits. Its cache key therefore names the library that
+  made it, so stored and new parts of one film come from one version. A single call that fails still falls back to
+  Python, within the accepted difference.

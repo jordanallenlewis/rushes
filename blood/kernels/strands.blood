@@ -1,0 +1,176 @@
+namespace rushes_kernels.strands
+
+/// The numbers of rushes.picture.strands for the working size. `reach` is in pixels to each side.
+@derive(Copy)
+pub struct Limits { pub core: f32, pub background: f32, pub gap: f64, pub fade: f64, pub reach: u64, pub tolerance: f32 }
+
+// The loops over one row are functions of their own: with whole rows as arguments they run on eight values at a time.
+
+fn keep_smaller(mut to: [f32], other: [f32]) {
+    for x in 0..to.len() { to[x] = std.f32.min(to[x], other[x]) }
+}
+
+fn smaller_of(a: [f32], b: [f32], mut to: [f32]) {
+    for x in 0..to.len() { to[x] = std.f32.min(a[x], b[x]) }
+}
+
+/// `line` becomes, from every place on, the smallest of `count` values. `line` ends with enough infinities.
+fn smallest_along(mut line: Vec<f32>, mut spare: Vec<f32>, count: u64) {
+    let n = line.len()
+    let have: u64 = 1
+    while have < count {
+        let step = std.num.min(have, count - have)
+        smaller_of(line[0..n - step], line[step..n], mut spare[0..n - step])
+        for x in n - step..n { spare[x] = line[x] }
+        std.mem.swap(mut line, mut spare)
+        have += step
+    }
+}
+
+/// `field` (rows of `w`) becomes the smallest value of the square that reaches `r` pixels to every side.
+fn smallest_around(mut field: [f32], w: u64, r: u64) {
+    let h = field.len() / w
+    let count = 2 * r + 1
+    let line: Vec<f32> = Vec.filled(w + 2 * r, std.f32.INFINITY)
+    let spare: Vec<f32> = Vec.filled(w + 2 * r, std.f32.INFINITY)
+    // Rows as they come out of the first pass, with `r` empty rows above and below.
+    let rows: Vec<Vec<f32>> = Vec.with_capacity<Vec<f32>>(h + 2 * r)
+    for _ in 0..r { rows.push(Vec.filled(w, std.f32.INFINITY)) }
+    for y in 0..h {
+        std.slice.fill(mut line[0..r], std.f32.INFINITY)
+        let _ = std.slice.copy_from(mut line[r..r + w], field[y * w..y * w + w])
+        std.slice.fill(mut line[r + w..w + 2 * r], std.f32.INFINITY)
+        smallest_along(mut line, mut spare, count)
+        rows.push(line[0..w].to_vec())
+    }
+    for _ in 0..r { rows.push(Vec.filled(w, std.f32.INFINITY)) }
+    let have: u64 = 1
+    while have < count {
+        let step = std.num.min(have, count - have)
+        for y in 0..rows.len() - step {
+            let own = std.mem.take(mut rows[y])
+            keep_smaller(mut own, rows[y + step])
+            rows[y] = move own
+        }
+        have += step
+    }
+    for y in 0..h { let _ = std.slice.copy_from(mut field[y * w..y * w + w], rows[y]) }
+}
+
+/// One row further from the core: `last` counts the rows, up to `far`, and `up` keeps the smaller count.
+@overflow(wrap)
+fn count_row(alpha: [f32], core: f32, far: u32, mut last: [u32], mut up: [u32]) {
+    for x in 0..up.len() {
+        let next = std.num.min(last[x] + 1, far)
+        last[x] = if alpha[x] >= core { 0 } else { next }
+        up[x] = std.num.min(up[x], last[x])
+    }
+}
+
+@overflow(wrap)
+fn nearer(mut best: [u32], line: [u32], add: u32) {
+    for x in 0..best.len() { best[x] = std.num.min(best[x], line[x] + add) }
+}
+
+@overflow(wrap)
+fn squares(rows: [u32], far: u32, none: u32, mut to: [u32]) {
+    for x in 0..to.len() {
+        let v = rows[x]
+        to[x] = if v < far { v * v } else { none }
+    }
+}
+
+/// How far each pixel is into the zone where a strand needs support: 0 up to `gap` pixels from the core, 1 from
+/// `gap + fade` on.
+fn ramp_of(alpha: [f32], mut ramp: [f32], w: u64, l: Limits) {
+    let h = alpha.len() / w
+    let far = (l.gap + l.fade).to_u64() + 2
+    let most = far.to_u32()
+    let none = 2 * most * most
+    let up: Vec<u32> = Vec.filled(alpha.len(), most)
+    let last: Vec<u32> = Vec.filled(w, most)
+    for y in 0..h {
+        let at = y * w
+        count_row(alpha[at..at + w], l.core, most, mut last, mut up[at..at + w])
+    }
+    std.slice.fill(mut last, most)
+    for back in 0..h {
+        let at = (h - 1 - back) * w
+        count_row(alpha[at..at + w], l.core, most, mut last, mut up[at..at + w])
+    }
+    // The fade for every squared distance that can be inside it.
+    let table: Vec<f32> = [
+        std.num.clamp((std.f64.sqrt(q.to_f64()) - l.gap) / l.fade, 0.0, 1.0).to_f32() for q in 0..none.to_u64() + 1
+    ]
+    table[none.to_u64()] = 1.0
+    let line: Vec<u32> = Vec.filled(w + 2 * far, none)
+    let best: Vec<u32> = Vec.filled(w, none)
+    for y in 0..h {
+        squares(up[y * w..y * w + w], most, none, mut line[far..far + w])
+        std.slice.fill(mut best, none)
+        for k in 0..2 * far + 1 {
+            let away = if k < far { far - k } else { k - far }
+            nearer(mut best, line[k..k + w], (away * away).to_u32())
+        }
+        let to = y * w
+        for x in 0..w { ramp[to + x] = table[best[x].to_u64()] }
+    }
+}
+
+/// One channel: `field` gets its values where the matte shows background, else infinity.
+fn background_of(alpha: [f32], one: [f32], limit: f32, sign: f32, mut field: [f32]) {
+    for i in 0..field.len() { field[i] = if alpha[i] < limit { sign * one[i] } else { std.f32.INFINITY } }
+}
+
+/// `support` keeps the larger of itself and how far `one` lies below the smallest value around it.
+fn excess(field: [f32], one: [f32], sign: f32, mut support: [f32]) {
+    for i in 0..support.len() { support[i] = std.f32.max(support[i], field[i] - sign * one[i]) }
+}
+
+/// For every pixel of `alpha` (rows of `w`, with a subject somewhere) the ramp, how far its colour lies outside the
+/// colours of the background around it (0..1), and whether there is any background around it.
+/// False when the sizes do not fit together.
+pub fn evidence(alpha: [f32], rgb: [f32], mut ramp: [f32], mut support: [f32], mut known: [u8], w: u64, l: Limits) -> bool {
+    let n = alpha.len()
+    if w == 0 || w > 65536 || n % w != 0 || n / w > 65536 || n == 0 { return false }
+    if rgb.len() == 0 || rgb.len() % n != 0 || ramp.len() != n || support.len() != n || known.len() != n { return false }
+    if l.reach > 1024 || !(l.gap >= 0.0 && l.gap <= 1000.0) || !(l.fade > 0.0 && l.fade <= 1000.0) { return false }
+    let c = rgb.len() / n
+    ramp_of(alpha, mut ramp, w, l)
+    std.slice.fill(mut support, 0.0)
+    std.slice.fill(mut known, 1)
+    let field: Vec<f32> = Vec.filled(n, 0.0)
+    let one: Vec<f32> = Vec.filled(n, 0.0)
+    for j in 0..c {
+        for i in 0..n { one[i] = rgb[i * c + j] }
+        // The largest value is the smallest of the negative ones.
+        for sign in [1.0f32, -1.0f32] {
+            background_of(alpha, one, l.background, sign, mut field)
+            smallest_around(mut field, w, l.reach)
+            excess(field, one, sign, mut support)
+        }
+        for i in 0..n { if !(std.f32.abs(field[i]) < std.f32.INFINITY) { known[i] = 0 } }
+    }
+    for i in 0..n {
+        let part = std.num.clamp(support[i] / l.tolerance, 0.0, 1.0)
+        support[i] = if known[i] == 0 { 1.0 } else { part }
+    }
+    true
+}
+
+/// Take `part` (0..1, rows of `part_w`) times the matte into `out` (rows of `w`) from pixel (`x0`, `y0`) on, wherever
+/// the matte is below `low`. False when the sizes do not fit together.
+pub fn thin(mut out: [u16], part: [f32], w: u64, part_w: u64, x0: u64, y0: u64, low: u32) -> bool {
+    if w == 0 || part_w == 0 || w > 65536 || part_w > w || x0 > w - part_w || out.len() % w != 0 { return false }
+    let h = part.len() / part_w
+    if part.len() != h * part_w || h > out.len() / w || y0 > out.len() / w - h { return false }
+    for y in 0..h {
+        let from = (y0 + y) * w + x0
+        for x in 0..part_w {
+            let v = out[from + x]
+            let less = std.f32.round_ties_even(part[y * part_w + x] * v.to_f32()).to_u16()
+            out[from + x] = if v.to_u32() < low { less } else { v }
+        }
+    }
+    true
+}

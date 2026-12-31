@@ -35,6 +35,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from .. import native
+
 if TYPE_CHECKING:
     from . import pockets
 
@@ -123,14 +125,18 @@ def _background(pictures: Iterable[np.ndarray], alphas: Iterable[np.ndarray]) ->
     The matte of a frame that lost a hand calls the hand background too. The median outvotes those few frames."""
     from scipy.ndimage import binary_dilation  # noqa: PLC0415
 
-    stack = []
+    stack, hide = [], []
     for picture, alpha in zip(pictures, alphas):
-        x = picture.copy()
-        x[binary_dilation(alpha > BACKGROUND_ALPHA, iterations=2)] = np.nan
-        stack.append(x)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)  # a pixel that never was background is NaN, as wanted
-        return np.nanmedian(np.stack(stack), axis=0)
+        stack.append(picture)
+        hide.append(binary_dilation(alpha > BACKGROUND_ALPHA, iterations=2))
+    seen, hidden = np.stack(stack), np.stack(hide)
+
+    def python() -> np.ndarray:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # a pixel that never was background is NaN, as wanted
+            return np.nanmedian(np.where(hidden[..., None], np.float32(np.nan), seen), axis=0)
+
+    return native.pick("median", lambda: native.median(seen, hidden), python)
 
 
 def _distance(a: np.ndarray, b: np.ndarray) -> np.ndarray:

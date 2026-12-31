@@ -18,14 +18,23 @@ newer, and FFmpeg, the model libraries, HyperFrames and Node as separate tools. 
 - [x] Builds and passes on Linux x86-64 and Windows x86-64
 - [ ] A build on a Mac
 - [ ] Profile the sample take, a 10-minute 1080p take and a 4K take with a matte. Rank functions by time in Python and NumPy
-- [ ] A CI job that builds the library on Linux and runs `tests/test_native.py`
-- [ ] The version that made a matte in its cache key
+- [x] A CI job that builds the library on Linux and runs `tests/test_native.py` (`.github/workflows/blood.yml`)
+- [x] The version that made a matte in its cache key: the library's content, on this computer or on the worker that
+      made it. With `off` and `shadow` the keys are the ones from before
 - [ ] Full takes in `shadow`, with the largest difference written down
 
 ### 2. More maths, and one engine
-- [ ] The rest of `MattePost`: the full-resolution half of the guided filter, feather, the 16-bit step
+- [x] The rest of `MattePost`: the full-resolution half of the guided filter (no difference), feather and the 16-bit step
+      (at most 1 level of 65,535)
+- [x] The median over time in `picture/plate.py` and `picture/dropout.py` (no difference): the two functions that took the
+      most Python time on an interview
+- [x] Growing a mask by a round distance in `picture/plate.py` and `picture/skin.py` (no difference)
+- [x] The last change layer moved with the face in `stages/skin.py`, which measures shimmer (no difference)
+- [x] The strands the picture does not support, in `picture/strands.py` (no difference)
 - [ ] What the profile puts next, one function per change. Candidates: `picture/pockets.py`, `picture/dropout.py`, `audio/beats.py`
-- [ ] One whole `rushes-engine-<id>` in Blood that passes `rushes.testing.engine_contract`
+- [x] One whole `rushes-engine-<id>` in Blood that passes `rushes.engines.testing.engine_contract`:
+      `qa_alpha/screen-blood`, which says which frames of a matte cannot fail the check for holes. No accepted difference
+- [ ] The check for holes can use it: Rushes hands it the matte as PGM frames when a taste chooses it
 - [ ] Built libraries in an optional package, with their hashes in `components/registry.yaml`
 - [ ] `auto` as the default, one system at a time, after a release in `shadow`
 

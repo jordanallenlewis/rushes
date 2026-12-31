@@ -254,6 +254,28 @@ def _temporal_tiles_python(
     return np.clip(last + w * delta, 0.0, 1.0).astype(np.float32, copy=False)
 
 
+def _gauss_weights(px: float, rad: int) -> np.ndarray:
+    """The weights of `gaussian_filter` (sigma ``px``, radius ``rad``); a single 1 without a radius."""
+    w = np.exp(-0.5 * (np.arange(-rad, rad + 1) / px) ** 2) if rad else np.ones(1)
+    return (w / w.sum()).astype(np.float32)
+
+
+def _soft_tiles(x: np.ndarray, px: float, rad: int, side: int) -> np.ndarray:
+    """`feather` and `_quant` of a stack of tiles that carry ``rad`` more pixels on every side."""
+    return native.pick(
+        "soften",
+        lambda: native.soften(x, _gauss_weights(px, rad), side),
+        lambda: _soft_tiles_python(x, px, rad, side),
+    )
+
+
+def _soft_tiles_python(x: np.ndarray, px: float, rad: int, side: int) -> np.ndarray:
+    if px > 0:
+        g = _gauss_tiles(x, px, rad)
+        x = np.clip(g[:, rad : rad + side, rad : rad + side], 0.0, 1.0).astype(np.float32, copy=False)
+    return _quant(x)
+
+
 def _quant(a: np.ndarray) -> np.ndarray:
     """`rushes.engines.matte.write_alpha`'s quantisation of a 0..1 float map to uint16."""
     return np.rint(np.clip(a, 0.0, 1.0) * 65535.0).astype("<u2")
@@ -415,6 +437,48 @@ class MattePost:
         g = self._gather(img, ry, cx)
         return g if img.ndim == 2 else _luma_rgb(g)
 
+    def _guided_tiles(
+        self, maps: np.ndarray, keys: list[tuple[int, int]], iy: np.ndarray, ix: np.ndarray, light: np.ndarray
+    ) -> np.ndarray:
+        """The full-resolution half of `guided_upsample` for a stack of tiles, from the low-resolution maps and the luma."""
+        if not self.interp:
+            return self._apply(maps[iy[:, :, None], ix[:, None, :]], light)
+        rows, cols = (self.r0[iy], self.r1[iy], self.rw[iy]), (self.c0[ix], self.c1[ix], self.cw[ix])
+        return native.pick(
+            "enlarge",
+            lambda: native.enlarge(maps, light, rows, cols),
+            lambda: self._apply(self._enlarge_python(maps, keys, rows, cols), light),
+        )
+
+    def _enlarge_python(self, maps: np.ndarray, keys: list[tuple[int, int]], rows: native.Taps, cols: native.Taps) -> np.ndarray:
+        """`_resize` of the maps for the tiles only: the column pass on the low-res rows a tile reads, then the row pass."""
+        (r0, r1, rw), (c0, c1, cw) = rows, cols
+        lh, lw = maps.shape[:2]
+        start = self._rwin[[i for i, _ in keys], 0]
+        K = int((self._rwin[[i for i, _ in keys], 1] - start).max()) + 1
+        wr = np.minimum(start[:, None] + np.arange(K), lh - 1)[:, :, None]  # (n, K, 1)
+        flat4 = maps.reshape(-1, 4)
+        col = np.take(flat4, wr * lw + c0[:, None, :], axis=0)  # (n, K, T, 4)
+        d = np.take(flat4, wr * lw + c1[:, None, :], axis=0)
+        d -= col
+        d *= cw[:, None, :, None]
+        col += d
+        n, T = col.shape[0], col.shape[2]
+        lines = col.reshape(n * K, T * 4)  # whole rows: a row take (take_along_axis is 20x slower here)
+        base = (np.arange(n) * K - start)[:, None]
+        top = np.take(lines, (r0 + base).ravel(), axis=0).reshape(n, -1, T, 4)  # (n, T, T, 4)
+        bot = np.take(lines, (r1 + base).ravel(), axis=0).reshape(n, -1, T, 4)
+        bot -= top
+        bot *= rw[:, :, None, None]
+        top += bot
+        return top
+
+    @staticmethod
+    def _apply(m: np.ndarray, light: np.ndarray) -> np.ndarray:
+        """The filter's line for each pixel, kept between the least and greatest matte value around it."""
+        q = m[..., 0] * light + m[..., 1]
+        return np.clip(q, m[..., 2], m[..., 3]).astype(np.float32, copy=False)
+
     def _mask(self, keys: list[tuple[int, int]]) -> np.ndarray:
         """Per tile, the mask of its pixels inside the frame (border tiles are padded)."""
         T, (H, W) = self.tile, self.hi
@@ -489,35 +553,10 @@ class MattePost:
             s0, k0_ = time.perf_counter(), time.thread_time()
             ry, cx = self._idx(chunk, h)
             iy, ix = (ry[:, h : h + self.tile], cx[:, h : h + self.tile]) if h else (ry, cx)
-            if self.interp:  # `_resize`: the column pass on the low-res rows a tile reads, then the row pass
-                lh, lw = maps.shape[:2]
-                start = self._rwin[[i for i, _ in chunk], 0]
-                K = int((self._rwin[[i for i, _ in chunk], 1] - start).max()) + 1
-                wr = np.minimum(start[:, None] + np.arange(K), lh - 1)[:, :, None]  # (n, K, 1)
-                c0, c1, cw = self.c0[ix][:, None, :], self.c1[ix][:, None, :], self.cw[ix][:, None, :, None]
-                flat4 = maps.reshape(-1, 4)
-                col = np.take(flat4, wr * lw + c0, axis=0)  # (n, K, T, 4)
-                d = np.take(flat4, wr * lw + c1, axis=0)
-                d -= col
-                d *= cw
-                col += d
-                n, T = col.shape[0], col.shape[2]
-                rows = col.reshape(n * K, T * 4)  # whole rows: a row take (take_along_axis is 20x slower here)
-                base = (np.arange(n) * K - start)[:, None]
-                top = np.take(rows, (self.r0[iy] + base).ravel(), axis=0).reshape(n, -1, T, 4)  # (n, T, T, 4)
-                bot = np.take(rows, (self.r1[iy] + base).ravel(), axis=0).reshape(n, -1, T, 4)
-                bot -= top
-                bot *= self.rw[iy][:, :, None, None]
-                top += bot
-                m = top
-            else:
-                m = maps[iy[:, :, None], ix[:, None, :]]
             if maps.ndim == 2:
-                at = m  # push_guided supplies alpha directly
+                at = maps[iy[:, :, None], ix[:, None, :]]  # push_guided supplies alpha directly
             else:
-                lt = self._lum(l, iy, ix)
-                q = m[..., 0] * lt + m[..., 1]
-                at = np.clip(q, m[..., 2], m[..., 3]).astype(np.float32, copy=False)
+                at = self._guided_tiles(maps, chunk, iy, ix, self._lum(l, iy, ix))
             s1, k1_ = time.perf_counter(), time.thread_time()
             at = np.clip(at, 0.0, 1.0)  # temporal_filter's own clip (a no-op here, kept for parity)
             if first:
@@ -570,12 +609,7 @@ class MattePost:
             hf = self.rad
             ry, cx = self._idx(chunk, hf)
             blk = self._gather(out, ry, cx)
-            if self.px > 0:
-                g = _gauss_tiles(blk, self.px, hf)
-                ft = np.clip(g[:, hf : hf + self.tile, hf : hf + self.tile], 0.0, 1.0).astype(np.float32, copy=False)
-            else:
-                ft = blk
-            self._put(q16, chunk, _quant(ft))
+            self._put(q16, chunk, _soft_tiles(blk, self.px, hf, self.tile))
             return time.perf_counter() - s0, time.thread_time() - k0_
 
         done = self._chunked(stage2, todo2)

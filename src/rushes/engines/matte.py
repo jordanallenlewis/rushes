@@ -54,6 +54,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 
+from .. import native
 from ..events import tick
 from ..ffpipe import Pipe
 from ..media import MEDIA_INPUT, conformed_read, fps_rational, probe_media, video_stream
@@ -63,11 +64,12 @@ from ..picture.pockets import POCKET_VERSION
 from ..picture.strands import STRAND_VERSION, drop_strands
 from ..timeline import TAIL_CLONE
 from .face import display_size
-from .ports import EngineCtx, EngineError, FnEngine, Manifest, Port
+from .ports import MADE_BY, EngineCtx, EngineError, FnEngine, Manifest, Port
 
 if TYPE_CHECKING:
     from ..picture.best_edge import Crops
 
+MADE_BY["matte"] = native.made_by
 ALPHA_PIX_FMT = "gray16le"
 FEATHER_PX_AT_1080P = 0.8  # Gaussian sigma in px at 1920 px wide; scaled to the rush width
 GUIDED_EPS = 1e-3  # guided filter regularisation on 0..1 luma (smaller follows weaker edges)

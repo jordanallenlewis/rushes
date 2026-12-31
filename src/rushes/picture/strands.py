@@ -29,6 +29,8 @@ from __future__ import annotations
 import numpy as np
 from scipy import ndimage as ndi
 
+from .. import native
+
 STRAND_VERSION = 1  # cache boundary: bump when a kept alpha can change
 STRAND_ALPHA = 0.5  # at or above: the subject's core; below: a candidate
 BACKGROUND_ALPHA = 0.02  # below: visible background, the colour reference
@@ -89,6 +91,21 @@ def _evidence(alpha: np.ndarray, rgb: np.ndarray, width: int) -> tuple[np.ndarra
     if not core.any():
         z = np.zeros(alpha.shape, np.float32)
         return z, np.ones_like(z), np.zeros(alpha.shape, bool)
+    # At least 1.5 px of untouched soft edge and a 2 px fade at any working size: the matte's own feather and upsampling
+    # band never gets narrower than that.
+    gap, fade = max(STRAND_GAP_PX * s, 1.5), max(STRAND_RAMP_PX * s, 2.0)
+    r = max(2, round(STRAND_REACH_PX * s))
+    limits = STRAND_ALPHA, BACKGROUND_ALPHA, gap, fade, STRAND_TOL
+    return native.pick(
+        "strand_evidence",
+        lambda: native.strand_evidence(alpha, rgb, limits, r),
+        lambda: _evidence_python(alpha, rgb, core, gap, fade, r),
+    )
+
+
+def _evidence_python(
+    alpha: np.ndarray, rgb: np.ndarray, core: np.ndarray, gap: float, fade: float, r: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     if _cv2 is None:
         dist = ndi.distance_transform_edt(~core)
     else:
@@ -96,13 +113,9 @@ def _evidence(alpha: np.ndarray, rgb: np.ndarray, width: int) -> tuple[np.ndarra
         # distance before taking scipy's double-precision root inside the ramp.
         d = _cv2.distanceTransform((~core).astype(np.uint8), _cv2.DIST_L2, _cv2.DIST_MASK_PRECISE)
         dist = np.sqrt(np.rint(d * d).astype(np.float64))
-    # At least 1.5 px of untouched soft edge and a 2 px fade at any working size: the matte's own feather and upsampling
-    # band never gets narrower than that.
-    gap, fade = max(STRAND_GAP_PX * s, 1.5), max(STRAND_RAMP_PX * s, 2.0)
     ramp = np.clip((dist - gap) / fade, 0.0, 1.0).astype(np.float32)
     ramp[core] = 0.0
     bg = alpha < BACKGROUND_ALPHA
-    r = max(2, round(STRAND_REACH_PX * s))
     size = (2 * r + 1, 2 * r + 1)
     kernel = np.ones(size, np.uint8)
     excess = np.zeros(alpha.shape, np.float32)
@@ -189,12 +202,21 @@ def drop_strands(alpha_u16: np.ndarray, rgb: np.ndarray) -> np.ndarray:
     found = _drop_box(q, rgb)
     if found is None:
         return q
-    (Y0, Y1, X0, X1), part = found
+    (y0, _, x0, _), part = found
+    low = round(STRAND_ALPHA * 65535)
+    return native.pick(
+        "strand_thin",
+        lambda: native.strand_thin(q, part, (y0, x0), low),
+        lambda: _thin_python(q, *found, low),
+    )
+
+
+def _thin_python(q: np.ndarray, where: tuple[int, int, int, int], part: np.ndarray, limit: int) -> np.ndarray:
+    Y0, Y1, X0, X1 = where
     out = q.copy()
     box = q[Y0:Y1, X0:X1]
-    low = box < np.uint16(round(STRAND_ALPHA * 65535))
-    part *= box
-    np.rint(part, out=part)
+    low = box < np.uint16(limit)
+    part = np.rint(part * box)
     np.copyto(out[Y0:Y1, X0:X1], part, where=low, casting="unsafe")
     return out
 

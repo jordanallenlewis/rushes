@@ -1,0 +1,25 @@
+namespace rushes_kernels.median
+
+test "hidden pictures do not count" {
+    let out: Vec<f32> = Vec.filled(2, 9.0)
+    // Three pictures of two pixels.
+    assert over_time([5.0, 1.0, 1.0, 2.0, 3.0, 9.0], [0, 0, 0, 0, 0, 1], mut out, 3, 2, 1, 0)
+    assert out[0] == 3.0 && out[1] == 1.5
+    assert over_time([5.0, 1.0], [1, 0], mut out, 1, 2, 1, 0)
+    assert std.f32.is_nan(out[0]) && out[1] == 1.0
+}
+
+test "sizes that do not fit are refused" {
+    let out: Vec<f32> = Vec.filled(2, 9.0)
+    assert !over_time([5.0], [0, 0], mut out, 1, 2, 1, 0)
+    assert !over_time([5.0, 1.0], [0, 0], mut out, 1, 2, 1, 1)
+    assert out[0] == 9.0
+}
+
+test "any number of pictures ends up in order" (seed: u64, mut random: std.Tape) {
+    let n = random.pick(40) + 1
+    let rows: Vec<Vec<f32>> = Vec.new()
+    for _ in 0..n { rows.push(Vec.filled(1, random.pick(50).to_f32())) }
+    sort(mut rows)
+    for i in 1..n { assert rows[i - 1][0] <= rows[i][0] }
+}

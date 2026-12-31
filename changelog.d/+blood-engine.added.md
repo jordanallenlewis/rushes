@@ -1,0 +1,1 @@
+The first engine written in Blood, `qa_alpha/screen-blood`, finds the frames of a cut-out that need no closer look for holes. It has to be built from source and no run uses it yet: see `blood/README.md`.

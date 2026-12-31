@@ -48,6 +48,7 @@ READERS = frozenset(
         "tests/test_apt_install.py",
         "tests/test_bench.py",
         "tests/test_best_tools.py",
+        "tests/test_blood_engine.py",
         "tests/test_bloodshot.py",
         "tests/test_brand.py",
         "tests/test_broll_text.py",
