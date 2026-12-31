@@ -2097,13 +2097,14 @@ def build_app(cfg: Config) -> Starlette:
             with contextlib.suppress(RushesError, ProfileError, OSError, ValueError):
                 changed = path.stat().st_mtime_ns
                 if (kept := drawn_kept.get(str(path))) is None or kept[0] != changed:
-                    values = _load_profile(name).values
+                    values = (prof := _load_profile(name)).values
                     mode, lock = start_mod.subtitles(values)
                     fit = str(values.get("picture.fit") or "pad")
                     extra = {
                         "length": start_mod.own_length(values),
                         "captionLock": lock,
                         "captions.mode": mode,
+                        "captions.decided": start_mod.captions_decided(prof),
                         "picture.fit": fit,
                         "camoverlay.style": values.get("camoverlay.style", "rounded") if values.get("camoverlay.enabled") else "",
                         "camoverlay.corner": values.get("camoverlay.corner", "auto"),

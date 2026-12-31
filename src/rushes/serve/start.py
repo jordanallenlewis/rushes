@@ -10,6 +10,8 @@ Invariants:
 - What the storyboard was made with is never overwritten by an older choice. Test: tests/test_start.py::test_words_changed_later_stay
 - Removing never deletes a recording. Test: tests/test_start.py::test_only_a_project_without_footage_is_removed
 - Setup choices are copied only at creation. Test: tests/test_setup_taste.py::test_defaults_are_a_snapshot
+- A style with captions of its own shows them until the person chooses; captions it only has from base.toml stay in the
+  Shorts of a wide video. Test: tests/test_start.py::test_a_style_with_its_own_captions_shows_them
 - Setup can suggest verified plugins without granting access. Test: tests/test_storyboard_plugins.py::test_setup_suggestions
 """
 
@@ -49,7 +51,8 @@ MARK = re.compile(r"[0-9a-f]{8,64}")  # what the page tells one file from anothe
 SENT = "uploads.json"  # name -> which file was sent as it
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
-# What goes together when a video has another shape than its style: the frame, and captions that fit into it.
+# What goes together when a video has another shape than its style: the frame, and Rushes' own captions in it. The
+# captions of a style are read against these numbers (``captions_in``).
 SHAPE_KEYS: dict[str, dict[str, Any]] = {
     "upright": {
         "render.width": 1080, "render.height": 1920, "picture.fit": "crop",
@@ -60,6 +63,9 @@ SHAPE_KEYS: dict[str, dict[str, Any]] = {
         "captions.max_chars": 32, "captions.size": 0.078, "captions.outline": 0.05, "captions.position": 0.879,
     },
 }  # fmt: skip
+TOP = 0.6  # captions that stand higher than this were put there on purpose, so they stay
+SIZE_MOST = {"upright": 0.088, "wide": 0.17}  # larger letters no longer hold a long word in one line
+CHARS_LEAST = 10
 BUSY_S = 120  # a partial file written to since then belongs to an upload that is going on
 SAY = "Changed what the video should be"
 
@@ -361,6 +367,46 @@ def subtitles(prof: Any) -> tuple[str, str]:
     return prof.get("captions.mode"), feedback.subtitle_lock(prof.get("locks"))
 
 
+def own_captions(prof: Any) -> bool:
+    """Whether the style itself says how its captions are. A file of Rushes that only repeats a value of base.toml does not."""
+    files = [str(f) for f in prof.chain]
+    usual = profiles.flatten(profiles._read(Path(files[-1])))  # noqa: SLF001
+    return any(
+        key.startswith("captions.")
+        and where in files[:-1]
+        and not (Path(where).is_relative_to(profiles.BUILTIN) and prof.values.get(key) == usual.get(key))
+        for key, where in prof.source.items()
+    )
+
+
+def captions_decided(prof: Any) -> bool:
+    """Whether captions stand in the video although nobody chose anything: the style has its own and does not turn them off."""
+    return prof.get("captions.mode") != "off" and prof.get("captions.burn") is not False and own_captions(prof)
+
+
+def captions_in(shape: str, prof: Any) -> dict[str, Any]:
+    """The style's captions in a frame of another shape: as much larger or smaller than Rushes' own as they are in the
+    style, in lines that fill as much of the width, and at the top when they stand there."""
+    to, own = SHAPE_KEYS[shape], SHAPE_KEYS[shape_of(prof)]
+
+    def of(key: str) -> float:
+        return float(prof.get(f"captions.{key}") or own[f"captions.{key}"])
+
+    size = min(to["captions.size"] * of("size") / own["captions.size"], SIZE_MOST[shape])
+    # letters across the frame, in frame widths: never more than in Rushes' own captions
+    style_tall = float(prof.get("render.height") or own["render.height"]) / float(prof.get("render.width") or own["render.width"])
+    own_fill = own["captions.max_chars"] * own["captions.size"] * own["render.height"] / own["render.width"]
+    filled = min(of("max_chars") * of("size") * style_tall / own_fill, 1.0)
+    chars = int(filled * to["captions.max_chars"] * to["captions.size"] / size + 0.5)
+    outline = prof.get("captions.outline")
+    return {
+        "captions.max_chars": max(CHARS_LEAST, chars),
+        "captions.size": round(size, 4),
+        "captions.outline": to["captions.outline"] if outline is None else outline,
+        "captions.position": of("position") if of("position") < TOP else to["captions.position"],
+    }
+
+
 def own_length(values: dict[str, Any]) -> int:
     """The length a style asks for itself, in seconds; 0: none."""
     return round(float(values.get("cut.selector_target_s") or 0)) if values.get("cut.selector", "off") != "off" else 0
@@ -371,7 +417,7 @@ def settings_of(doc: dict, prof: Any) -> dict[str, Any]:
     shape, length = doc.get("shape"), doc.get("length")
     if "shape" in (doc.get("likely") or ()) and doc.get("style") not in (None, getattr(prof, "name", None)):
         shape = None  # worked out for another style
-    out = dict(SHAPE_KEYS[shape]) if shape in SHAPES and shape != shape_of(prof) else {}
+    out = SHAPE_KEYS[shape] | captions_in(shape, prof) if shape in SHAPES and shape != shape_of(prof) else {}
     if length == 0 and float(prof.get("cut.selector_target_s", 0) or 0) > 0:
         out |= {"cut.selector": "off", "cut.selector_target_s": 0.0}  # picked by the person: the style's own length is off
     if length:
@@ -393,6 +439,8 @@ def apply(take: Path, prof: Any) -> None:
     if not lock and (choice or mode != "off") and _fresh(take, doc):
         upright = shape_of(values if "render.width" in values else prof) == "upright"
         patch = {"captions.mode": "off"} if choice == "off" else {"captions.burn": upright or choice == "on"}
+        if choice is None and captions_decided(prof):
+            patch = {"captions.burn": True}
         if mode == "off" and choice != "off":
             patch["captions.mode"] = "running"
         profiles.with_take_values(prof, patch, "Start")

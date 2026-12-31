@@ -148,6 +148,17 @@ it.each([
   expect(save.mock.calls[0][1]).not.toHaveProperty('subtitles');
 });
 
+it('shows On when the style has captions of its own, until the person chooses', async () => {
+  const { s, save } = await project();
+  s.styles = [{ ...s.styles![0], facts: { 'captions.mode': 'running', 'captions.burn': true, 'captions.decided': true } }];
+  expect(s.shapeNow).toBe('wide');
+  expect(s.subtitlesNow).toBe('on');
+  await s.settle();
+  expect(save.mock.calls[0][1]).not.toHaveProperty('subtitles');
+  s.choose({ subtitles: 'shorts' });
+  expect(s.subtitlesNow).toBe('shorts');
+});
+
 it('can opt in on an off style and switch to a locked style after saving', async () => {
   const { s, save } = await project(true, 'off');
   s.choose({ subtitles: 'on' });

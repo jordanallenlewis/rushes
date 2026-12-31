@@ -23,6 +23,7 @@ from rushes.cli import main
 from rushes.fonts import cell
 from rushes.pipeline import REGISTRY
 from rushes.scenes import make
+from rushes.serve import start as begin
 from rushes.stages.captions import _oklab, active_colour, relative_luminance
 from rushes.stages.cut import build_edl
 
@@ -365,6 +366,15 @@ def test_captions_read_on_a_phone_and_are_not_squeezed(styles, name):
     if p.get("shorts.enabled") and p.get("shorts.count"):
         upright = _squeeze(p, mine.get("captions.max_chars", 18), mine.get("captions.size", 0.056), 1080, 1920)
         assert upright >= 0.9
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_captions_fit_when_the_video_gets_the_other_shape(styles, name):
+    p = styles[name]
+    shape = "upright" if begin.shape_of(p) == "wide" else "wide"
+    put = begin.settings_of({"shape": shape}, p)
+    w, h = put["render.width"], put["render.height"]
+    assert _squeeze(p, put["captions.max_chars"], put["captions.size"], w, h) >= 0.9
 
 
 # ------------------------------------------------------------------------------------------------ no two alike

@@ -231,6 +231,49 @@ def test_a_shape_the_style_has_anyway_sets_no_dimensions(beach):
     assert start.settings_of({"shape": "wide"}, prof("short-vertical"))["render.width"] == 1920
 
 
+STARTERS = Path(__file__).parents[1] / "examples" / "styles"
+
+
+def starter(name):
+    return profiles.load(str(STARTERS / f"{name}.rushes-profile.toml"))
+
+
+def test_a_style_with_its_own_captions_shows_them(tmp_path):
+    """Nobody touched the choice, the video is wide: the style decides when it says anything about captions itself."""
+
+    def burned(prof):
+        take = tmp_path / start.create(tmp_path, "Talk.mp4")["take"]
+        start.apply(take, prof)
+        return edit_log.snapshot(take).get("profile/captions.burn")
+
+    def mine(name, text):
+        (tmp_path / f"{name}.toml").write_text(f'extends = "talking-head"\n{text}')
+        return profiles.load(str(tmp_path / f"{name}.toml"))
+
+    assert burned(starter("quick-tips")) is True
+    assert burned(mine("asked", "[captions]\nburn = true\n")) is True  # what base.toml says too, but here a person says it
+    assert burned(mine("quiet", "[captions]\nburn = false\nsize = 0.1\n")) is False
+    assert burned(mine("pace", "[cut]\nmax_pause = 0.5\n")) is False
+    assert burned(prof("talking-head")) is False  # repeats two of base.toml's values
+    assert burned(mine("none", '[captions]\nmode = "off"\nsize = 0.1\n')) is None
+
+
+def test_captions_keep_the_look_of_their_style_in_another_shape(tmp_path):
+    def upright(prof):
+        got = start.settings_of({"shape": "upright"}, prof)
+        return [got[f"captions.{k}"] for k in ("size", "max_chars", "outline", "position")]
+
+    (tmp_path / "large.toml").write_text('extends = "talking-head"\n[captions]\nsize = 0.0936\n')
+    assert upright(prof("talking-head")) == [0.056, 18, 0.05, 0.708]
+    large = upright(profiles.load(str(tmp_path / "large.toml")))
+    assert large == [pytest.approx(0.056 * 1.2, abs=1e-4), 15, 0.05, 0.708]  # a fifth larger, in lines no wider than usual
+    tips, bench = upright(starter("quick-tips")), upright(starter("made-by-hand"))
+    assert tips[0] > 1.4 * bench[0] and tips[2] == 0.07
+    assert (tips[3], bench[3]) == (0.708, 0.107)  # below the face, and above the bench as the style has it
+    wide = start.settings_of({"shape": "wide"}, starter("fast-upright-short"))
+    assert wide["captions.size"] == pytest.approx(0.078 * 0.075 / 0.056, abs=1e-4)
+
+
 def test_as_long_as_it_needs_wins_over_a_style_with_a_length(beach):
     own = SimpleNamespace(get=lambda k, d=None: {"cut.selector_target_s": 45, "render.width": 16, "render.height": 9}.get(k, d))
     assert start.settings_of({"length": 0}, own) == {"cut.selector": "off", "cut.selector_target_s": 0.0}
@@ -621,6 +664,8 @@ def test_styles_for_start_include_the_caption_lock_and_mode(beach):
     rows = beach.c.get("/api/profiles?facts=1", headers=AUTH).json()["data"]
     silent = next(r for r in rows if r["name"] == "silent")
     assert silent["facts"]["captions.mode"] == "off"
+    assert not any(r["facts"]["captions.decided"] for r in rows if r["name"] in ("quiet", "vlog", "talking-head"))
+    assert next(r for r in rows if r["name"] == "short-vertical")["facts"]["captions.decided"] is True
     assert silent["captionLock"] == "This taste makes no subtitles."
     row = next(r for r in rows if r["name"] == "quiet")
     assert row["facts"]["captions.mode"] == "off"
