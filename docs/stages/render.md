@@ -26,15 +26,23 @@ frames, so the master always has `sum(f1 - f0) = round(runtime x fps)` frames (c
   Picture and overlays share integer timestamps (1001 ticks per frame at 30000/1001 fps) so the last frame
   before a window boundary keeps all its overlays. Each window reads
   its pieces through the picture plan, adds the camera picture-in-picture, blurs the redaction boxes of `work/redact.json` active in the window on each source piece before the picture plan and fit (24x down, up, Gaussian; windows also split where a box starts or ends), composites only its own overlays bottom to
-  top (each shifted so its own frame 0 lands on its start), burns the captions last in output time, and is written as
-  a lossless FFV1 part (always FFV1; `render.mezzanine` only sets what the pixel stages write). Intro and outro clips
+  top (each shifted so its own frame 0 lands on its start) and burns the captions last in output time.
+  Windows that need temporary files are written as lossless FFV1 parts. Intro and outro clips
   are conformed to FFV1 parts (plan size, exact rate, the master's colour). The intro sits in
   the EDL's frame-exact gap after the hook (the default), or at the head; the outro remains at the tail. Their audio is
   joined to the mix as PCM. Each sting part is trimmed to its counted CFR frame span and its joins dissolve in place
   for `render.bumper_transition_s` (0.3 s by default), changing no part or master frame count; 0 explicitly requests
   hard cuts. An after-hook sting also lets the presenter's natural post-word tail finish under its opening audio. The
   parts are made several at a time (below) and read as one ffconcat list with explicit durations and encoded once for
-  delivery; audio and picture must end within one frame of each other.
+  delivery. Audio and picture must end within one frame of each other.
+
+When a recording plays in order with occasional cards, Rushes can read the plain stretches directly during the
+final encode. It makes the parts with cards in parallel and puts them back at their exact frame numbers. When
+shrinking an 8-bit 4:2:0 recording, Rushes can prepare just the rectangles covered by cards of the same size.
+Each card keeps its own position. An opaque card needs no background. For a translucent card, Rushes blends in the
+recording inside that rectangle. If the transparency check changes from frame to frame or fails, Rushes blends the
+full pictures as usual and says so. Rushes makes the full set of parts when you keep the temporary files, use a remote
+worker or apply effects such as dissolves.
 
 **Upright framing.** When a wider recording fills a 9:16 frame with `picture.fit = "crop"`, both paths use
 the [Shorts face crop](shorts.md) after camera moves and before captions. The crop can follow the speaker
@@ -43,12 +51,18 @@ centred. A separate camera keeps the main screen out of face tracking.
 
 **Several parts at a time.** On the window path the parts do not wait for each other. As many are made at once as the
 step has threads (at most 8), as fit into `hardware.max_memory_gb` beside the other running steps, and as fit into the
-memory that is free when the next one is about to start. When an NVIDIA card
-decodes, its memory limits the number too. One always runs, with fewer threads when memory is short. A long part is split
-first, unless the plan has a filter that remembers earlier pictures (denoising) or the recording has few keyframes or is
-always read from its start (below). The frames, the order of the parts and the live picture are the same as one after
-another. H.264 and HEVC recordings are decoded on an NVIDIA card when its pictures match the
-software decode byte for byte.
+memory that is free when the next one is about to start. If two large parts cannot fit together, Rushes can start
+a smaller part while the next large one waits.
+Each part counts both recordings it needs at a dissolve. If a part is too large to run alone, Rushes can divide
+it at existing cuts even when keyframes are far apart. It budgets one thread per decoder first and adds threads
+only when their extra pictures fit. One part always runs, even when memory is short.
+Rushes splits long parts near existing cuts to avoid reading the same pictures twice. It keeps a part whole when a
+filter needs earlier pictures (denoising), or when reading from an earlier keyframe would cost too much.
+The frames, the order of the parts and the live picture stay the same.
+
+For H.264 and HEVC, Rushes compares three frames at the start and three in the middle of each recording. It uses
+CUDA or VA-API only when both samples match the software decode byte for byte. If a hardware decode fails, the part is
+retried in software. With CUDA, available graphics memory also limits how many parts can run together.
 
 **Uneven frame times.** A screen recorder writes a picture only when something changes. Every read starts from a
 keyframe that is shown before the piece begins, so a piece that begins while nothing changes shows the picture that stood
@@ -151,9 +165,10 @@ the mask's ink, so the wall reads as the mark; raise `montage.max_tiles`, often 
 `montage_hold_still`; the command fails when one does. Off by default (`montage.source = ""`).
 
 **Sound peaks.** A lossy sound encode adds a little to the loudest peaks, and on drums or room noise now and then a
-lot. After the encode, render reads the finished sound back. If a peak came out more than 0.4 dB over the mix's loudest
-one, it turns the mix down for that moment only (about a tenth of a second) and makes the sound again; the picture is
-copied, not encoded again. The log says when it did.
+lot. After the encode, Rushes reads the finished sound back. If the peaks stay at or below half of full scale,
+it skips a second scan of the mix. Otherwise it checks for peaks more than 0.4 dB above the mix's loudest one.
+It turns the mix down for those moments only (about a tenth of a second) and makes the sound again, copying the
+picture. The log says when it did.
 
 **Watermark.** With `render.watermark = true` the mark (`render.watermark_image`, else the brand logo) is laid over
 the picture in that same delivery encode (fast path: the single-pass graph), after the captions and before the

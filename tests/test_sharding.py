@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from hypothesis import given
@@ -79,6 +80,43 @@ def test_the_times_are_read_from_what_pytest_prints(tmp_path):
     run = "{a}s call     tests/test_a.py::test_x[a b]\n9.00s setup    tests/test_a.py::test_x[a b]\n1.50s call     tests/test_a.py::test_y\n"
     got = T.read([run.format(a="6.00"), "2026-01-01T00:00:00Z " + run.format(a="8.00"), run.format(a="30.00")])
     assert got == {"files": {"tests/test_a.py": 9.5}, "slow": {"tests/test_a.py::test_x[a b]": 8.0}}
+
+
+def test_only_the_controller_collects_worker_times(tmp_path):
+    path = tmp_path / "times-3.13-1.json"
+    plugins = []
+    config = SimpleNamespace(getoption=lambda name: str(path), pluginmanager=SimpleNamespace(register=plugins.append))
+    T.pytest_configure(config)
+    config.workerinput = {}
+    T.pytest_configure(config)
+    [collector] = plugins
+    for when, duration in [("setup", 50), ("call", 0.499), ("teardown", 2)]:
+        collector.pytest_runtest_logreport(SimpleNamespace(when=when, duration=duration, nodeid="one"))
+    collector.pytest_sessionfinish()
+    assert json.loads(path.read_text()) == {"calls": {"one": 0.499}, "fixtures": 52}
+
+
+def test_summary_ranks_all_shards_together_and_counts_even_the_tests_below_the_table():
+    shards = [
+        {"calls": {f"test_{i}": i for i in range(1, 22)}, "fixtures": 5},
+        {"calls": {"a[<x> & y]": 21, "edge": 0.5}, "fixtures": 7},
+        {"calls": {"b": 23, "short": 0.499}, "fixtures": 10},
+    ]
+    report = T.summary("3.13", shards)
+    assert "Python 3.13 (3 shards)" in report and "275.5 s" in report
+    assert "All 25 calls took 276.0 s" in report and "22.0 s including worker waits" in report
+    rows = report.split("<pre>\n")[1].split("\n</pre>")[0].splitlines()
+    assert [line.split(" s  ")[1] for line in rows] == ["b", "a[&lt;x&gt; &amp; y]", *(f"test_{i}" for i in range(21, 3, -1))]
+
+
+def test_summary_keeps_the_parallel_baseline_separate_from_budgets_and_other_pythons(tmp_path):
+    for name, seconds in [("3.11-1", 99), ("3.13-1", 2), ("3.13-1-budget", 9)]:
+        (tmp_path / f"times-{name}.json").write_text(json.dumps({"calls": {name: seconds}, "fixtures": 1}))
+    report = T.from_directory("3.13", tmp_path)
+    assert "**2.0 s**" in report and "All 2 calls took 11.0 s including the budget tests" in report
+    assert report.index("3.13-1-budget") < report.index("3.13-1\n") and "3.11" not in report
+    with pytest.raises(SystemExit, match="no test timings"):
+        T.from_directory("3.12", tmp_path)
 
 
 def test_the_kept_times_can_be_used():

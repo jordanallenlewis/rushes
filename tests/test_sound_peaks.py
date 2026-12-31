@@ -106,16 +106,26 @@ def test_a_raised_peak_is_turned_down_and_the_picture_stays(tmp_path, monkeypatc
     assert not list(tmp_path.glob("*.sound"))
 
 
-def test_a_sound_that_kept_its_peaks_is_left_alone(tmp_path, monkeypatch):
+@pytest.mark.parametrize("volume", [0.8, 0.2])
+def test_a_sound_that_kept_its_peaks_is_left_alone(tmp_path, monkeypatch, volume):
     import soundfile as sf
 
     mix, out = tmp_path / "mix.wav", tmp_path / "out.mp4"
     t = np.arange(RATE * 2) / RATE
-    sf.write(mix, 0.8 * np.sin(2 * np.pi * 220 * t).astype(np.float32), RATE, subtype="FLOAT")
+    sf.write(mix, volume * np.sin(2 * np.pi * 220 * t).astype(np.float32), RATE, subtype="FLOAT")
     atomic_ffmpeg(out, "-f", "lavfi", "-i", "color=s=64x64:r=30:d=2", "-i", mix, "-c:v", "libx264", *ff.AAC, "-b:a", "384k")
     before = out.read_bytes()
+    peaks, measured = sound_peaks._peaks, []
+
+    def measure(path, n):
+        measured.append(path)
+        return peaks(path, n)
+
+    monkeypatch.setattr(sound_peaks, "_peaks", measure)
     monkeypatch.setattr(ff, "delivery_encode", lambda *a: pytest.fail("encoded again"))
     assert sound_peaks.hold(out, mix, 2.0, "384k") is False
+    assert any(path != mix for path in measured)
+    assert (mix in measured) == (volume > sound_peaks.QUIET)
     assert out.read_bytes() == before
     assert sound_peaks.hold(out, tmp_path / "none.wav", 2.0, "384k") is False  # nothing to compare with: qa judges it
 
