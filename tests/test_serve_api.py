@@ -4,6 +4,8 @@ import asyncio
 import json
 import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -607,6 +609,27 @@ def test_data_words_edl_qa(served):
     qa = c.get("/api/takes/take/qa", headers=AUTH).json()
     assert qa["ok"] and qa["data"]
     assert c.get("/api/takes/take/data/secrets", headers=AUTH).status_code == 404
+
+
+@pytest.mark.skipif(not has_ffmpeg(), reason="needs ffmpeg")
+def test_the_check_results_of_a_video_with_a_storyboard_load(served):
+    file = next((served / "take" / "_rushes").glob("*/out/qa.json"))
+    before = file.read_bytes()
+    qa = json.loads(before)
+    qa["info"] = (qa.get("info") or {}) | {"storyboard_match": {"faults": 0, "differences": [], "how": [], "states": {}}}
+    try:
+        file.write_text(json.dumps(qa), encoding="utf-8")
+        # in a process of its own, as a studio that was just started and has not made a video yet
+        code = "import sys; from pathlib import Path; from tests.test_serve_api import AUTH, make_client; "
+        code += "print(make_client(Path(sys.argv[1])).get('/api/takes/take/qa', headers=AUTH).text)"
+        got = subprocess.run(
+            [sys.executable, "-c", code, str(served)], capture_output=True, text=True, cwd=Path(__file__).parents[1]
+        )
+        assert got.stdout, got.stderr[-2000:]
+        qa = json.loads(got.stdout.splitlines()[-1])
+        assert qa["ok"] and qa["data"]["info"]["storyboard_match"]["faults"] == 0
+    finally:
+        file.write_bytes(before)
 
 
 def test_data_missing_has_fix(root):

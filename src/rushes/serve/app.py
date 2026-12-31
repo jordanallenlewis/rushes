@@ -1474,7 +1474,7 @@ def build_app(cfg: Config) -> Starlette:
         if match := (qa.get("info") or {}).get("storyboard_match"):  # the title and the thumbnail are made after the check
             from .. import pipeline  # noqa: PLC0415
             from ..artifacts import read_artifact  # noqa: PLC0415
-            from ..profiles import load, profile_dirs  # noqa: PLC0415
+            from ..profiles import load  # noqa: PLC0415
             from ..storyboard import check  # noqa: PLC0415
 
             edited = folder / "edits.json"
@@ -1482,7 +1482,8 @@ def build_app(cfg: Config) -> Starlette:
             with contextlib.suppress(RushesError):  # a style that is gone: what is there is compared as it is
                 ctx = pipeline.Ctx(take_dir(take), run, load(prof, profile_dirs()))
                 made = pipeline.load_state(ctx)["stages"].get("thumbnails", {})
-                waits = pipeline.still_asks(ctx, pipeline.REGISTRY["thumbnails"], made)
+                steps = await anyio.to_thread.run_sync(pipeline.load_stages)  # a studio that has made nothing yet knows no steps
+                waits = pipeline.still_asks(ctx, steps["thumbnails"], made)
             check.add_named(match, run, read_artifact(edited, "edits") if edited.is_file() else {}, waits=waits)
         return _ok("serve qa", qa)
 

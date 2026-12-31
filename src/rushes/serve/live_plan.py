@@ -42,7 +42,7 @@ from ..compute import affinity_cpus
 from ..contract import RushesError
 from ..decision_id import rev_of
 from ..media import fps_rational, probe, source_frame, video_stream
-from ..pipeline import REGISTRY, Ctx, load_state, mezzanine_writer, still_asks
+from ..pipeline import Ctx, load_stages, load_state, mezzanine_writer, still_asks
 from ..render.moves_io import load_dissolves, load_segments
 from ..review_pack import stale_against_edl
 from ..source_tags import DROP
@@ -346,11 +346,12 @@ def _gaps(ctx: Ctx, state: dict) -> dict[str, str]:
         now = approve.said_rev(approve.load(ctx.outdir) or {})
     except (RushesError, OSError, ValueError, KeyError):
         return {"film": "The approved storyboard could not be read."}
+    steps = load_stages()  # a studio that has made nothing yet knows none of them
     layers = {"moves": "camera", "broll": "pictures", "audio": "sound", "spokentype": "large"}
     return {
         layers.get(name, name): f"{r['error']} {r.get('fix') or ''}".strip()
         for name, r in held.items()
-        if r.get("approval") in (None, now) and not still_asks(ctx, REGISTRY[name], r)  # else it is still to be made again
+        if r.get("approval") in (None, now) and not still_asks(ctx, steps[name], r)  # else it is still to be made again
     }
 
 
