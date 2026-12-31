@@ -1042,7 +1042,7 @@ components:
   licence: MIT
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: "1.47.9"
+  pinned_version: "1.47.10"
   update_source:
     type: pypi
     id: ffmpeg-normalize
@@ -2271,7 +2271,7 @@ components:
   licence: MIT
   licence_flags: []
   licence_fit_for_core: core
-  pinned_version: "1.8.4"
+  pinned_version: "1.8.5"
   update_source:
     type: github
     id: Zhouxiaoka/autoclip
@@ -2585,7 +2585,7 @@ components:
   licence_flags:
   - weights-separate
   licence_fit_for_core: core
-  pinned_version: "1.14.2"
+  pinned_version: "1.14.3"
   update_source:
     type: pypi
     id: rfdetr
@@ -2758,7 +2758,7 @@ components:
   licence_flags:
   - telemetry
   licence_fit_for_core: core
-  pinned_version: "0.1.1687"
+  pinned_version: "0.1.1691"
   update_source:
     type: github
     id: Forward-Future/scarlet
@@ -2929,7 +2929,7 @@ components:
   licence: MIT (Resolve itself proprietary, Studio-only scripting)
   licence_flags: []
   licence_fit_for_core: plugin
-  pinned_version: "11.19.0"
+  pinned_version: "11.19.1"
   update_source:
     type: github
     id: samuelgursky/davinci-resolve-mcp
