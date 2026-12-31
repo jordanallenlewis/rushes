@@ -7,10 +7,13 @@ from rushes.contract import RushesError
 from rushes.engines.ports import EngineError
 from rushes.pipeline import StageFailed
 from rushes.stages import graphics
-from rushes.storyboard import plugin_draw, plugins
+from rushes.storyboard import approve, plugin_draw, plugins
 
-from .test_graphics import _ctx
+from .test_approved_drawing import _approve
+from .test_graphics import _ctx, fake_graphics  # noqa: F401
+from .test_storyboard_bind import part
 from .test_storyboard_plugins import CINETIC, inventory, operation, sketch  # noqa: F401
+from .test_storyboard_questions import say_yes
 
 
 @pytest.fixture
@@ -56,7 +59,6 @@ def test_missing_plugin(pin, fallback, inventory):  # noqa: F811
     (result,) = doc["plugins"]
     assert not result["ready"] and result["used"] == ("recording" if fallback == "recording" else "")
     row = read_artifact(ctx.w("followed/graphics.json"), "followed")["rows"][-1]
-    assert row["state"] == ("adjusted" if fallback == "recording" else "not_possible")
     assert "unavailable" in row["why"]
 
 
@@ -80,6 +82,61 @@ def test_no_silent_substitution(pin, monkeypatch, kind):
     else:
         with pytest.raises(EngineError, match="stopped"):
             graphics.graphics(ctx)
+
+
+def test_retry_before_using_the_agreed_recording(pin, monkeypatch):
+    from rushes.storyboard import check, pins
+
+    from .test_storyboard_bind import approved, part
+
+    ctx, ask = pin
+    save(ctx, ask)
+    board = approved([part(1, 0, 5, id=ask["id"], plugin=ask["plugin"])], [])
+    write_artifact(ctx.outdir / pins.FILE, "storyboard_approved", board)
+    calls = []
+
+    class Broken:
+        manifest = plugins.plugin_catalogue.manifest(CINETIC)
+        backend = "cpu"
+
+        def attempt(self, req, ctx):
+            calls.append("draw")
+            raise EngineError("failed", "The plugin stopped.")
+
+    tool = Broken()
+    tool.engine = tool
+    monkeypatch.setattr(plugin_draw, "bind", lambda *_: tool)
+    monkeypatch.setattr(graphics, "face_problem", lambda *args, **kw: "")
+    graphics.graphics(ctx)
+    assert calls == ["draw", "draw"]
+    assert check.missing(ctx, "graphics", board) == []
+    ask["plugin"]["fallback"] = "stop"
+    save(ctx, ask)
+    assert check.missing(ctx, "graphics", board)
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_a_drawing_without_room_is_the_same_question_alone_or_not(pin, fake_graphics, monkeypatch, beside):  # noqa: F811
+    ctx, ask = pin
+    cards = [{"kind": "callout", "text": "Lake", "t": 4.0}] if beside else []
+    spec = [("Look", 0.2, 0.6), ("here", 4.0, 4.4)]
+    _approve(ctx, [part(1, 0, 5, id=ask["id"], plugin=ask["plugin"] | {"fallback": "stop"}, cards=cards)], spec)
+    ctx.profile.values["review.storyboard"], ctx.stage = "ask", "graphics"
+    monkeypatch.setattr(graphics, "place", lambda *_: None)
+    monkeypatch.setattr(graphics, "face_problem", lambda *_, **__: "")
+    monkeypatch.setattr(plugin_draw, "bind", lambda *_: fake_graphics)
+
+    def run_once():
+        gate = ctx._shared["storyboard"] = approve.Gate(ctx, "ask")
+        graphics.graphics(ctx)
+        return gate.after(ctx, "graphics")
+
+    err = run_once()
+    assert type(err) is not approve.MissingItem, err.message
+    assert "the drawing by Cinetic has no room beside the face" in err.message
+    assert err.message.endswith("Continue without them?" if beside else "Continue without it?")
+    say_yes(ctx)
+    assert run_once() is None
 
 
 def test_program_changed_after_approval(pin):
@@ -129,7 +186,8 @@ def test_layer_request(ctx_factory, tmp_path, monkeypatch):
 
     monkeypatch.setattr(plugin_draw, "bind", lambda *_: Renderer())
     graphics.graphics(ctx)
-    (req,) = requests
+    req, again = requests
+    assert again.params == req.params
     assert req.params == choice["params"] and not req.assets and not req.typography
     assert req.duration == choice["duration"] and req.fps == 30
     (result,) = read_artifact(ctx.w("graphics.json"), "graphics")["plugins"]

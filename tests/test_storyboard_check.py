@@ -159,16 +159,20 @@ def test_an_ignored_part_is_found(built):
     assert not ok and "other.mp4 is shown and is not on the storyboard" in res["text"]
 
 
-def test_a_difference_with_a_reason_is_a_note(built):
+def test_a_difference_with_only_a_reason_is_a_fault(built):
     f = built.out / "work/followed/broll.json"
     doc = read_artifact(f, "followed")
     why = "the clip is 3.1 s, you asked for 4.5 s; the file ends there"
-    rows = [r | ({"state": "adjusted", "why": why} if r["id"] == built.long else {}) for r in doc["rows"]]
+    rows = [r | ({"why": why} if r["id"] == built.long else {}) for r in doc["rows"]]
     write_artifact(f, "followed", doc | {"rows": rows})
+    b = built.out / "work/broll.json"
+    made = read_artifact(b, "broll")
+    write_artifact(b, "broll", made | {"spans": [s for s in made["spans"] if s.get("part") != built.long]})
     ok, res = judge(built)
     n = res["parts"]
     k = next(d["part"] for d in res["differences"])
-    assert ok and res["text"] == f"Storyboard: {n - 1} of {n} parts as approved. Part {k}: {why}."
+    name = next(p["seen"]["file"] for p in approve.load(built.out)["parts"] if p["id"] == built.long)
+    assert not ok and res["text"] == f"Storyboard: {n - 1} of {n} parts as approved. Part {k}: the picture {name}: {why}."
 
 
 def test_without_an_approval_there_is_nothing_to_check(sample_run):
@@ -229,7 +233,7 @@ def test_a_part_without_words_is_known_by_its_picture(tmp_path):
     ing = {"main": str(tmp_path / "take.mp4"), "duration": 6.0, "offsets": {}}
     docs = {"words": [], "ingest": ing, "edl": {"pieces": pieces, "fps": 30.0, "out_fps": 30.0}}
     asks = bind.pins_of(approved(parts, []), bind.fit(approved(parts, []), [], ing))
-    said = {k: [{"key": x["key"], "id": x["id"], "state": "followed", "why": ""} for x in rows] for k, rows in asks.items()}
+    said = {k: [{"key": x["key"], "id": x["id"], "why": ""} for x in rows] for k, rows in asks.items()}
     for name, faults_ in (("take.mp4", 0), ("film.mp4", 2)):
         film = check.Film(tmp_path / name, 30.0, 0, (320, 180))
         res = check.match(approved(parts, []), docs, said, film, {})
@@ -244,7 +248,8 @@ def test_the_approved_title_and_thumbnail_moment_are_used(sample_run, capsys, st
     doc |= {"title": "A shelf from two boards", "thumbnail": {"shot": 1, "file": "take.mp4", "time": 14.5, "idea": "the shelf"}}
     write_artifact(f, "storyboard", doc)
     assert approve_cli(sample_run) == 0
-    small = ["--set", "thumbnails.count=1"]
+    # the taste would write another word there: the approved title stays
+    small = ["--set", "thumbnails.count=1", "--set", 'lint.proper={shelf="rack"}']
     rc, out = go(sample_run, capsys, *small)
     assert rc == 0, out.get("error")
     meta = lambda: read_artifact(sample_run.out / "out/meta.json", "meta")["snippet"]["title"]  # noqa: E731
@@ -252,7 +257,7 @@ def test_the_approved_title_and_thumbnail_moment_are_used(sample_run, capsys, st
 
     def shown():
         res = {"faults": 0, "differences": [], "how": []}
-        check.add_named(res, sample_run.out)
+        check.add_named(res, sample_run.out, {})
         return res
 
     res = shown()
@@ -275,3 +280,25 @@ def test_the_approved_title_and_thumbnail_moment_are_used(sample_run, capsys, st
     assert approve_cli(sample_run) == 0
     assert go(sample_run, capsys, *small)[0] == 0 and meta() == "Two boards and a rope"
     assert set(started) <= {"package", "thumbnails", "qa"}, started  # qa reads the approval
+
+
+@pytest.mark.parametrize("fault", ["assignment", "result", "clip", "sound"])
+def test_qa_refuses_missing_or_unreadable_evidence(built, fault):
+    work = built.out / "work"
+    if fault == "assignment":
+        (work / "pins/graphics.json").unlink()
+    elif fault == "result":
+        (work / "followed/graphics.json").write_text("{")
+    elif fault == "clip":
+        doc = read_artifact(work / "broll.json", "broll")
+        doc["spans"][0]["clip"] = str(work / "missing.mkv")
+        write_artifact(work / "broll.json", "broll", doc)
+        ctx = ctx_of(built, ENGINE)
+        assert check.missing(ctx, "broll", approve.load(built.out))
+    else:
+        (work / "voice.wav").write_bytes(b"broken")
+    ok, res = judge(built)
+    assert not ok and faults(res)
+    assert ("One idea" if fault == "assignment" else "read") in res["text"]
+    if fault == "assignment":
+        assert res["as_approved"] == res["parts"] - 1 and faults(res)[0]["id"] == built.carded

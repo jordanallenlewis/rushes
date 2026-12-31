@@ -1414,7 +1414,7 @@ def test_end_card_uses_the_final_face_sample_over_a_held_tail(ctx_factory):
     face = (0.3, 0.1, 0.25, 0.3)
     ctx = _ctx(ctx_factory, runtime=12, face=list(face))
     pieces = frame_pieces([(0, 12)], 30)
-    assert _faces(ctx, pieces, 12.6, 17, held=True) == [face]
+    assert _faces(read_artifact(ctx.w("analysis.json"), "analysis"), pieces, 12.6, 17, held=True) == [face]
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node")

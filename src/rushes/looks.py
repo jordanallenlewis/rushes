@@ -132,8 +132,12 @@ def _storyboard(take: Path, run: Path, prof: Any, part: str | None) -> list[tupl
     clips = {r["name"]: Path(r["path"]) for r in library(Ctx(take=take, outdir=run / "work/storyboard", profile=prof))}
     out = []
     if part is not None and any(p.get("numbers") for p in parts):
+        from .serve.storyboard import _first  # noqa: PLC0415
+        from .storyboard.drawn import scenes_of  # noqa: PLC0415
+
         t = steer.Table(take, run, prof)
-        for s in t.look_at_numbers():
+        drawn = scenes_of(t.doc, t.said, t.entries, t.prof, _first(t.doc, t.files), take=t.take)  # as the storyboard plays them
+        for s in (s for s in drawn if "entry" in s):
             for p in (p for p in parts if p["id"] == s["part"]):
                 f = s["score"]["frames"] - 2
                 more = {"part": p["n"], "id": p["id"], "file": p["numbers"][0]["data"]["file"], "drawn": True}

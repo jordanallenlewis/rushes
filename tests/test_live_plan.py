@@ -173,6 +173,37 @@ def test_nothing_to_play_before_there_is_a_cut(sample_run):
     assert Plans().build(ctx_of(sample_run)) == {"state": "none"}
 
 
+def test_a_missing_approved_title_is_shown_at_once(sample_run):
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.pipeline import mark
+    from rushes.storyboard import bind, pins
+
+    from .test_storyboard_bind import approved, part
+
+    ctx, plans = ctx_of(sample_run), Plans()
+    assert built(ctx, plans)["ready"]["graphics"]  # no approval and no graphics
+    doc = approved([part(1, 0, 4, cards=[{"kind": "title-card", "text": "Opening"}])], [])
+    doc["title"] = ""
+    write_artifact(ctx.outdir / pins.FILE, "storyboard_approved", doc)
+    assert not plans.build(ctx)["stand_ins"]  # only an older run has finished so far
+    ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    wanted = bind.pins_of(doc, bind.fit(doc, [], ing), ing)
+    pins.write(ctx.work, wanted)
+    why = "Part 1, the card “Opening” is missing. HyperFrames reported the drawing tool could not start."
+    mark(ctx, "graphics", "held", error=why, kind="gate_failed", storyboard_missing=True)
+    live = plans.build(ctx)
+    assert not live["ready"]["graphics"] and not live["ready"]["film"]
+    (gap,) = live["stand_ins"]
+    assert not gap["ready"] and "Opening" in gap["say"] and "could not start" in gap["say"]
+    mark(ctx, "graphics", "running")
+    assert not any("could not start" in s["say"] for s in built(ctx, plans)["stand_ins"])
+    why = "Part 1 is missing the opening title."
+    mark(ctx, "graphics", "held", error=why, kind="gate_failed", storyboard_missing=True)
+    held = plans.build(ctx)
+    assert not held["ready"]["film"] and why in [s["say"] for s in held["stand_ins"]]
+    assert not any(layer["plain"] for layer in held["layers"])
+
+
 def test_the_camera_cases_are_what_the_render_does():
     """tests/fixtures/live_moves.json: the studio's own copy of the formula runs the same cases (live-plan.test.ts)."""
     from rushes.render.camera import Seg, rect
@@ -303,6 +334,49 @@ def test_the_routes(sample_run, tmp_path):
     font = next(iter(doc["captions"]["styles"].values()))["font"]
     assert c.get(f"/media/{take}/@font/{font}").headers["content-type"].startswith("font/")
     assert c.get(f"/media/{take}/@font/{'0' * 20}").status_code == 404
+
+
+def test_unchanged_approval_reads_no_clip_even_while_copies_arrive(ctx_factory, monkeypatch):
+    from rushes import overlays, plugin_proof
+    from rushes.artifacts import write_artifact
+    from rushes.pipeline import mark
+    from rushes.storyboard import pins
+
+    ctx, plans = ctx_factory(**{"render.width": 640, "render.height": 360}), Plans()
+    clip, proxy = ctx.w("card.mov"), ctx.work / "light/000.json"
+    clip.write_bytes(b"drawn")
+    board = ctx.outdir / pins.FILE
+    board.touch()
+    ctx.w("edl.json").touch()
+    ctx.stage = "graphics"
+    overlays.register(ctx, "title", "graphic", 0, 1, (0, 0, 1, 1), clip, 10)
+    ctx.stage = None
+    cue = dict(id="title", kind="graphic", template="card", f0=0, f1=30, frames=30, out0=0, out1=1, clip=str(clip))
+    cue["box"] = {"x": 0, "y": 0, "w": 1, "h": 1}
+    write_artifact(ctx.w("graphics.json"), "graphics", {"engine": "fake", "reason": None, "skipped": [], "cues": [cue]})
+    docs = {"ingest": {"main": str(ctx.take / "take.mp4")}, "edl": {"pieces": [], "runtime": 1}}
+    monkeypatch.setattr(live_plan, "read_artifact", lambda path, kind: docs[kind])
+    monkeypatch.setattr(live_plan, "stale_against_edl", lambda *_: (False, ""))
+    monkeypatch.setattr(live_plan, "_row", lambda *_: {"dir": str(ctx.work), "fps": 30})
+    monkeypatch.setattr(live_plan.Copies, "want", lambda *_: None)
+    probes = []
+
+    def probe(path):
+        probes.append(path)
+        return {"streams": [{"codec_type": "video"}]}
+
+    monkeypatch.setattr(live_plan, "probe", probe)
+    monkeypatch.setattr(plugin_proof, "_sha", lambda _path: pytest.fail("the drawing was read"))
+    first = plans.build(ctx)
+    assert first["making"] and plans.build(ctx) == first
+    proxy.parent.mkdir()
+    proxy.touch()
+    assert plans.build(ctx)["rev"] != first["rev"]
+    mark(ctx, "broll", "done")
+    assert plans.build(ctx) and probes == [clip]
+    mark(ctx, "broll", "held", error="Part 1, a picture is missing.", kind="gate_failed", storyboard_missing=True)
+    board.write_text("new", encoding="utf-8")
+    assert "could not be read" in str(plans.build(ctx)["stand_ins"]) and probes == [clip]
 
 
 def test_the_first_picture_never_waits_for_the_voice_of_the_whole_recording(tmp_path, monkeypatch):

@@ -298,7 +298,7 @@ def get(
     stop: Callable[[], bool] | None = None, seconds: float | None = None, word: str = "",
 ) -> dict[str, Any]:  # fmt: skip
     """Bring a result into the project and say which seconds of it fit the part: ``{file, kind, stretches, source, ...}``."""
-    from ..storyboard import in_time, steer  # noqa: PLC0415
+    from ..storyboard import follow, in_time  # noqa: PLC0415
 
     row = kept(take, key)
     if words and words != row["words"]:
@@ -316,7 +316,7 @@ def get(
         if not math.isfinite(seconds) or seconds <= 0:
             raise RushesError("usage", "Choose a length greater than zero.")
         hold = min(hold, seconds)
-    if hold < steer.PICTURE_MIN_S:
+    if hold < follow.MIN_S:
         raise RushesError("usage", "There is no time to show this picture.", fix="allow at least half a second")
     searched = row["words"]
 
@@ -324,7 +324,7 @@ def get(
         if row["kind"] == libraries.PHOTO:
             return []
         duration = sources.seconds(path, facts)
-        if duration < steer.PICTURE_MIN_S:
+        if duration < follow.MIN_S:
             raise RushesError("usage", "This clip is shorter than half a second.", fix="choose a longer clip")
         return stretch.suggest(path, duration, hold, searched, _said(take, run, row, lib, stop), stop)
 

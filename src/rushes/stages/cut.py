@@ -12,6 +12,7 @@ The words validator requires whole sentences and word boundaries. Other engines 
 so the scan covers every sentence overlapping a final piece.
 
 Invariants:
+- Only a new scan gives back speech an earlier one took out. Test: tests/test_storyboard_speech.py::test_skipped_scan_never_restores_private_speech
 - Turning chapters off also hides approved storyboard chapters. Test: tests/test_storyboard_bind.py::test_chapters_are_where_the_storyboard_has_them
 - Without confirmed English keep the whole recording, except for privacy and manual edits. Test: tests/test_keep_speech.py::test_manual_and_private
 - Give a whole opening word room at the recording boundary. Test: tests/test_edges.py::test_recording_head_has_room_for_finished_bus
@@ -80,7 +81,7 @@ from ..endscreen import MAX_S as END_SCREEN_MAX_S
 from ..endscreen import MIN_S as END_SCREEN_MIN_S
 from ..ffpipe import Pipe
 from ..intro import after_cold_open, place_intro
-from ..lint import chapters as lint_chapters
+from ..lint import chapters_that_fit
 from ..media import black_runs, conformed_frame_count, probe, video_stream
 from ..pipeline import Ctx, StageFailed, stage
 from ..same_sound import Sound
@@ -1277,14 +1278,12 @@ def chapters_out(
     plan: dict, pieces: list[dict], sents: list[dict], kept: set[int], total: float, ctx: Ctx
 ) -> tuple[list[dict], list[str]]:
     S = {s["id"]: s for s in sents}
-    gap, pre = float(ctx.p("plan.chapter_min_gap", 10)), float(ctx.p("cut.pre_roll", 0.25))
+    pre = float(ctx.p("cut.pre_roll", 0.25))
     body = [p for p in pieces if not p.get("cold_open")]
     start = float(body[0]["out0"]) if body and len(body) < len(pieces) else 0.0  # chapter 1 starts after a cold open
     chs: list[dict] = []
     for c in plan.get("chapters", []):
         title = " ".join(str(c["title"]).split())
-        if chs and title.casefold() == chs[-1]["title"].casefold():
-            continue  # one continuing topic is one chapter, even when the plan repeated its label on another shot
         sid = c["id"]
         while sid in S and sid not in kept:
             sid += 1
@@ -1297,17 +1296,8 @@ def chapters_out(
             t = next((p["out0"] for p in body if S[sid]["t0"] < p["src0"] < S[sid]["t1"]), None)
         if t is None:
             continue
-        t = round(start, 2) if not chs else round(t, 2)
-        if chs and t - chs[-1]["t"] < gap:
-            continue
-        chs.append({"t": t, "title": title, "id": sid})
-    if chs and total - chs[-1]["t"] < gap and len(chs) > 1:
-        chs.pop()
-    t0 = chs[0]["t"] if chs else 0.0  # the rules count from the first chapter (timeline.master_chapters publishes 0:00)
-    probs = lint_chapters([{**c, "t": round(c["t"] - t0, 2)} for c in chs], total - t0, int(ctx.p("plan.min_chapters", 3)), gap)
-    if probs:
-        return [], probs
-    return chs, []
+        chs.append({"t": round(t, 2) if chs else round(start, 2), "title": title, "id": sid})
+    return chapters_that_fit(chs, total, int(ctx.p("plan.min_chapters", 3)), float(ctx.p("plan.chapter_min_gap", 10)))
 
 
 def plan_sentence(ch: dict, plan: list[dict], kept: set[int]) -> int | None:
@@ -2218,6 +2208,7 @@ def build_edl(
         log("cut: no transcript; using the silence engine")
         eng = "silence"
     ed = ctx.edits()
+    asked = pins.asks(ctx, "cut")
     prohibit = privacy.scan_drops(ctx, sents) if prohibit is None else set(prohibit)
     keep_ids = {int(x) for x in ed.get("keep", [])} - prohibit  # a keep never reaches a prohibited sentence
     choice: HighlightChoice | None = None
@@ -2343,7 +2334,7 @@ def build_edl(
         return cut, warn_edges
 
     board = whole_board = None
-    if asked := pins.asks(ctx, "cut"):
+    if asked:
         on = lambda ws: bool(speech_on(avoid, ws, float(ing["fps"])))  # noqa: E731
         taken_out = {int(x) for x in ed.get("cut", [])} - keep_ids
         board = Board(asked, words, sents, keep=keep_ids, cut=taken_out, private=prohibit, damaged=on)
@@ -2626,7 +2617,7 @@ def build_edl(
     if board is not None and board.silent:
         ends = [p["src0"] for p in pieces[:1] + pieces[-1:]]
         shy = [m for m in loud_at if any(near_private(m, d) for d in frame_drops)]
-        pieces = board.with_silent(pieces, words, [*frame_drops, *avoid, *shy], privacy.without_spans)
+        pieces, board.shy = board.with_silent(pieces, words, [*frame_drops, *avoid, *shy], privacy.without_spans), shy
         snap(sorted(pieces, key=lambda p: p["src0"]), ing["fps"], ing["duration"])
         if ends != [p["src0"] for p in pieces[:1] + pieces[-1:]]:
             edge_info = {}  # the video starts or ends on a picture without a voice: there is no first or last word to frame
@@ -2694,12 +2685,12 @@ def build_edl(
             edge_info |= {"last_word_t1": max(float(edge_info["last_word_t1"]), round(heard_end, 3)), "scene_follows": True}
         pieces = place(pieces, out_fps)
     if not pieces:
-        if persisted and prohibit:
+        if persisted and prohibit and (not asked or getattr(ctx._shared.get("storyboard"), "scan_pending", False)):
             # An empty EDL cannot be published. Reconcile stale drops here so scan can run on a valid edit.
             from .scan import transcript_hits  # noqa: PLC0415
 
             cutting = ctx.p("scan.enabled", True) and ctx.p("scan.on_hit", "fail") == "cut"
-            current = set(transcript_hits(ctx, sents)) if cutting else set()
+            current = set(transcript_hits(ctx, every)) if cutting else set()
             if current != prohibit:
                 return build_edl(ctx, extra_cut, _degraded, _selector, current, extra_why)
         raise StageFailed(
@@ -2822,7 +2813,7 @@ def build_edl(
     if not ctx.p("plan.chapters", True):
         plan = {**plan, "chapters": []}
     elif approved is not None and approved.chapters:
-        plan = {**plan, "chapters": approved.chapter_rows(words)}
+        plan = {**plan, "chapters": approved.chapter_rows(words, ed)}
     chs, ch_probs = chapters_out(plan, pieces, every, kept, total, ctx) if plan.get("chapters") else ([], [])
     if ch_probs:
         warn.append("chapters dropped: " + "; ".join(ch_probs))
@@ -3002,7 +2993,9 @@ def build_edl(
         edl["stray_words"] = sorted(stray)  # heard at the edge of a piece, never written
     write_artifact(ctx.w("edl.json"), "edl", edl)
     if approved is not None:
-        approved.record(ctx, words, edl, removed, note)
+        hand_out = {int(x) for x in ed.get("cut", [])} - {int(x) for x in ed.get("keep", [])}
+        by_hand = asked_out | {i for i, sid in approved.of_word.items() if sid in hand_out}
+        approved.record(ctx, words, edl, removed, by_hand, note)
     else:
         pins.record(ctx, "cut", [])
     for t in found:  # what the cut left in and a person took out is out
@@ -3131,9 +3124,22 @@ def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
     return max(0.0, float((spec.get("hold") or {}).get("min", 1.0)))
 
 
+CUT_OUTPUTS = ["work/edl.json", "work/trims.json"]
+CUT_WRITES = [
+    "work/followed/cut.json",
+    "work/auto-editor.v3",
+    "work/selection.json",
+    "work/highlights.json",
+    "work/music.json",
+    "work/decisions.json",
+    "out/timeline.edl",
+    "out/timeline.otio",
+]
+
+
 @stage(
     "cut",
-    edits=("cut", "keep", "keep_trims", "cut_words", "cut_spans", "keep_spans", "cold_open", "redact?"),
+    edits=("cut", "keep", "keep_trims", "cut_words", "cut_spans", "keep_spans", "cold_open", "chapters", "redact?"),
     version=13,
     reads=[
         "cut",
@@ -3163,23 +3169,14 @@ def end_card_hold(ctx: Ctx, approved: bool | None = None) -> float:
         *soundrun.MUSIC_READS,
     ],
     inputs=_cut_inputs,
-    outputs=["work/edl.json", "work/trims.json"],
+    outputs=CUT_OUTPUTS,
     needs=[
         *(f"work/{n}.json" for n in ("ingest", "analysis", "words", "sentences", "flags", "plan", "transcribe", "salience")),
         "work/voice.wav",
         "work/qa-heal.json",
     ],
     tool="ffmpeg",
-    writes=[
-        "work/followed/cut.json",
-        "work/auto-editor.v3",
-        "work/selection.json",
-        "work/highlights.json",
-        "work/music.json",
-        "work/decisions.json",
-        "out/timeline.edl",
-        "out/timeline.otio",
-    ],
+    writes=CUT_WRITES,
     key_values=_cut_key_values,
 )
 def cut(ctx: Ctx) -> None:

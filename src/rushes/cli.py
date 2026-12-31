@@ -301,8 +301,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     name = ctx.failed or "?"  # the stage that failed in this run, never an older failure left in state.json
     f = st["stages"].get(name, {})
     summary["error"] = f.get("error")
-    waits = ctx.events.waits_for(name)  # nothing failed: a person signs off, or approves the storyboard, first
+    waits = ctx.events.waits_for(name)
     summary.update(waits or {})
+    if f.get("storyboard_missing"):
+        summary["storyboard_missing"] = True
     if f.get("failed_checks"):
         summary["failed_checks"] = f["failed_checks"]
     err = RushesError(f.get("kind") or "stage_failed", f.get("error") or "", fix=f.get("fix") or "", stage=name)

@@ -17,6 +17,7 @@ from rushes.stages.audio import splice_pcm
 from rushes.stages.cut import BY_HAND, build_edl
 from rushes.storyboard import board, propose
 
+from .conftest import became
 from .test_edges import _cut_ctx
 from .test_planned_pauses import _check
 
@@ -583,9 +584,9 @@ def test_an_approved_loud_part_is_built_like_one_of_the_cut(tmp_path, prohibit):
     edl = build_edl(ctx, prohibit=prohibit)
     row = read_artifact(ctx.work / "followed" / "cut.json", "followed")["rows"][-1]
     if prohibit:
-        assert not _silent(edl) and row["state"] == "not_possible" and "private" in row["why"]
+        assert not _silent(edl) and became(row) == "not_possible" and "private" in row["why"]
         return
-    assert [bool(p.get("loud")) for p in edl["pieces"]] == [False, False, True] and row["state"] == "followed"
+    assert [bool(p.get("loud")) for p in edl["pieces"]] == [False, False, True] and became(row) == "followed"
     assert (edl["pieces"][-1]["src0"], edl["pieces"][-1]["src1"]) == pytest.approx(moment.kept, abs=0.25)
     assert not edl.get("fade_out_s")
 

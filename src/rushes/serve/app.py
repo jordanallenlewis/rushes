@@ -1431,7 +1431,7 @@ def build_app(cfg: Config) -> Starlette:
     async def qa_ep(request: Request) -> Response:
         take = request.path_params["take"]
         prof = profile_of(request.query_params.get("profile"))
-        _, run = run_dir(take, prof)
+        folder, run = run_dir(take, prof)
         p = in_run(run, "out/qa.json", f"{rerun_cmd(take, prof)} --to qa")
         if not p.is_file():
             raise _NotFound("out/qa.json", f"{rerun_cmd(take, prof)} --to qa")
@@ -1444,9 +1444,18 @@ def build_app(cfg: Config) -> Starlette:
             for decision in feedback.copilot_items(report):
                 decision["active"] = feedback.entry_fp(decision["decision"]) in applied
         if match := (qa.get("info") or {}).get("storyboard_match"):  # the title and the thumbnail are made after the check
+            from .. import pipeline  # noqa: PLC0415
+            from ..artifacts import read_artifact  # noqa: PLC0415
+            from ..profiles import load, profile_dirs  # noqa: PLC0415
             from ..storyboard import check  # noqa: PLC0415
 
-            check.add_named(match, run)
+            edited = folder / "edits.json"
+            waits = False
+            with contextlib.suppress(RushesError):  # a style that is gone: what is there is compared as it is
+                ctx = pipeline.Ctx(take_dir(take), run, load(prof, profile_dirs()))
+                made = pipeline.load_state(ctx)["stages"].get("thumbnails", {})
+                waits = pipeline.still_asks(ctx, pipeline.REGISTRY["thumbnails"], made)
+            check.add_named(match, run, read_artifact(edited, "edits") if edited.is_file() else {}, waits=waits)
         return _ok("serve qa", qa)
 
     def ingest_settings(prof: str) -> dict:

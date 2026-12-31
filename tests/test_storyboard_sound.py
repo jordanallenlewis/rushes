@@ -10,7 +10,7 @@ from rushes.pipeline import load_stages, run_stage
 from rushes.stages.cut import build_edl
 from rushes.storyboard import approve, bind, check, follow, pins, strategy
 
-from .conftest import has_ffmpeg
+from .conftest import became, has_ffmpeg
 from .storyboard_look import profile, silent, spoken
 from .test_audio_chain import speechlike
 from .test_beats import clicks, steady
@@ -47,17 +47,17 @@ def played(rep):
 @needs_ffmpeg
 def test_no_music_is_the_same_mix_as_a_profile_without_it(ctx_factory, take):
     rep, row, mix = mixed(ctx_factory, take, {"music": "none"}, **{"sound.music": "auto", "sound.ambience": "none"})
-    assert row["state"] == "followed" and not played(rep)
+    assert became(row) == "followed" and not played(rep)
     assert np.array_equal(mix, mixed(ctx_factory, take, None, **QUIET)[2])
 
 
 @needs_ffmpeg
 def test_a_named_mood_plays_whatever_the_profile_says(ctx_factory, take):
     rep, row, _ = mixed(ctx_factory, take, {"music": "warm"}, **QUIET)
-    assert row["state"] == "followed" and played(rep) == ["warm-keys"]
+    assert became(row) == "followed" and played(rep) == ["warm-keys"]
     # a mood brings its own tempo, so the livelier track is found
     rep, row, _ = mixed(ctx_factory, take, {"music": "upbeat"}, **QUIET)
-    assert row["state"] == "followed" and played(rep) == ["upbeat-pulse"] and rep["sound"]["decisions"][0]["mood"] == "upbeat"
+    assert became(row) == "followed" and played(rep) == ["upbeat-pulse"] and rep["sound"]["decisions"][0]["mood"] == "upbeat"
 
 
 @needs_ffmpeg
@@ -66,7 +66,7 @@ def test_the_profiles_own_track_gives_way(ctx_factory, take, tmp_path):
     sf.write(own, np.zeros((48000, 2), np.float32) + 0.01, 48000)
     for asked in ("none", "warm"):
         rep, row, _ = mixed(ctx_factory, take, {"music": asked}, **{"audio.music": str(own), "sound.ambience": "none"})
-        assert row["state"] == "followed" and bool(played(rep)) == (asked == "warm")
+        assert became(row) == "followed" and bool(played(rep)) == (asked == "warm")
         assert not rep["stages"].get("music") and "own.wav" not in str(rep["sound"]["assets"])
 
 
@@ -75,19 +75,24 @@ def test_the_place_is_louder_or_gone_between_the_words(ctx_factory, take):
     values = {"sound.music": "none", "sound.ambience": "auto"}
     usual = mixed(ctx_factory, take, None, **values)[0]["sound"]["levels"]["ambience"]["measured_db"]
     rep, row, _ = mixed(ctx_factory, take, {"place": "up"}, **values)
-    assert row["state"] == "followed", row
+    assert became(row) == "followed", row
     assert rep["sound"]["levels"]["ambience"]["measured_db"] == pytest.approx(usual + 8, abs=2.5) and rep["pass"]
     rep, row, _ = mixed(ctx_factory, take, {"place": "up"}, **QUIET)
-    assert row["state"] == "followed" and rep["sound"]["levels"]["ambience"]["source"] == "roomtone"
+    assert became(row) == "followed" and rep["sound"]["levels"]["ambience"]["source"] == "roomtone"
     rep, row, _ = mixed(ctx_factory, take, {"place": "down"}, **values)
-    assert row["state"] == "followed" and not (rep["sound"].get("levels") or {}).get("ambience")
+    assert became(row) == "followed" and not (rep["sound"].get("levels") or {}).get("ambience")
 
 
 @needs_ffmpeg
-def test_too_little_sound_of_the_place_is_said(ctx_factory):
-    x, words = speechlike(8.0, seed=3, room_db=-95.0)
+@pytest.mark.parametrize("room_db", [-85.0, -95.0])
+def test_too_little_sound_of_the_place_is_said_and_holds_nothing(ctx_factory, monkeypatch, room_db):
+    seen, record = {}, pins.record
+    monkeypatch.setattr(pins, "record", lambda ctx, *a, **k: (seen.update(ctx=ctx), record(ctx, *a, **k))[1])
+    x, words = speechlike(8.0, seed=3, room_db=room_db)
     _, row, _ = mixed(ctx_factory, (x, words), {"place": "up"}, **{"sound.music": "none"})
-    assert row["state"] == "adjusted" and "place" in row["why"]
+    assert became(row) == "not_possible" and "place" in row["why"]
+    open_ = []
+    assert check.missing(seen["ctx"], "audio", {"parts": []}, {"sound": "The sound of the place"}, open_=open_) == open_ == []
 
 
 @needs_ffmpeg
@@ -96,7 +101,7 @@ def test_where_nobody_speaks_the_place_and_the_music_change_places(ctx_factory):
     gap = {}
     for asked in ({"music": "calm"}, {"music": "calm", "place": "up"}, {"music": "calm", "place": "down"}):
         rep, row, _ = mixed(ctx_factory, (x, []), asked, **{"sound.ambience": "none"})
-        assert row["state"] == "followed", row
+        assert became(row) == "followed", row
         gap[asked.get("place", "")] = rep["sound"]["levels"]["music"]["gap_db"]
     assert gap["up"] > gap[""] > 0 > gap["down"]
 
@@ -105,8 +110,8 @@ def test_where_nobody_speaks_the_place_and_the_music_change_places(ctx_factory):
 def test_the_simple_chain_says_what_it_cannot_do(ctx_factory, take):
     values = {"audio.chain": "simple", "sound.music": "none", "sound.ambience": "none"}
     _, row, _ = mixed(ctx_factory, take, {"music": "calm"}, **values)
-    assert row["state"] == "not_possible" and "audio.chain" in row["why"]
-    assert mixed(ctx_factory, take, {"music": "none"}, **values)[1]["state"] == "followed"
+    assert became(row) == "not_possible" and "audio.chain" in row["why"]
+    assert became(mixed(ctx_factory, take, {"music": "none"}, **values)[1]) == "followed"
 
 
 @needs_ffmpeg
@@ -134,29 +139,45 @@ def test_only_what_was_decided_is_asked_of_the_steps():
     rows = bind.fit(doc, [], ing)
     assert "audio" not in bind.pins_of(doc, rows, ing, beat=True)
     one = {**doc, "sound": {"music": "none"}}
-    assert bind.pins_of(one, rows, ing)["audio"] == [{"key": "sound", "id": "", "music": "none"}]
+    assert bind.pins_of(one, rows, ing)["audio"] == [{"key": "music", "id": "", "music": "none"}]
     keys = lambda beat: [a["key"] for a in bind.pins_of(one, rows, ing, beat=beat)["cut"]]  # noqa: E731
-    assert "sound" in keys(True) and "sound" not in keys(False)  # the cut is only made again when it listens to the music
+    assert "beat" in keys(True) and "beat" not in keys(False)  # the cut is only made again when it listens to the music
     place = {**doc, "sound": {"place": "up"}, "music": {"track": "", "mood": "calm", "where": "all"}}
     assert [a["key"] for a in bind.pins_of(place, rows, ing, beat=True)["audio"]] == ["music", "sound"]
-    assert "sound" not in [a["key"] for a in bind.pins_of(place, rows, ing, beat=True)["cut"]]
+    assert "beat" not in [a["key"] for a in bind.pins_of(place, rows, ing, beat=True)["cut"]]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("gone", [True, False])
+@pytest.mark.parametrize("now", ["ride-music", "auto"])
+def test_an_approved_track_that_is_gone_is_a_fault_and_another_choice_a_question(ctx_factory, take, tmp_path, gone, now):
+    values = _library(tmp_path, clicks(steady(126, 30), 30)) | {"sound.music": now, "sound.ambience": "none"}
+    if gone:
+        (tmp_path / "library" / "ride-music.wav").unlink()
+    elif now == "auto":
+        values["sound.music"] = "warm-keys"
+    bed = {"track": "ride-music", "mood": "", "where": "all"}
+    x, words = take
+    ctx = sound_ctx(ctx_factory, x, words, **values)
+    pins.write(ctx.work, {"audio": [{"key": "music", "id": "", "music": bed}]})
+    assert run_stage(ctx, load_stages()["audio"])
+    open_ = []
+    problems = check.missing(ctx, "audio", {"parts": []}, {"music": "The music"}, open_=open_)
+    assert (len(problems), len(open_)) == ((1, 0) if gone else (0, 0) if now == "ride-music" else (0, 1)), (problems, open_)
 
 
 def test_the_finished_video_is_compared_with_it():
     calm = {"kind": "music", "mood": "calm", "chosen": "x", "candidates": [{"id": "x", "mood": "calm"}]}
     rep = {"sound": {"decisions": [calm], "asked": {"music": "calm"}}}
-    assert follow.sound({"music": "calm"}, rep)[0] == "followed"
-    assert follow.sound({"music": "warm"}, rep)[0] == "adjusted"
-    assert follow.sound({"music": "none"}, rep) == ("adjusted", "music plays")
+    assert follow.sound({"music": "calm"}, rep) == ""
+    assert follow.sound({"music": "warm"}, rep)
+    assert follow.sound({"music": "none"}, rep) == "music plays"
     other = {**calm, "candidates": [{"id": "x", "mood": "focus"}]}
-    assert follow.sound({"music": "calm"}, {"sound": {"decisions": [other]}}) == (
-        "adjusted",
-        "no calm music fits; focus music plays",
-    )
+    assert follow.sound({"music": "calm"}, {"sound": {"decisions": [other]}}) == "no calm music fits; focus music plays"
     look = check._Look.__new__(check._Look)
     look.docs, look.own = {"audio": rep}, ""
-    assert look._audio({"key": "sound", "music": "none"}, "followed") == "music plays"
-    assert not look._audio({"key": "sound", "music": "calm"}, "followed")
+    assert look._audio({"key": "sound", "music": "none"}) == "music plays"
+    assert not look._audio({"key": "sound", "music": "calm"})
 
 
 # ------------------------------------------------------------------------------------------------------ the question

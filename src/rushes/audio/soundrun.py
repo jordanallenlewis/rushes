@@ -75,11 +75,10 @@ SHIFT_DB = {"up": 6.0, "down": -18.0}  # dB further under the place's sound, whe
 
 def asked(ctx: Ctx, step: str = "audio") -> dict:
     """What somebody decided about the sound of this one video: ``{music: none | a mood, place: up | down}``, each only when
-    decided (``pins``, key ``sound``). {} without an approved storyboard."""
+    decided (a music mood and the sound of the place have separate pins). {} without an approved storyboard."""
     from ..storyboard import pins  # noqa: PLC0415 - most runs have none
 
-    row = next((a for a in pins.asks(ctx, step) if a["key"] == "sound"), {})
-    return {k: row[k] for k in ("music", "place") if row.get(k)}
+    return {k: a[k] for a in pins.asks(ctx, step) for k in ("music", "place") if isinstance(a.get(k), str)}
 
 
 def settings(ctx: Ctx, step: str = "audio") -> tuple[dict, dict]:

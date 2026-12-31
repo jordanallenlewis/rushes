@@ -62,6 +62,20 @@ def chapters(chs: list[dict], total: float, min_count: int = 3, min_len: float =
     return errs
 
 
+def chapters_that_fit(rows: list[dict], total: float, min_count: int, min_len: float) -> tuple[list[dict], list[str]]:
+    """The chapters ``{t, title}`` a video of ``total`` seconds can have, or none and why. One that continues the topic
+    before it, or that lies too close to the last one or to the end, is part of the chapter before it."""
+    out: list[dict] = []
+    for c in rows:
+        if not out or (c["title"].casefold() != out[-1]["title"].casefold() and c["t"] - out[-1]["t"] >= min_len):
+            out.append(c)
+    if len(out) > 1 and total - out[-1]["t"] < min_len:
+        out.pop()
+    t0 = out[0]["t"] if out else 0.0  # the rules count from the first chapter (timeline.master_chapters publishes 0:00)
+    problems = chapters([{**c, "t": round(c["t"] - t0, 2)} for c in out], total - t0, min_count, min_len)
+    return ([], problems) if problems else (out, [])
+
+
 def captions(
     cues: list[tuple[float, float, str]], max_chars: int, max_cps: float, lines: int = 1, check_cps: bool = True
 ) -> list[str]:

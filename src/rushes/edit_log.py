@@ -363,9 +363,9 @@ _ANCHORS = {
     "captions": ("t",),
     "scenes": ("t",),
     "type": ("t",),
-    "moves": ("kind", "t"),
-    "graphics": ("kind", "sid", "k", "t", "end"),
-    "broll": ("insert", "t"),
+    "moves": ("kind", "t", "ask"),
+    "graphics": ("kind", "sid", "k", "t", "end", "ask"),
+    "broll": ("insert", "t", "ask"),
     "layout": ("t", "t0"),
     "takes": ("line",),
     "redact": ("rush", "t0", "x", "y"),
@@ -381,6 +381,8 @@ def key_of(section: str, item: object) -> str:
     anchor = item
     if isinstance(item, dict):
         fields = ("file", "t") if section == "scenes" and "file" in item else _ANCHORS[section]
+        if section == "type" and item.get("ask"):  # keep the old time-only history keys
+            fields = ("t", "ask")
         anchor = item[fields[0]] if len(fields) == 1 else {k: item[k] for k in fields if k in item}
     if isinstance(anchor, float) and anchor.is_integer():
         anchor = int(anchor)

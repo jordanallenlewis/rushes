@@ -67,6 +67,7 @@ from ..render.compose import (
 from ..render.moves_io import load_dissolves, load_segments, moves_input
 from ..render.windows import Window, limit_runs, split_range, split_windows
 from ..shorts_reframe import CropPath, crop_path, sendcmd_lines
+from ..storyboard import approve, pins
 from ..timeline import Piece, from_dicts, intro_frame_range, output_fps, to_output, video_offset_s, video_tail_clone_frames
 from ..util import log
 from .captions import faces_in_output
@@ -136,6 +137,16 @@ def _without_intro_gap(windows: list[Window], intro: dict | None, fps: float) ->
 def load_overlays(ctx: Ctx) -> list[dict]:
     """Registered overlays that are clip-composited; caption metadata is already rendered by libass."""
     return overlays_mod.composited(overlays_mod.load(ctx))
+
+
+def _drawings(ctx: Ctx, items: list[dict]) -> dict:
+    """The exact drawings this video is made with. One that was taken away since is named, by the storyboard where it is on it."""
+    try:
+        return plugin_proof.overlays(items)
+    except FileNotFoundError as e:
+        lost = approve.missing(ctx, "graphics") if pins.asks(ctx, "graphics") else []
+        said = " ".join(lost) or f"The drawing {Path(e.filename).name} is no longer in the project folder."
+        raise StageFailed(said, kind="gate_failed", fix="Try again. Rushes then draws it again.") from e
 
 
 def master_audio(ctx: Ctx, strict: bool = True) -> Path:
@@ -466,7 +477,7 @@ def window_path(
             for run in held_runs(p.f0, ing["cam"], source_frame(p.src0, co, fps), p.frames, p.cam_hold, cam_tail)
         ]
     overlays = load_overlays(ctx)
-    drawings = plugin_proof.overlays(overlays)
+    drawings = _drawings(ctx, overlays)
     vs = video_stream(probe(ing["main"])) or {}
     src_pix = vs.get("pix_fmt")
     # window parts are always lossless FFV1; render.mezzanine only governs what the pixel stages write
@@ -702,7 +713,7 @@ def window_path(
                 )
     if used is None:
         raise last or StageFailed("delivery encode failed", detail="The finished video could not be saved.")
-    if drawings != plugin_proof.overlays(overlays):
+    if drawings != _drawings(ctx, overlays):
         raise StageFailed("A drawing changed during the render.", kind="gate_failed", fix="Run graphics and render again.")
     ctx.events.progress(fraction=1.0, frames=frames, message="delivery encode")
     result = {

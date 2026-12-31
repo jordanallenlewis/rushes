@@ -742,6 +742,7 @@
             "minimum": 0,
             "description": "take time (s) of the group's first word (work/type.json groups at)"
           },
+          "ask": {"type": "string", "description": "Which showing of the approved large words was edited"},
           "words": {
             "type": "integer",
             "minimum": 1,
@@ -805,6 +806,7 @@
       "items": {
         "type": "object",
         "properties": {
+          "ask": {"type": "string", "description": "Which approved camera move or dissolve was edited"},
           "kind": {
             "enum": [
               "push-in",
@@ -894,6 +896,7 @@
       "items": {
         "type": "object",
         "properties": {
+          "ask": {"type": "string", "description": "Approved card, including its occurrence."},
           "kind": {
             "type": "string",
             "minLength": 1
@@ -959,6 +962,7 @@
       "items": {
         "type": "object",
         "properties": {
+          "ask": {"type": "string", "description": "Which showing of the approved picture was edited"},
           "insert": {
             "type": "string",
             "description": "the insert name (the review pack's broll insert)"

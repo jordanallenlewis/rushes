@@ -10,6 +10,8 @@ A sentence is left to the captions, with the reason in ``skipped``, where a card
 beat is on screen, or where no place is clear of the people in the picture.
 
 Invariants:
+- A repeated opening has its own approved blocks. Test: tests/test_storyboard_large_type.py::test_repeated_opening_has_its_own_large_words
+- Only the block removed in Review can be absent. Test: tests/test_storyboard_large_type.py::test_review_changes_only_the_named_large_words
 - Only confirmed English can replace captions with large words. Test: tests/test_spokentype_stage.py::test_keep_other_languages_in_captions
 - Off writes an empty record and no clip. Test: tests/test_spokentype_stage.py::test_off_draws_nothing
 - A drawn scene has the picture to itself. Test: tests/test_spokentype_stage.py::test_a_drawn_scene_has_the_picture_to_itself
@@ -53,7 +55,7 @@ from ..bigtype.saved import is_on
 from ..broll import opaque_frames
 from ..cache import read_text_shared
 from ..caption_scrim import contrast
-from ..decision_id import rev_of
+from ..decision_id import near, rev_of, reviewed
 from ..engines.face import FaceReq
 from ..engines.matte import MatteReq, decode_range, display_size, read_alpha
 from ..engines.ports import EngineError
@@ -63,7 +65,7 @@ from ..media import count_frames, fps_rational
 from ..pipeline import Ctx, StageFailed, stage
 from ..render.camera import ease, moved_box, rect, transform_at
 from ..render.moves_io import load_segments
-from ..storyboard import pins
+from ..storyboard import follow, pins
 from ..thumbs import burned
 from ..timeline import Piece, from_dicts, output_fps, video_offset_s, video_tail_clone_frames
 from ..util import log, put_in_place, vhash
@@ -148,6 +150,7 @@ class Said:
     words: list[W.Word]
     f0: int = 0
     f1: int = 0
+    pins: dict[W.Word, dict] = field(default_factory=dict)
 
 
 def stutters(ws: list[W.Word]) -> list[W.Word]:
@@ -187,11 +190,13 @@ def spoken(ctx: Ctx) -> list[Said]:
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     sents = read_artifact(ctx.w("sentences.json"), "sentences") if ctx.w("sentences.json").exists() else []
     items = read_artifact(ctx.w("trims.json"), "trims")["items"] if ctx.w("trims.json").exists() else []
-    ow, src, _ = caption_stream(words, edl, items)
+    names = pins.asks(ctx, "captions")
+    ow, src, _ = caption_stream(words, edl, items, names=names)
     listed, seen = listed_names(ctx), [*run_names(ctx), *names_in(str(edl.get("topic") or ""))]
     correct(ow, src, listed, seen)
     settle_capitals(ow, sentence_starts(src, sents), [*listed, *seen])
     remove_pause_commas(ow)
+    follow.spelled(ow, src, names, edl)
     owner = {i: s["id"] for s in sents for i in range(int(s["w0"]), int(s["w1"]) + 1)}
     out: list[Said] = []
     last = -1
@@ -217,9 +222,14 @@ def chosen(ctx: Ctx) -> list[Said]:
     """The sentences ``graphics.type.where`` asks for: all of them, or (``key``) the most telling third."""
     where = settings(ctx)["where"]
     rows = [s for s in spoken(ctx) if len(s.words) > 1 or W.is_number(s.words[0].text)]
-    if where != "off" and pins.asks(ctx, "spokentype"):  # the approved storyboard says which
-        asked = _pinned(ctx)
-        return [s for s in rows if any(w.i in asked for w in s.words)]
+    if where != "off" and (asks := pins.asks(ctx, "spokentype")):
+        pieces = read_artifact(ctx.w("edl.json"), "edl")["pieces"]
+        front = max((p["f1"] for p in pieces if p.get("cold_open")), default=0)
+        index = _anchors(ctx, asks)
+        asked = {(bool(a.get("front")), index[a["key"]]): a for a in asks if a["key"] in index}
+        for s in rows:
+            s.pins = {w: a for w in s.words if (a := asked.get((s.f0 < front, w.i)))}
+        return [s for s in rows if s.pins]
     if where == "all" or where == "off":
         return rows if where == "all" else []
     f = ctx.w("salience.json")
@@ -258,51 +268,39 @@ def clips_over(spans: list[dict], f0: int, f1: int, memo: dict[Path, str] | None
     return out
 
 
-def _pinned(ctx: Ctx) -> dict[int, dict]:
-    """What the approved storyboard asks (`storyboard.large_type`), by the index of each block's first word."""
-    asked = [a for a in pins.asks(ctx, "spokentype") if a["key"] != "only"]
-    if not asked or not ctx.w("words.json").exists():
+def _anchors(ctx: Ctx, asks: list[dict]) -> dict[str, int]:
+    """The first word of each requested block, including any suppressed in Review."""
+    if not asks or not ctx.w("words.json").exists():
         return {}
     took = {int(w.get("i", k)): float(w["t0"]) for k, w in enumerate(read_artifact(ctx.w("words.json"), "words"))}
-    return by_word(
-        [
-            {
-                **a["edit"],
-                "t": a["at"],
-                "words": a["shown"]["n"],
-                "pin": a["shown"],
-                "key": a["key"],
-                "hand": bool(a.get("hand") or a["edit"] or a["shown"].get("fixed")),
-            }
-            for a in asked
-        ],
-        took,
-    )
+    return {a["key"]: i for a in asks if "at" in a for i in by_word([{"t": a["at"]}], took)}
 
 
-def answer(ctx: Ctx, rows: list[dict], skipped: list[dict]) -> None:
-    """Say for every block of the approved storyboard what became of it (nothing without one)."""
-    asked, at = pins.asks(ctx, "spokentype"), {e["key"]: i for i, e in _pinned(ctx).items()}
-    review = by_word(ctx.edits().get("type") or [], {r["w0"]: r["at"] for r in rows})
-    shown, done = {r["w0"]: r for r in rows}, []
-    for a in asked:
-        r = shown.get(at.get(a["key"], -1))
-        if a["key"] == "only":
-            done.append(pins.row(a))
-        elif r is None:
-            why = next(
-                (s["why"] for s in skipped if s["w0"] == at.get(a["key"])), "its words are not in the video as they were heard"
-            )
-            done.append(pins.row(a, "not_possible", why if why == IN_CAPTIONS else f"The captions show it because {why}."))
-        elif r["w0"] in review:
-            done.append(pins.row(a, "adjusted", "changed by you in Review"))
-        else:
-            off = max(abs(r["box"][k] + r["box"][k + 2] / 2 - a["shown"]["place"][k]) for k in (0, 1))
-            same = off < 0.02
-            done.append(
-                pins.row(a) if same else pins.row(a, "adjusted", "somebody or something is in that place in the full picture")
-            )
-    pins.record(ctx, "spokentype", done)
+def changes(asks: list[dict], edits: dict) -> dict[str, dict]:
+    """What Review says about each approved block."""
+    items = {a["key"]: a["at"] for a in asks if "at" in a}
+    return reviewed(edits.get("type") or [], items, lambda e, at: near(e, at, 0.15))
+
+
+UNHEARD = "its words are not in the video as they were heard"
+
+
+def lost(ctx: Ctx, rows: list[dict], skipped: list[dict]) -> dict[str, str]:
+    """Why each approved block that Review did not turn off is not among ``rows``."""
+    asked = pins.asks(ctx, "spokentype")
+    at, review = _anchors(ctx, asked) if skipped else {}, changes(asked, ctx.edits()) if asked else {}
+    why, shown = {s["w0"]: s["why"] for s in reversed(skipped)}, {r["id"] for r in rows}
+    if not asked:
+        return {}
+    clock = follow.Clock(read_artifact(ctx.w("edl.json"), "edl")["pieces"], read_artifact(ctx.w("words.json"), "words"), 1)
+    left = [a for a in asked if a["key"] not in shown | {"only"} and not clock.out(a)]
+    gone = {a["key"]: why.get(at.get(a["key"], -1), "") for a in left}
+    said = {k: w if w in ("", IN_CAPTIONS) else f"The captions show it because {w}." for k, w in gone.items()}
+    return {k: w for k, w in said.items() if not review.get(k, {}).get("off")}
+
+
+def answer(ctx: Ctx, gone: dict[str, str]) -> None:
+    pins.record(ctx, "spokentype", pins.asks(ctx, "spokentype"), {key: said or UNHEARD for key, said in gone.items()})
 
 
 def matte_ranges(ctx: Ctx, placed: list) -> list[dict]:
@@ -1022,7 +1020,12 @@ def span(sc: Scene, a: int, b: int, low: int, high: int, shots: list[Shot], fps:
     sc.shots = [s for s in shots if s.f0 < sc.f1 and sc.f0 < s.f1]
 
 
-def grouped(sc: Scene, said: Said, edits: dict[int, dict], late: float = 0.0) -> list[list[W.Word]]:
+def _edit(edits: dict, w: W.Word) -> dict:
+    """Approved blocks use the word's occurrence on the output timeline, other edits its source index."""
+    return edits.get(w) or edits.get(w.i) or {}
+
+
+def grouped(sc: Scene, said: Said, edits: dict, late: float = 0.0) -> list[list[W.Word]]:
     """A sentence's groups; one never runs across a cut to somebody who stands on the other side. A word said within
     ``late`` seconds before such a cut belongs to the picture after it: before it nobody could read it."""
     turns = [b.f0 for a, b in zip(sc.shots, sc.shots[1:]) if a.side != b.side]
@@ -1037,16 +1040,17 @@ def grouped(sc: Scene, said: Said, edits: dict[int, dict], late: float = 0.0) ->
     for row in rows:
         k = 0
         while k < len(row):  # a group the person measured out by hand comes first, the rest is split again
-            at = next((j for j in range(k, len(row)) if (edits.get(row[j].i) or {}).get("words")), None)
+            at = next((j for j in range(k, len(row)) if _edit(edits, row[j]).get("words")), None)
             stop = len(row) if at is None else at
             if stop > k and not any("pin" in e for e in edits.values()):  # an approved storyboard shows its own blocks only
                 out += W.split_groups(row[k:stop])
             if at is None:
                 break
-            n = int(edits[row[at].i]["words"])
-            if "pin" in edits[row[at].i]:  # the full transcript may hear a word more or less than the quick one did
-                room = next((j for j in range(at + 1, len(row)) if "pin" in (edits.get(row[j].i) or {})), len(row)) - at
-                n = room if abs(room - n) <= 2 else n
+            e = _edit(edits, row[at])
+            n = int(e["words"])
+            if "pin" in e:  # the full transcript may hear a word more or less than the quick one did
+                room = next((j for j in range(at + 1, len(row)) if "pin" in _edit(edits, row[j])), len(row)) - at
+                n = room if not e.get("counted") and abs(room - n) <= 2 else min(room, n)
             out.append(row[at : at + n])
             k = at + n
     return out
@@ -1273,16 +1277,18 @@ def _inputs(ctx: Ctx) -> list[Path]:
 
 
 def _empty(ctx: Ctx, reason: str, where: str, skipped: list[dict] | None = None) -> None:
+    """No large words, and why."""
     shutil.rmtree(ctx.w(DIR), ignore_errors=True)
     overlays.clear(ctx, "spokentype")
     doc = {"where": where, "reason": reason, "scenes": [], "groups": [], "skipped": skipped or []}
     write_artifact(ctx.w("type.json"), "type", doc)
-    answer(ctx, [], skipped or [])
+    answer(ctx, lost(ctx, [], skipped or []))
     log(IN_CAPTIONS if any(s["why"] == IN_CAPTIONS for s in skipped or []) else f"spokentype: {reason}")
 
 
 @stage(
     "spokentype",
+    pins=["captions"],
     edits=("type",),
     reads=["graphics.type", "render.width", "render.height", "matte.enabled", "transcribe.language", "transcribe.vocabulary",
            "lint.proper", "graphics.lower_third", "graphics.title_card", "graphics.end_card", "graphics.callouts",
@@ -1290,7 +1296,7 @@ def _empty(ctx: Ctx, reason: str, where: str, skipped: list[dict] | None = None)
     inputs=_inputs,
     outputs=["work/type.json"],
     needs=_needs,
-    writes=[f"work/{DIR}/**", "work/overlays/spokentype.json"],
+    writes=[f"work/{DIR}/**", "work/overlays/spokentype.json", "work/followed/spokentype.json"],
     tool="ffmpeg",
     mem_gb=2.0,
     cpu_cost=4,
@@ -1327,21 +1333,29 @@ def spokentype(ctx: Ctx) -> None:
     shots = shots_of(pieces, (an.get("rushes") or {}).get("main") or {}, fit, segs, fps, 0.0)
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     took = {int(w.get("i", k)): float(w["t0"]) for k, w in enumerate(words)}
-    asked = _pinned(ctx)
-    first = {w.i: round(w.t0 * fps) for s in spoken(ctx) for w in s.words} if asked else {}
+    selected = chosen(ctx)
+    asked = {w: a for s in selected for w, a in s.pins.items()}
     under = Under(ctx, pieces, ing, fit, segs, fps, src)
-    hand = by_word(ctx.edits().get("type") or [], took)
-    edits = {**asked, **{i: {**asked.get(i, {}), **e, "hand": True} for i, e in hand.items()}}
+    if asked:
+        review = changes(pins.asks(ctx, "spokentype"), ctx.edits())
+        edits = {
+            w: {**a["edit"], "words": a["shown"]["n"], "pin": a["shown"], "key": a["key"],
+                "hand": bool(a.get("hand") or a["edit"] or a["shown"].get("fixed") or a["key"] in review),
+                "counted": "words" in review.get(a["key"], {}), **review.get(a["key"], {})} for w, a in asked.items()
+        }  # fmt: skip
+    else:
+        changes_here = [e for e in ctx.edits().get("type") or [] if "ask" not in e]
+        edits = {i: {**e, "hand": True} for i, e in by_word(changes_here, took).items()}
     skipped: list[dict] = []
     said = []
     bad = _blocked(ctx, fps)
-    for s in chosen(ctx):
+    for s in selected:
         why = next((w for a, b, w in bad if a < s.f1 and s.f0 < b), None)
         if why:
             changed = [
                 to_captions(s.sid, g, e, IN_CAPTIONS)
                 for g in grouped(Scene(0, total, [s]), s, edits)
-                if (e := edits.get(g[0].i, {})).get("hand") and not e.get("off")
+                if (e := _edit(edits, g[0])).get("hand") and not e.get("off")
             ]
             skipped.extend(changed or [{"sentence": s.sid, "w0": s.words[0].i, "why": why}])
         else:
@@ -1350,7 +1364,7 @@ def spokentype(ctx: Ctx) -> None:
         _empty(ctx, "no sentence was chosen", cfg["where"], skipped)
         return
     look_closer(ctx, under, shots, said)
-    frame_shots(shots, cfg, tall, size[0] / size[1], [(first[i], int(e["pin"]["side"])) for i, e in asked.items() if i in first])
+    frame_shots(shots, cfg, tall, size[0] / size[1], [(round(w.t0 * fps), int(a["shown"]["side"])) for w, a in asked.items()])
     join = JOIN_S if tall or bad else JOIN_WIDE_S  # a card in between was placed for the whole picture
     scenes = scenes_of(said, shots, fps, total, join)
     shutil.rmtree(ctx.w(DIR), ignore_errors=True)
@@ -1403,7 +1417,7 @@ def spokentype(ctx: Ctx) -> None:
     if any(s["why"] == IN_CAPTIONS for s in skipped):
         log(IN_CAPTIONS)
     pair = D.PAIRS[cfg["fonts"]]
-    answer(ctx, doc_groups, skipped)
+    answer(ctx, lost(ctx, doc_groups, skipped))
     write_artifact(
         ctx.w("type.json"),
         "type",
@@ -1476,7 +1490,7 @@ def lay_scene(
         coverage: float = 1.0,
     ) -> tuple[dict | None, tuple[float, float] | None, float]:
         """The block of one group that ends by frame ``after``: its record, its centre and its base size."""
-        e = edits.get(g[0].i) or {}
+        e = _edit(edits, g[0])
         turned = min(
             (x.f0 for x in sc.shots if x.f0 > round(g[0].t0 * fps) and x.side != _shot(sc, round(g[0].t0 * fps)).side),
             default=sc.f1,
@@ -1540,7 +1554,7 @@ def lay_scene(
         laid = D.lay_words(block.words, cfg["fonts"], block.base, (block.centre[0] * size[0], block.centre[1] * size[1]))
         on = [max(first, min(stop - 1, round(w.t0 * fps))) if cfg["entrance"] == "words" else first for w in block.words]
         row = {
-            "id": f"type:{g[0].i}", "sentence": sid, "w0": g[0].i, "w1": g[-1].i, "f0": first, "f1": stop,
+            "id": e.get("key") or f"type:{g[0].i}", "sentence": sid, "w0": g[0].i, "w1": g[-1].i, "f0": first, "f1": stop,
             "t0": round(g[0].t0, 4), "t1": round(g[-1].t1, 4), "at": round(took.get(g[0].i, 0.0), 4),
             "box": [round(v, 5) for v in block.box], "clear": round(block.clear, 4),
             "words": [
@@ -1564,11 +1578,11 @@ def lay_scene(
         g: list[W.Word], q: list[float], sid: int, after: int, want: tuple[float, float] | None, before: int = 0
     ) -> tuple[list[dict], tuple[float, float] | None, float, list[dict]]:
         """The group as one block, or as two in a row where fewer words at a time stand clear, or clearly larger."""
-        if (edits.get(g[0].i) or {}).get("off"):
+        if _edit(edits, g[0]).get("off"):
             return [], want, 0.0, [{"sentence": sid, "w0": g[0].i, "why": "turned off by hand"}]
         row, at, base = fit(g, q, sid, after, want, before)
         whole = ([row], at, base, []) if row else None
-        by_hand = any(w.i in edits for w in g)
+        by_hand = any(_edit(edits, w) for w in g)
         if not by_hand and len(g) >= 4 and (whole is None or base < ROOMY * usual):
             k = W.halfway(g) or len(g)  # one long name is not parted
             cut = round(g[k].t0 * fps) if k < len(g) else 0
@@ -1579,7 +1593,7 @@ def lay_scene(
                 if whole is None or (one[0] and two[0] and not one[3] and not two[3] and min(one[2], two[2]) >= 1.2 * base):
                     small = min((v for v in (one[2], two[2]) if v), default=0.0)
                     return one[0] + two[0], two[1], small, one[3] + two[3]
-        e = edits.get(g[0].i) or {}
+        e = _edit(edits, g[0])
         why = NO_ROOM
         if row and cfg.get("refused"):
             over = clips_over(under.spans, row["f0"], row["f1"], checksums)
@@ -1604,7 +1618,7 @@ def lay_scene(
         if n + 1 < len(every):  # a block that a person sets earlier takes the time from the one before
             then = every[n + 1][1][0]
             next_frame = round(then.t0 * fps)
-            requested = round((then.t0 + float((edits.get(then.i) or {}).get("shift") or 0)) * fps)
+            requested = round((then.t0 + float(_edit(edits, then).get("shift") or 0)) * fps)
             after = min(next_frame, max(round((g[-1].t0 + WORD_S) * fps) + 1, requested))
         rows, want, _, left = best(g, [q[k] for k in range(len(g))], s.sid, after, want, out[-1]["f1"] if out else sc.f0)
         out += rows
@@ -1619,8 +1633,9 @@ def lay_scene(
         skipped.append(
             {"sentence": sid, "w0": next(r["w0"] for r in out if r["sentence"] == sid), "why": "it is said too fast to read"}
         )
+    hand = {w.i for s in sc.said for w in s.words if _edit(edits, w).get("hand")}
     for item in skipped:
-        if (edits.get(item["w0"]) or {}).get("hand") and item["why"] != "turned off by hand":
+        if item["w0"] in hand and item["why"] != "turned off by hand":
             item["why"] = IN_CAPTIONS
     return [r for r in out if r["sentence"] not in broken or r.get("edited")], skipped
 

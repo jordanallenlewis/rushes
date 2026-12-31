@@ -3,7 +3,7 @@
   difference with its reason. Nothing shows for a video that was not made from an approved storyboard.
 -->
 <script lang="ts">
-  import { fileName, matchLine, type LeftOut, type StoryboardMatch } from '../lib/storyboard';
+  import { fileName, matchLine, sentence, type LeftOut, type StoryboardMatch } from '../lib/storyboard';
   import Icon from './Icon.svelte';
   import PluginResult from './PluginResult.svelte';
 
@@ -48,7 +48,7 @@
     <h4>Could not tell</h4>
     <ul>
       {#each match.unsure as u, i (i)}
-        <li><b>Part {u.part}{u.title ? `, “${u.title}”` : ''}</b><span>{u.why[0].toUpperCase() + u.why.slice(1)}.</span></li>
+        <li><b>Part {u.part}{u.title ? `, “${u.title}”` : ''}</b><span>{sentence(u.why)}</span></li>
       {/each}
     </ul>
   {/if}
@@ -61,7 +61,7 @@
         <summary>{@render head()}<span class="more">{match.differences.length === 1 ? 'See the difference' : `See ${match.differences.length} differences`}</span></summary>
         <ul>
           {#each match.differences as d, i (i)}
-            <li><b>{d.part ? `Part ${d.part}${d.title ? `, “${d.title}”` : ''}` : d.what}</b><span>{d.why[0].toUpperCase() + d.why.slice(1)}.{#if d.state === 'fault'}{' '}No reason was given.{/if}</span></li>
+            <li><b>{#if d.state === 'fault'}<span class="wrong">Failed check</span> · {/if}{d.part ? `Part ${d.part}${d.title ? `, “${d.title}”` : ''}` : d.what}</b><span>{sentence(d.why || 'No reason was given')}</span></li>
           {/each}
         </ul>
         {@render unsure()}

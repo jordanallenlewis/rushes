@@ -13,7 +13,7 @@ from rushes.artifacts import read_artifact, write_artifact
 from rushes.contract import RushesError
 from rushes.storyboard import approve, steer
 
-from .conftest import has_ffmpeg
+from .conftest import became, has_ffmpeg
 from .page_site import ARTICLE, Site, resolver
 from .test_graphics import fake_graphics  # noqa: F401 - a fixture
 from .test_pages import _screenshot, browser
@@ -361,7 +361,7 @@ def test_the_finished_video_shows_the_part_that_was_chosen(sample_run, capsys, f
     page = span["picture"]["page"]
     assert page["still"] > 0 and page["line"][1] + page["line"][3] < 0.8
     done = read_artifact(sample_run.out / "work/followed/broll.json", "followed")["rows"]
-    assert all(r["state"] == "followed" for r in done)
+    assert all(became(r) == "followed" for r in done)
     ok, res = judge(sample_run)
     assert ok and not faults(res)
     (sample_run.take / pages.FOLDER / shot["file"]).write_bytes(_screenshot((1280, 720)))

@@ -6,8 +6,9 @@ import pytest
 
 from rushes import broll
 from rushes.stages.cut import timeline
-from rushes.storyboard import bind, board, edits, follow, run_on
+from rushes.storyboard import as_made, bind, board, edits, follow, run_on
 from rushes.storyboard.propose import Story, rules_plan
+from tests.conftest import preview
 from tests.storyboard_look import profile, row, shot, spoken
 
 FPS = 30.0
@@ -53,11 +54,11 @@ def built(look, doc):
              "at": s["start"]["t"] if s.get("start") else None}
             for s in bind._shown(beats[r["id"]])
         ]  # fmt: skip
-        if shows:
-            ask = {"key": f"{r['id']}/picture", "id": r["id"], "words": [], "spans": r["spans"], "shows": shows}
+        for n, show in enumerate(shows):
+            ask = {"key": f"{r['id']}/picture{n}", "id": r["id"], "words": [], "spans": r["spans"], "show": show}
             asks.append(ask | {"in": None, "out": None})
     frames = {f["name"]: round(f["duration"] * FPS) for f in look["files"]}
-    return follow.pictures(asks, follow.Clock(pieces, [], FPS), frames, [], [], layout="full", floor_s=0.0)
+    return follow.pictures(asks, follow.Clock(pieces, [], FPS), frames, [], [], layout="full", floor_s=0.0)[:2]
 
 
 def insert(file, phrase, seconds):
@@ -144,8 +145,6 @@ def test_no_storyboard_holds_a_gap_the_last_check_fails(tmp_path, seed):
 @pytest.mark.parametrize("seed", range(12))
 def test_no_picture_runs_on_for_a_moment_only(tmp_path, seed):
     """Less than the build shows would be left of it in the next part: the storyboard then said there is no time to show it."""
-    from rushes.storyboard import steer
-
     rnd = random.Random(seed)
     words = [[f"w{n}x{k}" for k in range(rnd.randint(8, 14))] for n in range(4)]
     # each time a clip near the end of one sentence, and one a little after the start of the next
@@ -159,12 +158,13 @@ def test_no_picture_runs_on_for_a_moment_only(tmp_path, seed):
             inserts[name] = insert(f"{name}.*", phrase, seconds)
     look, doc = made(tmp_path, [" ".join(w) + " ." for w in words], inserts, clips)
     rows = {c["name"]: {"file": c["name"], "kind": "clip", "seconds": c["duration"]} for c in clips}
-    beats = {b["id"]: b for b in doc["beats"]}
-    for r in rows_of(look, doc):
-        for pic, seen in zip(steer._laid(beats[r["id"]], r, rows, False), bind._shown(beats[r["id"]])):
-            assert not (seen.get("runs_on") and "no time" in pic.get("note", "")), pic
+    shown = [s for b in doc["beats"] for s in bind._shown(b)]
     spans, odd = built(look, doc)
-    assert broll.flashes(spans, FPS) == [] and not any("no time" in why for _, why in odd.values())
+    assert len(spans) == len(shown)  # every one has its time
+    seen = {s["file"] for s in preview(doc["beats"], rows_of(look, doc), rows)}
+    short = follow.MIN_S + as_made.SLACK_S + 1 / FPS  # what the cut may still take from it is asked for before the approval
+    assert all(s["insert"] in seen or (s["f1"] - s["f0"]) / FPS < short for s in spans)
+    assert broll.flashes(spans, FPS) == [] and not any("no time" in why for why in odd.values())
 
 
 def test_the_second_clip_starts_with_its_part_where_only_a_moment_of_it_is_left():

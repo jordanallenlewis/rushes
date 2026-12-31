@@ -803,7 +803,6 @@ def _unended(facts: dict) -> list[str]:
 
 @stage(
     "audio",
-    pins=["audio"],
     version=9,
     reads=[
         *("audio", "cut.fade_ms", "qa.loudness_tolerance", "qa.max_true_peak"),
@@ -852,8 +851,16 @@ def audio(ctx: Ctx) -> None:
     asked = pins.asks(ctx, "audio")
     rep = read_artifact(ctx.w("audio.json"), "audio") if asked else {}
     own = Path(str(soundrun.settings(ctx)[0].get("music") or "")).name
-    done = [(a, follow.sound(a, rep) if a["key"] == "sound" else follow.music(a, rep, own)) for a in asked]
-    pins.record(ctx, "audio", [pins.row(a, *got) for a, got in done])
+    why = {a["key"]: follow.sound(a, rep, own) for a in asked}
+    broken = {a["key"] for a in asked if why[a["key"]] and not own and _gone(ctx, a.get("music"))}
+    pins.record(ctx, "audio", asked, why, broken=broken)
+
+
+def _gone(ctx: Ctx, music: dict | str | None) -> bool:
+    """Whether the approved track is no longer among the music there is."""
+    track = music.get("track") if isinstance(music, dict) else ""
+    names = {track, ss.slug(Path(track or "").stem)}
+    return bool(track) and not any({a.id, a.path.name} & names for a in soundrun.catalogue(ctx))
 
 
 def _audio(ctx: Ctx) -> None:

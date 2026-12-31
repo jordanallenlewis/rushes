@@ -58,7 +58,12 @@ export class BoardSession {
     if (!d) return this.state.entries;
     return this.with([{ entry: `beats/${d.id}/${d.side}`, to: { [d.side === 'start' ? 't0' : 't1']: d.t } }]).entries;
   });
-  readonly doc = $derived(this.answer?.state === 'ready' ? sb.fitted(sb.pictured(this.answer.board, this.entries), this.answer.words, this.entries) : null);
+  /** Once the server has answered to every change, its board is what the steps will make; before that it is put together here. */
+  readonly doc = $derived.by(() => {
+    if (this.answer?.state !== 'ready') return null;
+    const { board, words } = this.answer, made = this.settled && !this.draft;
+    return sb.drawnTitle(made ? board : sb.fitted(sb.pictured(board, this.entries), words, this.entries), this.entries);
+  });
   readonly offers = $derived(sb.openOffers(this.answer?.offers ?? [], this.entries));
   readonly now: sb.Resolved | null = $derived(this.doc && this.answer ? sb.resolve(this.doc, this.answer.words, this.entries) : null);
   readonly beats = $derived(new Map(this.doc ? sb.beatsOf(this.doc).map((b) => [b.id, b]) : []));

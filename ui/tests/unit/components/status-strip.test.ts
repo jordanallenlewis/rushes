@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import StatusStrip from '../../../src/components/StatusStrip.svelte';
+import StoryboardMatch from '../../../src/components/StoryboardMatch.svelte';
 import { app } from '../../../src/lib/app.svelte';
-import { emptyRun } from '../../../src/lib/runModel';
+import { emptyRun, reduce } from '../../../src/lib/runModel';
 import { summarize, type RunSummary } from '../../../src/lib/runState';
 
 const callbacks = { ontoggle: vi.fn(), onremedy: vi.fn(), onsign: vi.fn(), onreview: vi.fn(), onoutputs: vi.fn(), onresume: vi.fn() };
@@ -11,6 +12,103 @@ const base: RunSummary = { kind: 'running', pill: { label: 'Running', tone: 'run
 
 describe('StatusStrip', () => {
   afterEach(cleanup);
+  it.each(['ask', 'auto', 'off'])('announces both missing items as they arrive in %s mode', async (mode) => {
+    const card = 'Part 2, the card "Opening" is missing.', music = 'The music is missing.';
+    const base = { schema: 'rushes.event/1' as const, seq: 1, t: 1, run: 'r' };
+    const issue = mode === 'ask'
+      ? { type: 'held', waits_for: 'storyboard' } as const
+      : { type: 'error', kind: 'gate_failed', title: 'The edit stopped' } as const;
+    const trouble = { ...base, ...issue, storyboard_missing: true, fix: 'Try again or edit the storyboard.' };
+    let run = reduce(emptyRun(), { ...base, stage: 'audio', type: 'start', index: 1, of: 2, layer: 'picture' });
+    const props = () => ({
+      summary: summarize({ r: run, active: !run.ended, paused: false, lastSecs: {}, now: 0, signoff: null, stopped: null }),
+      run, lastSecs: {}, oncontrol: vi.fn(), ...callbacks,
+    });
+    const { rerender } = render(StatusStrip, props());
+    run = reduce(run, { ...trouble, stage: 'graphics', message: card });
+    run = reduce(run, { ...base, type: 'progress', stage: 'audio', fraction: 0.5 });
+    await rerender(props());
+    const heading = document.querySelector('h1[aria-live]')!;
+    expect(heading).toHaveTextContent(card);
+    // While other steps still run: no button that does nothing, the progress stays, and one sentence says what is waited for.
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
+    expect(screen.getByRole('progressbar', { name: 'Edit progress' })).toBeVisible();
+    expect(screen.getByText('The remaining steps are finishing. You can continue after that.')).toBeVisible();
+    run = reduce(run, { ...trouble, stage: 'audio', message: music });
+    await rerender(props());
+    expect(screen.getByText(new RegExp(music))).toBeVisible();
+    run = reduce(run, {
+      ...base, stage: null, type: 'run_end', ok: false, failed: mode === 'ask' ? null : 'graphics',
+      ...(mode === 'ask' ? { waits_for: 'storyboard', storyboard_missing: true, message: card, fix: trouble.fix } : {}),
+    });
+    await rerender(props());
+    expect(heading.textContent).toBe(card);
+    expect(screen.getByText(new RegExp(music))).toBeVisible();
+    expect(screen.queryByText(/remaining steps/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Edit storyboard' })).toBeEnabled();
+  });
+  it('offers storyboard edits for a picture outside the recording', () => {
+    const message = 'Part 2, the picture river.mp4 has no time in the recording.';
+    const run = reduce(emptyRun(), {
+      schema: 'rushes.event/1', seq: 1, t: 1, run: 'r', type: 'held', stage: 'cut',
+      waits_for: 'storyboard', storyboard_missing: true, message, fix: 'You can edit the storyboard.',
+    });
+    const summary = summarize({ r: run, active: true, paused: false, lastSecs: {}, now: 0, signoff: null, stopped: null });
+    render(StatusStrip, { summary, run, lastSecs: {}, ...callbacks });
+    expect(screen.getByRole('heading')).toHaveTextContent(message);
+    expect(screen.queryByText(/approve the storyboard/i)).toBeNull();
+  });
+  it('names failed checks beside accepted differences and in the summary', async () => {
+    const reason = 'the clip is 3.1 s, you asked for 4.5 s';
+    const match = { parts: 12, faults: 1, as_approved: 12, differences: [
+      { part: 4, state: 'adjusted', why: reason },
+      { part: null, what: 'Title', state: 'fault', why: reason },
+    ] };
+    render(StoryboardMatch, { run: 'r', load: async () => ({ info: { storyboard_match: match } }) });
+    const [adjustment, fault] = await screen.findAllByRole('listitem');
+    expect(adjustment).not.toHaveTextContent('Failed check');
+    expect(fault).toHaveTextContent('Failed check');
+    expect(document.querySelector('summary')).toHaveTextContent('1 check failed');
+    expect(document.querySelector('summary')).not.toHaveTextContent('All 12 parts as approved');
+  });
+  it('offers retry or storyboard edits when an approved picture is missing', async () => {
+    const message = 'Part 1, the picture map.mp4 is missing.';
+    const run = reduce(emptyRun(), {
+      schema: 'rushes.event/1', seq: 5, t: 1, run: 'r', stage: null, type: 'run_end',
+      ok: false, failed: null, waits_for: 'storyboard', storyboard_missing: true, message, fix: 'Check the file.',
+    });
+    const summary = summarize({ r: run, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, stopped: null });
+    const onretry = vi.fn(), onboard = vi.fn();
+    render(StatusStrip, { summary, run, lastSecs: {}, ...callbacks, onretry, onboard });
+    expect(screen.getByRole('heading')).toHaveTextContent(message);
+    expect(screen.queryByText(/approve the storyboard/i)).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit storyboard' }));
+    expect(onretry).toHaveBeenCalledOnce();
+    expect(onboard).toHaveBeenCalledOnce();
+  });
+  it('shows an explained storyboard fault without denying its reason', async () => {
+    const match = { parts: 1, faults: 1, as_approved: 0, differences: [{ part: 1, state: 'fault', why: 'the file ends there.' }] };
+    render(StoryboardMatch, { run: 'r', load: async () => ({ info: { storyboard_match: match } }) });
+    expect(await screen.findByRole('listitem')).toHaveTextContent(/[^.]\.$/); // one full stop
+  });
+  it('offers storyboard edits after an automatic failure', async () => {
+    const message = 'Part 1, the picture map.mp4 is missing.';
+    const base = { schema: 'rushes.event/1' as const, seq: 1, t: 1, run: 'r' };
+    const failed = reduce(emptyRun(), {
+      ...base, stage: 'broll', type: 'error', kind: 'gate_failed', storyboard_missing: true, message, detail: message, fix: 'Check the file.',
+    });
+    const run = reduce(failed, { ...base, seq: 2, stage: null, type: 'run_end', ok: false, failed: 'broll' });
+    const summary = summarize({ r: run, active: false, paused: false, lastSecs: {}, now: 0, signoff: null, stopped: null });
+    const onboard = vi.fn();
+    render(StatusStrip, { summary, run, lastSecs: {}, ...callbacks, onboard });
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit storyboard' }));
+    expect(onboard).toHaveBeenCalledOnce();
+  });
   it('shows running ETA without an action', () => {
     render(StatusStrip, { summary: base, run: emptyRun(), lastSecs: {}, ...callbacks });
     expect(screen.getByText('about 2 min left')).toBeInTheDocument();

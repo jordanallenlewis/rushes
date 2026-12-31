@@ -159,7 +159,7 @@ def test_an_approved_dissolve_over_moving_hands_stays_a_cut():
     ask = dict(asked_dissolve={"beat:1/join": 1}, asked_frames=8, join_motion={1: 0.0, 2: 0.0})
     assert [d["f"] for d in plan(pieces, boxes, join_hands={1: 0.0}, **ask).dissolves] == [pieces[1]["f0"]]
     p = plan(pieces, boxes, join_hands={1: 0.6}, headroom=0.9, **ask)
-    assert p.dissolves == [] and p.odd["beat:1/join"][0] == "not_possible"
+    assert p.dissolves == [] and p.odd["beat:1/join"]
 
 
 # --------------------------------------------------------------------------------------------------- hidden another way
@@ -369,7 +369,7 @@ def approved(tmp_path, first, second, faces, screens=(), rush=("main", "main")):
 def test_an_approved_blend_without_one_person_on_both_sides_passes_the_last_check(tmp_path, first, second, faces, more):
     """Another picture is what such a blend shows; only one person in two places is a fault."""
     p, plan_ok, bad = approved(tmp_path, first, second, faces, **more)
-    assert [d["f"] for d in p.dissolves if d.get("approved")] == [90] and "beat:1/join" not in p.odd
+    assert [d["f"] for d in p.dissolves if d.get("approved")] == [90] and not p.odd
     assert plan_ok and bad == []
 
 
@@ -379,7 +379,7 @@ def test_an_approved_blend_of_one_person_is_judged_also_in_a_part_that_mostly_sh
     moved = person(hand=(0.55, 0.70))
     for faces in (seen([(0, 8)]), seen([(2.5, 8)])):
         p, plan_ok, _ = approved(tmp_path, person(), moved, faces)
-        assert p.dissolves == [] and p.odd["beat:1/join"][0] == "not_possible" and plan_ok
+        assert p.dissolves == [] and p.odd["beat:1/join"] and plan_ok
         p, plan_ok, bad = approved(tmp_path, person(), person(), faces)
         assert len(p.dissolves) == 1 and plan_ok and bad == []
 
@@ -388,9 +388,9 @@ def test_an_approved_dissolve_nobody_could_look_at_says_so():
     pieces, boxes = make_pieces([3.0] * 3), [box()] * 3
     ask = dict(asked_dissolve={"beat:1/join": 1}, asked_frames=8)
     p = plan(pieces, boxes, join_motion={2: 0.0}, **ask)
-    assert p.dissolves == [] and "could not be compared" in p.odd["beat:1/join"][1]
+    assert p.dissolves == [] and "could not be compared" in p.odd["beat:1/join"]
     p = plan(pieces, boxes, join_motion={1: 0.0, 2: 0.0}, join_hands={1: 0.6}, headroom=0.9, **ask)
-    assert "a hand" in p.odd["beat:1/join"][1]
+    assert "a hand" in p.odd["beat:1/join"]
 
 
 @needs_ffmpeg
@@ -398,7 +398,7 @@ def test_a_face_that_is_lost_beside_the_cut_is_still_the_speaker(tmp_path):
     """The head turns away for half a second: the blend would show the person twice, whatever the face track says there."""
     lost = seen([(0, 4.0), (4.8, 8)])
     p, plan_ok, _ = approved(tmp_path, person(), person(hand=(0.55, 0.70)), lost)
-    assert p.dissolves == [] and p.odd["beat:1/join"][0] == "not_possible" and plan_ok
+    assert p.dissolves == [] and p.odd["beat:1/join"] and plan_ok
     blend = {"piece": 1, "f": 24, "frames": 8}
     film(tmp_path / "moving.mp4", waving)
     faces = [s if not 1.9 <= s["t"] < 2.1 else s | {"box": None} for s in FACES]
