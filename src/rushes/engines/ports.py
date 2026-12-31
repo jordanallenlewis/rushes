@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any, Callable, Generic, Literal, Protocol, Typ
 
 import jsonschema
 
+from .. import native
 from ..contract import ERROR_KINDS, RushesError
 from ..hardware import MODEL_BACKENDS
 from ..util import fhash, log
@@ -240,6 +241,7 @@ def engine_cache_material(engine: Any, backend: str, *, params: dict[str, Any] |
     material = get(backend) if callable(get) else {}
     if not isinstance(material, dict):
         raise TypeError("engine cache_material must return a dict")
+    advertised = material
     request_get = getattr(engine, "request_cache_material", None)
     if req is not None and callable(request_get):
         specific = request_get(req, backend, params or {}, material)
@@ -253,8 +255,20 @@ def engine_cache_material(engine: Any, backend: str, *, params: dict[str, Any] |
         if not isinstance(specific, dict):
             raise TypeError("request engine_cache_material must return a dict")
         material = {**material, **specific}
+    if not backend.startswith("remote:"):
+        material = {**material, **compiled_material(engine)}
+    elif "native" in advertised:  # the worker's library, from its health answer: its engine's request choices leave it out
+        material = {**material, "native": advertised["native"]}
     json.dumps(material, sort_keys=True)
     return material
+
+
+def compiled_material(engine: Any) -> dict[str, Any]:
+    """The compiled library that cleans up a matte on this machine (`native.made_by`). Empty when Python does the work."""
+    if getattr(getattr(engine, "manifest", None), "family", None) != "matte":
+        return {}
+    by = native.made_by()
+    return {"native": by} if by else {}
 
 
 def remote_engine_cache_material(engine: Any, backend: str) -> dict[str, Any]:

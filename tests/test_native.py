@@ -152,3 +152,60 @@ def test_many_calls_keep_the_memory_flat(monkeypatch):
         native.temporal(big, big, small, small, 1.0)
     grown = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before
     assert grown < 8 * (1 << 20 if os.uname().sysname == "Darwin" else 1 << 10)  # 8 MiB; KiB on Linux, bytes on a Mac
+
+
+def _library(monkeypatch, tmp_path, content=b"one", mode="auto"):
+    f = tmp_path / "kernels.so"
+    f.write_bytes(content)
+    native._content.cache_clear()
+    monkeypatch.setenv("RUSHES_NATIVE_LIB", str(f))
+    monkeypatch.setenv("RUSHES_NATIVE", mode)
+    monkeypatch.setattr(native, "_load", lambda path: _Refuses())
+
+
+def test_the_mattes_key_names_the_library(monkeypatch, tmp_path):
+    from rushes.engines import BoundEngine
+    from rushes.engines.matte_birefnet import birefnet
+
+    key = BoundEngine(birefnet, ("cpu",)).fingerprint
+    python = key()
+    _library(monkeypatch, tmp_path)
+    one = key()
+    _library(monkeypatch, tmp_path, b"two")
+    two = key()
+    assert len({python, one, two}) == 3
+    _library(monkeypatch, tmp_path, mode="shadow")  # Python's answers are used
+    assert key() == python
+    _library(monkeypatch, tmp_path)
+    monkeypatch.setattr(native, "_load", lambda path: "it does not load")
+    assert key() == python
+
+
+def test_a_workers_matte_is_named_after_the_workers_library(monkeypatch, tmp_path):
+    from rushes.engines import BoundEngine
+    from rushes.engines import remote as rm
+    from rushes.engines.matte import MatteReq
+    from rushes.engines.matte_birefnet import birefnet
+    from rushes.engines.ports import compiled_material
+
+    class Client(rm.Client):
+        def __init__(self, material):
+            super().__init__(rm.RemoteConfig("http://worker.invalid"))
+            self.material = material
+
+        def health(self, max_age=float("inf"), *, wait_s=0):  # noqa: ARG002
+            info = {"version": birefnet.manifest.version, "backends": ["cuda"], "cache_material": {"cuda": self.material}}
+            return {"engines": {birefnet.manifest.id: info}}
+
+    def key(material, req=None):
+        return BoundEngine(rm.RemoteEngine(birefnet, Client(material)), ("remote:cuda",)).fingerprint(req=req)
+
+    req = MatteReq(tmp_path / "take.mp4", 0, 6, 25.0)
+    monkeypatch.setattr("rushes.engines.matte_birefnet.INPUT_SIZE", {})  # no picture size to look up
+    plain, theirs = {"precision": "fp16"}, {"precision": "fp16", "native": "blood-theirs"}
+    python = key(plain), key(plain, req)
+    named = key(theirs), key(theirs, req)
+    assert python[0] != named[0] and python[1] != named[1]
+    _library(monkeypatch, tmp_path)  # what this computer has does not matter to them
+    assert (key(plain), key(plain, req)) == python and (key(theirs), key(theirs, req)) == named
+    assert compiled_material(birefnet) == {"native": native.made_by()}  # what a worker with this library says
