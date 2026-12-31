@@ -186,7 +186,7 @@ class Provider:
 
             target = "hosted model" if p != "openai-compatible" else "model endpoint off loopback"
             marker = "\n" + FRAMES_KEY if self.cfg.get("images") else ""
-            if why := refusal(target, text=f"{system}\n{user}{marker}"):
+            if why := refusal(target, text=f"{system}\n{user}{marker}", pictures=self.cfg.get("images") or ()):
                 raise LLMError(f"refused before any outbound call: {why}")
         if p == "none":
             raise LLMError('no LLM provider configured ([llm] provider = "none")')

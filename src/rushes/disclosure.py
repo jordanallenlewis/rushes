@@ -12,11 +12,13 @@ own (``bound``). A model on loopback under the user's control is not a disclosur
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
+import io
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import TYPE_CHECKING
 
 from .artifacts import read_artifact
@@ -27,6 +29,7 @@ if TYPE_CHECKING:
 
 DETECTOR = "rushes.scan.text/1"  # the built-in patterns and scan.words; gitleaks is recorded beside it
 FRAMES_KEY = "frames_base64"  # thumbnail and draft images, including multimodal requests, need OCR coverage
+_PICTURES: set[tuple[str, str]] = set()  # (policy, digest) of pictures that were read and hold nothing private
 _COVERAGE: dict[tuple, dict] = {}  # (transcript bytes digest, policy) -> its coverage record
 
 # Every function that sends something off this machine, and how it is cleared. tests/test_disclosure.py finds every
@@ -183,6 +186,37 @@ def ocr_complete(ctx: Ctx) -> bool:
     return bool(cov) and all(v == "complete" for v in cov.values())
 
 
+def pictures_refused(ctx: Ctx, pictures: Sequence[str]) -> str | None:
+    """Why these pictures (base64) may not leave: every one is read on this computer first, whole and as it would be sent, and
+    what can be read in it goes through the same detectors as the words. Nothing that could not be read is sent."""
+    from .stages.scan import _ocr_engine  # noqa: PLC0415
+
+    new = [p for p in pictures if (policy_revision(ctx), hashlib.sha256(p.encode()).hexdigest()) not in _PICTURES]
+    if new:
+        try:
+            engine = _ocr_engine()
+        except Exception:  # noqa: BLE001 - whatever keeps it from starting: then nothing is read, and nothing leaves
+            engine = None
+        if engine is None:
+            return "the request holds pictures, and nothing on this computer can read them first (pip install 'rushes[ocr]')"
+    for p in new:
+        try:
+            import numpy as np  # noqa: PLC0415
+            from PIL import Image  # noqa: PLC0415
+
+            with Image.open(io.BytesIO(base64.b64decode(p, validate=True))) as im:
+                pixels = np.asarray(im.convert("RGB"))[:, :, ::-1]  # as OpenCV reads a frame
+            lines = [str(t) for t in getattr(engine(pixels), "txts", None) or ()]
+        except Exception as e:  # noqa: BLE001
+            return f"a picture of the request could not be read before it leaves ({type(e).__name__})"
+        rules, state = _text_hits(ctx, "\n".join(lines))
+        split = _text_hits_patterns(ctx, " ".join(lines))  # a number that is broken over two lines
+        if rules or split or state == "failed":
+            return f"a picture of the request shows secrets or personal data ({', '.join(sorted({*rules, *split})) or 'gitleaks failed'})"
+        _PICTURES.add((policy_revision(ctx), hashlib.sha256(p.encode()).hexdigest()))
+    return None
+
+
 def _request_scan_text(ctx: Ctx, text: str) -> str:
     """Leave out the hash of each decision id Rushes made itself, in the copy the detectors read. All else stays."""
     from .contract import RushesError  # noqa: PLC0415
@@ -215,11 +249,13 @@ def _request_scan_text(ctx: Ctx, text: str) -> str:
     return re.sub(r"[\w:-]*\w", lambda m: kept.get(m[0], m[0]), text) if kept else text
 
 
-def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None = None) -> str | None:
+def refusal(
+    target: str = "api_model", ctx: Ctx | None = None, text: str | None = None, pictures: Sequence[str] = ()
+) -> str | None:
     """Why ``target`` may not receive this run's data (None: it may). Fails closed: with no run bound there is nothing
     to check against, so it refuses. ``text``: the payload itself, which is checked as well (what leaves is checked,
-    not only the transcript it came from); a payload holding pictures (``FRAMES_KEY``) also needs complete OCR
-    coverage."""
+    not only the transcript it came from). ``pictures``: those of the payload, each read before it leaves
+    (``pictures_refused``); a payload that holds pictures otherwise (``FRAMES_KEY``) needs complete OCR coverage of the take."""
     ctx = ctx or current()
     if ctx is None:
         return f"no take is bound to this call, so nothing can be checked before it goes to the {target}"
@@ -236,7 +272,10 @@ def refusal(target: str = "api_model", ctx: Ctx | None = None, text: str | None 
         rules, state = _text_hits(ctx, _request_scan_text(ctx, text))
         if rules or state == "failed":
             return f"the outgoing text holds secrets or personal data ({', '.join(rules) or 'gitleaks failed'})"
-        if FRAMES_KEY in text and not ocr_complete(ctx):
+        if pictures and not ocr_complete(ctx):  # the scan reads samples of the recording; these are read one by one
+            if why := pictures_refused(ctx, pictures):
+                return why
+        elif FRAMES_KEY in text and not ocr_complete(ctx):
             return "the request holds pictures, and OCR coverage of the take is not complete (sampled at best)"
     if why := restricted(ctx):
         return f"the project is restricted ({why})"

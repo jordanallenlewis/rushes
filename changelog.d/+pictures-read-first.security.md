@@ -1,0 +1,1 @@
+A picture now leaves your computer only after Rushes has read all of it for private text, one by one. Before, a hosted model or a signed-in program never got a picture of a video at all, whatever you allowed.
