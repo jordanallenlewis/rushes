@@ -1,0 +1,52 @@
+name: Blood
+# Builds the compiled kernels (blood/README.md) with the pinned Blood version and compares them with Python's.
+# Always GitHub-hosted, like every job a pull request can start (ci.yml, "Where jobs run").
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "blood/**"
+      - "src/rushes/native/**"
+      - "src/rushes/picture/alpha.py"
+      - "tests/test_native.py"
+      - "tests/test_alpha.py"
+      - "uv.lock"
+      - ".github/workflows/blood.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: blood-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  linux:
+    name: kernels (Linux)
+    runs-on: ubuntu-latest
+    permissions: {contents: read}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {python-version: "3.13", enable-cache: true, cache-dependency-glob: uv.lock}
+      - name: Blood, the version in blood/BLOOD_VERSION, checked against blood/BLOOD_SHA256
+        run: |
+          version=$(cat blood/BLOOD_VERSION)
+          file="blood-$version-linux-x86_64.tar.gz"
+          grep -q " $file\$" blood/BLOOD_SHA256 || { echo "::error::blood/BLOOD_SHA256 has no line for $file"; exit 1; }
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o "$file" "https://github.com/anomalyco/blood/releases/download/v$version/$file"
+          sha256sum -c "$GITHUB_WORKSPACE/blood/BLOOD_SHA256"
+          mkdir blood
+          tar -xzf "$file" -C blood
+          dirname "$(find "$RUNNER_TEMP/blood" -type f -name blood -perm -u+x | head -1)" >> "$GITHUB_PATH"
+      - name: Check, test and build the kernels
+        run: |
+          clang --version | head -1
+          blood/build.sh
+      - name: Install
+        run: uv sync --group dev
+      - name: Python and Blood compared (every call goes to the library)
+        env: {RUSHES_NATIVE: only}
+        run: RUSHES_NATIVE_LIB="$PWD/blood/dist/librushes_kernels.so" uv run pytest -q tests/test_native.py tests/test_alpha.py

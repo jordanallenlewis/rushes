@@ -7,7 +7,7 @@ Python keeps its own version of everything here, and is what runs unless you ask
 
 ## Build
 
-You need exactly the Blood version in `BLOOD_VERSION`, Clang 16 or newer, and one of these systems: Linux x86-64,
+You need exactly the Blood version in `BLOOD_VERSION` (`BLOOD_SHA256` has the hash of its Linux download), Clang 16 or newer, and one of these systems: Linux x86-64,
 Windows x86-64, or a Mac with Apple silicon and macOS 15. Blood calls its Windows version experimental, and nobody has
 tried the Mac build yet.
 
