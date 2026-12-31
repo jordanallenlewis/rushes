@@ -1,1 +1,0 @@
-Long renders can fit smaller pieces beside larger ones and keep every picture after successive dissolves. When shrinking a recording, Rushes can prepare just the areas covered by cards of the same size, even when the cards are translucent or appear in different places. CUDA and VA-API decoding require two complete samples that match the software decode.

@@ -1,1 +1,0 @@
-The finished video follows the storyboard you approved: titles, chapters, pictures, sounds and cuts. If a step cannot make something you approved, Rushes asks you once instead of leaving it out, and your yes counts only for that one thing.
