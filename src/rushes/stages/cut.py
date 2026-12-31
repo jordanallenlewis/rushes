@@ -58,6 +58,7 @@ from .. import (
     highlights,
     languages,
     loud_moments,
+    pace_fit,
     pauses,
     privacy,
     selector,
@@ -178,6 +179,17 @@ def build_pieces(words: list[dict], kept_sids: set[int], sents: list[dict], E: d
     for p in pieces:
         p.pop("last", None)
     return pieces
+
+
+def pace_with(words: list[dict], kept: set[int], sents: list[dict], E: dict, removed: set[int]) -> Callable[[float], float]:
+    """Cuts a minute of the pieces these words make, for any pause limit (``rushes.pace_fit``)."""
+    said = [w for w in words if w["i"] not in removed]
+
+    def measure(limit: float) -> float:
+        pieces = build_pieces(said, kept, sents, {**E, "max_pause": limit})
+        return pace_fit.per_minute(len(pieces) - 1, sum(p["src1"] - p["src0"] for p in pieces))
+
+    return measure
 
 
 def silence_pieces(wav: Path, duration: float, E: dict, db: float) -> list[dict]:
@@ -2443,6 +2455,15 @@ def build_edl(
         if eng == "words" and not (board is not None and cutting)
         else ([], set(), "none", [])
     )
+    limit = None
+    if eng == "words" and english:
+        limit = (
+            board.pause_limit if board is not None else pace_fit.nearest(ctx.profile, pace_with(words, kept, sents, E, removed))
+        )
+    if limit is not None and pace_fit.target(ctx.profile):
+        E["max_pause"], E["key_pause"] = limit, max(limit, E["key_pause"])
+    else:
+        limit = None
     silent = E["silent"] = {i for i, why in misheard.items() if why == "quiet"}
     if eng == "words" and removed:
         pieces, removed = trimlib.apply(words, kept, sents, E, found, ing["duration"], unmatched=unmatched, lang=lang)
@@ -2887,6 +2908,16 @@ def build_edl(
             f"the camera file has damaged frames the edit may show at {', '.join(f'{t:.2f}s' for t in flashes)}; "
             "cut the sentence there or cover it with B-roll"
         )
+    pace = None
+    if limit is not None:
+        got = pace_fit.per_minute(len(pieces) - 1, total)
+        pace = {"cuts_per_min": round(got, 2), "target": pace_fit.target(ctx.profile)[0], "max_pause": limit}
+        ctx.events.decided(
+            "pace", f"pauses longer than {limit:g} s are tightened, for {got:.0f} cuts a minute", chosen=limit, confidence=1.0
+        )
+        if missed := pace_fit.out_of_reach(ctx.profile, got):
+            warn.append(missed)
+            ctx.events.notice("notice", missed)
     edl = {
         "schema": "rushes.edl/2",
         "engine": eng,
@@ -2903,6 +2934,8 @@ def build_edl(
         "reject": rej,
         "warnings": warn,
     }
+    if pace:
+        edl["pace"] = pace
     if split_rows:
         edl["joins"] = split_rows
     if edge_info:
@@ -3095,6 +3128,9 @@ def _cut_key_values(ctx: Ctx, values: dict) -> dict:
         values = {k: v for k, v in values.items() if k not in ("cut.split_edits", "cut.straight_joins")}
     else:  # with the means to look at a mouth more joins may be split
         values = {**values, "mouth": sync_probe.no_mouth() is None}
+    aims, values = pace_fit.target(ctx.profile), {k: v for k, v in values.items() if not k.startswith("style.")}
+    if aims:  # only a pace changes the cut, and only where the limit is free
+        values |= {"pace": [*aims, *pace_fit.limits(ctx.profile)]}
     if values.get("render.export_timeline") == "layered":
         return {**values, "render.export_timeline": True}
     return values
@@ -3186,6 +3222,7 @@ CUT_WRITES = [
         "graphics.enabled",
         "graphics.end_card",
         "graphics.end_screen",
+        "style.targets",
         "review.signoff",
         "transcribe.language",
         *soundrun.MUSIC_READS,

@@ -46,7 +46,7 @@ STYLE_KEYS = (
     "cut.fillers", "cut.loud_max_s", "cut.loud_moments", "cut.max_pause", "cut.repeats", "cut.selector", "cut.selector_target_s", "cut.shot_max_s", "cut.target_s",
     "description", "graphics.callouts", "graphics.end_card", "graphics.title_card", "moves.style", "plan.chapter_every",
     "retakes.editor_phrases", "retakes.enabled", "retakes.filler_words", "retakes.min_shared_words", "sound.music",
-    "sound.music_mood", "sound.music_where", "style.notes", "transcribe.language", "transcribe.sentence_gap",
+    "sound.music_mood", "sound.music_where", "style.notes", "style.targets", "transcribe.language", "transcribe.sentence_gap",
     "transitions.style", "graphics.enabled", "graphics.engine", "graphics.type", "graphics.style", "graphics.phrase_cards",
     "brand_values.accent_color", "brand_values.card_color", "brand_values.font", "stages.skip",
 )  # fmt: skip

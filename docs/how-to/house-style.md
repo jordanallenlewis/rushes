@@ -133,6 +133,11 @@ caption_words_per_cue = { value = 4, tolerance = 1 }
 music_share = { value = 0.9, tolerance = 0.1 }
 ```
 
+`cuts_per_min` also steers the edit. Rushes tries up to 6 limits for the longest pause, from 0.25 seconds to
+`qa.max_pause`, and keeps the one that comes nearest to your number. When the pauses in a recording do not allow that
+pace, the run says so. A `cut.max_pause` that is in `locks`, or that you set for one video, stays as it is. The other
+targets only score a run.
+
 | Metric | What it measures |
 |---|---|
 | `runtime_s` | output runtime in seconds |

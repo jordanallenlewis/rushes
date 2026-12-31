@@ -636,7 +636,7 @@ providers = {}
 notes = ""  # your house style in plain words; rushes profile notes maps it onto values, read by no stage
 choose = []  # keys a model may set per take (feedback --propose); empty = every key a take may set
 
-[style.targets]  # metric = { value, tolerance, weight }; scored by rushes style-match, read by no stage
+[style.targets]  # metric = { value, tolerance, weight }; scored by rushes style-match; cuts_per_min also steers cut.max_pause
 
 [llm]
 routing = ""

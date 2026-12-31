@@ -389,6 +389,8 @@ def pins_of(approved: dict, rows: list[dict], ingest: dict | None = None, *, bea
         ask = {"key": identity(p, "words"), **{a: b for a, b in place.items() if a != "front"}, "sure": r["sure"]}
         if approved.get("cutting"):
             ask["cutting"] = approved["cutting"]
+        if approved.get("pause_limit"):
+            ask["pause_limit"] = approved["pause_limit"]
         out["cut"].append(ask | ({"again": True} if p["again"] else {}))
     for p in parts:
         out["cut"] += [{"key": identity(p, "chapter", c), "id": p["id"], "title": c["title"]} for c in _chapters(approved, p)]

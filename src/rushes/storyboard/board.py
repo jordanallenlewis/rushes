@@ -27,7 +27,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from .. import broll, languages, loud_moments, trims
+from .. import broll, languages, loud_moments, pace_fit, trims
 from ..cut_spans import minus
 from ..decision_id import decision_key, ms, rev_of
 from ..edges import SOURCE_ENDS
@@ -172,6 +172,9 @@ def units_of(look: dict, prof: Any) -> list[dict]:
     for r in look["files"]:
         r["start"] = round(start, 3)
         start += float(r["duration"]) or 5.0
+    look.pop("pause_limit", None)
+    if not preserve and (limit := pace_fit.nearest(prof, lambda x: _pace(talk, x))) is not None:
+        max_pause = look["pause_limit"] = limit  # the cut keeps to it once the storyboard is approved
     for r in talk:
         words, most = r["words"], (max_pause, _quiet(r, cutting))
         sents = sentences_from_words(words, float(prof.get("transcribe.sentence_gap", 1.6)), None, r.get("language") or "")
@@ -228,6 +231,17 @@ def units_of(look: dict, prof: Any) -> list[dict]:
         u["n"] = n
         u["shot"] = shot_at(look, u["file"], u["t0"], u["t1"])
     return out
+
+
+def _pace(talk: list[dict], limit: float) -> float:
+    """Cuts a minute when every pause longer than ``limit`` is one."""
+    cuts, seconds = max(0, len(talk) - 1), 0.0
+    for r in talk:
+        words = r["words"]
+        gaps = [max(0.0, b["t0"] - a["t1"]) for a, b in zip(words, words[1:])]
+        cuts += sum(g > limit for g in gaps)
+        seconds += sum(w["t1"] - w["t0"] for w in words) + sum(min(g, limit) for g in gaps)
+    return pace_fit.per_minute(cuts, seconds)
 
 
 def _with_pauses(said: list[dict], quiet: Quiet) -> None:
@@ -707,6 +721,8 @@ def lay_out(
     }
     if units and not units[0].get("preserve") and speaks(units) and (cutting := own_cutting(prof)):
         doc["cutting"] = cutting  # the cut follows it; a storyboard from before this has none and stays as it was approved
+    if look.get("pause_limit"):
+        doc["pause_limit"] = look["pause_limit"]
     doc.update(extra)
     if plan.waiting:
         doc["questions"] = [waiting_question(plan)]

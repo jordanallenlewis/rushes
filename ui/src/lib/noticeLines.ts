@@ -82,6 +82,7 @@ const RULES: Rule[] = [
   { on: /^(?!Storyboard: |expected feature ).+ is not complete: only its first part could be read\.$/, say: 'The recording is not complete, so I used the part that is there. If the camera still has all of it, copy it again.' },
   // what the taste's own words ask for and no setting does
   { on: /^(?:No setting follows this from your notes|Your taste is set differently from this in your notes): .+ Check it in the video\.$/, say: (m) => m[0] },
+  { on: /^Your taste aims for \d+ cuts a minute\. .+ does not reach that pace\.$/, say: (m) => m[0] },
   // the picture
   { on: /^This (?:style|taste) crops about (\d+%) of the picture from the (top and bottom|left and right) /, say: (m) =>
     `This taste cuts off about ${m[1]} of your picture at the ${m[2]}. Choose a blurred border to keep the whole picture${/--(?:profile|taste) short-vertical/.test(m.input ?? '') ? ', or make the video upright' : ''}.` },

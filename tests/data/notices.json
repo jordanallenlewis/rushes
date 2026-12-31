@@ -1,5 +1,11 @@
 {
  "writers": {
+  "pace_fit.py::out_of_reach": [
+   {
+    "message": "Your taste aims for 14 cuts a minute. With other pauses this recording comes to 7, so the video does not reach that pace.",
+    "say": "Your taste aims for 14 cuts a minute. With other pauses this recording comes to 7, so the video does not reach that pace."
+   }
+  ],
   "style_notes.py::left_over": [
    {
     "message": "No setting follows this from your notes: “always end on my face”, “no logos”. Your taste is set differently from this in your notes: “no music”. Check it in the video.",
@@ -1018,6 +1024,9 @@
   ]
  },
  "relays": {
+  "stages/cut.py::build_edl": [
+   "pace_fit.py::out_of_reach"
+  ],
   "engines/frames.py::worker_lane": [
    "engines/remote.py::busy_notice"
   ],

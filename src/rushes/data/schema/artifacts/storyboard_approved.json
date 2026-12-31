@@ -48,6 +48,7 @@
     "spelling": { "type": "array", "items": { "type": "object", "required": ["heard", "write"] } },
     "chapters": { "type": "array", "items": { "type": "object", "required": ["beat", "title"] } },
     "cutting": { "enum": ["none", "silence"], "description": "How the taste cuts, where that is not by the words; the cut keeps to it." },
+    "pause_limit": { "type": "number", "description": "Pauses longer than this (s) are tightened, for the pace the taste aims for." },
     "heard": { "type": "object", "description": "Recording -> every word as first heard, [text, t0, t1]: the full words are matched with these.", "additionalProperties": { "type": "array" } },
     "without_words": { "type": "object", "description": "Recording -> the stretches without words the storyboard shows, [t0, t1]: loud moments, and speech nobody understood.", "additionalProperties": { "type": "array" } },
     "asked": {
