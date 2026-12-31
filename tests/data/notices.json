@@ -964,14 +964,6 @@
    {
     "message": "take.mp4 was cut without encoding it again, so it is read from its start for every piece, which takes longer. Converted once with a video program it is faster.",
     "say": "take.mp4 was trimmed in a way that makes this step slower. Export it once from a video program, and it goes faster."
-   },
-   {
-    "message": "A card may show the recording behind it, so Rushes will blend them together.",
-    "say": "A card lets the recording show through, so I put the two together with care. It took a little longer."
-   },
-   {
-    "message": "Rushes could not verify the pictures from the recording, so it will make each piece separately.",
-    "say": "I made each part of the video separately, because reading it straight from the recording was not reliable. It took a little longer."
    }
   ],
   "stages/ingest.py::hold_short_pictures": [

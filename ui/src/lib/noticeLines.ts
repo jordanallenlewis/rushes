@@ -221,8 +221,6 @@ const RULES: Rule[] = [
   { on: /^the chosen GPU \(/, say: `The graphics card you chose can’t do this step, so the processor does it. ${slower}` },
   { on: /^.+: this computer's GPU was chosen for it, /, say: 'You chose the graphics card for this step, but it can’t do it here.' },
   { on: /^.+: the remote worker was chosen for it, but hardware\.remote = off/, say: 'You chose the other computer for this step, but using other computers is switched off.' },
-  { on: /^A card may show the recording behind it, so Rushes will blend them together\.$/, say: 'A card lets the recording show through, so I put the two together with care. It took a little longer.' },
-  { on: /^Rushes could not verify the pictures from the recording, so it will make each piece separately\.$/, say: 'I made each part of the video separately, because reading it straight from the recording was not reliable. It took a little longer.' },
   { on: /^render: the remote worker was chosen for the delivery encode/, say: 'You chose the other computer to make the video file, but it can’t, so this one does it.' },
   { on: /^the GPU is reserved by another Rushes run/, say: `Another video is using the graphics card, so this step runs without it. ${slower}` },
 ];
