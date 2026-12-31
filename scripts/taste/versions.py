@@ -293,6 +293,9 @@ def _kept_edits(run: Path, folder: Path) -> dict:
     if not all(p["stills"] for p in parts):
         return {}
     store(folder / "edit.json", {"parts": parts})
+    for name in ("looks.json", "out/qa.json"):  # what it did itself, for whoever reads the result; never shown to a judge
+        if (run / name).is_file():
+            shutil.copyfile(run / name, folder / Path(name).name)
     asked = (load(run / "out" / "qa.json") or {}).get("copilot")  # a co-pilot nobody answered is an edit by the rules
     alone = isinstance(asked, dict) and not any(isinstance(asked.get(k), dict) for k in ("loop", "loop_after"))
     return {"files": ["edit.json"], "by": "rules" if alone else "the run"}
@@ -377,6 +380,8 @@ def _once(
 ) -> tuple[subprocess.CompletedProcess, dict, float]:
     """(how the version ended, what is kept of its result, its seconds) for one try in a folder of its own."""
     copy, run = folder / "work" / "recording", folder / "work" / "run"
+    if what == "edits":
+        run = copy / "_rushes" / "bench"  # the co-pilot only works on a run inside its project
     copy.mkdir(parents=True)
     for p in take.iterdir():
         if p.is_file():
