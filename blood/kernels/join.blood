@@ -1,0 +1,170 @@
+/// The pieces of recognised words put together: rushes.stages.transcribe.join_words, with the same answers.
+namespace rushes_kernels.join
+
+/// The longest pause inside a word whose pieces came without saying whether a space stands between them.
+const GAP: f64 = 0.3
+
+/// The text has a character that Python has to judge.
+@derive(Copy)
+pub struct Left {}
+
+/// `chars`: without the space around it. `space`: whether one stands before it, where that is known.
+pub struct Piece { chars: Vec<u32>, t0: f64, t1: f64, space: Option<bool> }
+
+/// `str.strip`.
+priv fn strip(chars: [u32]) -> Vec<u32> {
+    let from: u64 = 0
+    let to = chars.len()
+    while from < to && rushes_kernels.letters.is_space(chars[from]) { from += 1 }
+    while to > from && rushes_kernels.letters.is_space(chars[to - 1]) { to -= 1 }
+    chars[from..to].to_vec()
+}
+
+priv fn is_apostrophe(c: u32) -> bool { c == '\'' || c == 0x2019 }
+
+priv fn is_hyphen(c: u32) -> bool { c == '-' || c == 0x2010 || c == 0x2011 }
+
+priv fn is_capital(c: u32) -> bool { c >= 'A' && c <= 'Z' }
+
+/// The small letter a pattern of ASCII letters compares when it ignores case. A long s is an s there.
+priv fn fold(c: u32) -> u32 { if is_capital(c) { c + 32 } else if c == 0x17f { 's' } else { c } }
+
+/// French words that lose their vowel before the next one: "l", "qu", "jusqu".
+priv fn elides(word: [u32]) -> bool {
+    if word.len() == 1 { return rushes_kernels.letters.one_of("cdjlmnst", fold(word[0])) }
+    if word.len() > 6 { return false }
+    let low = ""
+    for c in word { low.push_scalar(fold(c)) }
+    match low {
+        "qu" | "jusqu" | "lorsqu" => true
+        _ => false
+    }
+}
+
+priv fn has_word(chars: [u32]) -> bool {
+    for c in chars { if rushes_kernels.letters.is_word(c) { return true } }
+    false
+}
+
+/// What stands after the apostrophe of "it's", "we're" or "I'll", and nothing but signs behind it.
+priv fn is_ending(chars: [u32]) -> bool {
+    if chars.is_empty() { return false }
+    let first = fold(chars[0])
+    if rushes_kernels.letters.one_of("smdt", first) { return !has_word(chars[1..chars.len()]) }
+    if chars.len() < 2 { return false }
+    let second = fold(chars[1])
+    let two = ((first == 'r' || first == 'v') && second == 'e') || (first == 'l' && second == 'l')
+    two && !has_word(chars[2..chars.len()])
+}
+
+/// "D", "D.C": capitals with a full stop between each two, for a text that ends in a capital.
+priv fn are_initials(chars: [u32]) -> bool {
+    for i in 0..chars.len() { if !(if i % 2 == 0 { is_capital(chars[i]) } else { chars[i] == '.' }) { return false } }
+    true
+}
+
+/// ".C", ".C.,": more initials, then a full stop and one more sign where they are there.
+priv fn more_initials(chars: [u32]) -> bool {
+    let n = chars.len()
+    let i: u64 = 0
+    while i + 1 < n && chars[i] == '.' && is_capital(chars[i + 1]) { i += 2 }
+    if i == 0 { return false }
+    if i < n && chars[i] == '.' { i += 1 }
+    if i < n && rushes_kernels.letters.one_of(",;:!?", chars[i]) { i += 1 }
+    i == n
+}
+
+/// ",000", ".5%,": more of a number, then a percent sign and one more sign where they are there.
+priv fn more_digits(chars: [u32]) -> bool {
+    let n = chars.len()
+    let i: u64 = 0
+    while i + 1 < n && (chars[i] == ',' || chars[i] == '.') && rushes_kernels.letters.is_decimal(chars[i + 1]) {
+        i += 2
+        while i < n && rushes_kernels.letters.is_decimal(chars[i]) { i += 1 }
+    }
+    if i == 0 { return false }
+    if i < n && chars[i] == '%' { i += 1 }
+    if i < n && rushes_kernels.letters.one_of(".,;:!?", chars[i]) { i += 1 }
+    i == n
+}
+
+/// Whether `right` goes on with the word `left`, going by the letters alone.
+priv fn continues(left: [u32], right: [u32]) -> bool {
+    let n = right.len()
+    if left.is_empty() || n == 0 { return false }
+    let l = left[left.len() - 1]
+    let r = right[0]
+    if l == '_' || !rushes_kernels.letters.is_word(l) {
+        return is_apostrophe(l) && elides(left[0..left.len() - 1]) && rushes_kernels.letters.is_letter(r)
+    }
+    if n > 1 && is_hyphen(r) && rushes_kernels.letters.is_word(right[1]) { return rushes_kernels.letters.is_letter(right[1]) }
+    if n > 2 && fold(r) == 'n' && is_apostrophe(right[1]) && fold(right[2]) == 't' && !has_word(right[3..n]) {
+        return rushes_kernels.letters.is_letter(l)
+    }
+    if is_apostrophe(r) {
+        return is_ending(right[1..n]) || (n > 1 && elides(left) && rushes_kernels.letters.is_word(right[1]))
+    }
+    if r == '.' && is_capital(l) { return are_initials(left) && more_initials(right) }
+    rushes_kernels.letters.is_digit(l) && more_digits(right)
+}
+
+/// The number of every piece that begins a word. The others belong to the word before them.
+pub fn starts(pieces: [Piece]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let word: Vec<u32> = []
+    let end: f64 = 0.0
+    for i in 0..pieces.len() {
+        let apart = i == 0
+        if !apart {
+            apart = if pieces[i].space is .Some(space) { space } else { pieces[i].t0 - end > GAP || !continues(word, pieces[i].chars) }
+        }
+        if apart {
+            out.push(i)
+            word.clear()
+            end = pieces[i].t1
+        } else if pieces[i].t1 > end {
+            end = pieces[i].t1
+        }
+        for c in pieces[i].chars { word.push(c) }
+    }
+    out
+}
+
+/// `[0, 2, 3]` as JSON.
+pub fn write(found: [u64]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(found.len() * 6 + 2)
+    out.push_byte('[')
+    for i in found {
+        if out.len() > 1 { out.push_byte(',') }
+        out.push_u64(i)
+    }
+    out.push_byte(']')
+    out
+}
+
+/// Read `[[text, t0, t1, space or null], ...]`. A text that begins with a space says so itself.
+pub fn read(json: [u8]) -> Vec<Piece> fails { std.json.Bad, Left } {
+    let p = std.json.Pull.with_surrogates(json, .Reject)
+    let out: Vec<Piece> = []
+    p.enter_array()?
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        p.next_elem_kind()?
+        let chars = rushes_kernels.letters.of(p.read_str()?)
+        for c in chars { if rushes_kernels.letters.is_newer(c) { fail Left {} } }
+        p.next_elem_kind()?
+        let t0 = p.read_f64()?
+        p.next_elem_kind()?
+        let t1 = p.read_f64()?
+        let space: Option<bool> = .None
+        if p.next_elem_kind()? is .Some(.Null) {
+            p.read_null()?
+            if !chars.is_empty() && rushes_kernels.letters.is_space(chars[0]) { space = .Some(true) }
+        } else {
+            space = .Some(p.read_bool()?)
+        }
+        p.next_elem_kind()?
+        out.push(Piece { chars: strip(chars), t0: t0, t1: t1, space: space })
+    }
+    out
+}

@@ -1,0 +1,29 @@
+namespace rushes_kernels.join
+
+priv fn said(json: str) -> str fails { std.json.Bad, Left, std.Malformed } { write(starts(read(json)?)).to_str()? }
+
+/// Whether the second goes on with the first, by the letters alone.
+priv fn one_word(a: str, b: str) -> bool { continues(rushes_kernels.letters.of(a), rushes_kernels.letters.of(b)) }
+
+test "a known space decides, whatever the letters say" {
+    assert said(r#"[["a",0,1,null],["b",1,2,false],["-c",2,3,true],[" -d",3,4,null]]"#)? == "[0,2,3]"
+    assert said("[]")? == "[]"
+}
+
+test "without one, a pause longer than 0.3 seconds parts two pieces" {
+    assert said(r#"[["long",0,1,null],["-term",1.25,2,null],["-ish",2.5,3,null]]"#)? == "[0,2]"
+}
+
+test "the pause counts from the latest end of the word's pieces" {
+    assert said(r#"[["a",0,2,null],["b",1,1.5,false],["-c",2.25,3,null]]"#)? == "[0]"
+}
+
+test "parts of one word" {
+    assert one_word("long", "-term") && one_word("do", "n't,") && one_word("we", "’re") && one_word("l’", "été")
+    assert one_word("jusqu", "'ici") && one_word("D.C", ".A.,") && one_word("2", ",000%.") && one_word("²", ".5")
+}
+
+test "two words" {
+    assert !one_word("3", "-5") && !one_word("a", "-") && !one_word("3", "n't") && !one_word("we", "'rex")
+    assert !one_word("il’", "été") && !one_word("DC", ".A") && !one_word("2", ",000%.,") && !one_word("2", ".²")
+}

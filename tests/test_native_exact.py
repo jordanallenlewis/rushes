@@ -373,16 +373,26 @@ def _letters():
     return [chr(c) for c in range(0x110000) if c not in inside]
 
 
-def _left_open(chars, words, lang):
-    """The characters whose sentences the library leaves to Python. Every other answer has to be Python's."""
-    got, want = _sentences(_take([w for c in chars for w in words(c)]), lang=lang)
+def _left_open(chars, ask):
+    """The characters whose answer the library leaves to Python. Every other answer has to be Python's."""
+    got, want = ask(chars)
     if got is not None:
         same(got, want)
         return []
     if len(chars) == 1:
         return chars
     half = len(chars) // 2
-    return _left_open(chars[:half], words, lang) + _left_open(chars[half:], words, lang)
+    return _left_open(chars[:half], ask) + _left_open(chars[half:], ask)
+
+
+def _all_left_open(ask):
+    letters = _letters()
+    return {c for k in range(0, len(letters), 1024) for c in _left_open(letters[k : k + 1024], ask)}
+
+
+def _only_newer(left):
+    assert len([c for c in left if ord(c) < 0x3000]) < 60  # all of them rare: no letter of a living script's everyday text
+    assert not [c for c in left if unicodedata.ucd_3_2_0.category(c) != "Cn"]
 
 
 @built
@@ -397,19 +407,18 @@ def _left_open(chars, words, lang):
 )
 def test_every_character_is_read_as_python_reads_it(words, lang):
     """The library's Unicode is newer than Python's: what came after Python 3.11's is left to Python, and nothing else."""
-    letters = _letters()
-    left = {c for k in range(0, len(letters), 1024) for c in _left_open(letters[k : k + 1024], words, lang)}
-    left -= {"Σ"} if lang == "en" else set()
-    assert len([c for c in left if ord(c) < 0x3000]) < 60  # all of them rare: no letter of a living script's everyday text
-    assert not [c for c in left if unicodedata.ucd_3_2_0.category(c) != "Cn"]
+    left = _all_left_open(lambda chars: _sentences(_take([w for c in chars for w in words(c)]), lang=lang))
+    _only_newer(left - ({"Σ"} if lang == "en" else set()))
 
 
 @built
 def test_a_small_letter_after_a_hesitation():
     cased = [c for c in _letters() if c.lower() != c or c.upper() != c or c.isascii()]
-    left = [
-        c for k in range(0, len(cased), 512) for c in _left_open(cased[k : k + 512], lambda c: ("so", "uh...", c + "b."), "en")
-    ]
+
+    def ask(chars):
+        return _sentences(_take([w for c in chars for w in ("so", "uh...", c + "b.")]))
+
+    left = [c for k in range(0, len(cased), 512) for c in _left_open(cased[k : k + 512], ask)]
     known = [c for c in left if unicodedata.ucd_3_2_0.category(c) != "Cn"]
     assert all(c == "Σ" or (c.islower() and len(c.upper()) > 1) for c in known), known  # "ß": its capital is two letters
 
@@ -503,6 +512,117 @@ def test_the_sentences_of_a_very_long_take():
     same(*_sentences(_take(["日本\n" * 100_000, "b"]), lang="ja"))
 
 
+def _starts_python(pieces):
+    """Where Python's words begin. Each keeps the fields of its first piece, so a number on every piece tells."""
+    return [w["n"] for w in S.join_words([p | {"n": k} for k, p in enumerate(pieces)])]
+
+
+def _joined(pieces):
+    """Where the library's words begin, and Python's; the first is None where the library leaves them to Python."""
+    return compiled(lambda: exact.word_starts(pieces)), _starts_python(pieces)
+
+
+def _pairs(texts):
+    """Each two texts beside each other, with nothing known about the space between them, and apart from the next two."""
+    return [{"w": w, "t0": k, "t1": k + 1} | ({} if k % 2 else {"_space": True}) for k, w in enumerate(texts)]
+
+
+LEFT = "l L’ l' qu Qu' JUSQU’ lorsqu lorſqu ſ' il' n s 's a A É É. é D D.C D. D.C. DC 1D.C 1.C D.CC 2 2,000 ² ٣ Ⅷ ½ a1 1a _ a_ - . 日 ǅ".split()
+RIGHT = "-term -5 - -_ ‐a ‑é n't N’T, n't. n'té n't_ n' 's ’S. 'ſ 'll, 'l 're! 'rex 've 'd 'm 't '_ 'ici ' été 5 .C .C. .C., .C.,, .C.. .é .5".split()
+RIGHT += ",000 ,000% ,000%. ,000., .5.5 .5. .5% .5%% ,٣ .² , . %".split()
+RIGHT += ["", " ", " -term", "\x1c-term", "\u3000-term", "-term ", "-\n", "'s\n", ",000\n"]
+glued = st.one_of(st.sampled_from(LEFT + RIGHT), st.text(st.sampled_from("lqusnt'’-.,%5²aAéÉ日_ \n"), max_size=5), spoken)
+
+
+@st.composite
+def recognised(draw):
+    t, pieces = draw(st.sampled_from([0, 0.0, 3.25])), []
+    for k in range(draw(st.integers(0, 24))):
+        t0 = t + draw(st.sampled_from([0, 0, 0.0, 0.1, 0.3, 0.3000001, 1, -0.5]))
+        t = t0 + draw(st.sampled_from([0.25, 1, 0.3, 0.0, -0.5]))
+        pieces.append({"w": draw(glued), "t0": t0, "t1": t})
+        extra = [{"_space": False}, {"_space": True}, {"_space": 0}, {"i": k + 7}, {"_probability": 0.5}, {"_probability": 1}]
+        extra += [{"asr_t0": t0, "asr_t1": t + 1}, {"asr_t0": t0}, {"aligned": True}, {"aligned": False}, {"placed": "asr"}]
+        extra += [{"unheard": True}, {"gap_t0": t0, "gap_t1": t}]
+        for more in draw(st.lists(st.sampled_from(extra), max_size=2)):
+            pieces[-1] |= more
+    return pieces
+
+
+@built
+@settings(max_examples=400, deadline=None)
+@given(recognised())
+@example([])
+def test_joined_words_are_pythons(pieces):
+    same(*_joined(pieces))
+
+
+@built
+def test_any_two_pieces_join_as_in_python():
+    pieces = _pairs([w for a in LEFT for b in RIGHT for w in (a, b)])
+    got, want = _joined(pieces)
+    same(got, want)
+    assert len(LEFT) * len(RIGHT) + 200 < len(want) < len(pieces) - 200  # some join and some do not
+
+
+@built
+@pytest.mark.parametrize(
+    "beside",
+    [
+        [("{}", "-a"), ("a", "-{}"), ("a", "{}-b"), ("a{}", "-b"), ("a", "{}b")],  # after a letter, and the space around it
+        [("{}", "n't"), ("a", "n't{}"), ("a", "{}'t"), ("a", "n{}t"), ("a", "n'{}")],
+        [("l'", "{}"), ("{}'", "a"), ("lor{}qu'", "a"), ("{}", "'en"), ("l", "'{}"), ("a", "{}")],
+        [("a", "'s{}"), ("a", "'{}"), ("a", "'{}e"), ("a", "'r{}")],
+        [("{}", ".5"), ("1", ".{}"), ("1", ",5{}"), ("1", ",5%{}")],
+        [("{}", ".A"), ("A", ".{}"), ("A{}B", ".C"), ("A", ".B{}")],
+    ],
+)
+def test_every_character_joins_as_in_python(beside):
+    _only_newer(_all_left_open(lambda chars: _joined(_pairs([x.format(c) for c in chars for pair in beside for x in pair]))))
+
+
+@built
+def test_a_word_goes_on_until_pythons_longest_pause():
+    for end, start in ((1.0, 1.3), (0.0, 0.3), (0.0, math.nextafter(0.3, 1)), (2, 2.3), (0.1, 0.4), (4.0, 1.0), (1, 2)):
+        same(*_joined([{"w": "long", "t0": 0, "t1": end}, {"w": "-term", "t0": start, "t1": 9.0}]))
+    # the second piece ends before the first one does, and the pause counts from the first
+    first, second = {"w": "a", "t0": 0, "t1": 2}, {"w": "b", "t0": 1, "t1": 1.5, "_space": False}
+    same(*_joined([first, second, {"w": "-c", "t0": 2.25, "t1": 3}]))
+
+
+@built
+def test_pieces_the_library_leaves_to_python(monkeypatch):
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    a, b = {"w": "long", "t0": 0.0, "t1": 1.0}, {"w": "-term", "t0": 1.0, "t1": 2.0}
+    for pieces in (
+        [a, b | {"_space": None}],  # known to be unknown, so a space in the text says nothing
+        [a, b | {"w": " -term", "_space": None}],
+        [a, b | {"t0": 1 << 53}],
+        [a, b | {"t1": math.inf}],
+        [a, b | {"w": "-term\ud800"}],
+        [a, b | {"w": "-\u1c89"}],
+        [{"w": "a", "t1": 1.0}, b | {"_space": True}],  # a time that Python does not need here
+    ):
+        assert exact.word_starts(pieces) is None
+        assert S.join_words(pieces)
+    assert exact.word_starts(iter([a, b])) is None
+    for wrong, error in (({"w": "-b", "t1": 2.0}, KeyError), (b | {"w": 7}, AttributeError), (b | {"t0": "1"}, TypeError)):
+        assert exact.word_starts([a, wrong]) is None
+        with pytest.raises(error):
+            S.join_words([a, wrong])
+
+
+@built
+def test_the_pieces_of_a_very_long_take():
+    rng = random.Random(4)
+    pieces = [{"w": rng.choice(LEFT + RIGHT), "t0": k * 0.5, "t1": k * 0.5 + 0.5} for k in range(30_000)]
+    got, want = _joined(pieces)
+    assert 1_000 < len(want) < 29_000
+    same(got, want)
+    same(*_joined([p | {"_space": False} for p in pieces]))
+    same(*_joined([{"w": "日本 " * 100_000, "t0": 0, "t1": 1}, {"w": "-b", "t0": 1, "t1": 2}]))
+
+
 class _Refuses:
     """A library whose calls all stop early."""
 
@@ -526,17 +646,19 @@ def test_a_failed_call_falls_back_to_python(monkeypatch):
     monkeypatch.setenv("RUSHES_NATIVE", "auto")
     assert _use_every_one() == want
     assert exact.to_output(want[0], 1.0) is None and exact.to_take(want[0], 1.0) is None
+    assert exact.word_starts(_take(["a", "b"])) is None
     monkeypatch.setenv("RUSHES_NATIVE", "only")
     with pytest.raises(native.RushesError, match="code 7"):
         T.frame_pieces([(0.0, 1.0)], 30)
 
 
-def test_one_instant_at_a_time_stays_in_python(monkeypatch):
-    """A call into the library costs more than the whole answer does in Python, so these two move with their callers."""
+def test_what_is_slower_through_the_library_stays_in_python(monkeypatch):
+    """The call costs more than the whole answer does in Python, so these three move with their callers."""
     pieces = T._frame_pieces_python([(0.0, 1.0), (2.0, 3.0)], 30, "main")
     monkeypatch.setattr(native, "_load", lambda path: pytest.fail("loaded a library"))
     monkeypatch.setenv("RUSHES_NATIVE", "only")
     assert (T.to_output(pieces, 2.5), T.to_output(pieces, 1.5), T.to_take(pieces, 1.5)) == (1.5, None, 2.5)
+    assert len(S.join_words(_take(["long", "-term"]))) == 1
 
 
 def test_a_library_that_never_has_room_is_not_an_answer(monkeypatch):

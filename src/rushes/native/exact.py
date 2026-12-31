@@ -126,6 +126,24 @@ def sentences(words: Sequence[dict], gap: float, end_t: float | None, language: 
         return None  # Python names the fault
 
 
+def word_starts(words: Sequence[dict]) -> list[int] | None:
+    """The place of every timed piece in ``words`` that begins a word in ``stages.transcribe.join_words``. The others belong
+    to the word before them. No step asks for it yet: the call takes longer than all of Python's ``join_words``."""
+    if library() is None or not _listed(words):
+        return None
+    try:
+        rows = []
+        for w in words:
+            space = w.get("_space")
+            if type(w["w"]) is not str or (space is None and "_space" in w):
+                return None
+            rows.append((w["w"], _seconds(w["t0"]), _seconds(w["t1"]), None if space is None else bool(space)))
+        got = text("word_starts", json.dumps(rows, ensure_ascii=False, allow_nan=False).encode())
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return None  # Python names the fault, or answers without the time that is missing
+    return None if got is None else json.loads(got)
+
+
 def pick(name: str, compiled: Callable[[], T | None], python: Callable[[], T]) -> T:
     """The answer of the version ``RUSHES_NATIVE`` asks for. ``shadow`` notes 1 in ``differences`` for an answer that was
     not Python's, and 0 when there was none."""

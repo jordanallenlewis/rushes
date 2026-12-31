@@ -17,3 +17,14 @@ test "a small letter is known by its capital, and one without a capital is left 
     assert is_lower(0xe9) is .Some(d) && d
     assert is_lower(0x65e5).is_none()
 }
+
+test "letters are no digits, marks or numerals" {
+    for c: u32 in "aßǅ日한ªʰ".chars() { assert is_letter(c) }
+    for c: u32 in "7_²Ⅷ〇ⓐ\u{345}½".chars() { assert !is_letter(c) }
+}
+
+test "digits that write a number, and those that stand alone" {
+    for c: u32 in "09٣९𝟘𝟿".chars() { assert is_decimal(c) && is_digit(c) }
+    for c: u32 in "²①🄀".chars() { assert !is_decimal(c) && is_digit(c) }
+    for c: u32 in "a/:½Ⅷ".chars() { assert !is_digit(c) }
+}

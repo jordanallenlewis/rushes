@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 9 }
+pub fn c_abi() -> u32 { 10 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -116,4 +116,12 @@ pub fn c_sentences(json: [u8], mut out: [u8], mut need: u64) -> i32 {
     let ask = rushes_kernels.sentences.read(json) catch { std.json.Bad { .. } | rushes_kernels.sentences.Left {} => return rushes_kernels.text.PYTHON }
     let found = rushes_kernels.sentences.split(ask) catch { rushes_kernels.sentences.Left {} => return rushes_kernels.text.PYTHON }
     rushes_kernels.text.hand_over(rushes_kernels.sentences.write(ask, found), mut out, mut need)
+}
+
+/// `rushes.stages.transcribe.join_words`: which pieces begin a word. JSON in and out: 1 when done, 2 when `out` is too
+/// small, 3 when Python has to answer.
+@export("rushes_word_starts")
+pub fn c_word_starts(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let pieces = rushes_kernels.join.read(json) catch { std.json.Bad { .. } | rushes_kernels.join.Left {} => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(rushes_kernels.join.write(rushes_kernels.join.starts(pieces)), mut out, mut need)
 }
