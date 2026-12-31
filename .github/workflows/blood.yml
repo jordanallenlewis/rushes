@@ -8,7 +8,10 @@ on:
       - "blood/**"
       - "src/rushes/native/**"
       - "src/rushes/picture/alpha.py"
+      - "src/rushes/timeline.py"
       - "tests/test_native.py"
+      - "tests/test_native_exact.py"
+      - "tests/test_timeline.py"
       - "tests/test_alpha.py"
       - "uv.lock"
       - ".github/workflows/blood.yml"
@@ -49,4 +52,4 @@ jobs:
         run: uv sync --group dev
       - name: Python and Blood compared (every call goes to the library)
         env: {RUSHES_NATIVE: only}
-        run: RUSHES_NATIVE_LIB="$PWD/blood/dist/librushes_kernels.so" uv run pytest -q tests/test_native.py tests/test_alpha.py
+        run: RUSHES_NATIVE_LIB="$PWD/blood/dist/librushes_kernels.so" uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_alpha.py tests/test_timeline.py

@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 2 }
+pub fn c_abi() -> u32 { 3 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -20,4 +20,38 @@ pub fn c_temporal(now: [f32], before: [f32], alpha: [f32], last: [f32], mut out:
 @export("rushes_guided")
 pub fn c_guided(alpha: [f32], guide: [f32], mut out: [f32], h: u64, w: u64, r: u64, eps: f32) -> i32 {
     if rushes_kernels.guided.maps(alpha, guide, mut out, h, w, r, eps) { 1 } else { 0 }
+}
+
+/// `rushes.timeline.frame_pieces`: 1 when done, 3 when Python has to answer (rushes_kernels.text).
+@export("rushes_frame_pieces")
+pub fn c_frame_pieces(spans: [f64], fps: f64, mut ends: [f64], mut frames: [i64]) -> i32 {
+    if rushes_kernels.timeline.place(spans, fps, mut ends, mut frames) { rushes_kernels.text.DONE } else { rushes_kernels.text.PYTHON }
+}
+
+priv fn answer(got: Option<f64>, mut out: f64) -> i32 {
+    let .Some(x) = got else { return rushes_kernels.text.NONE }
+    out = x
+    rushes_kernels.text.DONE
+}
+
+/// `rushes.timeline.to_output`: 1 when done, 4 when the instant was cut, 3 when Python has to answer.
+@export("rushes_to_output")
+pub fn c_to_output(pieces: [f64], t: f64, mut out: f64) -> i32 {
+    let .Some(own) = rushes_kernels.timeline.unpack(pieces) else { return rushes_kernels.text.PYTHON }
+    answer(rushes_kernels.timeline.to_output(own, t), mut out)
+}
+
+/// `rushes.timeline.to_take`: 1 when done, 4 outside the output, 3 when Python has to answer.
+@export("rushes_to_take")
+pub fn c_to_take(pieces: [f64], t: f64, mut out: f64) -> i32 {
+    let .Some(own) = rushes_kernels.timeline.unpack(pieces) else { return rushes_kernels.text.PYTHON }
+    answer(rushes_kernels.timeline.to_take(own, t), mut out)
+}
+
+/// `rushes.timeline.words_in_pieces`, JSON in and out: 1 when done, 2 when `out` is too small, 3 when Python has to answer.
+@export("rushes_words_in_pieces")
+pub fn c_words_in_pieces(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let ask = rushes_kernels.timeline.read(json) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    let .Some(got) = rushes_kernels.timeline.words(ask) else { return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
 }

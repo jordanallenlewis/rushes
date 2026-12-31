@@ -1,0 +1,221 @@
+/// The kept pieces of a take on the output, and take time to output time: rushes.timeline, with the same answers.
+namespace rushes_kernels.timeline
+
+/// Tolerance at the edges of a piece, in seconds. The same number as `rushes.timeline._EPS`: a test there compares both.
+const EPS: f64 = 0.000001
+
+/// Numbers per piece when Python hands pieces over as one array: `Piece` in this order.
+pub const FIELDS: u64 = 7
+
+@derive(Copy)
+pub struct Piece {
+    src0: f64
+    src1: f64
+    out0: f64
+    out1: f64
+    sound0: f64
+    sound1: f64
+    copy: bool
+}
+
+/// `[original start, original end, corrected end]` of a word, in take time.
+@derive(Copy)
+pub struct End { t0: f64, t1: f64, end: f64 }
+
+/// The piece as it is heard. Python adds both offsets or neither, which shows in the sign of a zero.
+pub fn heard(p: Piece) -> Piece {
+    if p.sound0 == 0.0 && p.sound1 == 0.0 { return p }
+    Piece {
+        src0: p.src0 + p.sound0, out0: p.out0 + p.sound0,
+        src1: p.src1 + p.sound1, out1: p.out1 + p.sound1,
+        sound0: 0.0, sound1: 0.0, copy: p.copy,
+    }
+}
+
+/// Pieces from one array, or None when its length is wrong or a number is not finite.
+pub fn unpack(flat: [f64]) -> Option<Vec<Piece>> {
+    if flat.len() % FIELDS != 0 { return .None }
+    for x in flat { if !std.f64.is_finite(x) { return .None } }
+    let out: Vec<Piece> = Vec.with_capacity(flat.len() / FIELDS)
+    for i in 0..flat.len() / FIELDS {
+        let v = flat[i * FIELDS..i * FIELDS + FIELDS]
+        out.push(Piece { src0: v[0], src1: v[1], out0: v[2], out1: v[3], sound0: v[4], sound1: v[5], copy: v[6] != 0.0 })
+    }
+    .Some(out)
+}
+
+/// Place kept spans (`start, end, start, end, ...`) back to back. Per span one end on the output and two frame numbers.
+/// False for what Python answers with an error, and for frame numbers past 2^53.
+pub fn place(spans: [f64], fps: f64, mut ends: [f64], mut frames: [i64]) -> bool {
+    let n = ends.len()
+    if spans.len() != 2 * n || frames.len() != 2 * n || !std.f64.is_finite(fps) || fps <= 0.0 { return false }
+    let t: f64 = 0.0
+    for i in 0..n {
+        let a = spans[2 * i]
+        let b = spans[2 * i + 1]
+        if !std.f64.is_finite(a) || !std.f64.is_finite(b) || b <= a { return false }
+        let end = rushes_kernels.python.round6(t + (b - a))
+        let .Some(f0) = rushes_kernels.python.round_whole(t * fps) else { return false }
+        let .Some(f1) = rushes_kernels.python.round_whole(end * fps) else { return false }
+        ends[i] = end
+        frames[2 * i] = f0
+        frames[2 * i + 1] = f1
+        t = end
+    }
+    true
+}
+
+/// Take time to output time in the body, for pieces as they are heard. A cold open's copy is not the body.
+priv fn placed(pieces: [Piece], t: f64) -> Option<f64> {
+    for p in pieces {
+        if !p.copy && p.src0 - EPS <= t && t <= p.src1 + EPS {
+            let at = rushes_kernels.python.larger(p.out0, p.out0 + (t - p.src0))
+            return .Some(rushes_kernels.python.smaller(p.out1, at))
+        }
+    }
+    .None
+}
+
+pub fn to_output(pieces: [Piece], t: f64) -> Option<f64> {
+    let own: Vec<Piece> = Vec.with_capacity(pieces.len())
+    for p in pieces { own.push(heard(p)) }
+    placed(own, t)
+}
+
+/// Output time to take time. At a cut the next piece.
+pub fn to_take(pieces: [Piece], t: f64) -> Option<f64> {
+    for i in 0..pieces.len() {
+        let p = pieces[i]
+        let last = i + 1 == pieces.len()
+        if p.out0 - EPS <= t && (t < p.out1 || (last && t <= p.out1 + EPS)) {
+            let at = rushes_kernels.python.larger(p.src0, p.src0 + (t - p.out0))
+            return .Some(rushes_kernels.python.smaller(p.src1, at))
+        }
+    }
+    .None
+}
+
+pub struct Word { t0: f64, t1: f64, w: str }
+
+/// What Python asks: pieces, the words of the take, the share of a word that has to be kept, and how its `sum` adds.
+pub struct Ask { pieces: Vec<Piece>, ends: Vec<Vec<End>>, words: Vec<Word>, share: f64, carry: bool }
+
+/// Where one word lands on the output, or None when too little of it is kept.
+priv fn land(a: f64, b: f64, pieces: [Piece], share: f64, carry: bool) -> Option<(f64, f64)> {
+    if b <= a {
+        let .Some(o) = placed(pieces, a) else { return .None }
+        let at = rushes_kernels.python.round6(o)
+        return .Some((at, at))
+    }
+    let inside = rushes_kernels.python.Sum { carry: carry }
+    let first: Option<f64> = .None
+    let end: f64 = 0.0
+    for p in pieces {
+        let y = rushes_kernels.python.larger(a, p.src0)
+        let z = rushes_kernels.python.smaller(b, p.src1)
+        if z > y {
+            inside.add(z - y)
+            if first.is_none() { first = .Some(rushes_kernels.python.larger(p.out0, p.out0 + (y - p.src0))) }
+            end = rushes_kernels.python.smaller(p.out1, p.out0 + (z - p.src0))
+        }
+    }
+    let .Some(t0) = first else { return .None }
+    if inside.value() + 0.000000001 < share * (b - a) { return .None }
+    .Some((rushes_kernels.python.round6(t0), rushes_kernels.python.round6(end)))
+}
+
+/// `[[start, end, word], ...]` in output time as JSON: every word with enough of it inside, run by run, so a word of a
+/// cold open comes twice. None when a time is too large for a number.
+pub fn words(ask: Ask) -> Option<std.bytes.Bytes> {
+    let own: Vec<Piece> = Vec.with_capacity(ask.pieces.len())
+    for p in ask.pieces { own.push(heard(p)) }
+    let out = std.bytes.Bytes.with_capacity(ask.words.len() * 32 + 2)
+    out.push_byte('[')
+    let from: u64 = 0
+    while from < own.len() {
+        let to = from + 1
+        while to < own.len() && own[to].copy == own[to - 1].copy && own[to].src0 >= own[to - 1].src0 { to += 1 }
+        // Several runs: each is a body of its own. One run stays what it is, also when all of it is a copy.
+        if from > 0 || to < own.len() { for k in from..to { own[k].copy = false } }
+        for w in ask.words {
+            let end = w.t1
+            for k in from..to { for e in ask.ends[k] { if e.t0 == w.t0 && e.t1 == w.t1 { end = e.end } } }
+            if land(w.t0, end, own.view_of()[from..to], ask.share, ask.carry) is .Some(at) {
+                if !std.f64.is_finite(at.0) || !std.f64.is_finite(at.1) { return .None }
+                if out.len() > 1 { out.push_byte(',') }
+                let line = "["
+                std.text.push_f64_shortest(mut line, at.0)
+                line.push(",")
+                std.text.push_f64_shortest(mut line, at.1)
+                line.push(",")
+                out.push_str(line)
+                std.json.push_str(mut out, w.w)
+                out.push_byte(']')
+            }
+        }
+        from = to
+    }
+    out.push_byte(']')
+    .Some(out)
+}
+
+/// Read `[pieces, words, share, carry]`: a piece is `[src0, src1, out0, out1, sound0, sound1, copy, [[t0, t1, end], ...]]`
+/// and a word is `[t0, t1, text]`.
+pub fn read(json: [u8]) -> Ask fails { std.json.Bad } {
+    let p = std.json.Pull.with_surrogates(json, .Reject)
+    let ask = Ask { pieces: [], ends: [], words: [], share: 0.0, carry: false }
+    p.enter_array()?
+    p.next_elem_kind()?
+    p.enter_array()?
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        let v: [f64; 6] = [0.0; 6]
+        for i in 0..6 {
+            p.next_elem_kind()?
+            v[i] = p.read_f64()?
+        }
+        p.next_elem_kind()?
+        let copy = p.read_bool()?
+        ask.pieces.push(Piece { src0: v[0], src1: v[1], out0: v[2], out1: v[3], sound0: v[4], sound1: v[5], copy: copy })
+        let ends: Vec<End> = []
+        p.next_elem_kind()?
+        p.enter_array()?
+        while p.next_elem_kind()?.is_some() {
+            let e = triple(mut p)?
+            ends.push(End { t0: e.0, t1: e.1, end: e.2 })
+            p.next_elem_kind()?
+        }
+        ask.ends.push(ends)
+        p.next_elem_kind()?
+    }
+    p.next_elem_kind()?
+    p.enter_array()?
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        p.next_elem_kind()?
+        let t0 = p.read_f64()?
+        p.next_elem_kind()?
+        let t1 = p.read_f64()?
+        p.next_elem_kind()?
+        let w = p.read_str()?
+        p.next_elem_kind()?
+        ask.words.push(Word { t0: t0, t1: t1, w: w })
+    }
+    p.next_elem_kind()?
+    ask.share = p.read_f64()?
+    p.next_elem_kind()?
+    ask.carry = p.read_bool()?
+    p.next_elem_kind()?
+    ask
+}
+
+priv fn triple(mut p: std.json.Pull) -> (f64, f64, f64) fails { std.json.Bad } {
+    p.enter_array()?
+    p.next_elem_kind()?
+    let a = p.read_f64()?
+    p.next_elem_kind()?
+    let b = p.read_f64()?
+    p.next_elem_kind()?
+    let c = p.read_f64()?
+    (a, b, c)
+}

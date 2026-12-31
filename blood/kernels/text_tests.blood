@@ -1,0 +1,11 @@
+namespace rushes_kernels.text
+
+test "a buffer that is too small is left alone and the length is told" {
+    let out: Vec<u8> = Vec.filled(2, 7)
+    let need: u64 = 0
+    assert hand_over("abc", mut out, mut need) == SMALL
+    assert need == 3 && out[0] == 7
+    let room: Vec<u8> = Vec.filled(4, 7)
+    assert hand_over("abc", mut room, mut need) == DONE
+    assert room[2] == 'c' && room[3] == 7
+}

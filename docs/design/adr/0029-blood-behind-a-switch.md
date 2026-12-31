@@ -19,7 +19,8 @@ memory errors has known gaps, and its Windows version is experimental.
   engines, and anything that reads a file, are separate programs that speak the engine protocol (ADR 0004), so a
   memory error cannot reach the Rushes process.
 - **A limit in place of equal bytes.** Each function has a largest accepted difference, written down before it is
-  ported and tested. For a matte it is 2 levels of 65,535.
+  ported and tested. For a matte it is 2 levels of 65,535. Decisions (times, words, captions, layout, cuts, profiles)
+  have no limit: they are the same as Python's to the last bit, so no cache key names the library for them.
 - **One exact compiler version,** in `blood/BLOOD_VERSION`. An upgrade is its own change and must keep every limit.
 - **No compiler on a user's computer.** A later change ships built libraries in an optional package. Until then the
   library exists only for people who build it.

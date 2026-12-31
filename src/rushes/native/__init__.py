@@ -1,10 +1,13 @@
-"""Compiled array maths, written in Blood (``blood/kernels``), with the Python version always kept as the spare.
+"""Compiled parts, written in Blood (``blood/kernels``), with the Python version always kept as the spare.
 
 ``RUSHES_NATIVE`` chooses: ``off`` (the default) uses Python only; ``auto`` uses the library where it loads; ``shadow``
 runs both, returns Python's answer and notes the largest difference (``differences``); ``only`` fails without the library
 (for tests). ``RUSHES_NATIVE_LIB`` is the path of the library that ``blood/build.sh`` makes.
 
-The library works only on arrays Rushes has already decoded. Files are never handed to it: Blood's own checks for memory
+Text and JSON cross as UTF-8 bytes: Python hands over the input and a buffer for the answer (``text``). Functions whose
+answers are the same as Python's to the last bit are in ``rushes.native.exact``.
+
+The library works only on data Rushes has already decoded. Files are never handed to it: Blood's own checks for memory
 errors still have known gaps, and the library runs inside the Rushes process.
 
 Invariants:
@@ -12,6 +15,8 @@ Invariants:
 - A missing or foreign library falls back to Python, except with ``only``. Test: tests/test_native.py::test_a_library_that_does_not_load
 - What the library made has a cache key of its own, so stored and new parts of one film come from one version. Test:
   tests/test_native.py::test_the_mattes_key_names_the_library
+- An answer longer than the buffer is asked for again with room for all of it, never cut off. Test:
+  tests/test_native_exact.py::test_a_long_answer_is_asked_for_again
 - A failed call falls back to Python and is never taken for an answer. Test: tests/test_native.py::test_a_refused_call_is_not_an_answer
 """
 
@@ -30,17 +35,21 @@ import numpy as np
 
 from ..contract import RushesError
 
-__all__ = ["ABI", "MODES", "differences", "guided", "library", "luma_rgb", "made_by", "mode", "pick", "temporal"]
+__all__ = ["ABI", "MODES", "differences", "guided", "library", "luma_rgb", "made_by", "mode", "pick", "temporal", "text"]
 
-ABI = 2  # rushes_abi() in blood/kernels/abi.blood
+ABI = 3  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
+DONE, SMALL, PYTHON, NONE = 1, 2, 3, 4  # what a call returns (blood/kernels/text.blood); 0 is a trap
 log = logging.getLogger(__name__)
 differences: dict[str, float] = {}  # shadow: the largest difference seen, by function
 _lock = threading.Lock()
 
 _U8 = ctypes.POINTER(ctypes.c_uint8)
 _F32 = ctypes.POINTER(ctypes.c_float)
+_F64 = ctypes.POINTER(ctypes.c_double)
+_I64 = ctypes.POINTER(ctypes.c_int64)
 _N = ctypes.c_size_t
+_TEXT = ("words_in_pieces",)  # bytes in, bytes out
 
 
 def mode() -> str:
@@ -68,6 +77,14 @@ def _load(path: str) -> ctypes.CDLL | str:
         lib.rushes_temporal.restype = ctypes.c_int32
         lib.rushes_guided.argtypes = [_F32, _N] * 3 + [ctypes.c_uint64] * 3 + [ctypes.c_float]
         lib.rushes_guided.restype = ctypes.c_int32
+        lib.rushes_frame_pieces.argtypes = [_F64, _N, ctypes.c_double, _F64, _N, _I64, _N]
+        lib.rushes_frame_pieces.restype = ctypes.c_int32
+        for call in (lib.rushes_to_output, lib.rushes_to_take):
+            call.argtypes, call.restype = [_F64, _N, ctypes.c_double, _F64], ctypes.c_int32
+        for name in _TEXT:
+            call = getattr(lib, f"rushes_{name}")
+            call.argtypes = [ctypes.c_char_p, _N, _U8, _N, ctypes.POINTER(ctypes.c_uint64)]
+            call.restype = ctypes.c_int32
     except (OSError, AttributeError) as e:
         return str(e)
     return lib
@@ -114,9 +131,11 @@ def _view(a: np.ndarray, kind) -> tuple:  # noqa: ANN001 - a ctypes pointer type
 
 def _done(lib: ctypes.CDLL, name: str, status: int) -> bool:
     """A trap returns 0 as well, so 0 is never an answer."""
-    if status == 1:
+    if status == DONE:
         return True
-    why = f"stopped with code {lib.blood_last_trap_code()}"
+    if status == PYTHON:  # it does not do this input: Python answers it, or names the error
+        return False
+    why = f"stopped with code {lib.blood_last_trap_code()}" if status == 0 else f"returned {status}"
     if mode() == "only":
         raise RushesError("internal", f"compiled {name} {why}")
     _say_once(name, why)
@@ -162,6 +181,25 @@ def guided(alpha: np.ndarray, guide: np.ndarray, r: int, eps: float) -> np.ndarr
     a, g = _f32(alpha), _f32(guide)
     status = lib.rushes_guided(*_view(a, _F32), *_view(g, _F32), *_view(out, _F32), h, w, r, eps)
     return out if _done(lib, "guided", status) else None
+
+
+def text(name: str, data: bytes, room: int = 0) -> bytes | None:
+    """The answer of the text function ``name`` to ``data``, both UTF-8 (JSON where it has structure). ``room`` is the
+    first buffer's length, by default a little more than ``data``. None when Python has to do it."""
+    lib = library()
+    if lib is None:
+        return None
+    call, need, status = getattr(lib, f"rushes_{name}"), ctypes.c_uint64(0), SMALL
+    room = room or len(data) + 256
+    for _ in range(2):  # the second time with the length the first one asked for
+        out = np.empty(room, np.uint8)
+        status = call(data, len(data), *_view(out, _U8), ctypes.byref(need))
+        if status != SMALL or need.value <= room:
+            break
+        room = need.value
+    if not _done(lib, name, status):
+        return None
+    return out[: need.value].tobytes()
 
 
 def pick(name: str, compiled: Callable[[], np.ndarray | None], python: Callable[[], np.ndarray]) -> np.ndarray:

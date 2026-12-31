@@ -1,0 +1,35 @@
+/// Numbers the way Python computes them, for the functions whose answers have to be the same as Python's.
+namespace rushes_kernels.python
+
+/// `round(x, 6)`: the exact value of `x` to six digits, a tie going to the even one, read back as the nearest number.
+pub fn round6(x: f64) -> f64 {
+    std.num.parse_f64(std.text.fmt_f64_fixed_ties_even(x, 6)) ?? x
+}
+
+/// `round(x)` as a whole number, or None past 2^53, where Python's whole numbers go on and these do not.
+pub fn round_whole(x: f64) -> Option<i64> {
+    let r = std.f64.round_ties_even(x)
+    if std.f64.abs(r) < 9007199254740992.0 { .Some(r.to_i64()) } else { .None }
+}
+
+/// `max(a, b)`: of two equal numbers the first, so `0.0` and `-0.0` come out as in Python.
+@inline
+pub fn larger(a: f64, b: f64) -> f64 { if b > a { b } else { a } }
+
+/// `min(a, b)`: of two equal numbers the first.
+@inline
+pub fn smaller(a: f64, b: f64) -> f64 { if b < a { b } else { a } }
+
+/// `sum()` of floats. From Python 3.12 on it carries what each addition loses (`carry`); before, it adds plainly.
+@derive(Copy)
+pub struct Sum { carry: bool, total: f64 = 0.0, lost: f64 = 0.0 }
+
+pub fn Sum.add(mut s: Sum, x: f64) {
+    let t = s.total + x
+    if std.f64.abs(s.total) >= std.f64.abs(x) { s.lost += (s.total - t) + x } else { s.lost += (x - t) + s.total }
+    s.total = t
+}
+
+pub fn Sum.value(s: Sum) -> f64 {
+    if s.carry && s.lost != 0.0 && std.f64.is_finite(s.lost) { s.total + s.lost } else { s.total }
+}

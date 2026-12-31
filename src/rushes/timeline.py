@@ -32,6 +32,12 @@ import math
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .native.exact import frame_pieces as _blood_frame_pieces
+from .native.exact import pick
+from .native.exact import to_output as _blood_to_output
+from .native.exact import to_take as _blood_to_take
+from .native.exact import words_in_pieces as _blood_words_in_pieces
+
 _EPS = 1e-6  # tolerance at piece edges, in seconds (far below one frame)
 _NDIGITS = 6  # output times are stored to the microsecond, so JSON round-trips them exactly
 MIN_CHAPTER_S = 10.0  # the shortest chapter YouTube takes
@@ -109,6 +115,18 @@ def heard_in(pieces: list[Piece], k: int) -> list[tuple[float, float]]:
 
 def frame_pieces(spans: list[tuple[float, float]], fps: float, rush: str = "main") -> list[Piece]:
     """Kept source spans (in order) -> pieces placed back to back on the output with frame indices at ``fps``."""
+    return pick("frame_pieces", lambda: _framed(spans, fps, rush), lambda: _frame_pieces_python(spans, fps, rush))
+
+
+def _framed(spans: list[tuple[float, float]], fps: float, rush: str) -> list[Piece] | None:
+    if (got := _blood_frame_pieces(spans, fps)) is None:
+        return None
+    ends, f = got
+    starts = [0.0, *ends]
+    return [Piece(rush, a, b, starts[i], ends[i], f[2 * i], f[2 * i + 1]) for i, (a, b) in enumerate(spans)]
+
+
+def _frame_pieces_python(spans: list[tuple[float, float]], fps: float, rush: str) -> list[Piece]:
     if fps <= 0:
         raise ValueError(f"fps must be positive, got {fps}")
     pieces: list[Piece] = []
@@ -146,6 +164,10 @@ def runs(pieces: list[Piece]) -> list[list[Piece]]:
 def to_output(pieces: list[Piece], t_take: float) -> float | None:
     """Take time -> output time in the body; None when the instant was cut. At a source instant shared by two pieces,
     the first."""
+    return pick("to_output", lambda: _blood_to_output(pieces, t_take), lambda: (_to_output_python(pieces, t_take),))[0]
+
+
+def _to_output_python(pieces: list[Piece], t_take: float) -> float | None:
     for p in map(heard, pieces):
         if p.copy:
             continue
@@ -156,6 +178,10 @@ def to_output(pieces: list[Piece], t_take: float) -> float | None:
 
 def to_take(pieces: list[Piece], t_out: float) -> float | None:
     """Output time -> take time; None outside the output. At a cut instant, the next piece (its first frame shows)."""
+    return pick("to_take", lambda: _blood_to_take(pieces, t_out), lambda: (_to_take_python(pieces, t_out),))[0]
+
+
+def _to_take_python(pieces: list[Piece], t_out: float) -> float | None:
     for i, p in enumerate(pieces):
         last = i == len(pieces) - 1
         if p.out0 - _EPS <= t_out and (t_out < p.out1 or (last and t_out <= p.out1 + _EPS)):
@@ -175,16 +201,24 @@ def words_in_pieces(words: list[dict], pieces: list[Piece], min_share: float = 0
     Output times are clipped to the kept part of the word. A zero-length word is kept when its instant is kept. A word
     of a cold open comes twice: in the copy, then in the body (``runs``).
     """
+    return pick(
+        "words_in_pieces",
+        lambda: _blood_words_in_pieces(words, pieces, min_share),
+        lambda: _words_in_pieces_python(words, pieces, min_share),
+    )
+
+
+def _words_in_pieces_python(words: list[dict], pieces: list[Piece], min_share: float) -> list[list]:
     pieces = [heard(p) for p in pieces]
     ends = {(a, b): end for p in pieces for a, b, end in p.word_ends}
     out: list[list] = []
     if len(split := runs(pieces)) > 1:
-        return [w for run in split for w in words_in_pieces(words, [replace(p, copy=False) for p in run], min_share)]
+        return [w for run in split for w in _words_in_pieces_python(words, [replace(p, copy=False) for p in run], min_share)]
     for w in words:
         a, b = float(w["t0"]), float(w["t1"])
         b = ends.get((a, b), b)
         if b <= a:
-            o = to_output(pieces, a)
+            o = _to_output_python(pieces, a)
             if o is not None:
                 out.append([round(o, _NDIGITS), round(o, _NDIGITS), w["w"]])
             continue

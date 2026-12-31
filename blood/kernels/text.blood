@@ -1,0 +1,19 @@
+/// How text leaves the library: into a buffer that Python hands over.
+namespace rushes_kernels.text
+
+/// What a function tells Python. 0 is a trap, and so never an answer.
+pub const DONE: i32 = 1
+/// The buffer is too small: `need` is the length to come back with, and nothing was written.
+pub const SMALL: i32 = 2
+/// Python has to do this one: a value outside what is written here, or an input Python answers with an error.
+pub const PYTHON: i32 = 3
+/// Done, and the answer is None.
+pub const NONE: i32 = 4
+
+/// Copy `text` to the start of `out`. `need` is its length either way.
+pub fn hand_over(text: [u8], mut out: [u8], mut need: u64) -> i32 {
+    need = text.len()
+    if text.len() > out.len() { return SMALL }
+    for i in 0..text.len() { out[i] = text[i] }
+    DONE
+}
