@@ -40,6 +40,12 @@ test('a later change that needs the older one is asked about, and nothing happen
   await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(2);
   await page.keyboard.press('Control+Shift+Z');
   await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(0);
+  await undo.click();
+  await ask.getByRole('button', { name: 'Undo only this one' }).click();
+  await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(1);
+  await expect(list(page).getByRole('status')).toContainText('Not in the video until it is back: Caption at 0:42');
+  await list(page).getByRole('button', { name: /^Put back:/ }).click();
+  await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(0);
 });
 
 test('the usual keys undo and redo an applied change on every page, also with the list closed', async ({ page }) => {
@@ -62,6 +68,12 @@ test('a version is named, compared and gone back to', async ({ page }) => {
   await page.keyboard.press('Enter');
   await list(page).getByRole('button', { name: 'Go back to “Before the shorter opening”' }).click();
   await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(2);
+  // one of the two on its own: the other stays undone until Redo brings the rest of that step
+  await list(page).getByRole('button', { name: 'Put back: Quieter music under the voice' }).click();
+  await expect(list(page).getByRole('status')).toHaveText('Back in place: Quieter music under the voice.');
+  await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(1);
+  await list(page).getByRole('button', { name: 'Redo', exact: true }).click();
+  await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(0);
   await list(page).getByRole('button', { name: 'Go back to “With the new opening”' }).click();
   await expect(list(page).getByRole('button', { name: /^Put back:/ })).toHaveCount(0);
 });

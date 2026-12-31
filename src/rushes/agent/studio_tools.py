@@ -755,6 +755,7 @@ FIELDS: dict[str, dict[str, str]] = {
     "POST /api/takes/{take}/edits": {
         "action": "rushes_edits:action", "op": "rushes_edits:what", "name": "rushes_edits:what", "agreed": "rushes_edits:together",
         "dry": "rushes_edits:dry_run",
+        "alone": "leaving later changes waiting on one that is undone is for the person",
     },
     "POST /api/takes/{take}/shorts": {"shorts": "rushes_edits:what"},
     "POST /api/takes/{take}/signoff/{group}": {"note": "rushes_signoff:note", "sample": "what was looked at goes into the note"},

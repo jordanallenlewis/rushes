@@ -2940,6 +2940,7 @@ paths:
                 op: {type: string, description: "the change or named version; without it undo and redo take the last one, back also takes `start`"}
                 name: {type: string, minLength: 1, maxLength: 80, description: "for `name`: what this state is called"}
                 agreed: {type: array, items: {type: string}, description: "later changes that may be undone with it"}
+                alone: {type: boolean, description: "undo: only this change; every later one stays"}
                 dry: {type: boolean, description: "only say what would happen"}
                 profile: {type: string}
               additionalProperties: false
