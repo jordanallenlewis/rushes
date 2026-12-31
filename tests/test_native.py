@@ -175,6 +175,28 @@ def test_the_soft_edge_is_within_one_level(seed, px, side):
 
 
 @built
+@settings(max_examples=40, deadline=None)
+@given(st.integers(0, 2**32 - 1), st.integers(1, 21), st.sampled_from([(1, 1, 3), (70, 131, 3), (33, 128, 1), (5, 300, 3)]))
+def test_the_median_over_time_has_the_same_bits(seed, n, shape):
+    from rushes.picture import dropout, plate
+
+    rng = np.random.default_rng(seed)
+    F = rng.integers(0, 12, (n, *shape)).astype(np.float32) / np.float32(7)  # few values: many are the same
+    hide = rng.random((n, *shape[:2])) < 0.6
+    sure = hide & ~hide.all(0)  # the plate leaves every pixel one picture
+    alphas = [h.astype(np.float32) for h in hide]
+    with pytest.MonkeyPatch.context() as mp:
+        want = plate._hidden_median(F, sure), dropout._background(list(F), alphas)
+        mp.setenv("RUSHES_NATIVE", "only")
+        got = plate._hidden_median(F, sure), dropout._background(list(F), alphas)
+        mp.setenv("RUSHES_NATIVE", "shadow")
+        dropout._background(list(F), alphas)
+    np.testing.assert_array_equal(got[0], want[0])
+    np.testing.assert_array_equal(got[1], want[1])  # NaN where a pixel never was background, in both
+    assert native.differences["median"] == 0
+
+
+@built
 def test_shadow_returns_python_and_notes_the_difference(monkeypatch):
     alphas, rgbs = _clip(3, 3, 80, 90)
     want = _post(alphas, rgbs, 1.0)
