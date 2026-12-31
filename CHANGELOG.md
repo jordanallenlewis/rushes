@@ -41,6 +41,7 @@ Rushes 0.4.7.1 makes the video you approved, listens to and looks at its own wor
 ### Security
 
 - Undoing an edit no longer brings back speech that the privacy scan took out. If you hide private information and used Undo or an earlier version with 0.4.0 to 0.4.7, listen to the finished video again before you share it.
+- After a privacy scan that was stopped, Rushes also refuses a cut from before it when the steps are named in another order or the list of sentences is missing.
 
 
 ## [0.4.7] - 2026-12-30
