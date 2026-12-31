@@ -1,13 +1,14 @@
 # Task plans
 
-Notes written before a task was built, kept for the reasoning. They are not a to-do list and are not updated
-afterwards. For current behaviour read the [stage pages](../../stages/README.md); for open work, the
-[roadmap](../../../ROADMAP.md).
+Notes written before a task was built, kept for the reasoning. Except for [blood.md](blood.md), they are not a to-do
+list and are not updated afterwards. For current behaviour read the [stage pages](../../stages/README.md); for open
+work, the [roadmap](../../../ROADMAP.md).
 
 | File | What it plans |
 |---|---|
 | [850-undo-any-order.md](850-undo-any-order.md) | Undo anything, in any order, and remake only what changed (#850) |
 | [account.md](account.md) | Signing in with a Rushes account and keeping tastes across computers |
+| [blood.md](blood.md) | Moving Rushes to Blood, step by step (#1357) |
 | [both-computers.md](both-computers.md) | Both computers at work |
 | [first-setup.md](first-setup.md) | First setup through a finished example or a first recording |
 | [home-computers.md](home-computers.md) | Home computers: using the other computers on your network |
