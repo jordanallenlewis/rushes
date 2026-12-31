@@ -600,6 +600,7 @@ The 1.0 contract is met, launch assets are ready and the project is announced.
 - [ ] [#1325](https://github.com/jordanallenlewis/rushes/issues/1325) A short "so" is cut as if it were an "um" (P1)
 - [ ] [#1326](https://github.com/jordanallenlewis/rushes/issues/1326) One detailed edit plan before any work starts, checked while the video is made (P1)
 - [ ] [#1328](https://github.com/jordanallenlewis/rushes/issues/1328) Cinetic and HyperFrames on Windows and Mac (P1)
+- [ ] [#1345](https://github.com/jordanallenlewis/rushes/issues/1345) Rushes looks at its own edit, fixes the weakest thing and repeats until it is good (P1) (in progress)
 - [ ] [#368](https://github.com/jordanallenlewis/rushes/issues/368) Install from git fails without Node: the UI build needs node at install time (P2)
 - [ ] [#372](https://github.com/jordanallenlewis/rushes/issues/372) ui: an internal stage error shows the raw Python traceback full-screen on phones (cut off sideways) (P2)
 - [ ] [#447](https://github.com/jordanallenlewis/rushes/issues/447) bug(utilization): remote GPU busy reads 0% while the worker is inferring (P2)
