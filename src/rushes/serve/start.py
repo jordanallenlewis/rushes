@@ -9,6 +9,7 @@ Invariants:
 - Typed and automatic names share the same list. Test: tests/test_start.py::test_typed_and_automatic_names_share_one_list
 - What the storyboard was made with is never overwritten by an older choice. Test: tests/test_start.py::test_words_changed_later_stay
 - Removing never deletes a recording. Test: tests/test_start.py::test_only_a_project_without_footage_is_removed
+- What the page worked out by itself is marked, so nobody learns it as the person's taste. Test: tests/test_start.py::test_untouched_projects_teach_nothing
 - Setup choices are copied only at creation. Test: tests/test_setup_taste.py::test_defaults_are_a_snapshot
 - A style with captions of its own shows them until the person chooses; captions it only has from base.toml stay in the
   Shorts of a wide video. Test: tests/test_start.py::test_a_style_with_its_own_captions_shows_them
@@ -425,6 +426,29 @@ def settings_of(doc: dict, prof: Any) -> dict[str, Any]:
     return out
 
 
+def _follows(doc: dict, values: dict[str, Any]) -> dict[str, Any]:
+    """The part of ``values`` (``settings_of``) that nobody picked: the captions and the crop that go with a shape, and the
+    shape or the length itself where the page worked it out."""
+    likely = doc.get("likely") or ()
+    picked = set() if "shape" in likely else {"render.width", "render.height"}
+    picked |= set() if "length" in likely else {k for k in values if k.startswith("cut.")}
+    return {k: v for k, v in values.items() if k not in picked}
+
+
+def worked_out(take: Path) -> dict[str, Any]:
+    """The settings of this video that this page worked out by itself. They say nothing about what the person likes."""
+    doc = read(take)
+    done = doc.get("applied") or {}
+    if "worked_out" in done:
+        return done["worked_out"] if isinstance(done["worked_out"], dict) else {}
+    if not done:
+        return {}
+    out = _follows(doc, done["values"])  # from before it was written down
+    if doc.get("subtitles") is None:
+        out["captions.burn"] = int(done["values"].get("render.height", 0)) > int(done["values"].get("render.width", 1))
+    return out
+
+
 def apply(take: Path, prof: Any) -> None:
     """Hand the choices on to the storyboard and the runs. Only what changed since the last time: whatever the person
     set somewhere else meanwhile stays."""
@@ -436,6 +460,7 @@ def apply(take: Path, prof: Any) -> None:
     # Only the first handoff from Start. Later runs must never undo a choice made in Review.
     mode, lock = subtitles(prof)
     choice = doc.get("subtitles")
+    mine = {k: v for k, v in worked_out(take).items() if k in ("captions.burn", "captions.mode")} | _follows(doc, values)
     if not lock and (choice or mode != "off") and _fresh(take, doc):
         upright = shape_of(values if "render.width" in values else prof) == "upright"
         patch = {"captions.mode": "off"} if choice == "off" else {"captions.burn": upright or choice == "on"}
@@ -445,6 +470,8 @@ def apply(take: Path, prof: Any) -> None:
             patch["captions.mode"] = "running"
         profiles.with_take_values(prof, patch, "Start")
         put.update({f"profile/{k}": v for k, v in patch.items()})
+        if choice is None:
+            mine |= patch
     gone = [f"profile/{k}" for k in before["values"] if k not in values]
     about, told = (doc.get("about") or "").strip(), (before["chosen"].get("about") or "").strip()
     if about != told:
@@ -457,7 +484,7 @@ def apply(take: Path, prof: Any) -> None:
         edit_log.begin(take, put, tuple(gone), row)
     if put or gone or not doc.get("applied"):
         with file_lock(_path(take).with_suffix(".lock")):
-            _write(take, {**read(take), "applied": {"chosen": _chosen(doc), "values": values}})
+            _write(take, {**read(take), "applied": {"chosen": _chosen(doc), "values": values, "worked_out": mine}})
 
 
 # ------------------------------------------------------------------------------------------------ which file was sent

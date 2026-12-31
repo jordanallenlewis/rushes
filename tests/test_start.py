@@ -19,7 +19,7 @@ from PIL import Image
 pytest.importorskip("starlette")
 pytest.importorskip("httpx")
 
-from rushes import edit_log, profiles, projects, speech_model  # noqa: E402
+from rushes import edit_log, profiles, projects, speech_model, style_learn  # noqa: E402
 from rushes.contract import RushesError  # noqa: E402
 from rushes.media import probe  # noqa: E402
 from rushes.pipeline import Ctx  # noqa: E402
@@ -272,6 +272,55 @@ def test_captions_keep_the_look_of_their_style_in_another_shape(tmp_path):
     assert (tips[3], bench[3]) == (0.708, 0.107)  # below the face, and above the bench as the style has it
     wide = start.settings_of({"shape": "wide"}, starter("fast-upright-short"))
     assert wide["captions.size"] == pytest.approx(0.078 * 0.075 / 0.056, abs=1e-4)
+
+
+@pytest.mark.parametrize("older", [False, True])
+@pytest.mark.parametrize("upright", [False, True])
+def test_untouched_projects_teach_nothing(tmp_path, upright, older):
+    style = starter("quick-tips")
+
+    def project(n, **chosen):
+        take = tmp_path / start.create(tmp_path, f"v{n}.mp4")["take"]
+        if upright:
+            start.save(take, {"shape": "upright", "likely": ["shape"], "style": style.name})
+        if chosen:
+            start.save(take, chosen)
+        start.apply(take, style)
+        start.apply(take, style)  # a second storyboard
+        if older:  # made before the page wrote down what it worked out
+            doc = start.read(take)
+            del doc["applied"]["worked_out"]
+            start._write(take, doc)
+            if not upright:
+                op = {"schema": edit_log.SCHEMA, "op": "old", "by": "person", "at": "2026-01-01T00:00:00Z", "say": "x",
+                      "set": [{"entry": "profile/captions.burn", "to": False}]}  # fmt: skip
+                edit_log.write(take, [op])
+                edit_log.sync(take)
+        (take / "_rushes" / style.name).mkdir(parents=True, exist_ok=True)
+        return take
+
+    takes = [project(n) for n in range(3)]
+    assert json.loads((takes[0] / "edits.json").read_text())["profile"]
+    assert style_learn.propose(style, takes)["rows"] == []
+
+    for n, take in enumerate(takes):  # three real changes of the caption place
+        op = {"schema": edit_log.SCHEMA, "op": f"p{n}", "by": "person", "at": "2026-02-01T00:00:00Z", "say": "x",
+              "set": [{"entry": "profile/captions.position", "to": 0.3}]}  # fmt: skip
+        edit_log.write(take, [op])
+        edit_log.sync(take)
+    assert [(r["key"], r["proposed"]) for r in style_learn.propose(style, takes)["rows"]] == [("captions.position", 0.3)]
+
+
+def test_a_choice_on_the_start_page_is_the_person_s(tmp_path):
+    takes = []
+    for n in range(3):
+        take = tmp_path / start.create(tmp_path, f"v{n}.mp4")["take"]
+        start.save(take, {"subtitles": "on"})
+        start.apply(take, prof())
+        (take / "_rushes" / "talking-head").mkdir(parents=True)
+        assert start.worked_out(take) == {}
+        takes.append(style_learn.take_record(take, "talking-head")["profile"])
+    assert takes == [{"captions.burn": True}] * 3
 
 
 def test_as_long_as_it_needs_wins_over_a_style_with_a_length(beach):
