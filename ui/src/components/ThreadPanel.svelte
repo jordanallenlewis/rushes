@@ -15,11 +15,13 @@
   import { cost } from '../lib/remedies';
   import { fmtTime } from '../lib/runModel';
   import type { Session } from '../lib/session.svelte';
-  import type { ThreadMessage } from '../lib/types';
+  import type { ProfileRow, ThreadMessage } from '../lib/types';
   import { upTo, place, step as wordStep, TITLE_MOST } from '../lib/storyboard';
   import { stepInSentence } from '../lib/stepNames';
   import { whileVisible } from '../lib/whileVisible';
   import Icon from './Icon.svelte';
+  import StyleBox from './StyleBox.svelte';
+  import { styleIn } from '../lib/styleMention';
 
   let { take, profile, s, active = false, readOnly = false, onrun, items = [], join, item, tail, filled = false, examples = [], localExamples = [], answering = null, question, text = $bindable(''), blocking = $bindable(false), waiting = $bindable([]), matchTake, timed, onsent }: {
     take: string; profile: string; s?: Session; active?: boolean; readOnly?: boolean;
@@ -61,6 +63,12 @@
   let interrupted = $state(false);
   let minutes = $state<number | 'unknown'>(0);
   let unsure = $state(false);
+  let taste = $state(''); // a #taste for the whole project, waiting for its yes
+  // The list includes the local copy made for each shared taste the person added.
+  let installed: Promise<ProfileRow[]> | undefined;
+  function profiles() {
+    return installed ??= app.client.profiles().catch(e => { installed = undefined; throw e; });
+  }
   let understood = $state(''); // one line: what was read in the request, where, and what it does to the length
   let scroll = $state<HTMLElement>();
   let content = $state<HTMLElement>();
@@ -78,10 +86,10 @@
   const during = $derived(!!app.caps.live_edit && !!s);
   const pending = $derived(nextTurn(queue, active || unknown || !!board?.busy, !!sending || phase !== 'ready' || !!failed, during && !unknown && !board?.busy));
   const said = $derived(messages.length + queue.length > 0 || !!undecided);
-  const confirm = $derived(!!undecided || !!minutes || !!failed);
+  const confirm = $derived(!!undecided || !!minutes || !!taste || !!failed);
   const target = $derived(!confirm && !point && answering?.id === replyId ? answering : null);
   const choice = $derived(!point && !confirm && answering ? option(text, answering.options) : undefined);
-  const willAsk = $derived(!target && !choice && intent(text) === 'ask');
+  const willAsk = $derived(!target && !choice && intent(styleIn(text)?.without ?? text) === 'ask');
   $effect(() => { blocking = confirm; });
   $effect(() => { waiting = queue.flatMap(q => q.about ?? []); });
   $effect(() => keepWaiting(take, profile, { queue, undecided }));
@@ -246,7 +254,7 @@
     if (!clean || readOnly) return;
     const offered = choice;
     const reply = target ?? (offered ? answering : null);
-    const mode = intent(clean);
+    const mode = intent(styleIn(clean)?.without ?? clean);
     text = '';
     if (reply) {
       replyId = '';
@@ -254,7 +262,7 @@
       void tick().then(() => reveal());
       return;
     }
-    if (!point && !confirm && matchTake?.(clean)) return;
+    if (!styleIn(clean) && !point && !confirm && matchTake?.(clean)) return;
     if (mode === 'unsure') undecided = { text: clean, point: point ?? null, board: draftBoard };
     else queue.push({ text: clean, point: reference(mode, point), mode, board: mode === 'change' ? draftBoard : undefined });
     if (s && !(s.review && point?.id)) s.point = null;
@@ -267,7 +275,7 @@
 
   $effect(() => {
     const turn = pending;
-    if (turn && !minutes) untrack(() => void deliver(turn));
+    if (turn && !minutes && !taste) untrack(() => void deliver(turn));
   });
 
   export function request(text: string, words: string, point: Point | null, about: string, cancel: () => void) {
@@ -279,23 +287,34 @@
     queue.splice(queue.indexOf(turn), 1);
     if (turn.about) onsent?.(turn.about);
   }
-  async function deliver(turn: Pending, confirmed = false) {
+  function askTaste(name: string) {
+    taste = name;
+    if (box?.form?.contains(document.activeElement)) void tick().then(() => reveal(true));
+  }
+  async function deliver(turn: Pending, confirmed = false, confirmedTaste?: string) {
     sending = turn;
     const run = goesOnAsking(runRequestFor(profile, autonomy.level, app.caps.signoff), s?.run.waitsFor, app.caps.signoff);
     const body = sayBody(turn.text, turn.point?.at ?? null, turn.point?.id ?? null, run);
     try {
       if (turn.mode === 'change') {
-        if (changeBoard(turn.text, turn)) { // "this" is the selected part; the rest is read by the server
+        const tag = styleIn(turn.text);
+        const tastes = tag?.name ? await profiles().catch(() => null) : null;
+        const known = !!tag && !!tastes?.some(p => p.name === tag.name) && !styleIn(tag.without);
+        if (tag && known && tag.whole && !confirmed && tag.name !== profile && !turn.point?.part) {
+          askTaste(tag.name);
+          return;
+        }
+        if (!known && changeBoard(turn.text, turn)) { // "this" is the selected part; the rest is read by the server
           queue.splice(queue.indexOf(turn), 1);
           return;
         }
-        if (turn.board) {
+        if (turn.board && !known) {
           await board?.sent;
           turn.sent = messages.length;
           const said = await app.client.say(take, {
             profile, text: turn.text, words: turn.words, mode: 'change', id: 'board:' + (turn.point?.part ?? ''), board: turn.board,
           });
-          if (!said.elsewhere) {
+          if (!('confirm_style' in said) && !said.elsewhere) {
             messages = appendPair(messages, said.message, said.reply);
             done(turn);
             await board?.refresh();
@@ -304,8 +323,9 @@
           turn.board = turn.sent = undefined;
         }
         const held = s?.run.waitsFor?.waits_for === 'signoff';
-        if (!confirmed && s && !active && (seconds >= 60 || held)) {
-          const parsed = await app.client.parseDirection(take, profile, body).catch(() => null);
+        if (!confirmed && s && !active && (seconds >= 60 || held) && !(known && tag?.whole)) {
+          // The estimate is of the change itself, without the taste's name.
+          const parsed = await app.client.parseDirection(take, profile, known && tag ? { ...body, text: tag.without } : body).catch(() => null);
           let duration = parsed?.effect?.seconds ?? null;
           // Older servers have no estimate. Only a complete run can supply one.
           if (!held && parsed?.effect === undefined) {
@@ -322,7 +342,12 @@
         }
       }
       turn.sent = messages.length;
-      const said = await app.client.say(take, { ...body, mode: turn.mode, undo: turn.undo, words: turn.words, ...(during && active && turn.mode !== 'ask' ? { during } : {}) });
+      const said = await app.client.say(take, { ...body, mode: turn.mode, undo: turn.undo, words: turn.words, ...(during && active && turn.mode !== 'ask' ? { during } : {}), ...(confirmedTaste ? { confirm_style: confirmedTaste } : {}) });
+      if ('confirm_style' in said) {
+        turn.sent = undefined;
+        askTaste(said.confirm_style);
+        return;
+      }
       if (said.waiting) {
         turn.held = said.waiting.id;
         void s?.live.refresh();
@@ -343,13 +368,22 @@
       app.toast('info', 'Could not send the message. Check the current edit and try again.');
     } finally { sending = null; }
   }
+  function approve() {
+    if (failed) { failed = null; return; }
+    if (!pending) return;
+    const name = taste || undefined;
+    minutes = 0;
+    taste = '';
+    if (name) focus();
+    void deliver(pending, true, name);
+  }
   /** Put the caret in the box (a Change button, the D key in Review). */
   export function focus() { box?.focus(); }
   function cancel(i: number) {
     queue[i].cancel?.();
     queue.splice(i, 1);
     if (failed && !queue.includes(failed)) failed = null;
-    if (!i) minutes = 0;
+    if (!i) { if (taste) focus(); minutes = 0; taste = ''; }
   }
 </script>
 
@@ -398,7 +432,7 @@
           {#if q === sending}<small>Reading…</small>
           {:else if q.held}<small>The run picks this up</small>
           {:else if q.why}<small>Not applied: {q.why}</small><button class="btn sm ghost" onclick={() => cancel(i)}>Dismiss</button>
-          {:else if q !== failed && (i || !minutes)}
+          {:else if q !== failed && (i || (!minutes && !taste))}
             <small>Queued</small><button class="btn sm ghost" onclick={() => cancel(i)}>Cancel</button>
           {/if}
         </div>
@@ -411,12 +445,12 @@
           <div class="acts"><button class="btn sm" onclick={() => decide('change')}>Do it</button><button class="btn sm" onclick={() => decide('ask')}>Explain it</button><button class="btn sm ghost" onclick={() => { text = undecided?.text ?? ''; undecided = null; }}>Neither</button></div>
         </div>
       {/if}
-      {#if !undecided && (failed || minutes)}
+      {#if !undecided && (failed || minutes || taste)}
         <div class="msg enter" tabindex="-1" data-question data-testid="agent-question">
-          {#if !failed && (understood || unsure)}<p data-testid="understood">{understood || 'I could not tell yet what to change. I will read it again when you go ahead.'}</p>{/if}
-          <p>{failed ? interrupted ? 'The page closed while this message was being sent. Send it again?' : 'Could not send. Try again when the project is free.' : minutes === 'unknown' ? 'The run time is unknown. Make this change?' : unsure ? `If this changes the edit, updating the video could take about ${minutes} min. Go ahead?` : `Updating the video could take about ${minutes} min. Make this change?`}</p>
+          {#if !failed && !taste && (understood || unsure)}<p data-testid="understood">{understood || 'I could not tell yet what to change. I will read it again when you go ahead.'}</p>{/if}
+          <p>{failed ? interrupted ? 'The page closed while this message was being sent. Send it again?' : 'Could not send. Try again when the project is free.' : taste ? `Apply #${taste} to the whole project? Rushes will remake the parts this taste changes.` : minutes === 'unknown' ? 'The run time is unknown. Make this change?' : unsure ? `If this changes the edit, updating the video could take about ${minutes} min. Go ahead?` : `Updating the video could take about ${minutes} min. Make this change?`}</p>
           <div class="acts">
-            <button class="btn sm" onclick={() => { if (failed) failed = null; else if (pending) { minutes = 0; void deliver(pending, true); } }}>{failed ? interrupted ? 'Send again' : 'Try again' : unsure ? 'Go ahead' : 'Make change'}</button>
+            <button class="btn sm" onclick={approve}>{failed ? interrupted ? 'Send again' : 'Try again' : taste ? 'Apply taste' : unsure ? 'Go ahead' : 'Make change'}</button>
             <button class="btn sm ghost" onclick={() => cancel(failed ? queue.indexOf(failed) : 0)}>Cancel</button>
           </div>
         </div>
@@ -446,10 +480,8 @@
     {:else if target}
       <button class="chip" type="button" aria-label="Cancel reply" onclick={() => { replyId = ''; box?.focus(); }}><span>Answering: {target.label}</span><Icon name="x" size={12} /></button>
     {/if}
-    <textarea bind:this={box} bind:value={text} rows="2" maxlength="2000" data-agent-box aria-label="Message to Rushes"
-      aria-describedby={local ? hint : undefined} placeholder={local ? msg('request.change') : msg('request.either')} onkeydown={e => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
-    }}></textarea>
+    <StyleBox bind:box bind:text enabled={enabled && !readOnly} {profiles} {submit}
+      describedby={local ? hint : undefined} placeholder={local ? msg('request.change') : msg('request.either')} />
     <div class="send">
       <button class="btn go" disabled={!text.trim() || readOnly}>{!enabled ? 'Save note' : active && !willAsk && !during ? 'Queue' : 'Send'}</button>
     </div>
@@ -484,8 +516,6 @@
   form { flex: none; margin: var(--s-4) var(--s-5) var(--s-5); padding: var(--s-4) var(--s-4) var(--s-3); border: 1px solid var(--c-line-strong); border-radius: var(--r-lg); background: var(--c-raised); transition: border-color var(--m-fast) var(--ease); }
   form:focus-within { border-color: var(--c-accent); }
   form > small { display: block; margin-bottom: var(--s-2); color: var(--c-muted); font-size: var(--fs-sm); }
-  textarea { display: block; width: 100%; min-height: 48px; max-height: 30dvh; padding: 0; resize: none; field-sizing: content; color: inherit; background: transparent; border: 0; font: inherit; outline: none; }
-  textarea::placeholder { color: var(--c-faint); }
   .send { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-3); }
   .chip { min-width: 0; max-width: 100%; border: 0; background: var(--c-hover); cursor: pointer; }
   .chip span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

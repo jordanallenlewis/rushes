@@ -107,21 +107,74 @@ def test_an_opening_or_closing_gap_is_never_half_see_through(tmp_path, stride, b
             assert np.count_nonzero((a >= 0.5) != (mattes[i] >= 0.5)) <= 0.12 * unsure.sum() + 40, i
 
 
-def _moving_gap(step=4, noise=1.0):
+def _moving_gap(step=4, noise=1.0, **colours):
     widths = [0] * 12 + [step * k for k in range(1, 6)] + [5 * step] * 13
-    pictures, mattes, gaps = _shot(widths, sleeve=(98, 65, 42), room=(15, 17, 19), noise=noise)
+    pictures, mattes, gaps = _shot(widths, noise=noise, **(colours or {"sleeve": (98, 65, 42), "room": (15, 17, 19)}))
     model = [np.where(gaps[i], HALF[i - 12], m).astype(np.float32) if i in OPENING else m for i, m in enumerate(mattes)]
     return pictures, model, gaps
 
 
 @ffmpeg_only
 @pytest.mark.parametrize("stride", [1, 2, 3])
-def test_the_doubt_moves_with_the_opening(tmp_path, stride):
+@pytest.mark.parametrize("soft, dark", [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize("noise, peak", [(1, HALF[3]), (12, HALF[3]), (12, 0.80), (12, (0.70, 0.80))])
+def test_the_doubt_moves_with_the_opening(tmp_path, stride, soft, dark, noise, peak):
+    colours = {"sleeve": (60, 59, 58), "room": (16, 16, 16), "shirt": (70, 66, 63)} if dark else {}
+    pictures, model, gaps = _moving_gap(noise=noise, **colours)
+    model[15][gaps[15]] = np.linspace(*peak, gaps[15].sum()) if isinstance(peak, tuple) else peak
+    if soft:
+        model = [ndi.gaussian_filter(a, 0.65) for a in model]
+    out, decoded = _render_gap(tmp_path, stride, pictures, model)
+    for i in OPENING:
+        assert _half(out[i]) == 0, i
+        assert out[i][gaps[i]].mean() < 0.2, i
+        assert interior_dips(out[i])["dip_fraction"] <= DIP_FRACTION_LIMIT, i
+        assert interior_dips(out[i], decoded[i])["dip_fraction"] <= DIP_FRACTION_LIMIT, i
+
+
+def test_a_noisy_opening_can_start_with_a_dark_sliver():
+    pictures, model, gaps = _moving_gap(step=3, noise=12, sleeve=(60, 59, 58), room=(16, 16, 16), shirt=(70, 66, 63))
+    model[12][gaps[12]] = 0.80
+    out = _settled([ndi.gaussian_filter(a, 0.65) for a in model], pictures)
+    for i in OPENING:
+        assert out[i][gaps[i]].mean() < 0.2, i
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("stride", [1, 2, 3])
+@pytest.mark.parametrize("opening", [[13, 14, 14, 15, 16], [13, 14, 15, 17, 18]])
+def test_a_widening_gap_keeps_the_newly_visible_room(tmp_path, stride, opening):
+    out, gaps, strip = _widening_gap(tmp_path, stride, opening, 4)
+    assert out[OPENING[-1]][gaps[-1] & ~gaps[0]].mean() < 0.2
+    assert out[OPENING[-1]][strip].mean() < 0.2
+    for i in OPENING:
+        assert out[i][gaps[0]].mean() < 0.05
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("stride", [2, 3])
+def test_a_strip_that_narrows_between_blended_frames_stays_open(tmp_path, stride):
+    out, _, strip = _widening_gap(tmp_path, stride, [13, 14, 15, 17, 18], 3)
+    for i in range(15, 18):
+        assert out[i][strip].mean() < 0.2, i
+
+
+def _widening_gap(tmp_path, stride, opening, width):
+    widths = [12] * 12 + opening + [opening[-1]] * 13
+    pictures, model, gaps = _shot(widths, sleeve=(98, 65, 42), room=(15, 17, 19), noise=1)
+    strip = gaps[-1] & ~gaps[0]
+    strip[:, 283 + width :] = False
+    for i in OPENING:
+        model[i][strip] = HALF[i - OPENING.start]
+    out, _ = _render_gap(tmp_path, stride, pictures, model)
+    return out, gaps, strip
+
+
+def _render_gap(tmp_path, stride, pictures, model):
     if stride > 1:
         pytest.importorskip("cv2")
     from rushes.engines import EngineCtx
 
-    pictures, model, gaps = _moving_gap()
     clip = tmp_path / "opening.mkv"
     write_rgb(clip, pictures, FPS)
     decoded = list(decode_range(clip, 0, N, FPS))
@@ -131,10 +184,25 @@ def test_the_doubt_moves_with_the_opening(tmp_path, stride):
 
     ctx = EngineCtx("cpu", tmp_path, {"temporal": 0.6}, lambda _s: None)
     res = run_matte(MatteReq(clip, 0, N, FPS, stride=stride), ctx, infer, work_width=W)
-    out = list(read_alpha(res.alpha))
+    return list(read_alpha(res.alpha)), decoded
+
+
+@pytest.mark.parametrize("backwards", [False, True])
+@pytest.mark.parametrize("width", [360, W])
+def test_the_first_sliver_belongs_to_the_same_gap(backwards, width):
+    """The gap starts two pixels wide. A separate thin contour on the shirt never grows into a patch."""
+    pictures, model, gaps = _moving_gap(step=2)
+    soft = [ndi.gaussian_filter(a[:, :width], 0.8) for a in model]
+    line = np.s_[100:145, 170:172]
     for i in OPENING:
-        assert out[i][gaps[i]].mean() < 0.2, i
-        assert interior_dips(out[i])["dip_fraction"] <= DIP_FRACTION_LIMIT, i
+        soft[i][line] = 0.6
+    way = slice(None, None, -1 if backwards else 1)
+    out = _settled(soft[way], [p[:, :width] for p in pictures[way]])[way]
+    for i in OPENING:
+        assert out[i][gaps[i][:, :width]].mean() < 0.2, i
+        np.testing.assert_allclose(out[i][line], soft[i][line], atol=1 / 65535)
+    for i in range(OPENING.stop, N):
+        np.testing.assert_allclose(out[i], soft[i], atol=1 / 65535)
 
 
 def test_a_doubted_gap_without_a_sure_answer_is_not_a_lost_hand():
@@ -280,6 +348,7 @@ def test_the_same_picture_answers_where_sleeve_and_chair_look_alike():
 
 
 def test_the_final_check_fails_without_settling_and_passes_with_it():
+    assert DIP_FRACTION_LIMIT == 0.0005
     pictures, _, _, model = _opening()
     before = [interior_dips(a)["dip_fraction"] for a in model]
     after = [interior_dips(a)["dip_fraction"] for a in _settled(model, pictures)]

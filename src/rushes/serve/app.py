@@ -927,6 +927,7 @@ def build_app(cfg: Config) -> Starlette:
 
     async def _say_during(t: Path, run: Path, prof: str, live: Any, body: dict) -> Response:
         """A change asked for in the conversation while a run works: the run picks it up."""
+        from .. import style_mentions  # noqa: PLC0415
         from ..conversation import turn  # noqa: PLC0415
         from ..directions import MAX_TEXT, named_in, parse_to_run  # noqa: PLC0415
 
@@ -936,11 +937,19 @@ def build_app(cfg: Config) -> Starlette:
         text, at, about, undo, words = said
         meant: list[int] = []
 
-        def look() -> set:
+        def look() -> set | dict:
             ctx, base = history_mod.context(t, run, prof, profile_dirs())
             stages = []
             if body["mode"] == "change":
-                parsed = parse_to_run(ctx, base, text, at=at, selected=about)
+                try:
+                    style = style_mentions.resolve(text, ctx.profile, profile_dirs())
+                except style_mentions.Unavailable:
+                    return set()  # the plain answer comes when the run ends
+                if style and style.whole and (prompt := style.confirmation(body.get("confirm_style"))):
+                    return prompt
+                if style and style.whole:
+                    return {"cut"}
+                parsed = parse_to_run(ctx, base, style.text if style else text, at=at, selected=about)
                 meant.extend(named_in(parsed))  # "the last sentence" is the one it is now, not after this run
                 stages = [c.get("stage") for c in parsed.get("changes") or []]
                 if not stages:  # not understood without help: it is read, and answered, when this run ends
@@ -950,9 +959,22 @@ def build_app(cfg: Config) -> Starlette:
 
         def write() -> dict:
             ctx, _ = history_mod.context(t, run, prof, profile_dirs())
-            return turn(ctx, body["mode"], text, at, about, undo, words, meant=meant)
+            return turn(
+                ctx,
+                body["mode"],
+                text,
+                at,
+                about,
+                undo,
+                words,
+                meant=meant,
+                profile_dirs=profile_dirs(),
+                confirm_style=body.get("confirm_style"),
+            )
 
         touches = await anyio.to_thread.run_sync(look)
+        if isinstance(touches, dict):
+            return _ok("thread say", touches)
         item = pickup.add(live, "chat", str(words or text), touches, write)
         return _ok(
             "thread say", {"message": None, "reply": None, "rerun_from": None, "next": None, "run": None, "waiting": item}, 202
@@ -966,10 +988,14 @@ def build_app(cfg: Config) -> Starlette:
         take = request.path_params["take"]
         t = take_dir(take)
         body = await _small_body(request)
-        keys = {"profile", "text", "at", "id", "propose", "signoff", "no_signoff", "run", "mode", "undo", "words", "during", "board"}  # fmt: skip
+        keys = {"profile", "text", "at", "id", "propose", "signoff", "no_signoff", "run", "mode", "undo", "words", "during", "board", "confirm_style"}  # fmt: skip
         unknown = sorted(set(body) - keys)
         if unknown:
             raise RushesError("usage", f"unknown field {unknown[0]!r}", fix='send {"profile": "...", "text": "..."}')
+        if "confirm_style" in body:
+            checked_name(body["confirm_style"])
+            if body.get("mode") != "change":
+                raise RushesError("usage", "Only a change can apply a taste.", fix="Send a change request.")
         prof = profile_of(request.query_params.get("profile") or body.get("profile"))
         argv = ["thread", "say", str(t), "--profile", prof, f"--text={_text(body.get('text'), 'text')}"]
         if body.get("at") is not None:
@@ -1008,6 +1034,7 @@ def build_app(cfg: Config) -> Starlette:
 
                 _, run = run_dir(take, prof)
                 in_run(run, "work/draft/review.json")
+                in_run(run, "work/edl.json")
                 in_run(run, "work/ai_jobs.json")
                 in_run(run, "feedback_log.json")
                 in_run(run, "work/events.ndjson")
@@ -1019,7 +1046,8 @@ def build_app(cfg: Config) -> Starlette:
                 def converse() -> dict:
                     ctx = Ctx(t, run, load(prof, profile_dirs()))
                     args = [body.get(k) for k in ("at", "id", "undo", "words")]
-                    return turn(ctx, body["mode"], body["text"], *args, seen=board)
+                    more = {"profile_dirs": profile_dirs(), "confirm_style": body.get("confirm_style")}
+                    return turn(ctx, body["mode"], body["text"], *args, seen=board, **more)
 
                 env = envelope("thread say", True, await anyio.to_thread.run_sync(converse))
             else:

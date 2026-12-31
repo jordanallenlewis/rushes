@@ -750,6 +750,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "propose": _ASKS_ITSELF, "signoff": "rushes_run:hands_on", "no_signoff": "nothing an agent does goes round a sign-off",
         "run": "the agent starts the run that makes the change", "during": _ONE_AT_A_TIME,
         "board": "only the page needs to identify the storyboard it showed",
+        "confirm_style": "a taste for the whole project is only for the person to say yes to",
     },
     "POST /api/takes/{take}/edits": {
         "action": "rushes_edits:action", "op": "rushes_edits:what", "name": "rushes_edits:what", "agreed": "rushes_edits:together",

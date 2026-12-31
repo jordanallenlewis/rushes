@@ -10,6 +10,8 @@ export interface ThreadSay {
   mode?: 'ask' | 'change' | 'undo';
   undo?: string;
   words?: string;
+  /** The installed name whose project-wide use the person just confirmed. */
+  confirm_style?: string;
   profile: string;
   text: string;
   /** The playhead, output seconds: what "this" is when nothing is selected. */

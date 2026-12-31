@@ -79,7 +79,10 @@ type Read = DirectionAnswer['changes'][number];
 /** How much longer (or shorter, below 0) one change makes the video, in seconds; null when only the run can tell. */
 function longerBy(c: Read, pack: ReviewPack | null): number | null {
   const d = c.decision;
-  if (!d) return Object.keys(c.profile ?? {}).every((k) => OVER_CUT_KEYS.test(k)) ? 0 : null;
+  if (!d) {
+    const keys = Object.keys(c.profile ?? {});
+    return keys.length && keys.every((k) => OVER_CUT_KEYS.test(k)) ? 0 : null;
+  }
   if (OVER_CUT.test(d.id)) return 0;
   const gone = pack?.removed.find((r) => r.id === d.id);
   if (gone) return d.action === 'reject' ? gone.src1 - gone.src0 : 0;
@@ -359,7 +362,7 @@ export function plain(text: string) {
   return text.replace(/ The re-run starts at .+$/, '')
     .replace(/\s*\(proposed by the language model.*$/i, '')
     .replace(/\b(?:mcp__\S+|rushes_\w+|\d{8}T\d{6}-(?:[a-f\d]{8}|unknown)|\w+:[a-f\d]{7,}|run[-_]\w{5,})\b/gi, 'the selection')
-    .replace(/\b[a-z_]+\.[a-z_]+\b/g, key => key.split('.').join(' ').replaceAll('_', ' '))
+    .replace(/#\S+|\b[a-z_]+\.[a-z_]+\b/g, key => key.startsWith('#') ? key : key.split('.').join(' ').replaceAll('_', ' '))
     .replace(/\{[\s\S]*\}|\[\s*["{][\s\S]*\]/g, 'See details');
 }
 
