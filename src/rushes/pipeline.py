@@ -2488,6 +2488,9 @@ def _run(
     if names and (crop := ctx._shared.pop("crop_notice", None)):
         stage = "picture" if "picture" in names else names[0]
         ctx.events.emit("notice", stage, kind="warning", message=crop, fix="--set picture.fit=blur")
+    if "cut" in now_names and (wishes := importlib.import_module(".style_notes", __package__).left_over(ctx.profile)):
+        log(f"notes: {wishes}")
+        ctx.events.emit("notice", "cut", kind="notice", message=wishes, fix="")
     if slow := [n for n in ("skin", "bokeh") if n in now_names and n not in done and _will_run(ctx, stages[n])]:
         importlib.import_module(".engines.frames", __package__).say_before_start(ctx, slow)
     wake = importlib.import_module(".wake", __package__)

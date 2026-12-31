@@ -66,6 +66,54 @@ def test_phrasebook_maps_one_sentence_with_the_mapping_shown(tmp_path):
     assert "nothing written" in text
 
 
+def test_everyday_wishes_reach_the_settings_that_exist(tmp_path):
+    _d, prof = _mine(tmp_path)
+
+    def put(text):
+        d = sn.propose(prof, text)
+        assert not d["unmapped"] and not d["warnings"], (text, d)
+        return {r["key"]: r["proposed"] for r in d["rows"]}
+
+    got = put("Captions in yellow, portrait")
+    assert got["brand_values.accent_color"] == "#FFD60A"
+    assert (got["render.width"], got["render.height"]) == (1080, 1920) and got["captions.max_chars"] <= 18
+    assert put("use a serif font") == {"brand_values.font": "Instrument Serif"}
+    assert put("black and white") == {"picture.eq": "saturation=0"}
+    assert put("music only at the start and the end") == {"sound.music_where": "bookends"}
+    assert put("keep it under two minutes") == {"cut.selector_target_s": 120.0, "cut.selector": "earned-value"}
+    assert put("subtitles at the top") == {"captions.position": 0.107}
+    assert put("open with the strongest line") == {"cut.cold_open": "auto"}
+    assert put("landscape") == {} and put("music a bit softer") == {"sound.music_under_db": 27.0}
+    prof.values["picture.eq"] = "contrast=1.03:saturation=1.08"
+    assert put("in black and white") == {"picture.eq": "contrast=1.03:saturation=0"}
+    assert set(got) <= sn.proposable()
+
+
+@pytest.mark.parametrize(
+    "text", ["cut on the beat", "hold the last shot for about 3 seconds", "keep it under 5 seconds", "not in black and white"]
+)
+def test_a_wish_that_would_do_nothing_or_something_else_is_not_mapped(tmp_path, text):
+    _d, prof = _mine(tmp_path)
+    assert sn.propose(prof, text)["rows"] == [] and sn.propose(prof, text)["unmapped"] == [text]
+
+
+def test_the_beat_is_a_setting_of_an_edit_cut_to_music(tmp_path):
+    _d, prof = _mine(tmp_path, MINE + '\n[cut]\nengine = "highlights"\n')
+    assert [r["key"] for r in sn.propose(prof, "cut on the beat")["rows"]] == ["cut.on_beat"]
+
+
+def test_what_nothing_follows_is_named(tmp_path):
+    _d, prof = _mine(tmp_path)
+    assert sn.left_over(prof) == ""
+    prof.values["style.notes"] = "Always end on my face. No music. Bigger captions."
+    assert sn.left_over(prof) == (
+        "No setting follows this from your notes: “always end on my face”. "
+        "Your taste is set differently from this in your notes: “no music”. Check it in the video."
+    )
+    prof.values |= {"sound.music": "none", "style.notes": "No music."}
+    assert sn.left_over(prof) == ""
+
+
 def test_at_most_never_loosens_a_value_that_is_already_tighter(tmp_path):
     _d, prof = _mine(tmp_path, MINE + "\n[cut]\nmax_pause = 0.3\n")
     d = sn.propose(prof, "tight cuts")
@@ -112,9 +160,12 @@ def test_every_phrasebook_value_validates_on_the_base_profile():
     for e in sn.phrasebook():
         if e["op"] == "none":
             continue
-        v = sn.value(e, prof.get(e["key"]))
-        assert P.value_errors(prof, {e["key"]: v}) == [], e["pattern"]
-        assert e["key"] in P.known_keys()
+        named = {"choose": lambda e: list(e["value"].values()), "seconds": lambda e: [90.0]}.get(e["op"])
+        for one in [{**e, "op": "set", "value": v} for v in named(e)] if named else [e]:
+            for step in sn._steps(one, prof):
+                v = sn.value(step, prof.get(step["key"]))
+                assert P.value_errors(prof, {step["key"]: v}) == [], e["pattern"]
+                assert step["key"] in P.known_keys() and step["key"] in sn.proposable()
 
 
 class _Model:

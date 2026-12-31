@@ -1,5 +1,15 @@
 {
  "writers": {
+  "style_notes.py::left_over": [
+   {
+    "message": "No setting follows this from your notes: “always end on my face”, “no logos”. Your taste is set differently from this in your notes: “no music”. Check it in the video.",
+    "say": "No setting follows this from your notes: “always end on my face”, “no logos”. Your taste is set differently from this in your notes: “no music”. Check it in the video."
+   },
+   {
+    "message": "Your taste is set differently from this in your notes: “no music”. Check it in the video.",
+    "say": "Your taste is set differently from this in your notes: “no music”. Check it in the video."
+   }
+  ],
   "canvas.py::crop_notice": [
    {
     "message": "This taste crops about 68% of the picture from the top and bottom (360x640 to 1138x640). Use --set picture.fit=blur to keep the whole picture. For an upright video, try --taste short-vertical.",

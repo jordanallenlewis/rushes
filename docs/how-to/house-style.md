@@ -47,6 +47,9 @@ are guesses: the studio leaves them unticked, and the command prints a `--write 
 the rows you saw, without asking the model again. A wish no setting fits stays listed as not set. A key in `locks` is never proposed:
 the row is listed as `blocked_by_lock`.
 
+Every run compares the stored notes with the settings. It names the wishes that no setting follows, and the ones your
+taste is set against, on the run's page and in the log, so you can check them in the video.
+
 ### Learn from your corrections
 
 When you make the same fix take after take (drag the captions up, reject the music, reject every punch-in,

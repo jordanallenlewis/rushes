@@ -42,14 +42,18 @@ from .notes import normal, style_value
 
 PHRASEBOOK = Path(__file__).resolve().parent / "data" / "style_phrases.toml"
 OPS = ("set", "at_most", "at_least", "mul", "add", "fewer")
+WORDED = ("choose", "seconds", "shape", "eq")  # ops whose value depends on the words that matched, or on the taste
+_COUNT = {w: n for n, w in enumerate("one two three four five six seven eight nine ten".split(), 1)} | {"a": 1, "half a": 0.5}
 MAX_NOTES_CHARS = 8000  # notes are a few sentences; a longer file is refused, not truncated
+NAMED = 5  # wishes a notice names; it counts the rest
 MAX_ASK = 80  # phrases one model call is asked about; the rest are listed as unmapped, with a warning
 MODEL_ROWS = 20  # rows one reply may hold (about 25 tokens each, so MODEL_TOKENS always holds the whole reply)
 MODEL_TOKENS = 800
 MODEL_SECONDS = 60.0  # for the whole question, every tier included
 ABOUT_CHARS = 160
 _WRAPPED = 60  # characters: a line this long that goes on in lower case was wrapped, it is not the end of a phrase
-_SPLIT = re.compile(r"[.;,!?\n]+|\s+(?:and|but|plus|also)\s+")
+# "music at the start and the end" is one wish, and so is "black and white"
+_SPLIT = re.compile(r"[.;,!?\n]+|\s+(?:and|but|plus|also)\s+(?!(?:the )?(?:end|ending|outro)\s*(?:$|[.;,!?\n])|white\b)")
 _ALMOST = re.compile(r"\b(?:almost|nearly|practically|hardly|barely)\s+$")
 _NEGATION = re.compile(r"\b(?:no|not|don'?t|never|without|zero)\b")
 NEGATION_REACH = 24  # characters: a negation ending this close before a match negates it ("i don't want big captions")
@@ -78,7 +82,7 @@ def phrasebook() -> tuple[dict, ...]:
         if e.get("op") == "none" and "pattern" in e:
             out.append({**e, "key": "", "re": re.compile(e["pattern"])})
             continue
-        if e.get("op") not in OPS or not all(k in e for k in ("pattern", "key", "value", "why")):
+        if e.get("op") not in (*OPS, *WORDED) or not all(k in e for k in ("pattern", "key", "value", "why")):
             raise ValueError(f"{PHRASEBOOK.name}: phrase {i + 1} needs pattern, key, op ({'/'.join(OPS)}), value and why")
         out.append({**e, "re": re.compile(e["pattern"])})
     return tuple(out)
@@ -162,8 +166,48 @@ def map_phrase(phrase: str) -> list[dict]:
             continue
         if any(m.start() - NEGATION_REACH <= b <= m.start() for _a, b in negs):  # "not" just before the match
             continue
-        seen[e["key"]] = e
+        if worded := _worded(e, m):
+            seen[e["key"]] = worded
     return list(seen.values())
+
+
+def _worded(entry: dict, m: re.Match) -> dict | None:
+    """The entry with the value its words name: a colour or typeface of its table, or a length in seconds. None where a
+    length is too short for a whole video."""
+    if entry["op"] == "choose":
+        return {**entry, "op": "set", "value": entry["value"][next(g for g in m.groups() if g in entry["value"])]}
+    if entry["op"] == "seconds":
+        from .serve.start import LENGTH_LEAST  # noqa: PLC0415
+
+        n, unit = m["n"], m["unit"]
+        length = round(float(_COUNT.get(n) or n) * (60 if unit.startswith("m") else 1), 1)
+        return {**entry, "op": "set", "value": length} if length >= LENGTH_LEAST else None
+    return entry
+
+
+def _steps(entry: dict, prof: Any) -> list[dict]:
+    """The settings one entry moves together. A frame of another shape brings captions that fit into it."""
+    if entry["op"] == "shape":
+        from .serve.start import settings_of  # noqa: PLC0415
+
+        size = {"render.width": prof.get("render.width"), "render.height": prof.get("render.height")}
+        return [
+            {**entry, "op": "set", "key": k, "value": v}
+            for k, v in (settings_of({"shape": entry["value"]}, prof) or size).items()
+        ]
+    if entry["op"] == "eq":
+        pairs = dict(x.split("=", 1) for x in str(prof.get(entry["key"]) or "").split(":") if "=" in x)
+        pairs |= dict(x.split("=", 1) for x in entry["value"].split(":"))
+        return [{**entry, "op": "set", "value": ":".join(f"{k}={v}" for k, v in pairs.items())}]
+    return [entry, *({**entry, "op": "set", "key": k, "value": v} for k, v in entry.get("also", {}).items())]
+
+
+def _acts(entry: dict, prof: Any) -> bool:
+    """Whether the setting does anything in this taste: a cut on the beat needs an edit that is cut to music, and a brand
+    file replaces a colour or typeface of the taste."""
+    if entry["key"].startswith("brand_values.") and prof.get("brand"):
+        return False
+    return all(prof.get(k) in v for k, v in entry.get("needs", {}).items())
 
 
 def no_setting(phrase: str) -> bool:
@@ -200,7 +244,7 @@ def propose(prof: Any, text: str, provider: Any = None) -> dict:
         rows[key] = row
 
     for p in ps:
-        hits = map_phrase(p)
+        hits = [step for e in map_phrase(p) if _acts(e, prof) for step in _steps(e, prof)]
         if not hits:
             unmapped.append(p)
             continue
@@ -270,7 +314,31 @@ def approved(prof: Any, rows: Any) -> list[dict]:
 @cache
 def proposable() -> frozenset[str]:
     """Every key a style-notes row can name: the phrasebook's and the model's."""
-    return frozenset({*(e["key"] for e in phrasebook() if e["key"]), *MODEL_KEYS})
+    from .serve.start import SHAPE_KEYS  # noqa: PLC0415
+
+    book = {k for e in phrasebook() for k in (e["key"], *e.get("also", ())) if k}
+    return frozenset({*book, *SHAPE_KEYS["wide"], *MODEL_KEYS})
+
+
+def left_over(prof: Any) -> str:
+    """What the notes of a taste ask for and its settings do not do, as one notice for the run's page; "" for nothing. A
+    phrase that no setting matches is named too: it may be a wish."""
+    text = str(prof.get("style.notes") or "")
+    if not text.strip():
+        return ""
+    d = propose(prof, text[:MAX_NOTES_CHARS])
+    # "bigger" is measured from the setting as it is, so nobody can tell whether it was done
+    says = {p for p in d["phrases"] if any(e["op"] not in ("mul", "add", "fewer") for e in map_phrase(p))}
+    rows = (*d["rows"], *d["blocked_by_lock"], *d["conflicts"])
+    waiting = [p for p in dict.fromkeys(r["phrase"] for r in rows) if p in says]
+
+    def named(what: list[str]) -> str:
+        more = f" and {len(what) - NAMED} more" if len(what) > NAMED else ""
+        return ", ".join(f"“{p[:80]}”" for p in what[:NAMED]) + more
+
+    said = [f"No setting follows this from your notes: {named(d['unmapped'])}."] if d["unmapped"] else []
+    said += [f"Your taste is set differently from this in your notes: {named(waiting)}."] if waiting else []
+    return " ".join([*said, "Check it in the video."]) if said else ""
 
 
 def _value_schema(key: str) -> dict:

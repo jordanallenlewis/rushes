@@ -172,6 +172,17 @@ def test_the_profiles_own_clip_wins(tmp_path):
     assert any("your taste" in (n.get("seen") or {}).get("why", "") for n in plan.notes.values())
 
 
+def test_the_notes_of_a_taste_stay_beside_a_brief(tmp_path, monkeypatch):
+    st, _ = story(tmp_path)
+    st.prof.values["style.notes"] = "End on the face."
+    st.prof.source["style.notes"] = str(tmp_path / "mine.toml")
+    st.maker_words = "A talk about sea level."
+    assert "End on the face" in st.brief() and "A talk about sea level." in st.brief()
+    st.prof.source["style.notes"] = "--set"  # words for this run say what is in it: they are not repeated as the taste
+    st.maker_words = "End on the face."
+    assert st.brief().count("End on the face") == 1
+
+
 def test_pictures_need_consent(tmp_path, monkeypatch):
     from PIL import Image
 

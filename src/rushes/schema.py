@@ -2851,7 +2851,8 @@ SPEC: dict[str, dict[str, tuple]] = {
             S,
             'Your taste in plain words ("tight cuts, big bold captions, no music"). `rushes taste notes '
             "<name>` shows how the words map to settings (docs/how-to/house-style.md). The profile file keeps the words "
-            "so you can use them again after an upgrade. Read by no stage. Empty = none.",
+            "so you can use them again after an upgrade. A model that writes the storyboard, reviews notes or chats reads "
+            "them too; no other step does, and a run names the wishes that no setting follows. Empty = none.",
             {"maxLength": 8000},
         ),
         "choose": (

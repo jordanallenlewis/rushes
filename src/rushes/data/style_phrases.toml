@@ -7,7 +7,12 @@
 #   at_least  the key becomes `value` unless it is already higher
 #   mul / add the key's current value times / plus `value`, kept inside the schema's bounds
 #   fewer     half the current value, at least 1 (`value` when the current value is 0, the style's preset)
+#   choose    the entry of the table `value` that one of the pattern's groups names ("yellow")
+#   seconds   the length named by the groups `n` and `unit`
+#   shape     the frame `upright` or `wide`, with captions that fit into it
+#   eq        `value` put into the colour settings the key has already
 #   none      Rushes has no setting for this wish (only `pattern`): it is listed as not set and no model is asked to guess
+# `also` sets further keys with it; `needs` lists the values other keys must have for the setting to do anything.
 # and `why`: one line shown next to the row. Every phrase that matches proposes its key; when two phrases move the same
 # key, the first one in the notes wins and the other is listed as a conflict. Order matters only inside one key: put
 # specific patterns before general ones. A phrase no pattern matches is listed as unmapped (the LLM port may map it).
@@ -23,6 +28,13 @@
 "cut.min_piece" = "Shortest piece (s)"
 "cut.fillers" = "Filler words"
 "cut.repeats" = "Repeated words"
+"brand_values.accent_color" = "Highlight colour"
+"brand_values.font" = "Typeface"
+"cut.cold_open" = "Open on the strongest line"
+"cut.on_beat" = "Cuts on the beat of the music"
+"cut.selector" = "Shorten to a length"
+"cut.selector_target_s" = "Wanted length (s)"
+"picture.eq" = "Colours of the picture"
 "captions.mode" = "Captions"
 "captions.size" = "Caption size (share of the frame)"
 "captions.bold" = "Bold captions"
@@ -150,7 +162,67 @@ why = "a word said twice in a row is cut to one"
 pattern = '\b(jokes?|asides|banter|laughs?|laughter)\b'
 op = "none"
 
+[[phrase]]
+pattern = '^(?:(?:(?:keep|make) (?:it|them|(?:the |my |all |every )?videos?)|(?:the |my |all |every )?videos?(?: (?:is|are|should be|stays?|lasts?))?) )?(?:(?:to|at|under|below|about|around|roughly|at most|no longer than|no more than|up to|shorter than|max(?:imum)?) )?(?P<n>\d+(?:\.\d+)?|half a|an?|one|two|three|four|five|six|seven|eight|nine|ten)[ -]?(?P<unit>s|secs?|seconds?|m|mins?|minutes?)(?: (?:long|or less|at most|max(?:imum)?|videos?))*$'
+key = "cut.selector_target_s"
+op = "seconds"
+value = 0
+also = { "cut.selector" = "earned-value" }
+needs = { "cut.engine" = ["words"] }
+why = "the video is brought to about this length, in whole sentences"
+
+[[phrase]]
+pattern = '\b(open|start|begin)(ing)? (on|with) (the |my )?(strongest|best) (line|sentence|moment)\b'
+key = "cut.cold_open"
+op = "set"
+value = "auto"
+needs = { "cut.engine" = ["words"] }
+why = "the strongest line is heard first, and again in its own place"
+
+[[phrase]]
+pattern = '\b(cuts?|cutting|edit(ed)?|changes?) (on|to|with) (the |every )?(beats?|music|rhythm)\b'
+key = "cut.on_beat"
+op = "set"
+value = "always"
+needs = { "cut.engine" = ["highlights"] }
+why = "every cut falls on a beat of the music"
+
 # ---------------------------------------------------------------- captions
+[[phrase]]
+pattern = '\b(yellow|orange|red|pink|purple|blue|green)( \w+)? (?:captions?|subtitles?|highlights?|accents?)\b|\b(?:captions?|subtitles?|highlights?|accents?)(?: (?:in|are|should be))? (?:bright |light )?(yellow|orange|red|pink|purple|blue|green)\b'
+key = "brand_values.accent_color"
+op = "choose"
+value = { yellow = "#FFD60A", orange = "#FF9F0A", red = "#FF453A", pink = "#FF6BB5", purple = "#BF7BFF", blue = "#5AB8FF", green = "#4ADE80" }
+why = "the word being said in the captions takes this colour, and so do highlights elsewhere"
+
+[[phrase]]
+pattern = '\b(sans[- ]serif|serif|condensed|poster)( \w+)? (?:fonts?|typefaces?|letters|captions?)\b'
+key = "brand_values.font"
+op = "choose"
+value = { "sans serif" = "Inter", "sans-serif" = "Inter", serif = "Instrument Serif", condensed = "Anton", poster = "Anton" }
+why = "a typeface that comes with Rushes"
+
+[[phrase]]
+pattern = '\b(captions?|subtitles?)( \w+)? (at|on|to|near) (the )?top\b|\btop (captions?|subtitles?)\b'
+key = "captions.position"
+op = "set"
+value = 0.107
+why = "captions stand at the top of the picture"
+
+[[phrase]]
+pattern = '\b(captions?|subtitles?)( \w+)? (in|to) (the )?(middle|cent(er|re))( of the (screen|picture|frame))?$|\bcent(er|re)d (captions?|subtitles?)\b'
+key = "captions.position"
+op = "set"
+value = 0.52
+why = "captions stand in the middle of the picture"
+
+[[phrase]]
+pattern = '\b(captions?|subtitles?)( \w+)? (at|on|to|near) (the )?bottom\b|\bbottom (captions?|subtitles?)\b'
+key = "captions.position"
+op = "at_least"
+value = 0.86
+why = "captions stand low in the picture"
+
 [[phrase]]
 pattern = '\bno (captions|subtitles|subs)\b|\bwithout (captions|subtitles)\b'
 key = "captions.mode"
@@ -342,6 +414,20 @@ op = "fewer"
 value = 2
 why = "at most this many sound effects in any 60 s"
 
+[[phrase]]
+pattern = '\bmusic( \w+){0,3} (softer|quieter|lower|down)\b'
+key = "sound.music_under_db"
+op = "add"
+value = 3
+why = "decibels the music sits under the voice; higher is quieter"
+
+[[phrase]]
+pattern = '\bmusic( \w+)?( \w+)? (only|just) (at|in|under|for) (the )?(start|beginning|intro|opening)( and (the )?(end|ending|outro))\b|\b(only|just) music (at|in|under|for) (the )?(start|beginning|intro|opening)( and (the )?(end|ending|outro))\b'
+key = "sound.music_where"
+op = "set"
+value = "bookends"
+why = "music plays under the opening and the ending only"
+
 # ---------------------------------------------------------------- b-roll and graphics
 [[phrase]]
 pattern = '\b(no|without|zero) b[- ]?roll\b|\bjust (me|the speaker) talking\b|\btalking head only\b'
@@ -407,6 +493,27 @@ value = false
 why = "no subscribe animation"
 
 # ---------------------------------------------------------------- picture and shorts
+[[phrase]]
+pattern = '^(?:in |make it |keep it |always |film in )?(?:portrait|vertical|upright|9:16)(?: (?:videos?|format|frame|shape|mode))?$'
+key = "render.height"
+op = "shape"
+value = "upright"
+why = "an upright video, with captions that fit into it"
+
+[[phrase]]
+pattern = '^(?:in |make it |keep it |always |film in )?(?:landscape|wide|widescreen|horizontal|16:9)(?: (?:videos?|format|frame|shape|mode))?$'
+key = "render.height"
+op = "shape"
+value = "wide"
+why = "a wide video, with captions that fit into it"
+
+[[phrase]]
+pattern = '\bblack[- ]and[- ]white\b|\bmonochrome\b|\bno colou?rs?\b'
+key = "picture.eq"
+op = "eq"
+value = "saturation=0"
+why = "the picture has no colour"
+
 [[phrase]]
 pattern = '\b(no|without|zero)( \w+)? (blur|bokeh)\b'
 key = "bokeh.enabled"
