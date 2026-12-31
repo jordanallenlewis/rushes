@@ -18,7 +18,7 @@ newer, and FFmpeg, the model libraries, HyperFrames and Node as separate tools. 
 - [x] Builds and passes on Linux x86-64 and Windows x86-64
 - [ ] A build on a Mac
 - [ ] Profile the sample take, a 10-minute 1080p take and a 4K take with a matte. Rank functions by time in Python and NumPy
-- [ ] A CI job that builds the library on Linux and runs `tests/test_native.py`
+- [x] A CI job that builds the library on Linux and runs `tests/test_native.py` (`.github/workflows/blood.yml`)
 - [ ] The version that made a matte in its cache key
 - [ ] Full takes in `shadow`, with the largest difference written down
 
