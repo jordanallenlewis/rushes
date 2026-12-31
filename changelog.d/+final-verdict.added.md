@@ -1,0 +1,1 @@
+With `review.rounds`, the co-pilot also looks at the finished video once. `copilot.verdict` in `out/qa.json` tells apart whether the video is correct and what is still weak, and says so when nobody looked. What is weak goes back to the draft at most once.

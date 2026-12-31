@@ -7,17 +7,19 @@ a fresh request with no brief, conversation, tool surface or access to the take.
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from collections.abc import Callable
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
-from . import better, disclosure, draft, draft_review, edit_log, llm, review_pack, roles, standing
+from . import better, disclosure, draft, draft_review, edit_log, job_report, llm, review_pack, roles, standing
 from .agent import tools
 from .artifacts import read_artifact
 from .contract import RushesError
 from .pipeline import Ctx
+from .timeline import output_fps
 from .util import fhash, jload, log
 
 FIELDS = "topic audience hook order cuts visuals pace sound chapters shorts".split()
@@ -121,6 +123,55 @@ def _direct(ctx: Ctx, cfg: dict, pack: dict, data: dict, images: list[str], repo
         report["suggestions"].append(item)
 
 
+SENT_BACK = 2  # rounds on the draft for what only the finished video showed
+
+
+def judge(ctx: Ctx, profile) -> dict:
+    """The finished video, looked at once: whether it is correct (its check says that, not a model) and what is still weak.
+    ``{"correct", "failed", "weak", "look"}``; ``look`` is empty when nobody who may see pictures looked."""
+    qa = read_artifact(ctx.o("qa.json"), "qa")
+    said = {"correct": bool(qa["pass"]), "failed": list(qa["failed"]), "weak": [], "look": {}}
+    cfg = roles.for_job({**ctx.profile.section("llm"), "routing": ctx.p("llm.routing") or "local"}, "critic")
+    film = ctx.o("master.mp4")
+    if not cfg.get("frames") or not roles.order(cfg) or not film.is_file():
+        return said
+    fps = output_fps(read_artifact(ctx.w("edl.json"), "edl"))
+    frames = round(float(read_artifact(ctx.o("master.json"), "master")["runtime"]) * fps)
+    args = draft_review.inputs(ctx, ctx, {"file": str(film), "frames": frames, "fps": fps})
+    with disclosure.bound(ctx):
+        data, images = draft_review.evidence(cfg, *args[:-1], {**args[-1], "measured": True})
+        if images:
+            found, said["look"] = draft_review.look(cfg, args[1], data, images)
+            pack = review_pack.build(ctx.outdir, take=ctx.take)
+            said["weak"] = review_pack.draft_findings(found, pack["captions"])
+    return said
+
+
+def finish(ctx: Ctx, profile, again: Callable[[], bool]) -> bool:
+    """After a finished run with rounds: judge the video once, and send what is still weak back to the draft at most once.
+    ``again`` makes the video; the answer is whether the video that is there now is a good one."""
+    report = ctx._shared.setdefault("copilot", {"level": "run-it", "suggestions": [], "rounds": [], "applied": []})
+    ok = True
+    try:
+        report["verdict"] = judge(ctx, profile)
+        if report["verdict"]["weak"]:
+            prepare(ctx, profile, "run-it", found=report["verdict"]["weak"])
+            if any(r["kept"] for r in report.get("loop_after", {}).get("rounds", [])):
+                if ok := again():
+                    report["verdict"] = {**judge(ctx, profile), "before": report["verdict"]["weak"]}
+    except (RushesError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        report["stopped"] = type(exc).__name__
+        log(f"co-pilot: the finished video was not judged ({type(exc).__name__})")
+    ctx._shared["copilot"] = report
+    job_report.finish_report(ctx)
+    v = report.get("verdict")
+    if v and not v["look"]:
+        log("co-pilot: nobody looked at the finished video; its check only says whether it is correct")
+    elif v:
+        log(f"co-pilot: the finished video is {'correct' if v['correct'] else 'not correct'}; still weak: {len(v['weak'])}")
+    return ok
+
+
 def _request(ctx: Ctx, profile, pack: dict) -> str:
     """What the person asked for, in their words: the brief of this video, the taste's notes and what they decided."""
     brief = str(edit_log.snapshot(Path(ctx.take)).get("brief") or "").strip()
@@ -128,7 +179,8 @@ def _request(ctx: Ctx, profile, pack: dict) -> str:
     return "\n".join(x for x in (brief, wishes.rules, wishes.decided) if x)[:4000]
 
 
-def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
+def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False, found: list[dict] | None = None) -> None:
+    """The draft before the run. ``found``: what the look at the finished video named; only that is worked on then."""
     cfg = ctx.profile.section("llm")
     if mode not in ("advise", "run-it"):
         return
@@ -138,11 +190,14 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
         log("co-pilot: no permitted service")
         return
     started = time.monotonic()
-    report = ctx._shared["copilot"] = {"level": mode, "suggestions": [], "rounds": [], "applied": []}
+    first = ctx._shared.get("copilot") if found is not None else None
+    report = ctx._shared["copilot"] = first or {"level": mode, "suggestions": [], "rounds": [], "applied": []}
     attempts = []
     job = "co-pilot"
     side: better.Side | None = None
-    around: list[float] | None = None  # in the loop only what a repair changed is looked at again; None: all of it
+    around: list[float] | None = (
+        None if found is None else []
+    )  # in the loop only what a repair changed is looked at again; None: all of it
     better.settle(ctx)
     height = max(draft.HEIGHTS) if cfg.get("frames") else draft.DEFAULT_HEIGHT  # captions are judged from the pictures
 
@@ -153,7 +208,7 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
         args = draft_review.inputs(shared, proxy, video)
         with disclosure.bound(shared):
             data, images = draft_review.evidence(critic, *args)
-            if not report["rounds"]:
+            if not report["rounds"] and found is None:
                 _direct(shared, cfg, pack, *draft_review.for_direction(data, images), report)
             job = "critic"
             part = (data, images) if around is None else draft_review.near(data, images, around)
@@ -195,7 +250,9 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
         tools.confine({"out": str(ctx.outdir), "dest": str(ctx.outdir / "work" / "draft")}, ctx.take)
         draft.run_draft(ctx, height, force=force, reviewer=review)
         proposals = {}
-        for suggestion in [*report["suggestions"], *report["rounds"][0]]:
+        if found is not None and side:
+            side.findings = found
+        for suggestion in [] if found is not None else [*report["suggestions"], *report["rounds"][0]]:
             if decision := suggestion.get("decision"):
                 proposals.setdefault(decision["id"], suggestion)
         if mode == "run-it" and proposals:
@@ -210,19 +267,15 @@ def prepare(ctx: Ctx, profile, mode: str, *, force: bool = False) -> None:
                 reload()
                 if answered():
                     draft.run_draft(ctx, height, reviewer=review)
-        if mode == "run-it" and (rounds := int(ctx.p("review.rounds", 0) or 0)) and side and side.images and answered():
+        rounds = int(ctx.p("review.rounds", 0) or 0) if mode == "run-it" else 0
+        if rounds and side and side.images and (found is not None or answered()):
             job = "critic"
+            critic = roles.for_job(cfg, "critic")
             with disclosure.bound(ctx):
-                report["loop"] = better.improve(
-                    ctx,
-                    profile,
-                    roles.for_job(cfg, "critic"),
-                    side,
-                    again,
-                    _request(ctx, profile, side.pack),
-                    reload,
-                    rounds=rounds,
-                )
+                asked_for = _request(ctx, profile, side.pack)
+                rounds = rounds if found is None else min(rounds, SENT_BACK)
+                done = better.improve(ctx, profile, critic, side, again, asked_for, reload, rounds=rounds)
+            report["loop" if found is None else "loop_after"] = done
     except (RushesError, OSError, ValueError, KeyError, TypeError) as exc:
         reason = type(exc).__name__
         if isinstance(exc, RushesError) and exc.kind == "missing_tool":

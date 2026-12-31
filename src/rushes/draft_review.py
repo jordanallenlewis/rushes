@@ -70,7 +70,8 @@ def evidence(
     cfg: dict, master: Path, duration: float, cuts: list[float], captions: list[dict], sound: dict, offset: float,
     more: dict | None = None,
 ) -> tuple[dict, list[str]]:  # fmt: skip
-    """Sample once for both the brief and the independent review. ``more``: ``{spans, moves, fps}`` of the edit."""
+    """Sample once for both the brief and the independent review. ``more``: ``{spans, moves, fps}`` of the edit, and
+    ``measured`` when flashes and black pictures were looked for already."""
     more = more or {}
     fps = float(more.get("fps") or 30.0)
     rows: list[dict] = []
@@ -78,7 +79,8 @@ def evidence(
     left: list[dict] = []
     if cfg.get("frames"):
         try:
-            measured = [{**m, "t": m["t"] - offset, "t1": m["t1"] - offset} for m in moments.measure(master, fps)]
+            raw = [] if more.get("measured") else moments.measure(master, fps)  # the finished video: its check did that
+            measured = [{**m, "t": m["t"] - offset, "t1": m["t1"] - offset} for m in raw]
         except (OSError, ValueError, subprocess.SubprocessError):
             log("draft review: the picture could not be measured, so flashes and black pictures were not looked for")
             measured = []

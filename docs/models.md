@@ -445,6 +445,10 @@ decide whether the new one stays; it has to win both, and a new flash, a new bla
 shorter video loses without a question. It stops when nothing important is left, after two repairs in a row that were
 no better, or after 15 minutes. You can stop the run at any time: the edit is always the best version so far.
 `copilot.loop` in `out/qa.json` says for each round what was weak, what was tried and whether it stayed.
+
+The finished video is looked at once more, now with its real graphics. `copilot.verdict` says two things apart: whether
+the video is correct, which is what its check says, and what is still weak. What is weak goes back to the draft at most
+once, for two rounds. When no model may see the pictures, the verdict says that nobody looked.
 Normal sign-offs and final quality gates still apply. Neither job can publish.
 
 Without saved job choices the co-pilot uses local routing. To allow another service, choose it under

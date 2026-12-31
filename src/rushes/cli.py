@@ -228,6 +228,10 @@ def cmd_run(args: argparse.Namespace) -> int:
 
             prepare(ctx, prof, mode, force=args.force)
         ok = run(ctx, args.from_, args.to, args.force, args.only)
+        if ok and mode == "run-it" and ctx.p("review.rounds"):
+            from .copilot import finish  # noqa: PLC0415
+
+            ok = finish(ctx, prof, lambda: run(ctx, None, None, False, None))
     except KeyboardInterrupt:
         raise RushesError(
             "interrupted", "interrupted (Ctrl-C)", stage=ctx.failed, fix="re-run; finished stages stay cached"
