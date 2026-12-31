@@ -38,7 +38,8 @@ def board(run, capsys):
 
 
 def approve_cli(run, action="approve"):
-    return main(["storyboard", action, str(run.take), "--profile", PROF, "--out", str(run.out), "--json"])
+    with origin.acting(origin.PERSON):  # somebody at a terminal, as in ``go``
+        return main(["storyboard", action, str(run.take), "--profile", PROF, "--out", str(run.out), "--json"])
 
 
 def edit(run, entry, to, op):

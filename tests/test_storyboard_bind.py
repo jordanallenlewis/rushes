@@ -754,6 +754,24 @@ def test_a_part_the_recording_does_not_say_holds_the_run(sample_run, capsys, sta
     assert [u["accepted"] for u in doc["unsupported"]] == [True]
 
 
+def test_an_automatic_run_says_yes_for_nobody(sample_run, capsys):
+    """It goes on with a part the recording does not support, and a later run that asks still asks."""
+    board(sample_run, capsys)
+    assert approve_cli(sample_run) == 0
+    doc = approve.load(sample_run.out)
+    first = doc["parts"][1]
+    for w in doc["heard"][first["file"]]:
+        if first["t0"] <= w[1] <= first["t1"]:
+            w[0] = "xyzzy"
+    write_artifact(sample_run.out / approve.FILE, "storyboard_approved", doc)
+    ctx = ctx_of(sample_run)
+    gate = approve.Gate(ctx, "auto")
+    assert gate._bind(ctx) is None
+    doc = approve.load(sample_run.out)
+    assert doc["by"] == "person" and [u["accepted"] for u in doc["unsupported"]] == [False]
+    assert "does not fit the recording" in approve.Gate(ctx, "ask")._bind(ctx).message
+
+
 def test_withdrawing_takes_the_pins_away(sample_run, capsys):
     board(sample_run, capsys)
     assert approve_cli(sample_run) == 0

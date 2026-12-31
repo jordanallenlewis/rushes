@@ -239,7 +239,7 @@ def _migrate(name: str, doc: dict, ver: int) -> dict:
 
 
 def _migrate_edits_v1(doc: dict) -> dict:
-    # A list nobody wrote stays unsaid: an empty one is a decision (no chapters).
+    # A list nobody wrote stays unsaid. (No chapters is said by `plan.chapters` = false, not by an empty list.)
     return {"schema": schema_id("edits"), **{k: v for k, v in doc.items() if k != "schema"}}
 
 

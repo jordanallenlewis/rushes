@@ -96,6 +96,7 @@
           "backend": {"type": "string"},
           "lane": {"type": "string"},
           "model": {"type": "string"},
+          "revision": {"type": "string"},
           "params": {"type": "object"},
           "available": {"type": "boolean"},
           "decision": {"type": "string"},

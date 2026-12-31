@@ -2456,8 +2456,8 @@ def build_edl(
     if avoid:
         # damage under a sentence edits.json keeps stays in its piece (a held picture covers it); the rest is cut out, with
         # the whole sentence where an engine without the word filter ran through it
-        asked = [w for s in sents if s["id"] in keep_ids for w in words[s["w0"] : s["w1"] + 1]]
-        avoid = [a for a in avoid if not speech_on([a], asked, float(ing["fps"]))]
+        said_there = [w for s in sents if s["id"] in keep_ids for w in words[s["w0"] : s["w1"] + 1]]
+        avoid = [a for a in avoid if not speech_on([a], said_there, float(ing["fps"]))]
         gone = [] if eng == "words" else [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in on_damage - keep_ids]
         pieces = privacy.without_spans(pieces, sorted(avoid + gone))
         if eng == "words":

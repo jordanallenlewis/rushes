@@ -2587,6 +2587,7 @@ def _given_json(text: str | None, flag: str, what: str) -> Any:
 
 
 def cmd_storyboard(args: argparse.Namespace) -> int:
+    from . import origin  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
     from .storyboard import board, propose  # noqa: PLC0415
 
@@ -2602,7 +2603,7 @@ def cmd_storyboard(args: argparse.Namespace) -> int:
             there = approve.withdraw(outdir, take, prof)
             _out(args, {"withdrawn": there}, "The approval was taken back." if there else "Nothing was approved.")
             return 0
-        doc = approve.approve(take, outdir, prof.name, seen=args.seen, profile=prof)
+        doc = approve.approve(take, outdir, prof.name, by=origin.who(), seen=args.seen, profile=prof)
         n = len(doc["parts"])
         text = f"Approved: {n} part{'' if n == 1 else 's'}, {sum(p['seconds'] for p in doc['parts']):.0f} s. The next run follows it."
         _out(args, doc, text)

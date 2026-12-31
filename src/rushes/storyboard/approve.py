@@ -146,7 +146,7 @@ def cuts_on_beat(ctx: Ctx) -> bool:
 def seen_rev(parts: list[dict], every: dict, approved: dict | None) -> str:
     """The version of the whole storyboard a page shows, with what the full words say against it: what is approved is
     exactly what was looked at."""
-    against = [[u["id"], u["why"]] for u in unsupported(approved)] if approved else []
+    against = [[u["id"], u.get("key"), u["why"]] for u in unsupported(approved)] if approved else []
     return rev_of([[p["id"], p["rev"]] for p in parts] + [every] + against)
 
 
@@ -179,6 +179,10 @@ def unsupported(approved: dict) -> list[dict]:
         row = _change(parts.get(u["id"], {"id": "", "n": 0, "title": ""}), "unsupported", why=u["why"], rev=u["rev"])
         out.append(row | {"what": "item", "key": u["key"], "said": _sentence(names[u["key"]], u["why"])} if "key" in u else row)
     return out
+
+
+def _open(approved: dict | None) -> list[tuple]:
+    return [(u["id"], u.get("key"), u["why"]) for u in unsupported(approved)] if approved else []
 
 
 def _sentence(name: str, why: str) -> str:
@@ -264,7 +268,8 @@ def _frozen(got: tuple, old: dict | None, prof: str, by: str) -> dict:
         p["approved"] = was.get((p["id"], p["rev"])) or {"at": at, "by": by}
     every = whole(doc, entries)
     revs = _revs(parts, every)
-    answered = by == "profile" or (old or {}).get("by") != "profile"  # what only the profile accepted, the page asks now
+    # a yes the taste or an agent gave is not the person's: the page asks it. What stood open was on the page.
+    kept = by == "profile" or (old or {}).get("by") in (by, "person")
     files = {p["file"] for p in parts if p["words"]}
     return {
         "at": at,
@@ -277,7 +282,9 @@ def _frozen(got: tuple, old: dict | None, prof: str, by: str) -> dict:
         "heard": {n: [[w["w"], edits.r3(w["t0"]), edits.r3(w["t1"])] for w in heard.get(n, [])] for n in sorted(files)},
         "without_words": without_words(doc),
         # what the full words or a step said against it was on the screen when it was approved again
-        "unsupported": [{**u, "accepted": answered} for u in (old or {}).get("unsupported", []) if u["rev"] in revs],
+        "unsupported": [
+            {**u, "accepted": kept or not u["accepted"]} for u in (old or {}).get("unsupported", []) if u["rev"] in revs
+        ],
     }
 
 
@@ -286,20 +293,30 @@ def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str |
     change made elsewhere meanwhile is never approved unseen. ``profile``: the settings, for the large words they ask for."""
     from . import large_type  # noqa: PLC0415
 
-    if by == "person" and origin.guarded():
+    if by != "profile" and origin.guarded():
         agent_rights.check(run, "approve the storyboard", take, profile or prof)
         by = origin.AGENT
         if seen is None:
             fix = "--seen, from `rushes storyboard view`"
             raise RushesError("usage", "Say which version of the storyboard you looked at.", fix=fix)
+    if by == origin.AGENT and seen is None and (open_ := unsupported(load(run) or {"unsupported": [], "parts": []})):
+        # a program that says nothing about the question has not answered it
+        raise RushesError(
+            "usage",
+            f"The storyboard asks something: {open_[0].get('said') or open_[0]['why']}",
+            fix="Look at it, then approve that version with --seen, from `rushes storyboard view`",
+        )
     got = current(take, run, prof, profile=profile)
     if got is None:
         raise RushesError("usage", "There is no storyboard here yet.", fix="Make the storyboard first.")
     doc, _, entries, said, _ = got
-    if seen is not None and seen != seen_rev(parts_of(doc, entries, said), whole(doc, entries), load(run)):
-        fix = "Look at the newest version, then approve it."
-        raise RushesError("usage", "The storyboard changed since you looked at it.", fix=fix)
-    theirs = (load(run) or {}).get("by") == "person"
+    looked = load(run)
+    changed = RushesError(
+        "usage", "The storyboard changed since you looked at it.", fix="Look at the newest version, then approve it."
+    )
+    if seen is not None and seen != seen_rev(parts_of(doc, entries, said), whole(doc, entries), looked):
+        raise changed
+    theirs = (looked or {}).get("by") == "person"
     if by == origin.AGENT and theirs and state(run, doc, entries, said)["state"] == "approved":
         return load(run)  # the person approved exactly this already, and that stays theirs
     if profile is not None:
@@ -307,6 +324,8 @@ def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str |
         got = (*got[:3], large_type.placed(take, run, profile, *got[:4]), got[4])
     with _LOCK:
         old = load(run)
+        if by != "profile" and _open(old) != _open(looked):
+            raise changed  # a step asked something at this very moment: nobody saw it
         from .. import versions
 
         out = _frozen(got, old, prof, by)
@@ -515,8 +534,9 @@ class Gate:
             known = {(u["id"], u["why"]) for u in approved["unsupported"] if u["accepted"] and "key" not in u}
             of = _versions(approved)
             auto = self.mode == "auto"
+            alone = auto and approved["by"] == "profile"  # the run goes on either way, but it says yes for nobody else
             found = [
-                {"id": p["id"], "rev": of[p["id"]], "why": r["why"], "accepted": auto or (p["id"], r["why"]) in known}
+                {"id": p["id"], "rev": of[p["id"]], "why": r["why"], "accepted": alone or (p["id"], r["why"]) in known}
                 for p, r in zip(approved["parts"], rows)
                 if r["why"]
             ]
@@ -525,7 +545,7 @@ class Gate:
             if rows != approved["unsupported"]:
                 approved["unsupported"] = rows
                 write_artifact(self.run / FILE, "storyboard_approved", approved)
-        if open_ := unsupported(approved):
+        if (open_ := unsupported(approved)) and not auto:
             first, more = open_[0], len(open_) - 1
             others = f" {more} more part{'s' if more > 1 else ''} of the storyboard have the same problem." if more else ""
             err = self._error(ctx, f"P{_name(first)[1:]} does not fit the recording: {first['why']}.{others}")

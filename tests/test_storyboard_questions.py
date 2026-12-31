@@ -8,6 +8,7 @@ import pytest
 
 from rushes import origin
 from rushes.artifacts import read_artifact, write_artifact
+from rushes.contract import RushesError
 from rushes.pipeline import load_stages, load_state, run_stage
 from rushes.serve import storyboard as page
 from rushes.stages import graphics
@@ -175,6 +176,52 @@ def test_what_an_automatic_run_left_out_is_no_yes_of_the_person(no_room, capsys)
     assert shown()["state"] == "approved"
     rc, out = go(run, capsys, *until)
     assert rc == 0, out.get("error")
+
+
+def test_the_yes_of_an_agent_is_no_yes_of_the_person(no_room, capsys):
+    run, _, _ = no_room
+    until = ("--to", "graphics")
+    assert approve_cli(run) == 0
+    assert go(run, capsys, *until)[0] != 0
+    assert approve_cli(run) == 0
+    doc = approve.load(run.out)
+    assert [u["accepted"] for u in doc["unsupported"]] == [True]
+    write_artifact(run.out / approve.FILE, "storyboard_approved", doc | {"by": origin.AGENT})
+    edit(run, "title", "Another title", "later")
+    with origin.acting(origin.PERSON):
+        for state in ("changed", "approved"):
+            shown = page.view(page.Boards(), run.take, run.out, PROF, [], None, None, "")["approval"]
+            page.decide(run.take, run.out, PROF, {"seen": shown["seen"]})
+            now = page.view(page.Boards(), run.take, run.out, PROF, [], None, None, "")["approval"]
+            assert now["by"] == "person" and now["state"] == state
+            assert ('the card "Back" has no room' in now.get("question", "")) == (state == "changed")
+
+
+def test_a_question_asked_while_the_person_approves_stays_open(no_room, capsys, monkeypatch):
+    """A step asks between the look and the click: nobody saw the question, so the click does not answer it."""
+    run, _, _ = no_room
+    until = ("--to", "graphics")
+    assert approve_cli(run) == 0
+    assert go(run, capsys, *until)[0] != 0
+    asked = approve.load(run.out)
+    write_artifact(run.out / approve.FILE, "storyboard_approved", asked | {"unsupported": []})
+
+    class Asks:
+        """The approval's lock, just after a step held it to ask."""
+
+        def __enter__(self):
+            write_artifact(run.out / approve.FILE, "storyboard_approved", asked)
+
+        def __exit__(self, *_):
+            pass
+
+    with origin.acting(origin.PERSON):
+        seen = page.view(page.Boards(), run.take, run.out, PROF, [], None, None, "")["approval"]["seen"]
+        with monkeypatch.context() as m:
+            m.setattr(approve, "_LOCK", Asks())
+            with pytest.raises(RushesError, match="changed since you looked"):
+                page.decide(run.take, run.out, PROF, {"seen": seen})
+    assert [u["accepted"] for u in approve.load(run.out)["unsupported"]] == [False]
 
 
 @pytest.mark.parametrize("place", ["studio", "command line"])

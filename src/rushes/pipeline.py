@@ -1328,6 +1328,8 @@ def _run_stage(ctx: Ctx, st: Stage, force: bool, lane: str | None) -> bool:
         with as_runner():
             if not bad and not plugin_proof.intact(ctx.outdir, st.name, prev):
                 bad.append("the plugin evidence or the video changed")
+            if not bad and importlib.import_module(".kept", __package__).private_again(ctx, st.name):
+                bad.append("it plays something the privacy scan took out")
             if not bad and (ctx.work / "pins/.approval").is_file():
                 bad = importlib.import_module(".storyboard.approve", __package__).missing(ctx, st.name)
         if bad:  # a corrupt or invalid artifact is a cache miss, not a failure
@@ -2421,6 +2423,17 @@ def _run(
             stands = _standing(ctx, stages, names, deps, upto.__contains__) if upto and not force else set()
             asks_cut = upto != stands or bool(signoff.holding(ctx, groups=("cut",)))
         to_make = [n for n in names if n not in done]
+        off = ctx.p("stages.skip") or []
+        if (
+            not any(n in names and n not in off for n in ("cut", "scan"))
+            and names[-1] in STAGE_NAMES[STAGE_NAMES.index("scan") :]
+        ):
+            if importlib.import_module(".kept", __package__).private_again(ctx):  # neither step that leaves it out runs
+                raise RushesError(
+                    "usage",
+                    "The cut still has something in it that the privacy scan took out.",
+                    fix="Run it again from the cut: rushes run <take> --from cut",
+                )
         if asks_cut:  # nothing is chosen, fetched or woken up for steps that may not start
             later, to_make = [n for n in to_make if n not in upto], [n for n in to_make if n in upto]
             now_names = [n for n in now_names if n in upto]
