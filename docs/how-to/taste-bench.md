@@ -6,7 +6,13 @@ different? This command lets both versions work on the same recordings and has t
 ```bash
 uv run python scripts/taste_bench.py storyboards main my-branch
 uv run python scripts/taste_bench.py thumbnails main ../my-other-folder
+uv run python scripts/taste_bench.py edits main my-branch
 ```
+
+`edits` makes the whole video with both and shows the judges what is heard, stretch by stretch, beside stills from the
+finished film. It takes long: each version renders every recording. To compare two settings of one version, name the same
+version twice and give one side its own: `edits . . --set-new review.rounds=5`. A side with `review.rounds` runs with the
+co-pilot; when no model answered it, that side is not measured.
 
 First the version of today, then the one that should be better. Each may be a commit, a branch or a folder with the
 source. A branch from elsewhere has to be fetched first (`git fetch origin NAME:NAME`).

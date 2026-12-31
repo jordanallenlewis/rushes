@@ -301,8 +301,29 @@ def storyboard(doc: dict, folders: tuple[Path, ...], kept: Path) -> Storyboard:
     return Storyboard(parts, _decisions([decisions, doc.get("music"), doc.get("chapters"), doc.get("spelling")]))
 
 
+def edit(doc: dict, folder: Path) -> Storyboard:
+    """A finished video in the shape of a storyboard: its stretches in order, with stills from the video itself."""
+
+    def still(name: str) -> Image.Image:
+        with Image.open(folder / Path(name).name) as im:
+            return im.convert("RGB")
+
+    try:
+        parts = tuple(
+            Part(float(p["s"]), _one_line(p["heard"], 4000), "the finished picture", "", "", still(p["stills"][0]), tuple(map(still, p["stills"][1:])))
+            for p in doc["parts"]
+        )
+    except Exception as e:  # noqa: BLE001 - a broken still or file: nobody can judge that
+        raise Unknown("its finished video cannot be shown") from e
+    if not parts:
+        raise Unknown("its finished video is empty")
+    return Storyboard(parts)
+
+
 def side(what: str, made: dict, take: Path, kept: Path) -> Side:
     folder = Path(made["folder"])
+    if what == "edits":
+        return edit(load(folder / made["files"][0]), folder / "shown")
     if what == "storyboards":
         return storyboard(load(folder / made["files"][0]), (take, folder / "shown"), kept)
     pictures = []
@@ -607,3 +628,5 @@ WORSE: dict[str, dict[str, Callable[[Any], Any]]] = {
         "only one, and burnt out": lambda t: Thumbnails((_burnt_out(t.pictures[0]),)),
     },
 }
+for _table in (SPARE, ALIKE, WORSE):  # a finished edit has the shape of a storyboard, so it is spoiled in the same ways
+    _table["edits"] = _table["storyboards"]  # type: ignore[index]

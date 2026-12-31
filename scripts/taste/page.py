@@ -20,7 +20,7 @@ from .views import Side, Storyboard, _clock, _fit, _no_picture, jpeg
 
 VOTES = {"l": 0, "r": 1, "s": None}
 KNOWN_ON_PAGE, KNOWN_MOST = 4, 9  # a person is checked too, with little extra work
-ASK = {"storyboards": "Which video would you rather watch?", "thumbnails": "Which set would you rather click?"}
+ASK = {"storyboards": "Which video would you rather watch?", "thumbnails": "Which set would you rather click?", "edits": "Which video would you rather watch?"}
 
 
 def _data(im: Image.Image, width: int, quality: int) -> str:

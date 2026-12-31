@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Does a new version of Rushes make better storyboards or better thumbnails than an old one?
+"""Does a new version of Rushes make better storyboards, thumbnails or finished edits than an old one?
 
 Both versions work on the same recordings: ten in five kinds (interview, screen recording, vlog, talk, product), made by
 script or in the public domain. Fresh judges then compare the results blind and in both orders, and say why in one
@@ -8,6 +8,8 @@ is no verdict. A page shows both sides beside each other, so that you can vote a
 
     python scripts/taste_bench.py storyboards OLD NEW     OLD and NEW: a folder with the source, or a commit or branch
     python scripts/taste_bench.py thumbnails OLD NEW
+    python scripts/taste_bench.py edits OLD NEW           whole runs; also one version with other settings on one side:
+    python scripts/taste_bench.py edits . . --set-new review.rounds=5
     python scripts/taste_bench.py recordings              the recordings and where they come from
     python scripts/taste_bench.py count RUN VOTES...      who won by the votes from the page
 
@@ -314,7 +316,10 @@ def make_all(
 
         def make(job: tuple) -> None:
             rec, take, k = job
-            options = [x for s in args.set for x in ("--set", s)] + (["--hardware", args.hardware] if args.hardware else [])
+            own = [*args.set, *(args.set_new if k == "new" else args.set_old)]
+            options = [x for s in own for x in ("--set", s)] + (["--hardware", args.hardware] if args.hardware else [])
+            if any(s.replace(" ", "").startswith("review.rounds=") and not s.rstrip().endswith("=0") for s in own):
+                options += ["--copilot", "run-it"]
             twin = k if twins else ""
             try:
                 got = versions.make(args.what, both[k], take, rec.profile, options, work, args.minutes, model, twin, tidy)
@@ -426,7 +431,7 @@ def compare(args: argparse.Namespace) -> int:
         notes.append(tidy(f"Making the {args.what} sends the {what} of your own recordings to {names}, as your settings allow. "
                           f"{local} keeps them on this computer."))  # fmt: skip
         say(notes[-1])
-    choice = json.dumps([[r.id for r in recs], args.set, args.hardware, sorted(args.judge), args.judges, args.no_judge])
+    choice = json.dumps([[r.id for r in recs], [args.set, args.set_old, args.set_new], args.hardware, sorted(args.judge), args.judges, args.no_judge])
     name = f"{args.what}-{both['old'].key[:8]}-{both['new'].key[:8]}-{hashlib.sha256(choice.encode()).hexdigest()[:6]}"
     out = examples._safe_destination(args.out) if args.out else work / "runs" / name
     out.mkdir(parents=True, exist_ok=True)
@@ -690,6 +695,8 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument(
             "--set", action="append", default=[], metavar="KEY=VALUE", help="a profile key, the same for both versions"
         )
+        for k in ("old", "new"):
+            p.add_argument(f"--set-{k}", action="append", default=[], metavar="KEY=VALUE", help=f"a profile key for the {k} side alone")
         p.add_argument("--hardware", help="hardware preset for both versions (cpu, nvidia, ...)")
         p.add_argument("--judge", action="append", default=[], metavar="KEY=VALUE",
                        help="an llm setting for the judge only, such as provider=openai, model=NAME or frames=true (default: the connected model)")  # fmt: skip

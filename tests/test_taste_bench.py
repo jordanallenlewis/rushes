@@ -1069,3 +1069,56 @@ def test_who_waits_for_another_start_says_so(tmp_path, capsys):
         time.sleep(1.4)
     waiting.join(5)
     assert "waiting until it is done" in capsys.readouterr().err
+
+
+@needs_ffmpeg
+def test_a_finished_edit_is_shown_as_its_viewer_meets_it(tmp_path):
+    run, folder = tmp_path / "run", tmp_path / "kept"
+    for d in (run / "out", run / "work", folder):
+        d.mkdir(parents=True)
+    film = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=red:s=64x36:d=6:r=10",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=blue:s=64x36:d=6:r=10",
+    ]
+    subprocess.run([*film, "-filter_complex", "concat=n=2", str(run / "out/master.mp4")], check=True)
+    pieces = [{"out0": 0, "out1": 6, "src0": 10, "src1": 16}, {"out0": 6, "out1": 12, "src0": 30, "src1": 36}]
+    recordings.store(run / "work/edl.json", {"pieces": pieces, "trimmed_words": [1]})
+    words = [{"i": 0, "w": "Hello", "t0": 11, "t1": 12}, {"i": 1, "w": "um", "t0": 12, "t1": 13}, {"i": 2, "w": "left", "t0": 20, "t1": 21},
+             {"i": 3, "w": "bye", "t0": 34, "t1": 35}]  # fmt: skip
+    recordings.store(run / "work/words.json", words)
+    got = versions._kept_edits(run, folder)
+    side = views.side("edits", {**got, "folder": str(folder)}, tmp_path, tmp_path)
+    assert [p.heard for p in side.parts] == ["Hello", "bye"] and got["by"] == "the run"
+    assert [max(range(3), key=ImageStat.Stat(p.picture).mean.__getitem__) for p in side.parts] == [0, 2], (
+        "stills of the video itself"
+    )
+    recordings.store(run / "out/qa.json", {"copilot": {"level": "run-it"}})
+    assert versions._kept_edits(run, folder)["by"] == "rules", "a loop that nobody answered is not a loop"
+    assert versions._kept_edits(tmp_path, folder) == {}
+    name, good, copy = views.worse("edits", side, 0)
+    assert name and not views.same(good, copy) and {"edits"} <= judge.TASKS.keys() & judge.EYES.keys() & page.ASK.keys()
+
+
+def test_one_side_may_have_other_settings(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(
+        versions, "make", lambda what, v, take, profile, options, *a: seen.update({v: options}) or {"ok": False, "error": "x"}
+    )
+    monkeypatch.setattr(recordings, "ready", lambda *a: tmp_path)
+    monkeypatch.setattr(recordings, "twice", lambda takes: "")
+    args = bench.parser().parse_args(
+        ["edits", ".", ".", "--set", "a.b=1", "--set-new", "review.rounds=5", "--set-old", "review.rounds=0"]
+    )
+    both = {k: type("V", (), {"key": k})() for k in ("old", "new")}
+    bench.make_all(args, [SimpleNamespace(id="r", profile="talking-head")], both, tmp_path, [], False)
+    assert seen[both["old"]] == ["--set", "a.b=1", "--set", "review.rounds=0"]
+    assert seen[both["new"]] == ["--set", "a.b=1", "--set", "review.rounds=5", "--copilot", "run-it"]

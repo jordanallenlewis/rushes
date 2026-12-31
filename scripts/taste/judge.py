@@ -49,6 +49,12 @@ TASKS = {
         "stay? Does every part earn its place, without slips, repeats and talk to oneself? Does the order carry the story? Can every "
         "sentence be understood where it stands? Does the picture show what is said? Is the end an end?"
     ),
+    "edits": (
+        "You compare two finished edits of the same recording, P and Q: what is heard, stretch by stretch, and stills from the video "
+        "itself with its captions and graphics. Judge the video a viewer gets. Do the first seconds make a stranger stay? Is anything "
+        "said twice, empty or cut off? Can the words on the screen be read, and is nothing over a face or over other words? Does the "
+        "picture look clean and cared for? Has each change of the picture a reason? Is the end an end? More effects are not better."
+    ),
     "thumbnails": (
         "You compare two sets of thumbnails for the same video, P and Q. Each set is shown large and below that as small as in a list of "
         "videos on a phone. Which set would make a stranger want to click, and is it true to the video? Look for one clear idea, one "
@@ -61,6 +67,11 @@ EYES = {
     "storyboards": (
         "You know nothing about the topic and leave at the first dull or confusing moment.",
         "You are an experienced video editor: opening, order, repeats, pace, ending.",
+        "You care about this topic: it has to be clear, complete enough and true to what was said.",
+    ),
+    "edits": (
+        "You found this video by chance and leave at the first dull, ugly or confusing moment.",
+        "You are an experienced video editor: opening, pace, joins, captions, graphics, ending.",
         "You care about this topic: it has to be clear, complete enough and true to what was said.",
     ),
     "thumbnails": (

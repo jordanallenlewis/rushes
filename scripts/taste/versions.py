@@ -36,7 +36,7 @@ HERE = Path(__file__).resolve().parents[2]
 PARTS = ("src/rushes", "skills", "components", "pyproject.toml", "uv.lock")  # what running a version needs
 SKIP = {"__pycache__", "node_modules", ".git"}
 RECIPE = 2  # raise it when what is kept of a result changes
-WHAT = ("storyboards", "thumbnails")
+WHAT = ("storyboards", "thumbnails", "edits")
 
 
 @dataclass(frozen=True)
@@ -195,6 +195,8 @@ def _command(what: str, version: Version, take: Path, run: Path, profile: str, o
     tail = [str(take), "-p", profile, "--out", str(run), "--json", *options]
     if what == "storyboards":
         return [*head, "storyboard", "make", *tail]
+    if what == "edits":
+        return [*head, "run", *tail]
     sets = [v for k, v in zip(options, options[1:], strict=False) if k == "--set"]
     cmd = [version.python, "-P", "-c", STAGES, profile, *sets]
     said = subprocess.run(
@@ -253,6 +255,50 @@ def _kept_thumbnails(run: Path, folder: Path) -> dict:
             shutil.copyfile(src, folder / files[-1])
             by.add(_who(item.get("creative")))
     return {"files": files, "by": ", ".join(sorted(by))} if files else {}
+
+
+MOST_PARTS = 24  # of a finished edit: more pictures than that nobody looks at one by one
+
+
+def _kept_edits(run: Path, folder: Path) -> dict:
+    """The finished video as a viewer meets it: stretches of it in order, each with what is heard and one or two stills."""
+    film, edl, words = run / "out" / "master.mp4", load(run / "work" / "edl.json"), load(run / "work" / "words.json")
+    if not film.is_file() or not isinstance(edl, dict) or not edl.get("pieces"):
+        return {}
+    words = words.get("words") if isinstance(words, dict) else words
+    gone, whole = set(edl.get("trimmed_words") or ()), float(edl["pieces"][-1]["out1"])
+    said = [
+        (p["out0"] + (w["t0"] + w["t1"]) / 2 - p["src0"], w["w"])
+        for p in edl["pieces"]
+        for w in words or []
+        if p["src0"] <= (w["t0"] + w["t1"]) / 2 < p["src1"] and w.get("i") not in gone
+    ]
+    ends, start = [], 0.0
+    for p in edl["pieces"]:
+        if p["out1"] - start >= whole / MOST_PARTS or p["out1"] == whole:
+            ends.append((start, float(p["out1"])))
+            start = float(p["out1"])
+    long = [(a + k * (b - a) / n, a + (k + 1) * (b - a) / n) for a, b in ends for n in [max(1, round((b - a) / 20))] for k in range(n)]
+    lead = float(edl.get("master_offset_s") or 0.0)
+    (folder / "shown").mkdir(exist_ok=True)
+    parts = []
+    for n, (a, b) in enumerate(long, 1):
+        stills = []
+        for k, t in enumerate([(a + b) / 2] if b - a < 8 else [a + (b - a) / 4, a + 3 * (b - a) / 4]):
+            to = folder / "shown" / f"{n:03d}-{k}.jpg"
+            cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{t + lead:.3f}", "-i", str(film), "-frames:v", "1"]
+            subprocess.run([*cmd, "-vf", "scale='min(1280,iw)':-2", "-q:v", "3", str(to)], capture_output=True, timeout=120)
+            stills += [to.name] if to.is_file() else []
+        parts.append({"s": round(b - a, 3), "heard": " ".join(w for t, w in said if a <= t < b), "stills": stills})
+    if not all(p["stills"] for p in parts):
+        return {}
+    store(folder / "edit.json", {"parts": parts})
+    asked = (load(run / "out" / "qa.json") or {}).get("copilot")  # a co-pilot nobody answered is an edit by the rules
+    alone = isinstance(asked, dict) and not any(isinstance(asked.get(k), dict) for k in ("loop", "loop_after"))
+    return {"files": ["edit.json"], "by": "rules" if alone else "the run"}
+
+
+KEPT = {"storyboards": _kept_storyboard, "thumbnails": _kept_thumbnails, "edits": _kept_edits}
 
 
 def _error(r: subprocess.CompletedProcess) -> dict:
@@ -321,7 +367,7 @@ def make(
             if whole or last or r.returncode == REFUSES:
                 break
         if whole:
-            where = "work/storyboard/proposal.json" if what == "storyboards" else "out/thumbnails.json"
+            where = {"storyboards": "work/storyboard/proposal.json", "thumbnails": "out/thumbnails.json"}.get(what, "out/master.mp4")
             return {**nothing, "seconds": seconds, "error": f"it ended well, but its result is not in {where}"}
         return {**nothing, "seconds": seconds, "error": clean(_why(r))}  # not remembered: the next start tries again
 
@@ -340,4 +386,4 @@ def _once(
     started = time.monotonic()
     r = procs.run_group(cmd, timeout=minutes * 60, env=env, cwd=str(folder), encoding="utf-8", errors="replace")
     seconds = round(time.monotonic() - started, 1)
-    return r, (_kept_storyboard if what == "storyboards" else _kept_thumbnails)(run, folder), seconds
+    return r, KEPT[what](run, folder), seconds
