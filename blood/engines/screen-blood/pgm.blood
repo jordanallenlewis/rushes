@@ -1,0 +1,38 @@
+namespace rushes_screen.pgm
+
+/// The longest header that is read. FFmpeg writes at most 21 bytes for a size this program accepts.
+pub const HEADER: u64 = 32
+
+/// One 16-bit frame: its size, and where its pixels start after the header's first byte.
+@derive(Copy)
+pub struct Header { pub w: u64, pub h: u64, pub pixels: u64 }
+
+@inline
+priv fn is_space(b: u8) -> bool { b == ' ' || (b >= 9 && b <= 13) }
+
+/// The number at `at`, which then points past it: white space, one to five digits.
+priv fn number(d: [u8], mut at: u64) -> Option<u64> {
+    let start = at
+    while at < d.len() && is_space(d[at]) { at += 1 }
+    if at == start { return .None }
+    let first = at
+    let n: u64 = 0
+    while at < d.len() && d[at] >= '0' && d[at] <= '9' {
+        if at - first == 5 { return .None }
+        n = n * 10 + (d[at] - '0').to_u64()
+        at += 1
+    }
+    if at == first { .None } else { .Some(n) }
+}
+
+/// The header at the start of `d`, or nothing when this is not a 16-bit grey PGM ("P5", width, height, 65535).
+/// Comments are not read: FFmpeg writes none.
+pub fn header(d: [u8]) -> Option<Header> {
+    if d.len() < 2 || d[0] != 'P' || d[1] != '5' { return .None }
+    let at: u64 = 2
+    let .Some(w) = number(d, mut at) else { return .None }
+    let .Some(h) = number(d, mut at) else { return .None }
+    let .Some(most) = number(d, mut at) else { return .None }
+    if most != 65535 || at >= d.len() || !is_space(d[at]) { return .None }
+    .Some(Header { w, h, pixels: at + 1 })
+}

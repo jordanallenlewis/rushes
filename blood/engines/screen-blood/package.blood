@@ -1,0 +1,7 @@
+/// rushes-engine-screen-blood: the frames of a matte that cannot fail the check for holes (engine qa_alpha/screen-blood).
+Package {
+    name: "rushes_screen"
+    version: "1.0.0"
+    entry: "rushes_screen.main"
+    caps: [.Fs, .Stdio, .Env]
+}

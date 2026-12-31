@@ -1,0 +1,65 @@
+namespace rushes_screen
+
+/// A desk of `h` x `w` solid pixels.
+fn solid_desk(h: u64, w: u64) -> holes.Desk {
+    let d = holes.Desk.new(h, w)
+    for i in 0..h * w { d.kinds[i] = holes.SOLID }
+    d
+}
+
+test "a solid frame clears, and so does an empty one" {
+    let d = solid_desk(40, 60)
+    assert holes.clears(mut d, .None)
+    for i in 0..2400u64 { d.kinds[i] = holes.GAP }
+    assert holes.clears(mut d, .None)
+}
+
+test "a hole inside does not clear unless nobody sees it" {
+    let d = solid_desk(40, 60)
+    for x in 20..30u64 { d.kinds[20 * 60 + x] = holes.GAP }
+    assert !holes.clears(mut d, .None)
+    assert holes.clears(mut d, .Some([holes.Crop { y0: 0, y1: 20, x0: 0, x1: 60 }]))
+    assert !holes.clears(mut d, .Some([holes.Crop { y0: 20, y1: 21, x0: 29, x1: 60 }]))
+    assert holes.clears(mut d, .Some([]))
+}
+
+test "an opening from the frame's edge clears" {
+    let d = solid_desk(40, 60)
+    for y in 0..30u64 { d.kinds[y * 60 + 30] = if y < 10 { holes.GAP } else { holes.DIM } }
+    assert holes.clears(mut d, .None)
+}
+
+test "dim pixels that only meet the edge as dim are no opening" {
+    let d = solid_desk(40, 60)
+    for y in 0..30u64 { d.kinds[y * 60 + 30] = holes.DIM }
+    assert !holes.clears(mut d, .None)
+}
+
+test "one pixel is a frame" {
+    let d = solid_desk(1, 1)
+    assert holes.clears(mut d, .None)
+    d.kinds[0] = holes.DIM
+    assert !holes.clears(mut d, .None)
+}
+
+test "levels on both sides of 0.5 and 0.9" {
+    assert holes.kind_of(32767) == holes.GAP && holes.kind_of(32768) == holes.DIM
+    assert holes.kind_of(58981) == holes.DIM && holes.kind_of(58982) == holes.SOLID
+}
+
+test "a header is read, and anything else is refused" {
+    let .Some(h) = pgm.header(b"P5\n1920 1080\n65535\n..") else { assert false; return }
+    assert h.w == 1920 && h.h == 1080 && h.pixels == 19
+    for bad in ["", "P", "P5", "P6\n1 1\n65535\n", "P5\n1 1\n255\n", "P5\n1 1\n65535", "P5 1 1 655350 ", "P5\n-1 1\n65535\n", "P5\n999999 1\n65535\n", "P51 1 65535 "] {
+        assert pgm.header(bad).is_none()
+    }
+}
+
+test "crops are cut as Python slices" {
+    assert slice_of(2, 3, 10) == (2, 5)
+    assert slice_of(8, 9, 10) == (8, 10)
+    assert slice_of(-3, 2, 10) == (7, 9)
+    assert slice_of(-3, 3, 10) == (7, 0)
+    assert slice_of(-30, 25, 10) == (0, 5)
+    assert slice_of(12, 3, 10) == (10, 10)
+}
