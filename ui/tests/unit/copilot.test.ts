@@ -103,3 +103,19 @@ it('offers an advisory correction on the second draft and keeps a conflict unapp
   expect(await screen.findByText('Caption changed.')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
 });
+
+const round = { time: 12, weak: 'The card repeats the voice', cause: 'A card too many.', repair: 'Leave out: graphics “Bread”', kept: true, result: 'better', why: ['It is calmer.'], pictures: ['looks/001-before.jpg', 'looks/001-after.jpg'] };
+it.each([
+  [{ rounds: [round], stopped: '' }, { correct: true, failed: [], weak: [], look: { pictures: 9 } }, /improved one thing: Leave out/, /found nothing weak/],
+  [{ rounds: [{ ...round, kept: false, result: 'no better', pictures: undefined }], stopped: '' }, { correct: true, failed: [], weak: [{ reason: 'It starts slowly.' }], look: { pictures: 9 } }, /One change was no better, so nothing changed/, /Still weak: It starts slowly/],
+  [{ rounds: [], stopped: '' }, { correct: false, failed: ['sound'], weak: [], look: {} }, /changed nothing/, /did not pass its check. Nobody looked/],
+])('says in two lines what the rounds did, and the rest on demand', async (loop, verdict, first, second) => {
+  vi.spyOn(app.client, 'qa').mockResolvedValue({ copilot: { level: 'run-it', suggestions: [], applied: [], rounds: [], loop, verdict } });
+  render(CopilotPanel, { ...project, seek: vi.fn() });
+  expect(await screen.findByText(first)).toBeVisible();
+  expect(screen.getByText(second)).toBeVisible();
+  if (loop.rounds[0]?.pictures) {
+    await fireEvent.click(screen.getByText('Every step'));
+    expect(screen.getByRole('img', { name: /^After/ })).toHaveAttribute('src', expect.stringContaining('look/001-after.jpg'));
+  }
+});

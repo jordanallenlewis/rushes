@@ -616,6 +616,8 @@ export class Client {
   keep(take: string, profile: string): Promise<KeepQuestion> { return this.get<KeepQuestion>(`api/takes/${enc(take)}/keep`, { profile }); }
   keepAnswer(take: string, profile: string, body: KeepBody): Promise<KeepResult> { return this.post<KeepResult>(`api/takes/${enc(take)}/keep`, body, { profile }); }
   /** One scene before or after the changes; `rev` only makes a changed question a new address. */
+  /** One picture of a step the co-pilot kept; `path` is looks/<name> from its report. */
+  roundPicture(take: string, profile: string, path: string): string { return this.media(take, profile, `look/${encodeURIComponent(path.split('/').pop() ?? '')}`); }
   keepPicture(take: string, profile: string, view: 'before' | 'after', rev: string): string { return this.media(take, profile, `keep/${view}`, { rev }); }
   restoreProfile(profile: string, n: number): Promise<{ profile: string; restored: number }> { return this.post(`api/profiles/${enc(profile)}/restore`, { n }); }
   /** Style notes mapped onto the profile. write (your own profile only) with `rows` saves exactly those values. */

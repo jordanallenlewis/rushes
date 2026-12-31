@@ -400,7 +400,13 @@ export interface CopilotDecision { id: string; rev: string; action: 'reject' | '
 export interface CopilotItem {
   reason: string; text?: string; time?: number; kind?: string; decision?: CopilotDecision; active?: boolean;
 }
+export interface CopilotRound {
+  time: number; weak: string; cause: string; repair: string; kept: boolean; result: string; why?: string[]; pictures?: string[];
+}
+
 export interface CopilotReport {
+  loop?: { rounds: CopilotRound[]; stopped: string }; loop_after?: { rounds: CopilotRound[]; stopped: string };
+  verdict?: { correct: boolean; failed: string[]; weak: { time?: number; reason: string }[]; look: { pictures?: number } };
   level: 'advise' | 'run-it'; brief?: Record<string, string>; stopped?: string;
   suggestions: CopilotItem[]; rounds: CopilotItem[][]; applied: { id: string; rev: string; reason: string }[];
   calls?: number; seconds?: number; warnings?: string[];

@@ -204,6 +204,7 @@ ENDPOINTS: list[tuple[str, str, str | None]] = [
     ("GET", "/media/{take}/{profile}/file/{name}", None),
     ("GET", "/media/{take}/{profile}/beforeafter/{stage}", None),
     ("GET", "/media/{take}/{profile}/keep/{view}", None),
+    ("GET", "/media/{take}/{profile}/look/{name}", None),
 ]
 
 FEEDBACK_LIVE = True  # R3 (rushes feedback): show, save and apply are wired in

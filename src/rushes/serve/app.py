@@ -767,6 +767,21 @@ def build_app(cfg: Config) -> Starlette:
         return await cli(argv)
 
     @handle("serve media")
+    async def round_picture_ep(request: Request) -> Response:
+        """The moment of a repair the co-pilot kept, before or after it (``rushes.complaints.keep_pictures``)."""
+        from .. import complaints  # noqa: PLC0415
+
+        _, _, run = _media(request)
+        name = request.path_params["name"]
+        if not complaints.PICTURE.fullmatch(name):
+            raise _NotFound(f"picture {name!r}", "take the name from the report")
+        path = in_run(run, f"looks/{name}")
+        if not path.is_file():
+            raise _NotFound(f"picture {name!r}", "it was made for an earlier version")
+        body = await anyio.to_thread.run_sync(path.read_bytes)
+        return Response(body, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @handle("serve media")
     async def keep_picture_ep(request: Request) -> Response:
         """The scene before or after the choices (``keep_style.picture`` finds it once, then the file is there)."""
         from .. import keep_style  # noqa: PLC0415
@@ -3464,6 +3479,7 @@ def build_app(cfg: Config) -> Starlette:
         Route("/media/{take}/{profile}/file/{name}", file_ep),
         Route("/media/{take}/{profile}/beforeafter/{stage}", beforeafter_ep),
         Route("/media/{take}/{profile}/keep/{view}", keep_picture_ep),
+        Route("/media/{take}/{profile}/look/{name}", round_picture_ep),
     ]
     from .looks import Looks  # noqa: PLC0415
     from .shared import SignIn  # noqa: PLC0415 - the hub's client only where the studio is

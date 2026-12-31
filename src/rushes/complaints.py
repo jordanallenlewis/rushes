@@ -18,6 +18,7 @@ from .util import jload, jsave, now
 
 FILE = "looks.json"
 PICTURES = "looks"
+PICTURE = re.compile(r"\d{3,6}-(before|after)\.jpg", re.ASCII)
 MOST = 50
 _ABOUT = r"(?:(?:this|it|that|everything|(?:the|this|my) (?:whole |entire )?(?:thing|video|edit|film|cut|result|version|opening|start|beginning|ending|end))\b)"
 _HOW = (

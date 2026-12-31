@@ -418,3 +418,15 @@ def test_peaks_cache_write_never_follows_a_planted_link(served, tmp_path):
     assert target.read_text() == "untouched"
     assert (work / "peaks.json").is_file() and not (work / "peaks.json").is_symlink()
     assert not [p for p in work.iterdir() if p.name.startswith(".peaks") and p.name != ".peaks.json.tmp"]  # no tmp left
+
+
+def test_a_kept_step_shows_its_two_pictures_and_nothing_else(served):
+    client = make_client(served)
+    folder = served / "take" / "_rushes" / "talking-head" / "looks"
+    folder.mkdir(exist_ok=True)
+    (folder / "001-before.jpg").write_bytes(b"\xff\xd8picture")
+    (folder / "notes.txt").write_text("private")
+    got = client.get(f"{M}/look/001-before.jpg", headers=AUTH)
+    assert got.status_code == 200 and got.content == b"\xff\xd8picture" and got.headers["content-type"] == "image/jpeg"
+    for name in ("001-after.jpg", "notes.txt", "..%2Fstate.json", "001-before.jpg.txt"):
+        assert client.get(f"{M}/look/{name}", headers=AUTH).status_code == 404, name

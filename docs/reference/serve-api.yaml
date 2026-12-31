@@ -3345,6 +3345,17 @@ paths:
       responses:
         "200": {description: PNG, content: {image/png: {}}}
         "404": {$ref: "#/components/responses/Error"}
+  /media/{take}/{profile}/look/{name}:
+    get:
+      tags: [media]
+      summary: "JPEG: the moment of a repair the co-pilot kept, before or after it; the names are in copilot.loop of the QA report"
+      parameters:
+        - {$ref: "#/components/parameters/take"}
+        - {$ref: "#/components/parameters/profile_path"}
+        - {name: name, in: path, required: true, schema: {type: string, pattern: "^[0-9]{3,6}-(before|after)[.]jpg$"}}
+      responses:
+        "200": {description: JPEG, content: {image/jpeg: {}}}
+        "404": {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:
     bearer: {type: http, scheme: bearer}

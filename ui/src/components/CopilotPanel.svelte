@@ -5,6 +5,7 @@
   import { app } from '../lib/app.svelte';
   import { fmtTime } from '../lib/runModel';
   import type { CopilotItem, CopilotReport } from '../lib/types';
+  import RoundsLog from './RoundsLog.svelte';
 
   let { take, profile, seek, list = [], hasCopilot = $bindable(false), readOnly = false }: {
     take: string; profile: string; seek: (time: number) => void; list?: Decision[]; hasCopilot?: boolean; readOnly?: boolean;
@@ -68,6 +69,7 @@
 </script>
 
 {#if report}
+  <RoundsLog {take} {profile} {report} />
   <details class="copilot">
     <summary>Co-pilot · {report.level === 'advise' ? 'Advise' : 'Run it'} · {items.length} {items.length === 1 ? 'suggestion' : 'suggestions'} · {applied} applied{!report.brief?.topic ? ' · No brief returned' : failed ? ' · Some requests failed' : ''}</summary>
     {#if !report.brief?.topic || failed}<p>The service couldn’t finish every request. The regular run continued.</p>{/if}
