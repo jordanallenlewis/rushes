@@ -13,6 +13,8 @@ export const INSPECTOR = { min: 280, max: 420, base: scale.layout.inspector };
  * beside it for the decisions, the picture and the timeline.
  */
 export const RAIL_BELOW = 1280;
+/** An open project needs the room for its picture: there the sidebar is a rail under this width. */
+export const PROJECT_RAIL_BELOW = 1400;
 /** At this width and above the inspector is open the first time a view is shown. */
 export const INSPECTOR_FROM = 1400;
 export type InspectorTab = 'item' | 'agent' | 'history';
@@ -41,6 +43,8 @@ class Shell {
   private narrowOpen = $state(false);
   // right from the first frame, or the sidebar would fold up as the page opens
   narrow = $state(matches(`(max-width: ${RAIL_BELOW - 1}px)`));
+  /** Too narrow for the whole sidebar beside an open project. */
+  snug = $state(matches(`(max-width: ${PROJECT_RAIL_BELOW - 1}px)`));
   phone = $state(matches('(max-width: 600px)'));
   /** The phone's navigation sheet. */
   navOpen = $state(false);
@@ -71,25 +75,30 @@ class Shell {
   init(): () => void {
     if (typeof matchMedia !== 'function') return () => undefined;
     const narrow = matchMedia(`(max-width: ${RAIL_BELOW - 1}px)`);
+    const snug = matchMedia(`(max-width: ${PROJECT_RAIL_BELOW - 1}px)`);
     const phone = matchMedia('(max-width: 600px)');
     const sync = () => {
       this.narrow = narrow.matches;
+      this.snug = snug.matches;
       this.phone = phone.matches;
       this.narrowOpen = false;
       if (!this.phone) this.navOpen = false;
     };
     sync();
     narrow.addEventListener('change', sync);
+    snug.addEventListener('change', sync);
     phone.addEventListener('change', sync);
-    return () => { narrow.removeEventListener('change', sync); phone.removeEventListener('change', sync); };
+    return () => { narrow.removeEventListener('change', sync); snug.removeEventListener('change', sync); phone.removeEventListener('change', sync); };
   }
 
+  /** The window folds the sidebar by itself here; opening it by hand counts until the window changes. */
+  private get folds(): boolean { return this.narrow || (this.snug && !!app.route.take && app.route.view !== 'new'); }
   get rail(): boolean {
-    return this.narrow ? !this.narrowOpen : this.railChosen;
+    return this.folds ? !this.narrowOpen : this.railChosen;
   }
   toggleSidebar(): void {
     if (this.phone) return void (this.navOpen = !this.navOpen);
-    if (this.narrow) return void (this.narrowOpen = !this.narrowOpen);
+    if (this.folds) return void (this.narrowOpen = !this.narrowOpen);
     this.railChosen = !this.railChosen;
     write(STORE.sidebar, this.railChosen);
   }

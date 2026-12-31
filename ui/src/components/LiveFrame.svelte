@@ -35,6 +35,10 @@
   const source = $derived(s.sources?.find(x => x.role === 'main') ?? s.sources?.find(x => x.role !== 'audio'));
   const poster = $derived(source && app.caps.source_media ? app.client.poster(s.take, source.file) : null);
   let failedPoster = $state('');
+  // a phone's frame takes the shape of the picture, not the height that is left
+  let shape = $state('16 / 9');
+  const sized = (w: number, h: number) => { if (w && h) shape = `${w} / ${h}`; };
+  const seen = (e: Event) => { const img = e.currentTarget as HTMLImageElement; sized(img.naturalWidth, img.naturalHeight); };
   $effect(() => {
     const src = wanted;
     if (!src || src === shown) return;
@@ -47,14 +51,14 @@
   const playMaster = $derived(!pinned && !s.active && s.run.ended && s.run.ok && master);
 </script>
 
-<figure class="frame" aria-label="Video preview">
+<figure class="frame" aria-label="Video preview" style:--shape={shape}>
   {#if playMaster}
     <!-- svelte-ignore a11y_media_has_caption -->
-    <video class="master" aria-label="The finished video" src={s.masterUrl} poster={shown ?? poster ?? undefined} controls playsinline preload="metadata"></video>
+    <video class="master" aria-label="The finished video" src={s.masterUrl} poster={shown ?? poster ?? undefined} controls playsinline preload="metadata" onloadedmetadata={(e) => sized(e.currentTarget.videoWidth, e.currentTarget.videoHeight)}></video>
   {:else if shown}
-    <img src={shown} alt={pinned ? 'Selected frame' : 'Latest preview'} />
+    <img src={shown} alt={pinned ? 'Selected frame' : 'Latest preview'} onload={seen} />
   {:else if poster && failedPoster !== poster}
-    <img src={poster} alt="Source recording" onerror={() => failedPoster = poster ?? ''} />
+    <img src={poster} alt="Source recording" onload={seen} onerror={() => failedPoster = poster ?? ''} />
   {:else if source && app.caps.source_media}
     <video muted playsinline preload="metadata" aria-label="Source recording" src={app.client.source(s.take, source.file) + '#t=0.1'}></video>
   {:else}
@@ -63,6 +67,7 @@
 </figure>
 
 <style>
-  .frame { display: grid; place-items: center; position: relative; height: 100%; width: 100%; margin: 0; background: var(--c-bg); color: var(--c-muted); }
+  .frame { display: grid; place-items: center; position: relative; height: 100%; width: 100%; margin: 0; background: var(--c-media-bg); color: color-mix(in oklch, var(--c-on-media) 76%, var(--c-media-bg)); }
   img, video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  @media (max-width: 600px) { .frame { height: auto; max-height: 62dvh; aspect-ratio: var(--shape); } }
 </style>

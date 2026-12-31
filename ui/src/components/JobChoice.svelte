@@ -15,6 +15,10 @@
   let frames = $state(initial.frames);
   let pins = $state(initial.pins);
   let saving = $state(false);
+  // what the server has: a choice that differs is said until it is saved, because nothing is sent before that
+  const now = () => JSON.stringify([mode, frames, mode === 'local' ? [] : [...services].sort(), Object.entries(pins).sort()]);
+  let kept = $state(untrack(now));
+  const dirty = $derived(now() !== kept);
   const modes = [
     { id: 'local', name: 'This computer only', about: 'A local model helps. Nothing is sent anywhere.' },
     { id: 'first', name: 'This computer first', about: 'A service you allow helps with the hard jobs when this computer cannot.' },
@@ -33,6 +37,8 @@
       [key, ['auto', 'off', 'local', ...allowed].includes(value) ? value : 'off']));
     try {
       await app.client.aiChoose('jobs', undefined, { mode, frames, services: allowed, pins: selected });
+      pins = selected;
+      kept = now();
       await reload();
       app.toast('ok', 'Job choices saved');
     } catch (e) { app.error(e, 'Could not save job choices'); }
@@ -41,7 +47,7 @@
 </script>
 
 <section class="jobs" aria-labelledby="{uid}-title">
-  <h3 id="{uid}-title">Who helps with each job</h3>
+  <h2 id="{uid}-title">Who helps with each job</h2>
   <div role="radiogroup" aria-labelledby="{uid}-title">
     {#each modes as m (m.id)}
       <label class="set-row pick">
@@ -79,12 +85,12 @@
       </div>
     {/each}
   </details>
-  <button type="button" class="btn" disabled={saving} onclick={save}>Save job choices</button>
+  <div class="keep"><button type="button" class="btn" disabled={saving} onclick={save}>{saving ? 'Saving…' : 'Save job choices'}</button><span role="status">{dirty && !saving ? 'Not saved yet. Your old choices are still in use.' : ''}</span></div>
 </section>
 
 <style>
   .jobs { margin-bottom: var(--s-6); }
-  h3 { font-size: var(--fs-md); }
+  h2 { font-size: var(--fs-md); }
   .pick { cursor: pointer; justify-content: flex-start; }
   input { accent-color: var(--c-text); margin: 0; flex: none; }
   .allow { display: grid; flex-shrink: 0; gap: var(--s-2); }
@@ -95,5 +101,5 @@
   }
   small { color: var(--c-muted); font-size: var(--fs-sm); }
   summary { cursor: pointer; padding: var(--s-4) 0; }
-  .btn { margin-top: var(--s-4); }
+  .keep { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); margin-top: var(--s-4); color: var(--c-muted); font-size: var(--fs-sm); }
 </style>

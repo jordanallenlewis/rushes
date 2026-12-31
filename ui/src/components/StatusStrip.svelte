@@ -181,14 +181,14 @@
 <style>
   .status-strip { position: relative; min-width: 0; }
   .top { display: flex; align-items: center; gap: var(--s-5); min-height: var(--h-md); }
-  h1 { flex: 1; font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: 600; }
+  h1 { flex: 1; font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); font-variation-settings: 'opsz' 32; }
   .step, .eta, .why { color: var(--c-muted); font-size: var(--fs-sm); }
   .meter { height: 3px; background: var(--c-line); margin-top: var(--s-4); }
   .meter i { display: block; height: 100%; background: var(--c-text); }
   @container (max-width: 600px) {
     .step { display: none; }
     .top { gap: var(--s-3); }
-    h1 { font-size: var(--fs-lg); min-width: 0; }
+    h1 { font-size: var(--fs-xl); line-height: var(--lh-xl); min-width: 0; }
     /* what goes on has a line of its own, so a longer sentence never moves the picture under it */
     .failed .top, .needs-you .top, .top:has(.eta, .going) { flex-wrap: wrap; }
     .failed h1, .needs-you h1, .top:has(.eta, .going) h1 { flex-basis: 100%; }

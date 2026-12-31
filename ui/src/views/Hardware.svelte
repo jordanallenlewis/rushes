@@ -25,6 +25,7 @@
   import ThinBar from '../components/ThinBar.svelte';
   import Icon from '../components/Icon.svelte';
   import Inspector from '../components/Inspector.svelte';
+  import PageHead from '../components/PageHead.svelte';
   import Toolbar from '../components/Toolbar.svelte';
 
   const KEEP = 'Keep the GPU reserved while the studio is open';
@@ -56,6 +57,15 @@
   const jobs = $derived(current ? lastJobs(live, current.id) : []);
   const reserved = $derived(!hw ? '' : hw.reserved.run ? `The GPU is reserved now by ${holderText(hw.reserved.run)}.` : hw.reserved.studio ? 'The GPU is reserved now for the open studio.' : '');
   const canKeep = $derived(!!hw && hw.gpu.available && choice.gpu && hw.gpu.missing === null);
+  /** The one sentence this page is opened for: is there a problem, and where do the heavy steps run. */
+  const facts = $derived.by(() => {
+    if (!hw) return '';
+    const bad = rows.find((r) => r.on && r.state.tone === 'danger');
+    if (bad) return `${bad.name}: ${bad.state.text}`;
+    const gpu = rows.find((r) => r.toggles === 'gpu' && r.on);
+    const remote = rows.some((r) => r.worker && r.on && (r.state.tone === 'ready' || r.state.tone === 'busy'));
+    return `Heavy steps run on ${gpu?.name ?? 'the processor'}${remote ? ', and on another device when it helps' : ''}.`;
+  });
   const inspectorKeys = $derived(commands.shown('panel.inspector', 'Mod+Alt+I'));
   $effect(() => { document.title = 'Hardware · Rushes'; });
 
@@ -445,7 +455,7 @@
 </Toolbar>
 <div class="hardware">
   <main class="pane">
-    <h1 class="sr-only">Hardware</h1>
+    <div class="start"><PageHead title="Hardware" facts={facts} /></div>
     <ManagedInstalls />
     {#if !app.caps.setup && app.capsLoaded}
       <EmptyState icon="chip" title="This Rushes server does not list its hardware"><p>There are no devices to choose here.</p></EmptyState>
@@ -743,6 +753,8 @@
   .ask { margin: var(--s-4) 0; padding: var(--s-5); border: 1px solid var(--c-line-strong); border-radius: var(--r-md); }
   .acts { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); }
   .ask .acts { margin-top: var(--s-5); }
+  .start { max-width: 1080px; padding: var(--s-5) var(--s-5) var(--s-7); }
+  .pane > :global(*) { max-width: 1080px; }
   .mesh { padding: var(--s-2) var(--s-5) var(--s-5); }
   .share { margin-top: var(--s-7); }
   .share .about { padding: var(--s-3) var(--s-5) 0; }
@@ -757,7 +769,7 @@
   .srows { margin: var(--s-3) 0 0; }
   .srow { position: relative; display: grid; grid-template-columns: minmax(168px, 1.2fr) 176px 112px 56px minmax(168px, 1fr) 28px; align-items: center; column-gap: var(--s-6); min-height: 56px; padding: var(--s-3) var(--s-5); }
   .srow + .srow::before { content: ''; position: absolute; top: 0; right: var(--s-5); left: var(--s-5); border-top: 1px solid var(--c-line); }
-  .srow .what, .srow .who { padding-left: var(--s-4); font-weight: 550; }
+  .srow .what, .srow .who { font-weight: 550; }
   .srow .who { display: grid; min-width: 0; font-weight: inherit; }
   .srow .says { grid-column: 2 / 6; grid-row: 1; min-width: 0; max-width: 68ch; margin: 0; overflow-wrap: anywhere; }
   .srow small { display: block; color: var(--c-muted); }
@@ -832,7 +844,7 @@
     .computer { padding-inline: var(--s-3); }
     .computer > button:not(.switch) { min-height: var(--h-touch); }
     .drow { column-gap: var(--s-2); padding-inline: var(--s-3); }
-    .mesh, .pad, .pcols, .srow, .share .about { padding-inline: var(--s-3); }
+    .start, .mesh, .pad, .pcols, .srow, .share .about { padding-inline: var(--s-3); }
     .firewall { margin-inline: var(--s-3); padding: var(--s-5); }
     .srow > .btn { min-height: var(--h-touch); }
   }

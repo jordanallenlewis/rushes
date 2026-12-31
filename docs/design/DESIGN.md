@@ -551,6 +551,9 @@ Shape and words carry the same meaning in greyscale.
 | Needs a look | A warning icon and words in the text colour, or a broken outline |
 | Failure or deletion | Red with an icon and words that say what failed or what will go |
 
+The state of a project has a shape of its own wherever it shows (`StateMark.svelte`): a tick is done, a ring waits for
+you, a warning icon stopped, a beating dot runs, a grey dot has not started.
+
 | Token | Dark | Light | Use |
 |---|---|---|---|
 | `bg` / `surface` / `raised` / `hover` | `#0b0c0f` / `#121315` / `#18191c` / `#202225` | `#f9fafb` / `#ffffff` / `#f4f5f7` / `#e8e9ee` | sidebar and window, panes, controls and popovers, hover and selection |
@@ -581,13 +584,17 @@ and colours are the scale's and that a screen has one primary action.
 
 Contrast, weight, size and spacing show what matters. Hairlines and one step in shade separate panes.
 Keyboard focus has a 2 px blue ring. A clicked text field shows a grey ring until you press Tab.
-The preview keeps its colours in both themes. The profile sets the colours of captions and graphics in the video.
+The preview keeps its colours in both themes, on one near-black ground (`--c-media-bg`), so that the panes around it do
+not change how bright it looks. The profile sets the colours of captions and graphics in the video.
 App chrome is not selectable text (no stray caret or selection when clicking around); paths, commands and transcripts
 stay selectable.
 
-The window is an inverted L: a sidebar (232 px, or a 52 px rail) with Projects, Profiles, Hardware and Settings, and
+Every page has one `h1` and one `main`. A title that shows is 22 px (28 px on a page with nothing in it yet). Keep and
+Reject look the same: neither is the filled button.
+
+The window is an inverted L: a sidebar (232 px, or a 52 px rail, also below 1400 px while a project is open) with Projects, Profiles, Hardware and Settings, and
 beside it a 44 px toolbar (where you are, the views of the place, its one primary action), the view, a 320 px
-inspector where the view has one, and a 28 px status bar. Every action is a command in one registry
+inspector where the view has one, and a 28 px status bar while there is something to say. Every action is a command in one registry
 (`ui/src/lib/commands.svelte.ts`): the command palette, the shortcut sheet, the rebinding in Settings, the status
 bar's hints and a native menu bar all read from it. What differs between a browser tab and a desktop window is in
 `ui/src/lib/platform.ts` alone (`ui/README.md`, "Native shell").

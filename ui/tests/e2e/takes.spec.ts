@@ -7,11 +7,7 @@ test('take list shows single and multi-file takes', async ({ page }) => {
   const sample = page.locator('[data-take="sample-take"]');
   await expect(sample).toContainText(/Done|Running/); // run.spec may be running it in the other worker
   const obs = page.locator('[data-take="obs-take"]');
-  await expect(obs).toContainText('3 files');
-  await expect(obs.getByLabel('Sources')).toContainText('Camera');
-  await expect(obs.getByLabel('Sources')).toContainText('Screen');
-  await expect(obs.getByLabel('Sources')).toContainText('Program');
-  await expect(obs.getByLabel('Sources')).toContainText('4K');
+  await expect(obs).toContainText('3 files (Camera, Screen, Program)');
 });
 
 test('shortcut sheet opens with ? and closes with Escape', async ({ page }) => {

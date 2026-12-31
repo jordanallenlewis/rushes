@@ -35,14 +35,14 @@ export async function deleteProjects(targets: DeleteTarget[], after: () => void 
       app.error(e, `Could not delete ${t.take}`);
     }
   }
-  const names = done.flatMap((d) => d.projects.map((p) => p.name));
+  const names = done.flatMap((d) => d.projects.length ? [(d.projects.find((p) => p.name !== d.take) ?? d.projects[0]).name] : []);
   if (names.length) app.toast('ok', deletedText(names), undefined, done.some((d) => !d.permanent) ? { label: 'Undo', run: () => void restoreProjects(done, after) } : undefined);
   after();
   return done;
 }
 
 export async function restoreProjects(results: DeleteResult[], after: () => void = () => undefined): Promise<void> {
-  let n = 0;
+  const back = new Set<string>();
   for (const d of results) {
     if (d.hidden) await app.client.hideTake(d.take, false).catch((e) => app.error(e, `Could not bring ${d.take} back to the list`));
     for (const p of d.projects) {
@@ -50,13 +50,13 @@ export async function restoreProjects(results: DeleteResult[], after: () => void
       try {
         await app.client.restore(d.take, p.trash_id);
         bringKept(d.take, p.profile);
-        n++;
+        back.add(d.take);
       } catch (e) {
         app.error(e, `Could not restore ${p.name}`);
       }
     }
   }
-  if (n) app.toast('ok', n === 1 ? 'Restored the project' : `Restored ${n} projects`);
+  if (back.size) app.toast('ok', back.size === 1 ? 'Restored the project' : `Restored ${back.size} projects`);
   after();
 }
 

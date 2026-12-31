@@ -42,6 +42,14 @@
   $effect(() => { nativeShell?.setMenus?.(nativeMenus(commands.menus)); });
   $effect(() => { nativeShell?.setTheme?.(appearance.mode, THEMES[appearance.mode].bg); });
 
+  /** The first Tab of the page: past the sidebar and the toolbar, to what the page is about. */
+  function skip() {
+    const main = document.querySelector<HTMLElement>('.view main');
+    if (!main) return;
+    main.tabIndex = -1;
+    main.focus();
+  }
+
   watchHappenings();
 
   // a notice that has left the screen stays readable in the status bar
@@ -50,6 +58,7 @@
 
 <svelte:window onkeydown={(e) => { if (commands.dispatch(e)) keyed = performance.now(); }} />
 
+<button class="skip" onclick={skip}>Skip to content</button>
 <div class="app">
   <Sidebar />
   <div class="col">
@@ -96,6 +105,9 @@
 
 <style>
   /* the inverted L: the sidebar down the left, and beside it the toolbar, the view and the status bar */
+  .skip { position: fixed; z-index: 200; top: var(--s-3); left: var(--s-3); height: var(--h-md); padding: 0 var(--s-5); border: 0; border-radius: var(--r-md); background: var(--c-raised); color: var(--c-text); font: inherit; }
+  .skip:not(:focus) { opacity: 0; pointer-events: none; }
+  .view :global(main:focus) { outline: none; }
   .app { height: 100%; display: flex; background: var(--c-bg); }
   /* a native shell with a window material: the app's own ground gives way to it, the panes stay opaque */
   :global(html[data-material]) .app { background: transparent; }

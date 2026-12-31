@@ -547,8 +547,8 @@ test.describe('review', () => {
     expect(census.deepest).toBeLessThanOrEqual(2);
     expect(census.radii.length).toBeLessThanOrEqual(5);
     expect(census.heights.length).toBeLessThanOrEqual(4);
-    // one filled button in the toolbar (Apply) and one in the inspector (Keep), and no third
-    expect(await page.locator('.btn.primary:visible').count()).toBeLessThanOrEqual(2);
+    // one filled button, Apply in the toolbar
+    expect(await page.locator('.btn.primary:visible').count()).toBeLessThanOrEqual(1);
   });
 
   test('a row is 52 px with a state bar; its buttons show on the row you are on; each decision is listed once', async ({ page }) => {
@@ -587,7 +587,8 @@ test.describe('review', () => {
     await expect(item).toContainText('Unsure · 62%');
     await expect(item).toContainText('to make a long pause feel shorter.');
     await expect(item.getByRole('button', { name: 'Use this instead' })).toBeVisible();
-    await expect(item.getByRole('button', { name: 'Keep', exact: true })).toHaveClass(/primary/);
+    // Keep and Reject ask for the same attention: neither is the filled button
+    for (const name of ['Keep', 'Reject']) await expect(item.getByRole('button', { name, exact: true })).not.toHaveClass(/primary/);
     await expect(decisions(page).getByRole('tab', { name: /^Worth a look/ })).toContainText('2');
     await expect(decisions(page).getByRole('tab', { name: /^Unsure/ })).toContainText('1');
   });
@@ -660,9 +661,9 @@ test.describe('review', () => {
     await review(page);
     const tl = page.getByRole('region', { name: 'Timeline' });
     expect((await tl.boundingBox())!.height).toBe(200);
-    expect((await page.getByTestId('overview').boundingBox())!.height).toBe(40);
+    expect((await page.getByTestId('overview').boundingBox())!.height).toBe(32);
     const heights = await tl.locator('.lane').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
-    expect(heights).toEqual([48, 24, 28, 16]);
+    expect(heights).toEqual([42, 24, 42, 16]); // two rows of decisions, each bar 20 px
     expect(await tl.locator('.lab').first().evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(88);
     // one playhead element, as tall as both timelines
     await expect(tl.getByTestId('playhead')).toHaveCount(1);
@@ -896,29 +897,31 @@ const fakeTakes = (page: Page, takes: unknown[]) => page.route(/\/api\/takes(\?|
 test.describe('home', () => {
   test.use({ viewport: { width: 1920, height: 1080 } });
 
-  test('the display row is 36 px with 24 px filter chips; New project is the one primary, in the toolbar', async ({ page }) => {
+  test('the display row is 64 px with the name of the page and 24 px filter chips; New project is the one primary, in the toolbar', async ({ page }) => {
     await home(page);
-    expect((await box(page, '.display')).height).toBe(36);
+    expect((await box(page, '.display')).height).toBe(64);
+    await expect(page.locator('.display h1')).toHaveCSS('font-size', '22px');
     const chips = page.getByRole('group', { name: 'Show' }).getByRole('button');
     await expect(chips).toHaveText([/^All$/, /^Running/, /^Needs review/, /^Done/]);
     expect((await chips.first().boundingBox())!.height).toBe(24);
     await expect(page.locator('.btn.primary')).toHaveCount(1);
     await expect(page.locator('header.toolbar .btn.primary')).toHaveText('New project');
     await expect(page.locator('header.toolbar .btn.primary')).toHaveAttribute('data-command', 'project.new');
-    // the state is a dot and a word, not a pill
+    // the state is a mark and a word, not a pill
     const state = page.locator('article[data-take] .state').first();
     expect(await state.evaluate((el) => { const s = getComputedStyle(el); return [s.borderTopWidth, s.backgroundColor, s.fontSize]; })).toEqual(['0px', 'rgba(0, 0, 0, 0)', '12px']);
   });
 
-  test('the grid shows at least five cards in a row, without a border', async ({ page }) => {
+  test('the grid shows cards of at least 420 px, three or more in a row, without a border', async ({ page }) => {
     await fakeTakes(page, [1, 2, 3, 4, 5, 6, 7].map((i) => fakeTake(i)));
     await page.goto('');
     const cards = page.locator('[data-layout="grid"] article[data-take]');
     await expect(cards).toHaveCount(7);
     const tops = await cards.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
-    expect(tops.filter((t) => t === tops[0]).length).toBeGreaterThanOrEqual(5);
+    expect(tops.filter((t) => t === tops[0]).length).toBeGreaterThanOrEqual(3);
+    expect((await cards.first().boundingBox())!.width).toBeGreaterThanOrEqual(420);
     expect(await cards.first().evaluate((el) => { const s = getComputedStyle(el); return [s.borderTopWidth, s.borderTopLeftRadius]; })).toEqual(['0px', '8px']);
-    expect(await cards.first().locator('h2').evaluate((el) => { const s = getComputedStyle(el); return [s.fontSize, s.fontWeight]; })).toEqual(['13px', '550']);
+    expect(await cards.first().locator('h2').evaluate((el) => { const s = getComputedStyle(el); return [s.fontSize, s.fontWeight]; })).toEqual(['15px', '600']);
   });
 
   test('from eight projects on the list is 56 px rows, at least fourteen without scrolling, with a 80 by 45 picture', async ({ page }) => {
@@ -928,7 +931,8 @@ test.describe('home', () => {
     await expect(rows).toHaveCount(18);
     const boxes = await rows.evaluateAll((els) => els.map((el) => { const b = el.getBoundingClientRect(); return { h: b.height, bottom: b.bottom }; }));
     expect(new Set(boxes.map((b) => b.h))).toEqual(new Set([56]));
-    const floor = (await box(page, '.statusbar')).y;
+    const floor = page.viewportSize()!.height; // nothing to say, so no status bar
+    await expect(page.locator('.statusbar')).toHaveCount(0);
     expect(boxes.filter((b) => b.bottom <= floor).length).toBeGreaterThanOrEqual(14);
     const thumb = (await rows.first().locator('.thumb').boundingBox())!;
     expect([thumb.width, thumb.height]).toEqual([80, 45]);

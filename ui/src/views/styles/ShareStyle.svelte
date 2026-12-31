@@ -116,7 +116,7 @@
 <style>
   .page { flex: 1; min-height: 0; overflow: auto; padding: var(--s-9) var(--s-9) var(--s-12); }
   .wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-8); max-width: 640px; margin: 0 auto; }
-  h1 { font-size: var(--fs-xl); line-height: var(--lh-xl); font-weight: var(--fw-xl); overflow-wrap: anywhere; }
+  h1 { font-size: var(--fs-2xl); line-height: var(--lh-2xl); font-weight: var(--fw-2xl); overflow-wrap: anywhere; }
   header p { margin-top: var(--s-3); color: var(--c-muted); }
   form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-9); }
   section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-5); transition: opacity var(--m-fast) linear; }
