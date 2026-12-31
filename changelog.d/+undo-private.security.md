@@ -1,0 +1,1 @@
+Undoing an edit no longer brings back speech that the privacy scan took out. If you hide private information and used Undo or an earlier version with 0.4.0 to 0.4.7, listen to the finished video again before you share it.
