@@ -2912,7 +2912,8 @@ def build_edl(
         edl["lead_pad_s"] = round(pad, 4)  # the render holds the first picture this long in front of the edit
         edl["master_offset_s"] = round(intro_s or pad, 4)  # everything the master carries in front of the edit
         clean_fade = max(3.0 / out_fps, min(0.12, fade or 0.12)) if edge_info.get("needs_fade_in") else 0.0
-        edl["fade_in_s"] = clean_fade or (fade if fade and short_lead and not pad else 0.0)
+        # the held first picture is the soft start: a fade behind it would make it black (ffmpeg's fade is black before it)
+        edl["fade_in_s"] = 0.0 if pad else clean_fade or (fade if fade and short_lead else 0.0)
         tail_pad = (
             math.ceil((tail_beat - edge_info["tail_s"]) * out_fps - 1e-6) / out_fps
             if allow_pad
