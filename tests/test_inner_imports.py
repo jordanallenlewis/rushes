@@ -76,3 +76,9 @@ def test_every_import_between_the_modules_names_something_that_is_there():
 def test_a_wrong_name_inside_a_function_is_found():
     tree = ast.parse("def f():\n    from ..profiles import load, profile_dirs\n")
     assert missing(Path("app.py"), ["rushes", "serve"], tree) == ["app.py:2: rushes.profiles has no profile_dirs"]
+
+
+def test_the_studio_asks_for_the_steps_instead_of_expecting_them():
+    """``REGISTRY`` is empty until ``load_stages`` ran, and a studio that was just started has run nothing."""
+    used = [p.name for p in (SRC / "rushes/serve").rglob("*.py") if "REGISTRY" in p.read_text(encoding="utf-8")]
+    assert used == []
