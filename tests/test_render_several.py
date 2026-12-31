@@ -16,7 +16,7 @@ from rushes.pipeline import Ctx, StageFailed
 from rushes.profiles import load
 from rushes.render import several
 from rushes.render.compose import Source, WindowSources, compose_window
-from rushes.render.windows import Window, split_windows
+from rushes.render.windows import Window, limit_runs, split_windows
 
 ffmpeg_only = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg missing")
 W, H, FPS = 160, 90, 30.0
@@ -47,7 +47,7 @@ def plain(frames: int) -> WindowSources:
 
 # ----------------------------------------------------------------------------------------------------- the pictures
 @ffmpeg_only
-def test_the_same_edit_gives_the_same_frames(ctx, tmp_path):
+def test_the_same_edit_gives_the_same_frames(ctx, tmp_path, monkeypatch):
     """Everything a window can hold (a camera move, a dissolve, a graded stretch, a camera inset, a fading card,
     captions, a held picture) made whole and one by one, and split into parts four at a time."""
     from rushes.render.camera import Seg
@@ -78,10 +78,12 @@ def test_the_same_edit_gives_the_same_frames(ctx, tmp_path):
         cam=[(0, Source(str(cam), 0, 1020))], pip={"size": 0.3, "margin": 0.02, "corner": "bottom-right"},
         moves=[Seg(60, 640, 1.0, 1.4, (0.5, 0.5), (0.3, 0.4), "ease-in-out")], dissolves={450: 6, 750: 3},
     )  # fmt: skip
+    monkeypatch.setattr(several, "SPLIT_S", 2.0)  # split inside the card, too
     ws = split_windows(34.0, FPS, [overlay])
     one = several.Plan(ws)
     many = several.plan(ctx, ws, S, 0.1)
     assert many.jobs == 4 and len(many.windows) > len(ws) == 3
+    assert sum(bool(w.overlays) for w in many.windows) > 1
     assert sum(w.frames for w in many.windows) == sum(w.frames for w in ws)
 
     def frames(todo, name):
@@ -109,9 +111,27 @@ def test_a_filter_that_remembers_pictures_keeps_its_window_whole(ctx):
     assert len(several.plan(ctx, ws, S, 1.0).windows) == 12
     S.pre = ["hqdn3d=1.5:1.5:6:6"]
     assert several.plan(ctx, ws, S, 1.0) == several.Plan(ws, 1, None, 1.0)
-    for chain in ("eq=brightness=t/10:eval=frame", "tmix=3", "[a][b]blend"):
+    for chain in ("eq=brightness=t/10:eval=frame", "tmix=3", "[a][b]blend", "eq=contrast=1.1,tmix=3", "eq=contrast=2:enable='n'"):
         S.pre = [chain]
         assert not several.splittable(S)
+    S.pre = ["lutyuv=y='max(val,16)'"]
+    assert several.splittable(S)
+
+
+def test_long_windows_prefer_nearby_cuts_to_reading_a_piece_twice(ctx, monkeypatch):
+    """Ten minutes of 4K to 1080p, a cut every ten seconds and a card each minute, as in bench_long_film."""
+    monkeypatch.setattr(Ctx, "compute_threads", lambda self: 8)
+    ctx.profile.values["hardware.max_memory_gb"] = 9
+    base = [(k * 300, Source("take.mp4", k * 345, 300)) for k in range(60)]
+    src = WindowSources(FPS, "30/1", 1920, 1080, "yuv420p", base)
+    cards = [{"out0": t, "out1": t + 5, "id": str(t)} for t in range(20, 600, 60)]
+    ws = split_windows(600, FPS, cards)
+    todo = several.plan(ctx, ws, src, several.picture_mb(3840, 2160, "yuv420p"), gap_s=2.0)
+    assert todo.jobs == 8 and len(todo.windows) > len(ws)
+    assert sum(w.frames for w in todo.windows) == 18000
+    # Only a card ending mid-shot needs another read. No extra decoder for any of the new boundaries.
+    assert sum(len(src.runs("base", w.f0, w.f1)) for w in todo.windows) == len(base) + len(cards)
+    assert [w.overlays for w in todo.windows if w.overlays] == [(c["id"],) for c in cards]
 
 
 # ------------------------------------------------------------------------------------------------------- the memory
@@ -175,6 +195,98 @@ def test_the_memory_limit_of_the_run_is_kept(ctx, tmp_path, monkeypatch):
     fake = Fake(monkeypatch)
     run(ctx, ws, tmp_path, read_mb=12.0)
     assert fake.most == 1 and len(fake.order) == 12
+
+
+def _long_parts(ctx, monkeypatch, limit, gap, duration=5, end_only=False):
+    monkeypatch.setattr(Ctx, "compute_threads", lambda self: 8)
+    monkeypatch.setattr(several, "free_memory_bytes", lambda: 10**12)
+    ctx.profile.values["hardware.max_memory_gb"] = limit
+    base = [(k * 300, Source("take.mp4", k * 345, 300)) for k in range(60)]
+    src = WindowSources(FPS, "30/1", 1920, 1080, "yuv420p", base)
+    cards = [{"out0": t, "out1": t + duration, "id": str(t)} for t in range(20, 600, 60)]
+    if end_only:
+        cards = [{"out0": 590, "out1": 600, "id": "end"}]
+    ws = limit_runs(split_windows(600, FPS, cards), [at for at, _ in base], FPS, 8)
+    read = several.picture_mb(3840, 2160, "yuv420p")
+    return several.plan(ctx, ws, src, read, gap_s=gap), src
+
+
+@pytest.mark.parametrize(("end_only", "limit", "gap"), [(False, 3, 8), (False, 2.8, 8), (True, 2.4, 8), (True, 2.4, 14)])
+def test_long_parts_share_the_memory_and_keep_needed_splits(ctx, tmp_path, monkeypatch, end_only, limit, gap):
+    todo, src = _long_parts(ctx, monkeypatch, limit, gap, end_only=end_only)
+    assert todo.threads is not None
+    costs = sorted((several.window_mb(w, src, todo.read_mb, todo.threads) for w in todo.windows), reverse=True)
+    assert sum(costs[: todo.jobs]) <= ctx.memory_room_gb() * 1000
+    assert sum(w.frames for w in todo.windows) == 18000
+    if not end_only:
+        fake = Fake(monkeypatch)
+        several.compose_all(ctx, todo, src, None, ENC, tmp_path, (0.0, 0.8))
+        assert fake.most == todo.jobs == 2
+
+
+@pytest.mark.parametrize("duration", [5, 8, 12, 15, 18])
+@pytest.mark.parametrize("limit", [2.61, 2.65, 2.69, 3.0])
+def test_lighter_parts_can_run_beside_heavy_ones(ctx, tmp_path, monkeypatch, duration, limit):
+    todo, src = _long_parts(ctx, monkeypatch, limit, 8, duration)
+    claims = []
+    ctx.claim_gb = claims.append
+    fake = Fake(monkeypatch, lambda w: None)
+    parts = several.compose_all(ctx, todo, src, None, ENC, tmp_path, (0.0, 0.8))
+    assert todo.jobs >= 2
+    pair = sum(several.window_mb(w, src, todo.read_mb, todo.threads) for w in todo.windows[:2])
+    assert claims[0] == pytest.approx(pair / 1000)
+    assert max(claims) <= limit and claims[-1] == 0
+    assert sorted(fake.order) == [w.f0 for w in todo.windows]
+    assert sum(n for _, n in parts) == 18000
+
+
+def test_a_waiting_large_piece_does_not_block_a_smaller_one(ctx, tmp_path, monkeypatch):
+    monkeypatch.setattr(several, "free_memory_bytes", lambda: 10**12)
+    ws = windows_of(3)
+    src = plain(90)
+    src.base = [(w.f0, Source(str(i), 0, w.frames)) for i, w in enumerate(ws)]
+    read = {"0": 1.0, "1": 12.0, "2": 1.0}
+    ctx.profile.values["hardware.max_memory_gb"] = 0.4
+    claims = []
+    ctx.claim_gb = claims.append
+    Fake(monkeypatch, lambda w: None)
+    todo = several.plan(ctx, ws, src, read)
+    assert todo.jobs == 2
+    several.compose_all(ctx, todo, src, None, ENC, tmp_path, (0.0, 0.8))
+    pair = sum(several.window_mb(w, src, read, 1) for w in (ws[0], ws[2]))
+    assert claims[0] == pytest.approx(pair / 1000)
+    assert max(claims) <= ctx.memory_room_gb()
+
+
+@pytest.mark.parametrize("limit", ["profile", "free"])
+def test_extra_decoder_threads_do_not_cost_a_window(ctx, tmp_path, monkeypatch, limit):
+    """Two 4K reads fit with three threads each, but the stage could otherwise give each eight."""
+    monkeypatch.setattr(Ctx, "compute_threads", lambda self: 16)
+    ws = windows_of(2)
+    room = 2 * several.window_mb(ws[0], plain(60), 12.0, 3) + 1
+    ctx.profile.values["hardware.max_memory_gb"] = room / 1000 if limit == "profile" else 8
+    free = room + several.KEEP_FREE_MB if limit == "free" else 8000
+    monkeypatch.setattr(several, "total_ram_gb", lambda: 8.0)
+    monkeypatch.setattr(several, "free_memory_bytes", lambda: int(free * 1e6))
+    together = threading.Barrier(2, timeout=120)
+    fake = Fake(monkeypatch, lambda w: together.wait())
+    todo, _ = run(ctx, ws, tmp_path, read_mb=12.0)
+    assert todo.jobs == fake.most == 2
+    assert fake.threads == {3}
+
+
+def test_a_dissolve_opens_both_recordings_on_each_side_of_a_split(ctx, monkeypatch):
+    ws = windows_of(2)
+    src = plain(60)
+    src.base = [(0, Source("a.mp4", 0, 30)), (30, Source("b.mp4", 0, 30))]
+    src.dissolves = {30: 4}
+    read = {"a.mp4": 1.0, "b.mp4": 12.0}
+    both = several.window_mb(Window(0, 2, 0, 60, ()), src, read, 2)
+    assert all(several.window_mb(w, src, read, 2) == both for w in ws)
+    src.hwdec = {p: (["-hwaccel", "cuda"], "yuv420p") for p in read}
+    per = several.CARD_MB + several.CARD_PICTURES * 12.0
+    monkeypatch.setattr(several, "gpu_memory_mib", lambda backend: (round(2.05 * per / several.CARD_SHARE / 1.048576), 24000))
+    assert several.plan(ctx, ws, src, read).jobs == 1
 
 
 def test_a_large_camera_beside_a_small_screen_counts_by_its_own_size(ctx):
@@ -472,6 +584,47 @@ def _with_a_card(ctx, monkeypatch):
     ctx._caps = {}
 
 
+@pytest.mark.parametrize("middle", [[], ["first"], ["first", "second", "different"]])
+def test_both_samples_must_be_complete_and_match(ctx, monkeypatch, middle):
+    from rushes.render import hwdec
+
+    _with_a_card(ctx, monkeypatch)
+    stream = {"codec_type": "video", "codec_name": "hevc", "pix_fmt": "yuv420p10le"}
+    monkeypatch.setattr(hwdec, "probe", lambda p: {"streams": [stream], "format": {"duration": 60}})
+    good = ["first", "second", "third"]
+
+    def pictures(path, at, pix, args):
+        if at and (args or len(middle) < len(good)):
+            return middle
+        return good
+
+    monkeypatch.setattr(hwdec, "_pictures", pictures)
+    assert hwdec.exact(ctx, ["take.mp4"]) == {}
+
+
+def test_vaapi_uses_the_same_exactness_check_without_asking_cuda(ctx, monkeypatch):
+    from rushes.render import hwdec
+
+    ctx.profile.values["hardware.accel"] = "auto"
+    ctx._caps = {"ffmpeg": {"hwaccels": ["vaapi"]}, "vaapi_device": "test-device"}
+    stream = {"codec_type": "video", "codec_name": "h264", "pix_fmt": "yuv420p", "duration": "60"}
+    monkeypatch.setattr(hwdec, "probe", lambda p: {"streams": [stream]})
+    monkeypatch.setattr(several, "gpu_memory_mib", lambda backend: pytest.fail("unexpected CUDA probe"))
+    args = ["-hwaccel", "vaapi", "-hwaccel_device", "test-device"]
+
+    def pictures(path, at, pix, opts):
+        assert opts in ([], args)
+        return [str(at)] * 3 if not (path == "other.mp4" and opts and at) else ["different"] * 3
+
+    monkeypatch.setattr(hwdec, "_pictures", pictures)
+    src = plain(120)
+    src.hwdec = hwdec.exact(ctx, ["take.mp4", "other.mp4"])
+    assert src.hwdec == {"take.mp4": (args, "yuv420p")}
+    assert several.plan(ctx, windows_of(4), src, 1.0).jobs == 4
+    ctx.profile.values["hardware.where.render"] = "cpu"
+    assert hwdec.exact(ctx, ["take.mp4"]) == {}
+
+
 @ffmpeg_only
 def test_the_card_decodes_only_what_it_decodes_exactly(ctx, tmp_path, monkeypatch):
     from rushes.render import hwdec
@@ -499,7 +652,8 @@ def test_the_card_decodes_only_what_it_decodes_exactly(ctx, tmp_path, monkeypatc
 
 
 @ffmpeg_only
-def test_a_window_the_card_fails_is_made_in_software(tmp_path, monkeypatch):
+@pytest.mark.parametrize("reported_only", [False, True])
+def test_a_window_the_card_fails_is_made_in_software(tmp_path, monkeypatch, reported_only):
     from rushes.render import ff
 
     take = tmp_path / "take.mp4"
@@ -514,6 +668,11 @@ def test_a_window_the_card_fails_is_made_in_software(tmp_path, monkeypatch):
         if len(commands) == 1:
             graph = (tmp_path / "w.filter").read_text()
             assert "[0:v]format=yuv420p[base0_sw]" in graph and "[1:v]format=yuv420p[base1_sw]" in graph
+            if reported_only:
+                result = real([arg for arg in cmd if arg not in ("-hwaccel", "cuda")], **k)
+                assert result.returncode == 0
+                result.stderr = "decode error"
+                return result
             return subprocess.CompletedProcess(cmd, 1, "", "no device")
         return real(cmd, **k)
 
@@ -539,6 +698,7 @@ def test_several_windows_the_card_fails_at_once_are_all_made_in_software(ctx, tm
         return real(cmd, **k)
 
     monkeypatch.setattr(ff, "ffmpeg", ffmpeg)
+    monkeypatch.setattr(several, "gpu_memory_mib", lambda backend: None)
     todo = several.plan(ctx, windows_of(4), S, 0.1)
     assert todo.jobs == 4
     parts = several.compose_all(ctx, todo, S, None, ENC, tmp_path, (0.0, 0.8))
@@ -555,7 +715,159 @@ def test_the_cards_memory_limits_the_windows_too(ctx, monkeypatch):
     assert several.plan(ctx, windows_of(12), S, 12.0).jobs == 4
 
 
+def test_a_cropped_picture_is_never_read_directly(monkeypatch):
+    """An upright master cropped to the face has filters after the fit, which the forward read would leave out."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from rushes.stages import render as stage
+
+    monkeypatch.setattr(stage, "runs_past", lambda *args: False)
+    windows = [Window(a / 30, b / 30, a, b, o) for a, b, o in ((0, 1, ("x",)), (1, 2, ("y",)), (2, 10, ()))]
+    todo = SimpleNamespace(jobs=2, windows=windows)
+    sources = WindowSources(30.0, "30/1", 320, 180, "yuv420p", [(0, Source("take.mp4", 0, 10))])
+    ctx = SimpleNamespace(p=lambda key: None)
+    assert stage._direct(ctx, todo, sources)
+    assert not stage._direct(ctx, todo, replace(sources, post=["crop=100:180:10:0"]))
+
+
 # --------------------------------------------------------------------------------------------- inside a real render
+@ffmpeg_only
+def test_sparse_cards_do_not_send_the_whole_film_through_temporary_files(tmp_path, monkeypatch):
+    from rushes import overlays
+    from rushes.hardware import EncoderChoice
+    from rushes.render import ff
+    from rushes.stages.render import render
+
+    from .test_render_windows import _full_ctx
+
+    ctx, edl = _full_ctx(tmp_path, **{"graphics.enabled": True})
+    card = tmp_path / "card.mkv"
+    _ff("-f", "lavfi", "-i", "color=blue:s=64x32:r=30:d=1", "-vf", "format=yuva420p", "-c:v", "ffv1", card)
+    ctx.stage = "graphics"
+    for i, at in enumerate((0.2, 1.7)):
+        overlays.register(ctx, str(i), "graphic", at, at + 0.2, (0.1, 0.7, 0.3, 0.2), card, 0)
+    ctx.stage = "render"
+    made, live, real = [], [], several.compose_window
+
+    def record(w, *args, **kwargs):
+        made.append(w)
+        real(w, *args, **kwargs)
+
+    def preview(source, **k):
+        assert source.exists()
+        live.append((k["piece"], k["t_out"]))
+
+    monkeypatch.setattr(several, "compose_window", record)
+    monkeypatch.setattr(ctx.events, "frame", preview)
+    monkeypatch.setattr(E.Events, "active", True)
+    lossless = EncoderChoice("cpu", "libx264", cargs=("-c:v", "libx264", "-qp", "0"), lossless=True)
+    monkeypatch.setattr("rushes.stages.render._delivery_choices", lambda ctx: [lossless])
+
+    def export(threads):
+        monkeypatch.setattr(Ctx, "compute_threads", lambda self: threads)
+        made.clear()
+        live.clear()
+        render(ctx)
+        cmd = ["ffmpeg", "-v", "error", "-i", str(ctx.o("master.mp4")), "-map", "0:v", "-f", "framemd5", "-"]
+        return subprocess.run(cmd, capture_output=True, check=True).stdout
+
+    serial = export(1)
+    expected = live.copy()
+    assert sum(w.frames for w in made) == edl["pieces"][-1]["f1"]
+    assert export(4) == serial
+    assert sum(w.frames for w in made if w.overlays) == 12
+    assert [w.frames for w in made if not w.overlays] == [1, 1, 1]
+    assert live == expected
+
+    notices = []
+    monkeypatch.setattr(ctx.events, "notice", lambda level, text: notices.append(text))
+    encode = ff.delivery_encode
+
+    def report_error(build, bitrate, what):
+        result = encode(build, bitrate, what)
+        cmd = build(bitrate)
+        if str(ctx.take / "take.mp4") in cmd:
+            assert int(cmd[cmd.index("-filter_complex_threads") + 1]) < ctx.compute_threads()
+            result.stderr = "decode error"
+        return result
+
+    monkeypatch.setattr(ff, "delivery_encode", report_error)
+    assert export(4) == serial
+    assert live == expected
+    assert notices == ["Rushes could not verify the pictures from the recording, so it will make each piece separately."]
+
+
+@ffmpeg_only
+@pytest.mark.parametrize(
+    ("case", "threads"), [("opaque", 4), ("transparent", 4), ("yuv444p", 4), ("opaque", 8), ("moved", 8), ("translucent", 8)]
+)
+def test_downscaling_keeps_card_positions_and_transparency(tmp_path, monkeypatch, case, threads):
+    from rushes import overlays
+    from rushes.artifacts import read_artifact, write_artifact
+    from rushes.media import probe, video_stream
+    from rushes.render import ff
+    from rushes.stages.render import render
+
+    from .test_render_windows import _full_ctx
+
+    ctx, _ = _full_ctx(tmp_path, **{"graphics.enabled": True})
+    if case == "yuv444p":
+        _ff("-f", "lavfi", "-i", "testsrc=s=320x180:r=30000/1001:d=4", "-pix_fmt", case, "-c:v", "libx264", ctx.take / "take.mp4")
+    plan = read_artifact(ctx.w("picture.json"), "picture")
+    write_artifact(ctx.w("picture.json"), "picture", plan | {"width": 160, "height": 90})
+    ctx.stage = "graphics"
+    for i, at in enumerate((0.2, 1.7)):
+        card = tmp_path / f"card{i}.mkv"
+        fade = ",colorchannelmixer=aa=0.5:enable='eq(n,4)'" if case == "transparent" and i else ""
+        if case == "translucent":
+            fade = ",colorchannelmixer=aa=0.8"
+        _ff("-f", "lavfi", "-i", "testsrc=s=64x32:r=30:d=1", "-vf", f"format=yuva420p{fade}", "-c:v", "ffv1", card)
+        x, y = (0.6, 0.1) if case == "moved" and i else (0.1, 0.7)
+        overlays.register(ctx, str(i), "graphic", at, at + 0.5, (x, y, 0.3, 0.2), card, 0)
+    ctx.stage = "render"
+    sizes, live, notices, real = [], [], [], several.compose_all
+    filters, encode = [], ff.delivery_encode
+
+    def delivery(build, bitrate, what):
+        cmd = build(bitrate)
+        if str(ctx.take / "take.mp4") in cmd:
+            filters.append(int(cmd[cmd.index("-filter_complex_threads") + 1]))
+        return encode(build, bitrate, what)
+
+    def preview(source, **fields):
+        assert source.exists()
+        live.append((fields["piece"], fields["t_out"], video_stream(probe(source))["width"]))
+
+    def measure(*args):
+        parts = real(*args)
+        sizes.extend(video_stream(probe(path))["width"] for path, _ in parts)
+        return parts
+
+    def export(threads):
+        monkeypatch.setattr(Ctx, "compute_threads", lambda self: threads)
+        sizes.clear()
+        live.clear()
+        render(ctx)
+        cmd = ["ffmpeg", "-v", "error", "-i", str(ctx.o("master.mp4")), "-map", "0:v", "-f", "framemd5", "-"]
+        return subprocess.run(cmd, capture_output=True, check=True).stdout
+
+    monkeypatch.setattr(several, "compose_all", measure)
+    monkeypatch.setattr(ff, "delivery_encode", delivery)
+    monkeypatch.setattr(E.Events, "active", True)
+    monkeypatch.setattr(ctx.events, "frame", preview)
+    monkeypatch.setattr(ctx.events, "notice", lambda level, text: notices.append(text))
+    serial = export(1)
+    expected = live.copy()
+    assert export(threads) == serial
+    assert filters == [threads // 2]
+    assert sizes == ([48, 48] if case in ("opaque", "moved", "translucent") else [160, 160])
+    assert live == expected
+    assert notices == (
+        ["A card may show the recording behind it, so Rushes will blend them together."] if case == "transparent" else []
+    )
+
+
 @ffmpeg_only
 def test_the_render_step_makes_its_windows_side_by_side(tmp_path, monkeypatch):
     from .test_render_timing import _render
@@ -652,3 +964,14 @@ def test_the_render_step_reckons_with_each_recording(ctx, tmp_path, monkeypatch)
     assert read_mb[str(cam)] == pytest.approx(16 * read_mb[str(main)]) and gap_s == float("inf")
     av1 = {"width": 160, "height": 90, "pix_fmt": "yuv420p", "codec_name": "av1"}
     assert render._picture_mb(av1) == pytest.approx(1.5 * read_mb[str(main)])
+
+    # A writer supplied the base. Only the camera's keyframes and decoder are still relevant.
+    got.clear()
+    asked = []
+    monkeypatch.setattr(render.mezzanine, "resolve", lambda *a: {0: tmp_path / "piece.mkv"})
+    monkeypatch.setattr(render, "count_frames", lambda p: 90)
+    monkeypatch.setattr(render.hwdec, "exact", lambda c, paths: asked.extend(paths) or {})
+    monkeypatch.setattr(render, "keyframe_gap_s", lambda p: 2.0 if p == str(cam) else float("inf"))
+    with pytest.raises(Stop):
+        render.window_path(ctx, ing, edl, plan, None, "skin", output_colour(None, 90))
+    assert asked == [str(cam)] and got[1] == 2.0
