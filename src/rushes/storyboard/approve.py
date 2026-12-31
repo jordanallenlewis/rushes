@@ -146,7 +146,7 @@ def cuts_on_beat(ctx: Ctx) -> bool:
 def seen_rev(parts: list[dict], every: dict, approved: dict | None) -> str:
     """The version of the whole storyboard a page shows, with what the full words say against it: what is approved is
     exactly what was looked at."""
-    against = [[u["id"], u["why"]] for u in unsupported(approved)] if approved else []
+    against = [[u["id"], u.get("key"), u["why"]] for u in unsupported(approved)] if approved else []
     return rev_of([[p["id"], p["rev"]] for p in parts] + [every] + against)
 
 
@@ -293,12 +293,19 @@ def approve(take: Path, run: Path, prof: str, *, by: str = "person", seen: str |
     change made elsewhere meanwhile is never approved unseen. ``profile``: the settings, for the large words they ask for."""
     from . import large_type  # noqa: PLC0415
 
-    if by == "person" and origin.guarded():
+    if by != "profile" and origin.guarded():
         agent_rights.check(run, "approve the storyboard", take, profile or prof)
         by = origin.AGENT
         if seen is None:
             fix = "--seen, from `rushes storyboard view`"
             raise RushesError("usage", "Say which version of the storyboard you looked at.", fix=fix)
+    if by == origin.AGENT and seen is None and (open_ := unsupported(load(run) or {"unsupported": [], "parts": []})):
+        # a program that says nothing about the question has not answered it
+        raise RushesError(
+            "usage",
+            f"The storyboard asks something: {open_[0].get('said') or open_[0]['why']}",
+            fix="Look at it, then approve that version with --seen, from `rushes storyboard view`",
+        )
     got = current(take, run, prof, profile=profile)
     if got is None:
         raise RushesError("usage", "There is no storyboard here yet.", fix="Make the storyboard first.")

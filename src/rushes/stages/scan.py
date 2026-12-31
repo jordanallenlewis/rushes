@@ -37,7 +37,6 @@ from ..media import fps_of, last_seek, picture_start, probe, video_stream
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
 from ..privacy import transcript_digest
 from ..screen_samples import PROXY_FILTER, clock, decode_frames
-from ..storyboard import pins
 from ..timeline import from_dicts, video_offset_s
 from ..util import fhash, jsave, log, mmss, stderr_of
 from .cut import CUT_OUTPUTS, CUT_WRITES, build_edl
@@ -529,8 +528,9 @@ def _scan(ctx: Ctx) -> None:
         off = {role: "off" for role, _, _ in members(ctx, edl)}
         res = {"enabled": False, "hits": [], "review": [], "redacted": []}
         res["coverage"] = {"transcript": "off", "ocr": off, "records": _records(ctx, edl, off)}
-        # what an earlier scan took out of an approved cut stays out until a scan says otherwise
-        drop = privacy.scan_drops(ctx, all_sents) if pins.asks(ctx, "cut") else set()
+        # what an earlier scan took out stays out until a scan says otherwise
+        if drop := privacy.scan_drops(ctx, all_sents):
+            log("scan: switched off; what an earlier scan took out stays out. To decide it anew, run once with the scan on")
         write_artifact(ctx.w("scan.json"), "scan", dict(res, **_prohibited(ctx, all_sents, drop, [])))
         _refuse_exports(ctx)
         _rebuild(ctx, edl, drop)
