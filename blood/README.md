@@ -47,6 +47,8 @@ to another Clang.
 | `kernels/warp.blood` | A layer moved with the face |
 | `kernels/strands.blood` | Which thin strands of the matte the picture supports |
 | `kernels/timeline.blood` | Clips on the output, take time to output time, and the words on them |
+| `kernels/sentences.blood` | Words to sentences: full stops, long pauses, hesitations and the space between two words |
+| `kernels/letters.blood` | Which characters are letters, spaces and marks, and their small form, as Python has them |
 | `kernels/python.blood` | Rounding, `min`, `max` and `sum` as Python does them |
 | `kernels/text.blood` | How text is handed back, and what a call returns |
 | `kernels/*_tests.blood` | Blood's own tests |
@@ -95,6 +97,10 @@ across the border. Numbers cross as the shortest decimal that reads back as the 
 | 3 | Python has to answer: a value the library does not take, or an input Python answers with an error |
 | 4 | Done, and the answer is None (functions that give one number) |
 | 0 | It stopped (a trap). Python answers, or with `only` it is an error |
+
+Blood's Unicode is newer than any Python's. `kernels/letters.blood` names every character that came after Unicode 14
+(Python 3.11), and text that has one is left to Python. A test compares all other characters, so an upgrade of Blood that
+reads one of them otherwise fails there.
 
 ## Move a decision
 

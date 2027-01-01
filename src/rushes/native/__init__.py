@@ -57,7 +57,7 @@ __all__ = [
     "warp",
 ]
 
-ABI = 8  # rushes_abi() in blood/kernels/abi.blood
+ABI = 9  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 DONE, SMALL, PYTHON, NONE = 1, 2, 3, 4  # what a call returns (blood/kernels/text.blood); 0 is a trap
 log = logging.getLogger(__name__)
@@ -71,7 +71,7 @@ _F32 = ctypes.POINTER(ctypes.c_float)
 _F64 = ctypes.POINTER(ctypes.c_double)
 _I64 = ctypes.POINTER(ctypes.c_int64)
 _N = ctypes.c_size_t
-_TEXT = ("words_in_pieces",)  # bytes in, bytes out
+_TEXT = ("words_in_pieces", "sentences")  # bytes in, bytes out
 
 
 def mode() -> str:

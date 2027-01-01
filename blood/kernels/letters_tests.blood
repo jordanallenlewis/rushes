@@ -1,0 +1,19 @@
+namespace rushes_kernels.letters
+
+test "letters, digits and numbers of any script are words, marks and signs are not" {
+    for c: u32 in "aZ_9ß日한ש½²Ⅷ".chars() { assert is_word(c) }
+    for c: u32 in " .'-Ⓐ🎬\u{301}\u{200d}".chars() { assert !is_word(c) }
+}
+
+test "what came after Unicode 14 is named" {
+    assert is_newer(0x558) && is_newer(0x1c89) && is_newer(0x1c8a) && is_newer(0x31350) && is_newer(0x3fc3f)
+    assert !is_newer('a') && !is_newer(0x557) && !is_newer(0x559) && !is_newer(0x1c8b) && !is_newer(0x10ffff)
+}
+
+test "a small letter is known by its capital, and one without a capital is left open" {
+    assert is_lower('a') is .Some(a) && a
+    assert is_lower('A') is .Some(b) && !b
+    assert is_lower('7') is .Some(c) && !c
+    assert is_lower(0xe9) is .Some(d) && d
+    assert is_lower(0x65e5).is_none()
+}

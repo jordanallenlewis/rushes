@@ -1,0 +1,208 @@
+/// Words to sentences: rushes.stages.transcribe.sentences_from_words, with the same answers.
+namespace rushes_kernels.sentences
+
+/// `split_open_tail` of rushes.edges: how near to the end of the source the last word ends, the pause to split at, and
+/// the words that stay before it.
+const EDGE_TOL: f64 = 0.15
+const TAIL_GAP: f64 = 0.5
+const TAIL_LEFT: u64 = 3
+
+/// Words a sentence has before a long pause may end it.
+const PAUSE_WORDS: u64 = 4
+
+const CLOSING: str = ".,;:!?%…。、！？：；，、؟،؛۔।॥”»›)]}」』】》）"
+const OPENING: str = "¿¡“«‹([{「『【《（"
+const STOPS: str = ".!?…。！？؟۔।॥"
+const AFTER_STOP: str = "\"'”’»›)]}>」』】〕〉》）"
+
+/// Python has to answer this one: it turns on a letter that `letters` does not decide.
+@derive(Copy)
+pub struct Left {}
+
+/// `breaks`: a new sentence starts after it whatever it says (a subtitle's cue, the next file). `sep`: what stands
+/// between it and the word before, where that is known.
+pub struct Word { w: str, chars: Vec<u32>, t0: f64, t1: f64, breaks: bool, sep: Option<str> }
+
+/// `end`: how long the source is. `language`: "en", "ja"; "" when it is not known.
+pub struct Ask { words: Vec<Word>, gap: f64, end: Option<f64>, language: str }
+
+/// The length without one line break at the end, which `$` in Python looks past.
+priv fn shown(chars: [u32]) -> u64 {
+    let n = chars.len()
+    if n > 0 && chars[n - 1] == '\n' { n - 1 } else { n }
+}
+
+/// One of `stops`, then any number of `after`, then the end.
+priv fn stops_with(chars: [u32], stops: str, after: str) -> bool {
+    let n = shown(chars)
+    while n > 0 && rushes_kernels.letters.one_of(after, chars[n - 1]) { n -= 1 }
+    n > 0 && rushes_kernels.letters.one_of(stops, chars[n - 1])
+}
+
+priv fn trails_off(chars: [u32]) -> bool {
+    let n = shown(chars)
+    if n > 0 && chars[n - 1] == 0x2026 { return true }
+    n > 2 && chars[n - 1] == '.' && chars[n - 2] == '.' && chars[n - 3] == '.'
+}
+
+/// `rushes.trims.norm`: lower case, letters and apostrophes only.
+priv fn norm(chars: [u32]) -> Vec<u32> fails { Left } {
+    let out: Vec<u32> = Vec.with_capacity(chars.len())
+    for c in chars {
+        if c == rushes_kernels.letters.SIGMA { fail Left {} }
+        let l = rushes_kernels.letters.lower(c)
+        if l == '\'' || rushes_kernels.letters.is_word(l) { out.push(l) }
+    }
+    let from: u64 = 0
+    let to = out.len()
+    while from < to && out[from] == '\'' { from += 1 }
+    while to > from && out[to - 1] == '\'' { to -= 1 }
+    out[from..to].to_vec()
+}
+
+/// `rushes.trims.is_filler` in English: "uh", "ummm", "Er,".
+priv fn is_filler(chars: [u32]) -> bool fails { Left } {
+    let n = norm(chars)?
+    let once = ""
+    for i in 0..n.len() { if i == 0 || n[i] != n[i - 1] { once.push_scalar(n[i]) } }
+    match once {
+        "uh" | "um" | "uhm" | "er" | "erm" | "ah" | "eh" | "hm" | "m" | "mhm" | "uhuh" => true
+        _ => false
+    }
+}
+
+/// The speaker only hesitated after word `i` and goes on with the same sentence.
+priv fn resumes(words: [Word], i: u64) -> bool fails { Left } {
+    let before = i + 1 // one more than the word before the fillers, 0 when there is none
+    while before > 0 && is_filler(words[before - 1].chars)? { before -= 1 }
+    let next = i + 1
+    while next < words.len() && is_filler(words[next].chars)? { next += 1 }
+    if before == 0 || next >= words.len() || next == before { return false }
+    if stops_with(words[before - 1].chars, ".?!", "\"')") { return false }
+    if norm(words[before - 1].chars)? == norm(words[next].chars)? { return true }
+    if before == i + 1 || !trails_off(words[i].chars) || words[i + 1].chars.is_empty() { return false }
+    let .Some(low) = rushes_kernels.letters.is_lower(words[i + 1].chars[0]) else { fail Left {} }
+    low
+}
+
+priv fn is_cjk(c: u32) -> bool {
+    (c >= 0x3000 && c <= 0x30ff) || (c >= 0x3400 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff)
+        || (c >= 0xff01 && c <= 0xff65) || (c >= 0x20000 && c <= 0x323af)
+}
+
+/// `rushes.speech_text.separator`: whether a space stands between two words that came without one.
+pub fn spaced(left: [u32], right: [u32], language: str) -> bool {
+    if left.is_empty() || right.is_empty() { return false }
+    let l = left[left.len() - 1]
+    let r = right[0]
+    if rushes_kernels.letters.is_space(l) || rushes_kernels.letters.is_space(r) { return false }
+    if rushes_kernels.letters.one_of(CLOSING, r) || rushes_kernels.letters.one_of(OPENING, l) { return false }
+    if rushes_kernels.letters.is_mark(r) || rushes_kernels.letters.is_virama(l) { return false }
+    if joins(l) || joins(r) || is_cjk(l) || is_cjk(r) { return false }
+    (language != "ja" && language != "zh") || (l < 128 && r < 128)
+}
+
+/// An apostrophe, or a character without width that joins or parts two letters.
+priv fn joins(c: u32) -> bool { c == '\'' || c == 0x2019 || c == 0x200d || c == 0x200c }
+
+/// First and last word of every sentence.
+pub fn split(ask: Ask) -> Vec<(u64, u64)> fails { Left } {
+    let english = ask.language == "en"
+    let n = ask.words.len()
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    for i in 0..n {
+        let last = i + 1 == n
+        let end = last || stops_with(ask.words[i].chars, ".?!", "\"')")
+        if !end { end = ask.words[i + 1].t0 - ask.words[i].t1 > ask.gap && i + 1 - from >= PAUSE_WORDS }
+        if !end && !english { end = ask.words[i].breaks || stops_with(ask.words[i].chars, STOPS, AFTER_STOP) }
+        if end && english && !last { end = !resumes(ask.words, i)? }
+        if end {
+            out.push((from, i))
+            from = i + 1
+        }
+    }
+    if english && ask.end is .Some(end) { split_open_tail(mut out, ask.words, end) }
+    out
+}
+
+/// A last sentence that runs to the end of the source, split at its last pause.
+priv fn split_open_tail(mut out: Vec<(u64, u64)>, words: [Word], end: f64) {
+    if out.is_empty() { return }
+    let (first, last) = out[out.len() - 1]
+    if end - words[last].t1 > EDGE_TOL { return }
+    let k = last
+    while k >= first + TAIL_LEFT {
+        if words[k].t0 - words[k - 1].t1 >= TAIL_GAP {
+            out[out.len() - 1] = (first, k - 1)
+            out.push((k, last))
+            return
+        }
+        k -= 1
+    }
+}
+
+/// `[[first word, last word, text], ...]` as JSON.
+pub fn write(ask: Ask, found: [(u64, u64)]) -> std.bytes.Bytes {
+    let english = ask.language == "en"
+    let out = std.bytes.Bytes.with_capacity(ask.words.len() * 12 + 2)
+    out.push_byte('[')
+    for s in found {
+        let text = ""
+        for k in s.0..s.1 + 1 {
+            if k > s.0 {
+                if english {
+                    text.push(" ")
+                } else if ask.words[k].sep is .Some(sep) {
+                    text.push(sep)
+                } else if spaced(ask.words[k - 1].chars, ask.words[k].chars, ask.language) {
+                    text.push(" ")
+                }
+            }
+            text.push(ask.words[k].w)
+        }
+        if out.len() > 1 { out.push_byte(',') }
+        out.push_byte('[')
+        out.push_u64(s.0)
+        out.push_byte(',')
+        out.push_u64(s.1)
+        out.push_byte(',')
+        std.json.push_str(mut out, text)
+        out.push_byte(']')
+    }
+    out.push_byte(']')
+    out
+}
+
+/// Read `[words, gap, end or null, language]`; a word is `[text, t0, t1, breaks, separator or null]`.
+pub fn read(json: [u8]) -> Ask fails { std.json.Bad, Left } {
+    let p = std.json.Pull.with_surrogates(json, .Reject)
+    let ask = Ask { words: [], gap: 0.0, end: .None, language: "" }
+    p.enter_array()?
+    p.next_elem_kind()?
+    p.enter_array()?
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        p.next_elem_kind()?
+        let w = p.read_str()?
+        let chars = rushes_kernels.letters.of(w)
+        for c in chars { if rushes_kernels.letters.is_newer(c) { fail Left {} } }
+        p.next_elem_kind()?
+        let t0 = p.read_f64()?
+        p.next_elem_kind()?
+        let t1 = p.read_f64()?
+        p.next_elem_kind()?
+        let breaks = p.read_bool()?
+        let sep: Option<str> = .None
+        if p.next_elem_kind()? is .Some(.Null) { p.read_null()? } else { sep = .Some(p.read_str()?) }
+        p.next_elem_kind()?
+        ask.words.push(Word { w: w, chars: chars, t0: t0, t1: t1, breaks: breaks, sep: sep })
+    }
+    p.next_elem_kind()?
+    ask.gap = p.read_f64()?
+    if p.next_elem_kind()? is .Some(.Null) { p.read_null()? } else { ask.end = .Some(p.read_f64()?) }
+    p.next_elem_kind()?
+    ask.language = p.read_str()?
+    p.next_elem_kind()?
+    ask
+}

@@ -1,0 +1,35 @@
+namespace rushes_kernels.sentences
+
+priv fn said(json: str) -> str fails { std.json.Bad, Left, std.Malformed } {
+    let ask = read(json)?
+    write(ask, split(ask)?).to_str()?
+}
+
+test "a full stop ends a sentence, and so does a long pause after four words" {
+    let got = said(r#"[[["Hi.",0,1,false,null],["a",1,2,false,null],["b",2,3,false,null],["c",3,4,false,null],["d",4,5,false,null],["e",7,8,false,null]],1.6,null,"en"]"#)?
+    assert got == r#"[[0,0,"Hi."],[1,4,"a b c d"],[5,5,"e"]]"#
+}
+
+test "a hesitation the speaker resumes from ends nothing" {
+    let got = said(r#"[[["other,",0,1,false,null],["Uh...",1,2,false,null],["other",2,3,false,null],["one.",3,4,false,null]],1.6,null,"en"]"#)?
+    assert got == r#"[[0,3,"other, Uh... other one."]]"#
+}
+
+test "the last sentence is split at its last pause where the source ends" {
+    let words = r#"[["a",0,1,false,null],["b",1,2,false,null],["c",2,3,false,null],["d",3.5,4,false,null],["e",4,5,false,null]]"#
+    assert said("[$words,1.6,5.1,\"en\"]")? == r#"[[0,2,"a b c"],[3,4,"d e"]]"#
+    assert said("[$words,1.6,5.2,\"en\"]")? == r#"[[0,4,"a b c d e"]]"#
+}
+
+test "a script without spaces gets none, and a known separator is kept" {
+    let got = said(r#"[[["今日",0,1,false,null],["は。",1,2,false,null],["a",2,3,false,null],["b",3,4,false,null],["c",4,5,false,"-"]],1.6,null,"ja"]"#)?
+    assert got == r#"[[0,1,"今日は。"],[2,4,"a b-c"]]"#
+}
+
+test "a capital sigma in a word that is compared is left to Python" {
+    let ask = read(r#"[[["ΟΔΟΣ",0,1,false,null],["uh.",1,2,false,null],["a",2,3,false,null]],1.6,null,"en"]"#)?
+    let left = match try split(ask) { .Ok(_) => false, .Err(_) => true }
+    assert left
+}
+
+test "without words there is no sentence" { assert said(r#"[[],1.6,3.0,"en"]"#)? == "[]" }

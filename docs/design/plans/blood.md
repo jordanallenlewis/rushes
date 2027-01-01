@@ -48,7 +48,11 @@ does not change together with what it checks.
       Python still answers. An edit asks for one word or one instant at a time, and a call into the library costs more than
       that answer in Python: with `words_in_pieces` in the library, a real edit spent 1.4 s there instead of 0.2 s. They move
       with the code that calls them
-- [ ] Words and sentences, with the rest of `timeline.py`, which reads the edit's rows, and `clip_time.py`, which reads words
+- [ ] Words to sentences: `sentences_from_words` (`stages/transcribe.py`), with the fillers it looks past, the space between
+      two words and the split of an open last sentence. Written and compared, but Python still answers: with the words
+      crossing as JSON, English takes 1.5 to 3.3 times as long through the library. It moves with the code that calls it
+- [ ] The other word functions: `join_words`, the rest of `timeline.py`, which reads the edit's rows, and `clip_time.py`, which
+      reads words
 - [ ] Caption text and files
 - [ ] Trims and layout
 - [ ] Cut and retake planning
