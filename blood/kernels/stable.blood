@@ -1,0 +1,6 @@
+/// Python's sorted(..., reverse=True) keeps ties in input order. Reverse the comparison, never the sorted rows.
+namespace rushes_kernels.stable
+
+pub fn descending<T>(mut rows: Vec<T>, compare: (T, T) -> std.Ordering) {
+    rows.sort_by { a, b => compare(b, a) }
+}

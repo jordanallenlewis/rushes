@@ -1,0 +1,38 @@
+/// Typed fields of a positional JSON record. Missing and extra fields both leave the document to Python.
+namespace rushes_kernels.reader
+
+@derive(Copy)
+pub struct Unsupported {}
+
+pub fn field(mut p: std.json.Pull) fails { std.json.Bad, Unsupported } {
+    if p.next_elem_kind()?.is_none() { fail Unsupported {} }
+}
+
+pub fn array(mut p: std.json.Pull) fails { std.json.Bad, Unsupported } {
+    field(mut p)?
+    p.enter_array()?
+}
+
+pub fn end(mut p: std.json.Pull) fails { std.json.Bad, Unsupported } {
+    if p.next_elem_kind()?.is_some() { fail Unsupported {} }
+}
+
+pub fn integer(mut p: std.json.Pull) -> i64 fails { std.json.Bad, Unsupported } {
+    field(mut p)?
+    p.read_i64()?
+}
+
+pub fn index(mut p: std.json.Pull, n: u64) -> u64 fails { std.json.Bad, Unsupported } {
+    field(mut p)?
+    let i = p.read_u64()?
+    if i >= n { fail Unsupported {} }
+    i
+}
+
+/// A time or duration in seconds. Bound the arithmetic that follows, including sums of two endpoints.
+pub fn seconds(mut p: std.json.Pull) -> f64 fails { std.json.Bad, Unsupported } {
+    field(mut p)?
+    let t = p.read_f64()?
+    if !std.f64.is_finite(t) || std.f64.abs(t) > 1000000000.0 { fail Unsupported {} }
+    t
+}

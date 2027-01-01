@@ -23,3 +23,9 @@ test "a sum that carries keeps what plain addition loses" {
     }
     assert carried.value() == 2.0 && plain.value() == 0.0
 }
+
+test "rounding a duration uses its binary value and preserves negative zero" {
+    assert rounded(2.675, 2) == 2.67
+    assert rounded(1.0625, 3) == 1.062 && rounded(1.1875, 3) == 1.188
+    assert std.f64.to_bits(rounded(-0.0001, 3)) == std.f64.to_bits(-0.0)
+}

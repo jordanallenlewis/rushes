@@ -1,0 +1,20 @@
+namespace rushes_kernels.short_words
+
+test "a word can start with an apostrophe after I, a decimal hook has exactly one digit" {
+    assert hook(folded(rushes_kernels.letters.of("I'm here.")))
+    assert hook(folded(rushes_kernels.letters.of("٣ steps")))
+    assert !hook(folded(rushes_kernels.letters.of("٣٥ steps")))
+    assert !hook(folded(rushes_kernels.letters.of("² steps")))
+    assert connective(folded(rushes_kernels.letters.of("THıſ one.")))
+    assert !connective(folded(rushes_kernels.letters.of("this_one")))
+}
+
+test "back references and fillers use exact spaces and Unicode word boundaries" {
+    let text = folded(rushes_kernels.letters.of("日uh like İ mentioned, earlier _um uh ſort of Kind  of"))
+    assert counts(text) == (3u64, 2u64)
+}
+
+test "title slices keep the closing marks, abbreviations and leading punctuation" {
+    assert title(rushes_kernels.letters.of("A.B?!”] Next")) == (3u64, 5u64, 7u64)
+    assert title(rushes_kernels.letters.of("... Next.")) == (9u64, 9u64, 9u64)
+}

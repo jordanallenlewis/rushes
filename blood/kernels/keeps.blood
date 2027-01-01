@@ -1,0 +1,28 @@
+/// Bit vectors in source order. The first decision occupies the high bit of the first word.
+namespace rushes_kernels.keeps
+
+pub const LIMIT: u64 = 512
+
+@derive(Copy)
+pub struct Mask { bits: [u64; 8] = [0; 8] }
+
+pub fn Mask.set(mut m: Mask, i: u64) {
+    m.bits[i / 64] |= 1u64 << (63 - i % 64)
+}
+
+pub fn Mask.has(m: Mask, i: u64) -> bool {
+    (m.bits[i / 64] & (1u64 << (63 - i % 64))) != 0
+}
+
+pub fn Mask.compare(a: Mask, b: Mask) -> std.Ordering {
+    for i in 0..a.bits.len() {
+        if a.bits[i] != b.bits[i] { return a.bits[i].cmp(b.bits[i]) }
+    }
+    .Equal
+}
+
+pub fn Mask.signature(m: Mask, open: Mask, words: u64) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity(words)
+    for i in 0..words { out.push(m.bits[i] & open.bits[i]) }
+    out
+}

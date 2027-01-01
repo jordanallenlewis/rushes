@@ -245,6 +245,7 @@ def test_only_kept_words_reach_the_picker_and_the_upload(tmp_path, monkeypatch, 
         shorts._new(ctx, k).write_bytes(b"clip")
         return {"file": str(clip)}
 
+    ctx.profile.values["llm.routing"] = "local"  # the model picker only sees candidates when routing is on
     monkeypatch.setattr(shorts.roles, "pick", pick)
     monkeypatch.setattr(shorts, "short_audio", lambda *_: {"target": -14, "gain_db": 0, "lufs": -14, "true_peak": -1})
     monkeypatch.setattr(shorts, "render_fit", made)

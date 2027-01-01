@@ -1,7 +1,8 @@
 # Blood kernels and engines
 
 Parts of Rushes written in [Blood](https://github.com/anomalyco/blood), built as a C library that Python loads: array
-maths and automatic layout. The time and word functions are written and compared, but no step calls those yet.
+maths and whole decisions: the automatic layout, the earned-value sections and the automatic Shorts windows. The
+smaller time and word functions are written and compared, but no step calls those yet.
 Python keeps its own version of everything here, and is what runs unless you ask for the library. The decision is in
 [ADR 0029](../docs/design/adr/0029-blood-behind-a-switch.md), the order of work in
 [the plan](../docs/design/plans/blood.md).
@@ -59,6 +60,12 @@ to another Clang.
 | `kernels/sentences.blood` | Words to sentences: full stops, long pauses, hesitations and the space between two words |
 | `kernels/letters.blood` | Which characters are letters, spaces and marks, and their small form, as Python has them |
 | `kernels/python.blood` | Rounding, `min`, `max` and `sum` as Python does them |
+| `kernels/shorts.blood` | Automatic Shorts spans, scores and winning windows |
+| `kernels/short_words.blood` | Openers, fillers, back-references and the slices of a title |
+| `kernels/select.blood` | Earned-value sections, label counts and the take's drops |
+| `kernels/masks.blood` | Keep vectors and the part of each vector later decisions can see |
+| `kernels/stable.blood` | Descending order that keeps ties in input order |
+| `kernels/reader.blood` | Required fields of positional JSON records |
 | `kernels/text.blood` | How text is handed back, and what a call returns |
 | `kernels/*_tests.blood` | Blood's own tests |
 | `kernels/abi.blood` | The functions Python calls |
@@ -121,6 +128,18 @@ an array's fourth powers slightly differently. The library checks a range around
 screen scores and storing the winner as a 32-bit float. If either choice is uncertain, it returns 3 for the whole
 layout. The same applies outside its size limits, including 4,096 units, 4,000,000 frames and the separate limits
 on the graph, masks and queued paths in `kernels/layout*.blood`.
+
+### Sections and Shorts windows
+
+`select_sections` takes up to 512 units per section (eight 64-bit words), a 16 MiB request, and up to a million
+pair checks per section. Ticks, limits, penalties and absolute values can be at most 10¹². A retained layer can hold
+400,000 labels and eight million evidence gaps in all. Beyond these bounds, or for an infeasible section, status 3
+leaves the whole take to Python, which also supplies the constraint diagnostics.
+
+`short_windows` takes automatic choices with model routing off. Python reads the EDL rows once. Blood uses the
+pieces as heard, scores the spans and returns word ranges and title slices. Python keeps the original text, checks
+the words and renders the clips. Requests over 16 MiB, times over a billion seconds in magnitude, more than 500,000
+candidates or over 16 million code points across spans (counting four per word range) return status 3.
 
 ## Move a decision
 

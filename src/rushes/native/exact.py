@@ -2,8 +2,8 @@
 
 Every function here returns None when Python has to do the work: without the library, after a failed call, and for input
 the library does not take (a number that is not a float, half a surrogate pair, whatever Python answers with an error).
-Automatic layout crosses once for the whole search. The standalone word and time functions wait for the code that
-calls them to move (``blood/README.md``).
+Whole decisions cross in one call. The smaller word and time functions wait for the code that calls them to move
+(``blood/README.md``).
 
 Invariants:
 - No answer differs from Python's, in value or in type. Test: tests/test_native_exact.py::test_words_are_pythons
@@ -25,6 +25,7 @@ import numpy as np
 from . import _F64, _I64, NONE, _done, _lock, _view, differences, library, mode, text
 
 if TYPE_CHECKING:
+    from ..direct.select import Section, Selection
     from ..layout import Unit
     from ..timeline import Piece
 
@@ -155,6 +156,100 @@ def layout_auto(
         return None
     segments, pins, ignored = json.loads(got)
     return [(i, j, ("face", "screen")[kind]) for i, j, kind in segments], pins, ignored
+
+
+def _section(sec: Section) -> tuple:
+    """Only positions are needed to name units within a validated section."""
+    from ..direct.select import Evidence, Redundant, Requires, TakeGroup  # noqa: PLC0415
+
+    fixed = {None: 0, "keep": 1, "drop": -1}
+    units = [(u.ticks, u.value, fixed[u.fixed], u.sentence, u.words) for u in sec.units]
+    at = {u.id: i for i, u in enumerate(sec.units)}
+    relations: list[tuple] = []
+    for r in sec.relations:
+        if isinstance(r, Requires):
+            relations.append((0, at[r.unit], at[r.needs]))
+        elif isinstance(r, Redundant):
+            relations.append((1, at[r.a], at[r.b], r.penalty))
+        elif isinstance(r, Evidence):
+            relations.append((2, at[r.claim], at[r.evidence], r.max_gap))
+        elif isinstance(r, TakeGroup):
+            relations.append((3, [[at[u] for u in take] for take in r.takes]))
+        else:
+            raise TypeError
+    return sec.min_ticks, sec.max_ticks, units, relations
+
+
+def select_sections(sections: Sequence[Section], *, max_labels: int = 200_000) -> Selection | None:
+    """One call for the whole take. Infeasible sections need Python's constraint diagnostics."""
+    from ..direct.select import Choice, Selection  # noqa: PLC0415
+
+    if library() is None or not _listed(sections) or type(max_labels) is not int:
+        return None
+    try:
+        ask = json.dumps([max_labels, [_section(s) for s in sections]], allow_nan=False).encode()
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if (got := text("select_sections", ask)) is None:
+        return None
+    rows, sentences, words = json.loads(got)
+    choices = tuple(
+        Choice(
+            tuple(bit == "1" for bit in bits),
+            "exhausted" if exhausted else "optimal",
+            objective,
+            ticks,
+            distance,
+            labels,
+            "work budget reached: the best selection found, not proven best" if exhausted else "",
+        )
+        for bits, exhausted, objective, ticks, distance, labels in rows
+    )
+    return Selection(choices, tuple(sentences), tuple(words))
+
+
+def short_windows(
+    edl: dict, sents: list[dict], words: list[list], min_s: float, max_s: float, count: int
+) -> tuple[list[dict], list[dict]] | None:
+    """Automatic picks without model routing. Resolve ranges against the same edited words the caller supplied."""
+    from ..timeline import from_dicts  # noqa: PLC0415
+
+    if library() is None or not _listed(sents, words) or type(count) is not int:
+        return None
+    try:
+        kept = edl["kept_sentences"]
+        if not _listed(kept, edl["pieces"]) or any(not _listed(w) or len(w) != 3 or type(w[2]) is not str for w in words):
+            return None
+        pieces = [(p.src0, p.src1, p.out0, p.out1, p.sound0, p.sound1, p.copy) for p in from_dicts(edl["pieces"])]
+        sentences = [(s["id"], _seconds(s["t0"]), _seconds(s["t1"])) for s in sents]
+        data = [_seconds(min_s), _seconds(max_s), count, pieces, kept, sentences, words]
+        ask = json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if (got := text("short_windows", ask)) is None:
+        return None
+
+    def said(runs: list[int]) -> str:
+        return " ".join(words[j][2] for a, b in zip(runs[::2], runs[1::2], strict=True) for j in range(a, b)).strip()
+
+    rows, picks = json.loads(got)
+    spans = [{"id": sents[i]["id"], "t0": a, "t1": b, "text": said(runs)} for i, a, b, runs in rows]
+    wins = []
+    for i, j, dur, score, runs, prefix, a, b in picks:
+        line = said(runs)
+        wins.append(
+            {
+                "from": spans[i]["id"],
+                "to": spans[j]["id"],
+                "t0": spans[i]["t0"],
+                "t1": spans[j]["t1"],
+                "dur": dur,
+                "score": score,
+                "text": line,
+                "title": line[:prefix] + line[a:b],
+            }
+        )
+    return spans, wins
 
 
 def pick(name: str, compiled: Callable[[], T | None], python: Callable[[], T]) -> T:

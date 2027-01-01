@@ -1,0 +1,240 @@
+/// Automatic Shorts without model routing. The reply identifies sentences, word runs and title slices.
+/// Python retains the original text, including every separator inside a word.
+namespace rushes_kernels.shorts
+
+@derive(Copy)
+struct Sentence { index: u64, start: f64, end: f64 }
+struct Word { mid: f64, chars: Vec<u32> }
+struct Ask {
+    pieces: Vec<rushes_kernels.timeline.Piece> = [], sentences: Vec<Sentence> = [], words: Vec<Word> = []
+    low: f64, high: f64, count: i64
+}
+
+priv fn pieces(mut p: std.json.Pull, mut ask: Ask) fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    rushes_kernels.reader.array(mut p)?
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        let v: [f64; 6] = [0.0; 6]
+        for k in 0..6 { v[k] = rushes_kernels.reader.seconds(mut p)? }
+        rushes_kernels.reader.field(mut p)?
+        let copy = p.read_bool()?
+        rushes_kernels.reader.end(mut p)?
+        let piece = rushes_kernels.timeline.Piece {
+            src0: v[0], src1: v[1], out0: v[2], out1: v[3], sound0: v[4], sound1: v[5], copy,
+        }
+        ask.pieces.push(rushes_kernels.timeline.heard(piece))
+    }
+}
+
+priv fn sentences(mut p: std.json.Pull, mut ask: Ask) fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    rushes_kernels.reader.array(mut p)?
+    let kept: Set<i64> = Set.new()
+    while p.next_elem_kind()?.is_some() { kept.insert(p.read_i64()?) }
+    rushes_kernels.reader.array(mut p)?
+    let index: u64 = 0
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        let id = rushes_kernels.reader.integer(mut p)?
+        let start = rushes_kernels.reader.seconds(mut p)?
+        let end = rushes_kernels.reader.seconds(mut p)?
+        rushes_kernels.reader.end(mut p)?
+        if kept.contains(id) { ask.sentences.push(Sentence { index, start, end }) }
+        index += 1
+    }
+}
+
+/// [min seconds, max seconds, count, pieces, kept ids, sentences, edited words]
+priv fn read(json: [u8]) -> Ask fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    if json.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+    let p = std.json.Pull.with_surrogates(json, .Reject)
+    p.enter_array()?
+    let low = rushes_kernels.reader.seconds(mut p)?
+    let high = rushes_kernels.reader.seconds(mut p)?
+    let count = rushes_kernels.reader.integer(mut p)?
+    let ask = Ask { low, high, count }
+    pieces(mut p, mut ask)?
+    sentences(mut p, mut ask)?
+    rushes_kernels.reader.array(mut p)?
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        let a = rushes_kernels.reader.seconds(mut p)?
+        let b = rushes_kernels.reader.seconds(mut p)?
+        rushes_kernels.reader.field(mut p)?
+        let chars = rushes_kernels.letters.of(p.read_str()?)
+        for c in chars { if rushes_kernels.letters.is_newer(c) { fail rushes_kernels.reader.Unsupported {} } }
+        ask.words.push(Word { mid: (a + b) / 2.0, chars })
+        rushes_kernels.reader.end(mut p)?
+    }
+    rushes_kernels.reader.end(mut p)?
+    if !p.at_end() { fail rushes_kernels.reader.Unsupported {} }
+    ask
+}
+
+struct Passage { runs: Vec<(u64, u64)> = [], chars: Vec<u32> = [] }
+
+/// shorts_choice.text_in. Midpoints need not be monotone, even in playback order.
+priv fn passage(words: [Word], start: f64, end: f64) -> Passage {
+    let got = Passage {}
+    let inside = false
+    for i in 0..words.len() {
+        let w = words[i]
+        if start <= w.mid && w.mid < end {
+            if !got.runs.is_empty() { got.chars.push(' ') }
+            for c in w.chars { got.chars.push(c) }
+            if inside {
+                let last = got.runs.len() - 1
+                got.runs[last] = (got.runs[last].0, i + 1)
+            } else {
+                got.runs.push((i, i + 1))
+            }
+            inside = true
+        } else {
+            inside = false
+        }
+    }
+    let left: u64 = 0
+    let right = got.chars.len()
+    while left < right && rushes_kernels.letters.is_space(got.chars[left]) { left += 1 }
+    while right > left && rushes_kernels.letters.is_space(got.chars[right - 1]) { right -= 1 }
+    if left > 0 || right < got.chars.len() { got.chars = got.chars.slice(left, right) }
+    got
+}
+
+struct Span {
+    sentence: u64, start: f64, end: f64, runs: Vec<(u64, u64)>, chars: Vec<u32>
+    words: u64, skip: bool, hook: bool, stop: bool
+}
+
+priv fn spans(ask: Ask) -> Vec<Span> fails { rushes_kernels.reader.Unsupported } {
+    let found: Vec<Span> = []
+    let size: u64 = 0
+    for s in ask.sentences {
+        let .Some(a) = rushes_kernels.timeline.placed(ask.pieces, s.start) else { continue }
+        let .Some(b) = rushes_kernels.timeline.placed(ask.pieces, s.end) else { continue }
+        let start = rushes_kernels.python.rounded(a, 3)
+        let end = rushes_kernels.python.rounded(b, 3)
+        let text = passage(ask.words, start, end)
+        size += text.chars.len() + text.runs.len() * 4
+        if size > 16000000 { fail rushes_kernels.reader.Unsupported {} }
+        let words = rushes_kernels.letters.word_count(text.chars)
+        let chars = rushes_kernels.short_words.folded(text.chars)
+        let skip = rushes_kernels.short_words.connective(chars)
+        let hook = rushes_kernels.short_words.hook(chars)
+        let stop = !chars.is_empty() && (chars[chars.len() - 1] == '.' || chars[chars.len() - 1] == '!')
+        found.push(Span { sentence: s.index, start, end, runs: text.runs, chars, words, skip, hook, stop })
+    }
+    found
+}
+
+@derive(Copy)
+struct Window { first: u64, last: u64, duration: f64, score: f64 }
+
+/// A candidate includes every contained span, even for duplicate times or reordered material. A single
+/// space joins each pair of texts, including empty ones, so a phrase may span two sentences.
+priv fn score(rows: [Span], first: u64, last: u64, bonus: bool, mut text: Vec<u32>) -> f64 {
+    text.clear()
+    let words: u64 = 0
+    let any = false
+    for s in rows {
+        if rows[first].start <= s.start && s.end <= rows[last].end {
+            if any { text.push(' ') }
+            for c in s.chars { text.push(c) }
+            any = true
+            words += s.words
+        }
+    }
+    let (fills, refs) = rushes_kernels.short_words.counts(text)
+    let fill = fills.to_f64() / std.num.max(words, 1u64).to_f64()
+    let hook = if rows[first].hook { 2.0 } else { 1.0 }
+    let value = hook + (1.0 - fill * 5.0) - 0.3 * refs.to_f64() + if bonus { 0.5 } else { 0.0 }
+    rushes_kernels.python.rounded(value, 3)
+}
+
+priv fn order(a: f64, b: f64) -> std.Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+priv fn winners(ask: Ask, rows: [Span]) -> Vec<Window> fails { rushes_kernels.reader.Unsupported } {
+    let mid = (ask.low + ask.high) / 2.0
+    let text: Vec<u32> = []
+    let candidates: Vec<Window> = []
+    for i in 0..rows.len() {
+        if rows[i].skip { continue }
+        for j in i..rows.len() {
+            let dur = rows[j].end - rows[i].start
+            if dur > ask.high { break }
+            if dur < ask.low || !rows[j].stop { continue }
+            if candidates.len() >= 500000 { fail rushes_kernels.reader.Unsupported {} }
+            let bonus = mid - 10.0 <= dur && dur <= mid + 10.0
+            let value = score(rows, i, j, bonus, mut text)
+            candidates.push(Window { first: i, last: j, duration: dur, score: value })
+        }
+    }
+    rushes_kernels.stable.descending(mut candidates, { a, b => order(a.score, b.score) })
+    let picked: Vec<Window> = []
+    for c in candidates {
+        let free = for other in picked {
+            if rows[c.last].end > rows[other.first].start && rows[c.first].start < rows[other.last].end { break false }
+        } else { true }
+        if free { picked.push(c) }
+        if picked.len().to_i64() == ask.count { break }
+    }
+    picked.sort_by { a, b => order(rows[a.first].start, rows[b.first].start) }
+    picked
+}
+
+priv fn times(mut out: std.bytes.Bytes, a: f64, b: f64) {
+    let pair = ","
+    std.text.push_f64_shortest(mut pair, a)
+    pair.push(",")
+    std.text.push_f64_shortest(mut pair, b)
+    out.push_str(pair)
+}
+
+priv fn ranges(mut out: std.bytes.Bytes, runs: [(u64, u64)]) {
+    out.push_str(",[")
+    for i in 0..runs.len() {
+        if i > 0 { out.push_byte(',') }
+        out.push_u64(runs[i].0)
+        out.push_byte(',')
+        out.push_u64(runs[i].1)
+    }
+    out.push_byte(']')
+}
+
+/// [sentence position, start, end, word ranges] and [first span, last span, duration, score, word ranges, title slices].
+pub fn short_windows(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    let ask = read(json)?
+    let rows = spans(ask)?
+    let wins = winners(ask, rows)?
+    let out = std.bytes.Bytes.new()
+    out.push_str("[[")
+    for s in rows {
+        if out.len() > 2 { out.push_byte(',') }
+        out.push_byte('[')
+        out.push_u64(s.sentence)
+        times(mut out, s.start, s.end)
+        ranges(mut out, s.runs)
+        out.push_byte(']')
+    }
+    out.push_str("],[")
+    for i in 0..wins.len() {
+        let w = wins[i]
+        let text = passage(ask.words, rows[w.first].start, rows[w.last].end)
+        let (prefix, a, b) = rushes_kernels.short_words.title(text.chars)
+        if i > 0 { out.push_byte(',') }
+        out.push_byte('[')
+        out.push_u64(w.first)
+        out.push_byte(',')
+        out.push_u64(w.last)
+        times(mut out, rushes_kernels.python.rounded(w.duration, 2), w.score)
+        ranges(mut out, text.runs)
+        for n in [prefix, a, b] {
+            out.push_byte(',')
+            out.push_u64(n)
+        }
+        out.push_byte(']')
+    }
+    out.push_str("]]")
+    out
+}

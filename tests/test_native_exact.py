@@ -605,6 +605,7 @@ def test_no_key_names_the_exact_functions():
     assert "rushes.timeline" in names and not [n for n in names if n.startswith("rushes.native")]
     assert "rushes.native.exact" not in fingerprint_modules("rushes.stages.transcribe")
     assert not [n for n in fingerprint_modules("rushes.layout") if n.startswith("rushes.native")]
+    assert "rushes.native.exact" not in fingerprint_modules("rushes.stages.shorts")
 
 
 def _layout_case(lengths, fps, config, cues=None, bad=(), pins=()):
@@ -875,3 +876,482 @@ def test_layout_auto_artifact_bytes(ctx_factory, tmp_path, monkeypatch):
     monkeypatch.setattr("rushes.layout._layout_auto_python", lambda *_: pytest.fail("fell back to Python"))
     same(_run_layout(ctx), want)
     assert ctx.w("layout.json").read_bytes() == data
+
+
+def _random_section(rng):
+    from rushes.direct.select import Evidence, Redundant, Requires, Section, TakeGroup, Unit
+
+    n = rng.randrange(10)
+    names = [f"節{i}" for i in range(n)]
+    units = tuple(
+        Unit(name, i // 2, (i,), rng.randrange(4), rng.randrange(-3, 4), rng.choice([None] * 5 + ["drop", "keep"]))
+        for i, name in enumerate(names)
+    )
+    rels = []
+    if n > 1:
+        for _ in range(rng.randrange(7)):
+            a, b = rng.sample(names, 2)
+            rels.append(rng.choice([Requires(a, b), Redundant(a, b, rng.randint(1, 6)), Evidence(a, b, rng.randrange(4))]))
+        if rng.randrange(2):
+            order = rng.sample(names, n)
+            rels.append(
+                TakeGroup(tuple(tuple(order[i : i + 2]) for i in range(0, n, 2)) if n > 2 else ((order[0],), (order[1],)))
+            )
+    lo = rng.choice([None, rng.randrange(15)])
+    return Section(units, tuple(rels), lo, rng.choice([None, rng.randrange(lo or 0, 18)]))
+
+
+@built
+def test_select_sections_matches_every_label_and_the_oracle(monkeypatch):
+    from rushes.direct.select import MAX_LABELS, check, rank, select
+    from rushes.direct.select.oracle import brute_force
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    rng = random.Random(151)
+    left = exhausted = 0
+    for _ in range(600):
+        section = _random_section(rng)
+        oracle = brute_force(section)
+        for limit in (1, 2, MAX_LABELS):
+            want = select([section], max_labels=limit)
+            got = exact.select_sections([section], max_labels=limit)
+            if oracle.status == "infeasible":
+                assert got is None and want.choices[0].status == "infeasible"
+                left += 1
+                continue
+            same(got, want)
+            choice = got.choices[0]
+            assert not check(section, choice.keep)
+            if choice.status == "optimal":
+                assert choice.keep == oracle.keep
+            else:
+                assert limit < MAX_LABELS and rank(section, choice.keep) <= rank(section, oracle.keep)
+                exhausted += 1
+    assert 0 < left < 300 and exhausted > 500
+
+
+@built
+def test_select_sections_full_size(monkeypatch):
+    from rushes.direct.select import select
+
+    from .test_select_oracle import _named_20
+    from .test_select_search import realistic
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    for sections in ([], [_named_20()], *(realistic(seed) for seed in range(3))):
+        same(exact.select_sections(sections), select(sections))
+
+
+@built
+def test_select_sections_cp_sat(monkeypatch):
+    pytest.importorskip("ortools")
+    from .select_cpsat import best
+    from .test_select_search import realistic
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    for seed in range(3):
+        sections = realistic(seed)
+        got = exact.select_sections(sections)
+        assert got is not None
+        for sec, c in zip(sections, got.choices, strict=True):
+            assert (c.distance, c.objective) == best(sec)
+
+
+@built
+def test_select_sections_wide_ties_and_cross_section_drops(monkeypatch):
+    from rushes.direct.select import Evidence, Redundant, Requires, Section, Unit, select
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    for n in (63, 64, 65, 128, 129, 511, 512):
+        units = tuple(Unit(str(i), i, (i,), 1, 0) for i in range(n))
+        rels = (Requires(str(n - 1), "0"), Evidence("1", str(n - 1), 0), Redundant("0", str(n - 2), 3))
+        sec = Section(units, rels, 3, 3)
+        for limit in (1, 2, 200_000):
+            same(exact.select_sections([sec], max_labels=limit), select([sec], max_labels=limit))
+        assert exact.select_sections([sec]).choices[0].keep == (True,) * 3 + (False,) * (n - 3)
+    # The surviving label must remember positions on both sides of each 64-bit boundary.
+    for i in range(64, 512, 64):
+        units = tuple(Unit(str(k), k, (), 1, -1, "keep" if k == i + 1 else None) for k in range(i + 2))
+        sec = Section(units, (Requires(str(i + 1), str(i)), Requires(str(i), str(i - 1))))
+        got = exact.select_sections([sec], max_labels=1)
+        same(got, select([sec], max_labels=1))
+        assert got.choices[0].keep == (False,) * (i - 1) + (True,) * 3
+    a = Section((Unit("α", 8, (7, 2), 0, -1), Unit("β", 1, (3,), 1, -1)))
+    b = Section((Unit("γ", 8, (2,), 0, -1), Unit("δ", 8, (), 1, 1)))
+    got = exact.select_sections([a, b])
+    same(got, select([a, b]))
+    assert got.drop_words == (2, 2, 7) and got.drop_sentences == (1,)
+
+
+@built
+def test_select_sections_bounds_and_retry(monkeypatch):
+    from rushes.direct.select import Requires, Section, Unit, select
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    a = Unit("a", 0, (), 0, 0, "keep")
+    b = Unit("b", 1, (), 0, 0, "drop")
+    for sec in (
+        Section(tuple(Unit(str(i), i, (), 1, 0) for i in range(513))),
+        Section((replace(a, value=10**12 + 1),)),
+        Section((replace(a, ticks=1 << 80),)),
+        Section((a, b), (Requires("a", "b"),)),
+    ):
+        assert exact.select_sections([sec]) is None
+        same(
+            exact.pick("select_sections", lambda sec=sec: exact.select_sections([sec]), lambda sec=sec: select([sec])),
+            select([sec]),
+        )
+    assert exact.select_sections([Section(())], max_labels=0) is None
+    # The first pass prunes at the ceiling. The second loses the feasible prefix to the budget.
+    # The third has to restore it even though it overruns the window.
+    sec = Section((replace(a, fixed=None, value=-2, ticks=1), replace(b, fixed="keep", ticks=2)), (Requires("b", "a"),), 0, 1)
+    got = exact.select_sections([sec], max_labels=1)
+    same(got, select([sec], max_labels=1))
+    assert (got.choices[0].status, got.choices[0].labels) == ("exhausted", 10)
+    assert native.text("select_sections", b"[1,[[null,null,[],[]]]]", 1) == b'[[["",false,0,0,0,1]],[],[]]'
+
+
+def test_selector_oracle_and_checks_never_load_the_library(monkeypatch):
+    from rushes.direct.select import Section, Unit, check, select
+    from rushes.direct.select.oracle import brute_force
+
+    monkeypatch.setattr(native, "_load", lambda path: pytest.fail("loaded a library"))
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    sec = Section((Unit("a", 0, (), 1, 0),))
+    assert brute_force(sec).keep == select([sec]).choices[0].keep == (True,)
+    assert check(sec, (True,)) == []
+
+
+@built
+def test_select_sections_in_the_cut(monkeypatch, tmp_path):
+    from rushes import selector
+    from rushes.stages.cut import build_edl
+
+    from .test_select_bridge import _ctx
+
+    calls = []
+
+    def record(name, data):
+        calls.append(name)
+        return native.text(name, data)
+
+    monkeypatch.setattr(exact, "text", record)
+    answers = []
+    for mode in ("off", "shadow", "auto", "only"):
+        monkeypatch.setenv("RUSHES_NATIVE", mode)
+        if mode in ("auto", "only"):
+            monkeypatch.setattr(selector, "select", lambda _: pytest.fail("fell back"))
+        ctx = _ctx(tmp_path / mode, "earned-value")
+        edl = build_edl(ctx)
+        assert not edl["reject"]
+        answers.append((edl["kept_sentences"], ctx.w("selection.json").read_bytes()))
+    assert all(a == answers[0] for a in answers)
+    assert calls == ["select_sections"] * 3 and native.differences["select_sections"] == 0.0
+
+
+@pytest.mark.parametrize("name", ["select_sections", "short_windows"])
+def test_decision_library_failures(monkeypatch, tmp_path, name):
+    class WrongVersion:
+        @staticmethod
+        def rushes_abi():
+            return native.ABI - 1
+
+    def call():
+        def compiled_call():
+            if name == "select_sections":
+                return exact.select_sections([])
+            return exact.short_windows(*_short_take(["Hello."]), 1, 3, 1)
+
+        return exact.pick(name, compiled_call, lambda: "python")
+
+    monkeypatch.setattr(native.ctypes, "CDLL", lambda path: WrongVersion())
+    for path, why in (("", "not set"), (str(tmp_path / "old"), "interface")):
+        monkeypatch.setenv("RUSHES_NATIVE_LIB", path)
+        monkeypatch.setenv("RUSHES_NATIVE", "auto")
+        assert call() == "python"
+        monkeypatch.setenv("RUSHES_NATIVE", "only")
+        with pytest.raises(native.RushesError, match=why):
+            call()
+    monkeypatch.setattr(native, "_load", lambda path: _Refuses())
+    with pytest.raises(native.RushesError, match="code 7"):
+        call()
+    monkeypatch.setenv("RUSHES_NATIVE", "auto")
+    assert call() == "python"
+
+
+def _short_take(lines, *, step=3.0):
+    end = len(lines) * step
+    piece = {"src0": 0.0, "src1": end, "out0": 0.0, "out1": end}
+    sents = [{"id": i, "t0": i * step, "t1": (i + 1) * step} for i in range(len(lines))]
+    words = [[s["t0"], s["t1"], w] for s, w in zip(sents, lines, strict=True)]
+    return {"pieces": [piece], "kept_sentences": list(range(len(lines)))}, sents, words
+
+
+def _compare_windows(*args):
+    from rushes.stages.shorts import _short_windows_python
+
+    want = _short_windows_python(*args)
+    got = exact.short_windows(*args)
+    same(got, want)
+    return got
+
+
+@built
+def test_short_windows_all_spans_and_winners(monkeypatch):
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    rng = random.Random(153)
+    tokens = [
+        "the",
+        "my",
+        "I'm",
+        "I've",
+        "here's",
+        "you",
+        "what",
+        "why",
+        "how",
+        "ı",
+        "İt",
+        "THİS",
+        "ſo",
+        "Kind of",
+        "these",
+        "that one",
+        "like",
+        "I mentioned",
+        "as I said",
+        "earlier",
+        "those",
+        "sort of",
+        "kind  of",
+        "um",
+        "uh",
+        "here",
+        "٢",
+        "𝟘",
+        "三",
+        "²",
+        "1_2",
+        "I_a",
+        "aİa",
+        "ΣΟΣ",
+        "3.14",
+        "“yes?!”",
+        "a\x1c",
+        *SAID,
+        *PIECES,
+    ]
+    wins = 0
+    for _ in range(800):
+        n = rng.randrange(16)
+        step = rng.choice([3.0, 2.675, 1.0625, 1.1875, 1.0, 0.01, 91 * 1001 / rng.choice([24000, 30000, 60000])])
+        lines = [
+            " ".join(rng.choices(tokens, k=rng.randrange(7))) + rng.choice([".", "!", "?", "", ".\n", "!\u3000", '."'])
+            for _ in range(n)
+        ]
+        doc, sents, words = _short_take(lines, step=step)
+        doc["kept_sentences"] = [i for i in range(n) if rng.randrange(5)]
+        if n:
+            end = n * step
+            split = step * rng.randrange(n)
+            if rng.randrange(2):
+                doc["pieces"] = [
+                    {"src0": 0, "src1": split, "out0": 0, "out1": split},
+                    {"src0": split, "src1": end, "out0": split, "out1": end, "split": {"s": rng.choice([0.125, -0.1, 0])}},
+                ]
+            if rng.randrange(2):
+                doc["pieces"].insert(0, {"src0": 0, "src1": end, "out0": end, "out1": 2 * end, "cold_open": True})
+            if rng.randrange(2):
+                rng.shuffle(sents)
+            if rng.randrange(2):
+                words.insert(rng.randrange(n), rng.choice(words))
+            for s in sents:
+                s["t1"] += rng.choice([0.0, 0.0, step, 1e-6, -0.5 * step])
+        _, picked = _compare_windows(doc, sents, words, rng.choice([0, 1, 2 * step]), 6 * step, rng.randrange(1, 6))
+        wins += len(picked)
+    assert wins > 500
+
+
+@built
+def test_short_windows_titles_and_scoring(monkeypatch):
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    for line in (
+        "“node.js works?!” Ask again.",
+        ".NET is alive.",
+        "... Then again!",
+        "3.14 and .5.",
+        "Do (this one.) Now.",
+        "What's ٣?!’»] Next.",
+        "日" * 89 + "!”] Next.",
+        "😀" * 89 + "  test.",
+        "My Straße.\nNext.",
+        "İa like İ mentioned earlier, uh.",
+        "Ö.Σ",
+        "שלום…",
+        "!!!",
+        "  ",
+        "Why?",
+        "３ minutes!",
+        "३a minutes!",
+        "² minutes!",
+        "𝟙 minute!",
+        "שuh",
+        "ſo what!",
+        "Į",
+        "Kind of.\n",
+    ):
+        _compare_windows(*_short_take([line]), 0, 4, 1)
+    for words in (["Why like", "I mentioned."], ["Kind", "of um."], ["Kind", "", "of um."], ["as", "ı", "ſaid."]):
+        _compare_windows(*_short_take(words), 3 * len(words), 3 * len(words), 1)
+    _, wins = _compare_windows(*_short_take(["Why."] * 6), 6, 9, 3)
+    assert [(w["from"], w["to"]) for w in wins] == [(0, 1), (2, 3), (4, 5)]
+
+
+@built
+def test_short_windows_use_the_heard_body_and_half_open_midpoints(monkeypatch):
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    doc, sents, _ = _short_take(["first", "last"], step=1.0)
+    doc["pieces"] = [
+        {"src0": 0, "src1": 1, "out0": 0, "out1": 1, "cold_open": True},
+        {"src0": 0, "src1": 1, "out0": 1, "out1": 2},
+        {"src0": 1, "src1": 2, "out0": 4, "out1": 5, "split": {"s": 0.25}},
+    ]
+    words = [[0, 1, "copy"], [0.5, 1.5, "First"], [2, 2, "between"], [1.5, 1.5, "First."], [4, 4, "Last!"], [5, 5, "outside"]]
+    spans, wins = _compare_windows(doc, sents, words, 1, 4, 2)
+    assert spans[0]["text"] == "First First." and spans[1]["t0"] == 2.0 and wins[0]["title"] == "First First"
+    doc["pieces"][2]["split"]["s"] = -0.25
+    spans, _ = _compare_windows(doc, sents, words, 1, 4, 2)
+    assert spans[1]["t0"] == 4.0
+    doc["pieces"] = [{"src0": 0, "src1": 2, "out0": -0.0, "out1": 2}]
+    spans, _ = _compare_windows(doc, sents, [], 0, 3, 1)
+    assert repr(spans[0]["t0"]) == "-0.0"
+
+
+@built
+def test_short_windows_long_take(monkeypatch):
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    _compare_windows(
+        *_short_take(["How about that?", "Like I mentioned before.", "The answer is ٣!"] * 300, step=90 * 1001 / 30000),
+        15,
+        45,
+        10,
+    )
+
+
+@built
+def test_short_windows_declines_and_retry(monkeypatch):
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    for w in ("\ud800", "\u1c89", 5, None):
+        assert exact.short_windows(*_short_take([w]), 0, 5, 1) is None
+    for value in (1e10, math.inf, 2**55, "1"):
+        doc, sents, words = _short_take(["Here."])
+        sents[0]["t0"] = value
+        assert exact.short_windows(doc, sents, words, 0, 5, 1) is None
+    assert native.text("short_windows", b"[1,2,1,[],[],[],[]]", 1) == b"[[],[]]"
+    assert native.text("short_windows", b"[1,2,1,[],[],[],[]]x") is None
+
+
+def _short_context(ctx_factory, monkeypatch):
+    from rushes.artifacts import write_artifact
+    from rushes.stages import shorts
+
+    ctx = ctx_factory(
+        **{
+            "shorts.min_s": 2,
+            "shorts.max_s": 4,
+            "shorts.count": 1,
+            "shorts.fit": "crop",
+            "shorts.target_lufs": -14,
+            "shorts.true_peak": -1,
+        }
+    )
+    edl, sents, words = _short_take(["How ٣ works.", "This one!", "Why now!"])
+    edl["pieces"][0].update(rush="main", f0=0, f1=270)
+    edl.update(
+        engine="words",
+        fps=30,
+        out_fps=30,
+        source="take.mp4",
+        runtime=9,
+        source_duration=9,
+        cut_sentences=[],
+        chapters=[],
+        reject=[],
+        warnings=[],
+    )
+    write_artifact(ctx.w("ingest.json"), "ingest", {"main": "take.mp4", "duration": 9, "width": 640, "height": 360, "fps": 30})
+    write_artifact(ctx.w("edl.json"), "edl", edl)
+    write_artifact(ctx.w("sentences.json"), "sentences", [s | {"text": "unedited"} for s in sents])
+    write_artifact(ctx.w("words.json"), "words", [{"t0": a, "t1": b, "w": w} for a, b, w in words])
+
+    def render(ctx, k, *_):
+        shorts._new(ctx, k).write_bytes(b"clip")
+        return {"file": f"short_{k}.mp4"}
+
+    monkeypatch.setattr(shorts, "short_audio", lambda *_: {"target": -14, "gain_db": 0, "lufs": -14, "true_peak": -1})
+    monkeypatch.setattr(shorts, "render_fit", render)
+    return ctx
+
+
+@built
+def test_short_windows_in_the_stage(monkeypatch, ctx_factory):
+    from rushes import shorts_choice
+    from rushes.artifacts import read_artifact
+    from rushes.stages import shorts
+
+    ctx = _short_context(ctx_factory, monkeypatch)
+    calls = []
+
+    def record(name, data):
+        calls.append(name)
+        return native.text(name, data)
+
+    monkeypatch.setattr(exact, "text", record)
+    docs = []
+    for mode in ("off", "shadow", "only", "auto"):
+        monkeypatch.setenv("RUSHES_NATIVE", mode)
+        if mode in ("auto", "only"):
+            monkeypatch.setattr(shorts, "_short_windows_python", lambda *_: pytest.fail("fell back"))
+        shorts.shorts(ctx)
+        docs.append(ctx.o("shorts.json").read_bytes())
+    assert all(d == docs[0] for d in docs)
+    assert calls == ["short_windows"] * 3 and native.differences["short_windows"] == 0.0
+    monkeypatch.setattr(native, "_load", lambda path: pytest.fail("loaded a library"))
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    [item] = read_artifact(ctx.o("shorts.json"), "shorts")
+    assert shorts_choice.verified(item, ctx.w("words.json").parent)
+    assert not shorts_choice.verified(item | {"title": "different"}, ctx.w("words.json").parent)
+
+
+def test_short_windows_manual_and_routed_stay_in_python(monkeypatch, ctx_factory):
+    from rushes.artifacts import read_artifact
+    from rushes.stages import shorts
+
+    ctx = _short_context(ctx_factory, monkeypatch)
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    monkeypatch.setattr(native, "_load", lambda path: pytest.fail("loaded a library"))
+    ctx.profile.values["llm.routing"] = "local"
+    monkeypatch.setattr(shorts.roles, "pick", lambda cfg, rows: rows[::-1])
+    shorts.shorts(ctx)
+    assert read_artifact(ctx.o("shorts.json"), "shorts")[0]["from"] == 2
+    ctx.profile.values["llm.routing"] = ""
+    (ctx.take / "edits.json").write_text(json.dumps({"schema": "rushes.edits/2", "shorts": [{"from": 1, "to": 1}]}))
+    shorts.shorts(ctx)
+    assert read_artifact(ctx.o("shorts.json"), "shorts")[0]["from"] == 1
+
+
+@built
+def test_short_windows_empty_winner_stops_before_rendering(monkeypatch, ctx_factory):
+    from rushes.artifacts import write_artifact
+    from rushes.pipeline import StageFailed
+    from rushes.stages import shorts
+
+    ctx = _short_context(ctx_factory, monkeypatch)
+    # The closing sentence starts earlier than the opener. Its words fall outside the winning window.
+    sents = [{"id": 0, "t0": 3, "t1": 4, "text": ""}, {"id": 1, "t0": 0, "t1": 6, "text": "And then."}]
+    write_artifact(ctx.w("sentences.json"), "sentences", sents)
+    write_artifact(ctx.w("words.json"), "words", [{"t0": 0, "t1": 1, "w": "And then."}])
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    monkeypatch.setattr(shorts, "_short_windows_python", lambda *_: pytest.fail("fell back"))
+    with pytest.raises(StageFailed, match="could not find the words"):
+        shorts.shorts(ctx)
