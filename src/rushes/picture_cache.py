@@ -1,9 +1,13 @@
-"""Short-lived source pixels shared within a run. No measurements or stage outputs live here."""
+"""Short-lived source pixels shared within a run. No measurements or stage outputs live here.
+
+The folder goes when the run ends. Its name holds the process, so `workfiles` removes what a stopped run left behind."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -11,6 +15,15 @@ from .cache import atomic_write, file_lock, hashes_memo, rush_hash
 
 MAX_BYTES = 128 * 1024 * 1024
 _DIGEST = hashlib.sha256().digest_size
+
+
+def _folder(work: Path) -> Path:
+    return work / "scratch" / f"pictures-source-pid{os.getpid()}-recorded"
+
+
+def clear(work: Path) -> None:
+    """The run is over: nothing of its pictures stays on disk."""
+    shutil.rmtree(_folder(work), ignore_errors=True)
 
 
 def _identity(path: Path) -> tuple:
@@ -31,7 +44,7 @@ class PictureCache:
             # Recordings already have a memoised full hash. A rendered insert is local to this work folder.
             digest = None if source.is_relative_to(work) else rush_hash(source, hashes_memo(work.parent))
             self.prefix = self.identity, digest
-            self.folder = work / "scratch" / "pictures"
+            self.folder = _folder(work)
         except OSError:
             pass
 

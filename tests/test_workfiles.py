@@ -500,3 +500,22 @@ def test_the_warning_comes_before_the_first_step_works(ctx_factory, monkeypatch)
     assert run(ctx, only=["render"])
     ((stage, text, kind),) = seen
     assert stage == "render" and kind == "warning" and re.search(r"need about \d+\.\d\d GB .* 2\.00 GB are free", text)
+
+
+def test_shared_pictures_go_with_the_run_and_after_a_stopped_one(tmp_path, monkeypatch):
+    from rushes import picture_cache
+
+    put(tmp_path / "state.json").write_text("{}")  # a run has worked here
+    work = tmp_path / "work"
+    source = tmp_path / "recording.mp4"
+    source.write_bytes(b"recording")
+    store = picture_cache.PictureCache(work, source)
+    key = store.key("frames", 1, 2)
+    store.save([(key, b"pixels")])
+    assert store.read(key, 100) == b"pixels"
+    [folder] = (work / "scratch").iterdir()
+    assert not WF.leftovers(tmp_path)  # this process is alive
+    monkeypatch.setattr(WF, "_pid_alive", lambda pid: False)
+    assert [i.path for i in WF.leftovers(tmp_path)] == [folder]
+    picture_cache.clear(work)
+    assert not folder.exists() and store.read(key, 100) is None

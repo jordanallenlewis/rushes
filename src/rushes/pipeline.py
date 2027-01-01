@@ -2667,4 +2667,5 @@ def _run(
                         log(f"WARNING: utilization report disabled while writing ({type(e).__name__}: {e})")
                         ctx._shared["utilization_warning"] = True
             ctx._shared.pop("utilization_recorder", None)
+        importlib.import_module(".picture_cache", __package__).clear(ctx.work)
         ctx.events.end_run(ok, ctx.failed)
