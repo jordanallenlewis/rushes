@@ -1,0 +1,9 @@
+namespace rushes_kernels.type_layout
+
+test "a tie keeps a name together even in a narrow room" {
+    let row = "[2,1,0.23,true,0,false]"
+    provide { Math } {
+        let got = layouts("[true,[[[$row,$row],[[4.23,5,2]]]]]")?
+        assert got.to_str()? == "[[[1.0,4.23,1.0,2]]]"
+    }
+}

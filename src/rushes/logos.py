@@ -111,7 +111,9 @@ def _needs_capital(phrase: str) -> bool:
     return len(words) == 1 and words[0].replace("'", "").isalpha() and _big(words[0])
 
 
-def mentions(words: list[list], logos: list[dict], missed: dict[str, str] | None = None) -> dict[str, list[tuple[float, str]]]:
+def mentions(
+    words: list[list], logos: list[dict], missed: dict[str, str] | None = None, *, _matches: dict | None = None
+) -> dict[str, list[tuple[float, str]]]:
     """Name -> every ``(output time, the words)`` it is said at, in order. ``words``: ``[[t0, t1, text]]`` of the edit. Where
     one name begins or holds another ("Tern", "Tern Desk"), the longer one is meant. A name does not run over the end of a
     sentence, unless it has a full stop of its own. A name of one word is meant only with its capital letter; one that begins
@@ -134,7 +136,7 @@ def mentions(words: list[list], logos: list[dict], missed: dict[str, str] | None
                 n = len(want)
                 hits += [
                     (k, k + n, logo["name"], phrase)
-                    for k in range(len(tokens) - n + 1)
+                    for k in (range(len(tokens) - n + 1) if _matches is None else _matches[phrase])
                     if tokens[k : k + n] == want
                     and (re.search(r"[.?!]", phrase) or not any(end for _, _, end in said[k : k + n - 1]))
                 ]

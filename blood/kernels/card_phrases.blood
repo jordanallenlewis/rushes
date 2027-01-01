@@ -1,0 +1,42 @@
+namespace rushes_kernels.planning
+
+/// First attempt for every sentence, before the type is measured.
+pub fn card_phrases(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    if json.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let carry = r.flag()?
+    let groups = r.groups(8)?
+    let limit = r.count()?
+    let counts = Map.new<str, u64>()
+    let top: u64 = 1
+    let rows: Vec<Sentence> = []
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let words = read_words(mut r, groups)?
+        r.end()?
+        for w in words {
+            if w.function || w.size <= 2 { continue }
+            let n = (counts.lookup(w.stem) ?? 0) + 1
+            counts.insert(w.stem.clone(), n)
+            top = std.num.max(n, top)
+        }
+        rows.push(Sentence { words })
+    }
+    r.end()?
+    if !r.p.at_end() { fail rushes_kernels.reader.Unsupported {} }
+    let out = std.bytes.Bytes.with_capacity(256)
+    out.push_byte('[')
+    for row in rows {
+        let winner: Option<Phrase> = .None
+        for i in 0..row.words.len() { consider(row.words, 0, 0, i, counts, top, 2, 5, limit, carry, mut winner) }
+        if winner.is_none() {
+            for i in 0..row.words.len() { consider(row.words, 0, 0, i, counts, top, 1, 1, limit, carry, mut winner) }
+        }
+        if out.len() > 1 { out.push_byte(',') }
+        phrase(mut out, winner, 0)
+    }
+    out.push_byte(']')
+    out
+}

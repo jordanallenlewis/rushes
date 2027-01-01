@@ -303,6 +303,11 @@ def _subscribe_points(sents: list[dict], words: list[dict], pieces: list[Piece])
             points.append({"t": end, "sid": sid})
     if points:
         return sorted(points, key=lambda p: (p["t"], p["sid"]))
+    return _word_pauses(ow, pieces)
+
+
+def _word_pauses(ow: list, pieces: list[Piece]) -> list[dict]:
+    points = []
     for i, word in enumerate(ow):
         end = float(word[1])
         if i == len(ow) - 1 or float(ow[i + 1][0]) - end >= 0.35:
@@ -311,13 +316,26 @@ def _subscribe_points(sents: list[dict], words: list[dict], pieces: list[Piece])
 
 
 def _subscribe_cue(
-    ctx: Ctx, runtime: float, pieces: list[Piece], sents: list[dict], existing: list[dict]
+    ctx: Ctx, runtime: float, pieces: list[Piece], sents: list[dict], existing: list[dict], prepared: tuple | None = None
 ) -> tuple[dict | None, str]:
     """The one subscribe cue anchor and its reason, after timing exclusions; ``None`` carries a reviewable skip reason."""
     latest = runtime - SUBSCRIBE_EDGE_GUARD - SUBSCRIBE_DUR
     if latest < SUBSCRIBE_EDGE_GUARD:
         return None, "video is too short to keep the animation outside the first and last 15 s"
-    points = [p for p in _subscribe_points(sents, _read(ctx, "words", []), pieces) if SUBSCRIBE_EDGE_GUARD <= p["t"] <= latest]
+    if prepared is not None and prepared[0]:
+        ow, timing = prepared
+        points = [
+            {"t": b, "sid": int(s["id"])}
+            for s in sents
+            for a, b, pause in [timing[id(s)]]
+            if a is not None and b is not None and pause
+        ]
+        points.sort(key=lambda p: (p["t"], p["sid"]))
+        if not points:
+            points = _word_pauses(ow, pieces)
+    else:
+        points = _subscribe_points(sents, _read(ctx, "words", []), pieces)
+    points = [p for p in points if SUBSCRIBE_EDGE_GUARD <= p["t"] <= latest]
     if not points:
         return None, "no sentence end or pause is clear of the first and last 15 s"
 
@@ -453,7 +471,24 @@ def _as_asked(ctx: Ctx, card: dict | None) -> dict:
     return {**card_template(ctx, card["kind"], **text), **text} if card else {}
 
 
-def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
+def _cue_data(words: list[dict], pieces: list[Piece], phrases: list[str], sents: list[dict]) -> tuple:
+    """The playback order and mentions used by every cue, including the pauses used for a subscription."""
+    from ..native.cards import cue_words
+    from ..native.exact import pick
+
+    def python() -> tuple:
+        ow = words_in_pieces(words, pieces)
+        times = []
+        for s in sents:
+            a, b = to_output(pieces, float(s["t0"])), to_output(pieces, float(s["t1"]))
+            following = next((w[0] for w in ow if b is not None and w[0] >= b - 1e-9), None)
+            times.append((a, b, following is None or following - b >= 0.35))
+        return ow, {p: _phrase_times(ow, p) for p in phrases}, times
+
+    return pick("cue_words", lambda: cue_words(words, pieces, phrases, sents), python, strict=True)
+
+
+def _cues(ctx: Ctx, *, batch: bool = False) -> tuple[list[dict], list[dict]]:
     edl = read_artifact(ctx.w("edl.json"), "edl")
     fps = output_fps(edl)
     runtime = float(edl["runtime"])
@@ -464,12 +499,38 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
     skipped: list[dict] = []
     edits = ctx.edits() if (ctx.take / "edits.json").exists() else {}
     overrides = edits.get("graphics") or []
-    ow = words_in_pieces(_read(ctx, "words", []), pieces)
+    words = _read(ctx, "words", [])
     sents = _read(ctx, "sentences", [])
     lead = int(ctx.p("cut.voice_lead_frames", 0))
     brand_templates = _brand_templates(ctx)
     board = _board_cards(ctx, edl, fps)  # with an approved storyboard its cards, and no others of their kinds
     extra = bool(ctx.p("graphics.enabled", False))  # what the storyboard does not show follows the profile
+    timing = {}
+    if batch:
+        requested = []
+        if extra and ctx.p("graphics.link_cards", False):
+            requested.extend(ctx.p("graphics.links") or {})
+        if board is None:
+            requested.extend(p for p, co in (ctx.p("graphics.callouts") or {}).items() if (co or {}).get("at") is None)
+        if extra:
+            requested.extend(ctx.p("graphics.quotes") or {})
+        ow, hits, stamps = _cue_data(words, pieces, list(dict.fromkeys(requested)), sents)
+        timing = {id(s): stamp for s, stamp in zip(sents, stamps, strict=True)}
+    else:
+        ow, hits = words_in_pieces(words, pieces), {}
+
+    def sentence_start(s: dict) -> float | None:
+        return timing[id(s)][0] if timing else to_output(pieces, float(s["t0"]))
+
+    def holds(s: dict, t: float) -> bool:
+        if not timing:
+            return _sentence_holds(s, pieces, t)
+        a, b, _ = timing[id(s)]
+        return a is not None and b is not None and a - 1e-6 <= t <= b + 1e-6
+
+    def mentions_of(phrase: str) -> list[float]:
+        return hits[phrase] if batch else _phrase_times(ow, phrase)
+
     changes = {card["key"]: card["edit"] for group in (board or {}).values() for card in group}
     ask: dict[str, Any] = {}
 
@@ -630,7 +691,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
     if extra and lt.get("template") and lt.get("at", "first_sentence") in ("first_sentence", "after_title"):
         title = lt.get("title") or ctx.p("brand_values.name") or ""
         after = title_end if lt.get("at") == "after_title" else 0.0
-        starts = [(t, int(s["id"])) for s in sents if (t := to_output(pieces, float(s["t0"]))) is not None and t >= after - 1e-6]
+        starts = [(t, int(s["id"])) for s in sents if (t := sentence_start(s)) is not None and t >= after - 1e-6]
         first = min(starts, default=None)
         if not title:
             skipped.append({"kind": "lower-third", "reason": "no title (graphics.lower_third.title or brand name)"})
@@ -660,7 +721,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
 
     links = ctx.p("graphics.links") or {}
     if extra and ctx.p("graphics.link_cards", False) and links:
-        mentions = sorted((t, phrase) for phrase in links for t in _phrase_times(ow, phrase))
+        mentions = sorted((t, phrase) for phrase in links for t in mentions_of(phrase))
         gap, last, shown = float(ctx.p("graphics.min_gap", 20.0)), None, set()
         for t, phrase in mentions:
             if phrase in shown or (last is not None and t - last < gap):
@@ -703,7 +764,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
                     add(kind, template, params, t_out, f"callout {phrase!r} at {at:g} s", {"t": round(at, 6)},
                         cue_hold=float(ch) if ch else None)  # fmt: skip
                 continue
-            times = _phrase_times(ow, phrase)
+            times = mentions_of(phrase)
             for t in times:
                 src = to_take(pieces, t)
                 anchor = {"t": round(src, 6)} if src is not None else None
@@ -718,14 +779,14 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         q = q or {}
         template = str(q.get("template") or f"quote-card/{style}")
         kind = template.split("/", 1)[0]
-        times = _phrase_times(ow, phrase)
+        times = mentions_of(phrase)
         if not times:
             skipped.append({"kind": kind, "reason": f"quote {phrase!r}: never said in the edit"})
             continue
         n = int(((load_spec(resolve(template)).get("params") or {}).get("title") or {}).get("maxLength") or 0)
         qh = q.get("hold")
         for t in times:
-            sent = next((s for s in sents if _sentence_holds(s, pieces, t)), None)
+            sent = next((s for s in sents if holds(s, t)), None)
             if sent is None:
                 continue
             sid, title = int(sent["id"]), str(q.get("title") or "").strip() or str(sent.get("text") or "").strip()
@@ -797,7 +858,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
     if extra and ctx.p("graphics.subscribe", False) and not any(c["kind"] == "subscribe" for c in out):
         kept = {int(sid) for sid in edl.get("kept_sentences") or []}
         subscribe_sents = [s for s in sents if int(s["id"]) in kept] if "kept_sentences" in edl else sents
-        picked, why = _subscribe_cue(ctx, runtime, pieces, subscribe_sents, out)
+        picked, why = _subscribe_cue(ctx, runtime, pieces, subscribe_sents, out, (ow, timing) if batch else None)
         if picked is None:
             skipped.append({"kind": "subscribe", "reason": why})
         else:
@@ -807,7 +868,7 @@ def _cues(ctx: Ctx) -> tuple[list[dict], list[dict]]:
         a.get("plugin_phrases") or a.get("kind") == "phrase-card" for a in pins.asks(ctx, "graphics")
     )
     if not explicit and extra and ctx.p("graphics.phrase_cards", False):
-        _phrase_cards(ctx, add, out, skipped, edl, ow, sents, pieces, f"phrase-card/{style}", opening)
+        _phrase_cards(ctx, add, out, skipped, edl, ow, sents, pieces, f"phrase-card/{style}", opening, timing)
 
     out.sort(key=lambda c: (c["f0"], c["kind"]))
     for i, c in enumerate(out):
@@ -826,6 +887,7 @@ def _phrase_cards(
     pieces: list[Piece],
     template: str,
     opening: float,
+    timing: dict | None = None,
 ) -> None:
     """One spoken-phrase card per section (``graphics.phrase_cards``, `rushes.phrase_cards`): the key phrase of its most
     salient kept sentence, its word groups timed to the spoken words. A phrase whose window meets another card waits for
@@ -859,10 +921,25 @@ def _phrase_cards(
     )
     kept = {int(x) for x in edl.get("kept_sentences") or []} if "kept_sentences" in edl else None
     scores = _salience(ctx)
-    tf = frequencies([str(s.get("text", "")) for s in sents])
+    lines = [str(s.get("text", "")) for s in sents]
+    tf = None
+    picks = {}
+    if timing:
+        from ..native.cards import card_phrases
+        from ..native.exact import pick
+
+        def python() -> list:
+            nonlocal tf
+            tf = frequencies(lines)
+            return [PC.candidate(line, max_chars, tf) for line in lines]
+
+        choices = pick("card_phrases", lambda: card_phrases(lines, max_chars), python, strict=True)
+        picks = {id(s): ph for s, ph in zip(sents, choices, strict=True)}
+    else:
+        tf = frequencies(lines)
     timed = []
     for s in sents:
-        t0, t1 = to_output(pieces, float(s["t0"])), to_output(pieces, float(s["t1"]))
+        t0, t1 = timing[id(s)][:2] if timing else (to_output(pieces, float(s["t0"])), to_output(pieces, float(s["t1"])))
         if (kept is None or int(s["id"]) in kept) and t0 is not None and t1 is not None:
             timed.append((t0, t1, s))
     for n, (a, b) in enumerate(PC.sections(edl.get("chapters") or [], float(edl["runtime"]), opening), 1):
@@ -872,8 +949,10 @@ def _phrase_cards(
             sid = int(s["id"])
             ws = [w for w in ow if t0 - 1e-3 <= float(w[0]) <= t1 + 1e-3]
             sentence = str(s.get("text", ""))
-            ph = PC.candidate(sentence, max_chars, tf)
+            ph = picks[id(s)] if picks else PC.candidate(sentence, max_chars, tf)
             while ph and face and face.getlength(ph.text) > available:
+                if tf is None:
+                    tf = frequencies(lines)
                 ph = PC.candidate(sentence, len(ph.text) - 1, tf)
             idx = PC.locate(ws, ph.words) if ph else None
             if idx is None:
@@ -972,7 +1051,14 @@ def place(
 
 
 def _faces(
-    ana: dict, pieces: list[Piece], out0: float, out1: float, segs: list | None = None, *, held: bool = False
+    ana: dict,
+    pieces: list[Piece],
+    out0: float,
+    out1: float,
+    segs: list | None = None,
+    *,
+    held: bool = False,
+    samples: list | None = None,
 ) -> list[tuple]:
     """Face boxes of the main rush shown between output times ``out0`` and ``out1`` (analyze face track); ``segs``,
     the base picture's camera moves, put each box where the moved frame shows it."""
@@ -982,7 +1068,7 @@ def _faces(
     if held and pieces and out1 > pieces[-1].out1:
         start = min(start, pieces[-1].out1 - 1 / float(ana.get("fps") or 1))
     boxes = []
-    for s in rush.get("faces") or []:
+    for s in (rush.get("faces") or []) if samples is None else samples:
         if not s.get("box"):
             continue
         t = to_output(pieces, float(s["t"]))
@@ -998,6 +1084,44 @@ def _faces(
                     continue
         boxes.append(tuple(box))
     return boxes
+
+
+def _face_plan(ana: dict, pieces: list[Piece], cues: list[dict], segs: list) -> dict[str, list[tuple]]:
+    """Select the observations once for all initial placements. A shorter retry still checks its own interval."""
+    from ..native.cards import face_windows
+    from ..native.exact import pick
+
+    def boxes(samples: list | None = None) -> dict[str, list[tuple]]:
+        return {
+            c["id"]: _faces(
+                ana,
+                pieces,
+                c["out0"],
+                c["out1"],
+                segs,
+                held=c["kind"] == "end-card",
+                samples=None if samples is None else samples[i],
+            )
+            for i, c in enumerate(cues)
+        }
+
+    def compiled() -> dict[str, list[tuple]] | None:
+        rush = (ana.get("rushes") or {}).get("main") or {}
+        faces = [s for s in rush.get("faces") or [] if s.get("box")]
+        # The end card may begin on a hold. Widen the search to include the last shot.
+        windows = [
+            (
+                min(c["out0"], pieces[-1].out1 - 1 / float(ana.get("fps") or 1))
+                if pieces and c["kind"] == "end-card" and c["out1"] > pieces[-1].out1
+                else c["out0"],
+                c["out1"],
+            )
+            for c in cues
+        ]
+        selected = face_windows(faces, windows, pieces)
+        return None if selected is None else boxes(selected)
+
+    return pick("face_windows", compiled, boxes, strict=True)
 
 
 # ------------------------------------------------------------------------------------------------- the stage
@@ -1311,9 +1435,16 @@ def _logos(ctx: Ctx) -> dict:
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
     overrides = (ctx.edits() if (ctx.take / "edits.json").exists() else {}).get("graphics") or []
     logos = LG.registered(ctx.p("graphics.logos"), _logo_home(ctx))
-    heard = words_in_pieces(_read(ctx, "words", []), pieces)
-    missed: dict[str, str] = {}
-    said = LG.mentions(heard, logos, missed)
+    from ..native.cards import logo_mentions
+    from ..native.exact import mode, pick
+
+    words = _read(ctx, "words", [])
+
+    def python() -> tuple:
+        missed: dict[str, str] = {}
+        return LG.mentions(words_in_pieces(words, pieces), logos, missed), missed
+
+    said, missed = pick("logo_mentions", lambda: logo_mentions(words, pieces, logos), python, strict=True)
     segs, band = load_segments(ctx), reserved(ctx, "graphics")
     text = _BrollText(ctx) if ctx.p("graphics.avoid_text", True) else None
     registered = overlays.floating(overlays.load(ctx, owners={"graphics"}))
@@ -1328,6 +1459,21 @@ def _logos(ctx: Ctx) -> dict:
         log(f"{'WARNING: ' if fix else ''}graphics: logo {logo['name']!r} not shown: {why}")
         if fix:
             ctx.events.notice("warning", f"graphics: the logo of {logo['name']} is not shown: {why}", fix=fix)
+
+    def interval(t: float) -> tuple[int, int, float, float]:
+        f0 = math.ceil(t * fps - 1e-6)
+        f1 = min(round(runtime * fps), f0 + round(float(ctx.p("graphics.logo_hold", 3.0)) * fps))
+        return f0, f1, round(f0 / fps, _NDIGITS), round(f1 / fps, _NDIGITS)
+
+    face_plan = None
+    if mode() != "off":
+        times = {str(t): t for rows in said.values() for t, _ in rows}
+        windows = []
+        for key, t in times.items():
+            _, _, start, end = interval(t)
+            windows.append(dict(id=key, kind=LG.KIND, out0=start, out1=end))
+        if windows:
+            face_plan = _face_plan(_read(ctx, "analysis", {}), pieces, windows, segs)
 
     for logo in sorted(logos, key=lambda x: said[x["name"]][:1] or [(math.inf, "")]):
         rows = said[logo["name"]]
@@ -1348,9 +1494,7 @@ def _logos(ctx: Ctx) -> dict:
             continue
         w, h, why = plate.width / W, plate.height / H, ""
         for t, phrase in rows:
-            f0 = math.ceil(t * fps - 1e-6)
-            f1 = min(round(runtime * fps), f0 + round(float(ctx.p("graphics.logo_hold", 3.0)) * fps))
-            out0, out1 = round(f0 / fps, _NDIGITS), round(f1 / fps, _NDIGITS)
+            f0, f1, out0, out1 = interval(t)
             src = to_take(pieces, t)
             if (_override(overrides, LG.KIND, {"t": round(src, 6)} if src is not None else None) or {}).get("hide"):
                 why = "you took it out in Review"
@@ -1358,8 +1502,10 @@ def _logos(ctx: Ctx) -> dict:
             if f1 - f0 < round(LG.MIN_S * fps):
                 why = why or "the video ends right after its name"
                 continue
-            faces = [(x - FACE_PAD, y - FACE_PAD, a + 2 * FACE_PAD, b + 2 * FACE_PAD) for x, y, a, b in
-                     _faces(_read(ctx, "analysis", {}), pieces, out0, out1, segs)]  # fmt: skip
+            boxes_here = (
+                face_plan[str(t)] if face_plan is not None else _faces(_read(ctx, "analysis", {}), pieces, out0, out1, segs)
+            )
+            faces = [(x - FACE_PAD, y - FACE_PAD, a + 2 * FACE_PAD, b + 2 * FACE_PAD) for x, y, a, b in boxes_here]
             others = _overlay_boxes(ctx, out0, out1) + [b for a, z, b in taken if a < out1 and out0 < z]
             others += [b for _, _, b in text.blocks(out0, out1)] if text is not None else []
             box = None
@@ -1531,7 +1677,9 @@ def _cards(ctx: Ctx) -> dict:
     pieces = from_dicts(edl["pieces"], fps)
     edit_frames = round(float(edl["runtime"]) * fps)
     W, H = int(ctx.p("render.width")), int(ctx.p("render.height"))
-    todo, skipped = _cues(ctx)
+    from ..native.exact import mode
+
+    todo, skipped = _cues(ctx, batch=mode() != "off")
     for sk in skipped:
         if str(sk.get("reason", "")).startswith("end screen: "):  # configured but not shown: say so, never silently
             msg = f"graphics: no {sk['reason']}; the video ends on its last shot"
@@ -1634,6 +1782,7 @@ def _cards(ctx: Ctx) -> dict:
 
     text = _BrollText(ctx) if any(not full_frame(c) for c in todo) else None  # B-roll text under floating cards
     track = _read(ctx, "analysis", {})  # once: every card asks for the faces under it
+    face_plan = _face_plan(track, pieces, todo, segs) if mode() != "off" else None
     default, default_face = eng, face
     making, bound = pins.Making(ctx), {}
 
@@ -1641,7 +1790,11 @@ def _cards(ctx: Ctx) -> dict:
         """Where the card goes (None: nowhere), the faces it keeps clear of, and the text under it."""
         blocks = text.blocks(c["out0"], c["out1"]) if text is not None and not full_frame(c) else []
         avoid = bool(ctx.p("graphics.avoid_text", True))
-        faces = _faces(track, pieces, c["out0"], c["out1"], segs, held=c["kind"] == "end-card")
+        faces = (
+            face_plan[c["id"]]
+            if face_plan is not None
+            else _faces(track, pieces, c["out0"], c["out1"], segs, held=c["kind"] == "end-card")
+        )
         others = _overlay_boxes(ctx, c["out0"], c["out1"])
         box = place(c, faces, others + ([b for _, _, b in blocks] if avoid else []), W, H, band, notes)
         if box is None and blocks and avoid and not c.get("plugin"):

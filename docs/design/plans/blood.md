@@ -112,6 +112,11 @@ does not change together with what it checks.
 - [x] Resolve proposed camera paths and screen changes in one pass, with another pass if the
       independent check asks for a repair. Place the presenter by gaze across each variant.
       See [camera checks](../../../blood/camera.md).
+
+- [x] Source triggers, cue timing, logo mentions, phrase choices and face samples for cards. Spoken type
+      batches repetitions, grouping, emphasis and measured line breaks. The chapter strip stays in Python.
+- [x] Render windows, visible camera curves and camera keys on the layered cut. Resource checks and
+      filter and export text stay in Python.
 - [ ] Cut and retake planning
 - [ ] Schemas and profiles
 

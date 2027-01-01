@@ -124,36 +124,50 @@ pub fn land(a: f64, b: f64, pieces: [Piece], share: f64, carry: bool) -> Option<
     .Some((rushes_kernels.python.round6(t0), rushes_kernels.python.round6(end)))
 }
 
-/// `[[start, end, word], ...]` in output time as JSON: every word with enough of it inside, run by run, so a word of a
-/// cold open comes twice. None when a time is too large for a number.
-pub fn words(ask: Ask) -> Option<std.bytes.Bytes> {
+@derive(Copy)
+pub struct Landing { index: u64, start: f64, end: f64 }
+
+/// Word positions without copying back the transcript. Keep the runs and end corrections identical for all callers.
+pub fn landings(ask: Ask, limit: u64) -> Option<Vec<Landing>> {
     let own: Vec<Piece> = Vec.with_capacity(ask.pieces.len())
     for p in ask.pieces { own.push(heard(p)) }
-    let out = std.bytes.Bytes.with_capacity(ask.words.len() * 32 + 2)
-    out.push_byte('[')
+    let rows: Vec<Landing> = []
     let from: u64 = 0
     while from < own.len() {
         let to = from + 1
         while to < own.len() && own[to].copy == own[to - 1].copy && own[to].src0 >= own[to - 1].src0 { to += 1 }
         // Several runs: each is a body of its own. One run stays what it is, also when all of it is a copy.
         if from > 0 || to < own.len() { for k in from..to { own[k].copy = false } }
-        for w in ask.words {
+        for i in 0..ask.words.len() {
+            let w = ask.words[i]
             let end = w.t1
             for k in from..to { for e in ask.ends[k] { if e.t0 == w.t0 && e.t1 == w.t1 { end = e.end } } }
             if land(w.t0, end, own.view_of()[from..to], ask.share, ask.carry) is .Some(at) {
                 if !std.f64.is_finite(at.0) || !std.f64.is_finite(at.1) { return .None }
-                if out.len() > 1 { out.push_byte(',') }
-                let line = "["
-                std.text.push_f64_shortest(mut line, at.0)
-                line.push(",")
-                std.text.push_f64_shortest(mut line, at.1)
-                line.push(",")
-                out.push_str(line)
-                std.json.push_str(mut out, w.w)
-                out.push_byte(']')
+                if rows.len() >= limit { return .None }
+                rows.push(Landing { index: i, start: at.0, end: at.1 })
             }
         }
         from = to
+    }
+    .Some(rows)
+}
+
+/// `[[start, end, word], ...]` in output time as JSON: every word with enough of it inside, run by run, so a word of a
+/// cold open comes twice. None when a time is too large for a number.
+pub fn words(ask: Ask) -> Option<std.bytes.Bytes> {
+    let .Some(rows) = landings(ask, 0xffffffffffffffff) else { return .None }
+    let out = std.bytes.Bytes.with_capacity(ask.words.len() * 32 + 2)
+    out.push_byte('[')
+    for row in rows {
+        if out.len() > 1 { out.push_byte(',') }
+        out.push_byte('[')
+        rushes_kernels.text.number(mut out, row.start)
+        out.push_byte(',')
+        rushes_kernels.text.number(mut out, row.end)
+        out.push_byte(',')
+        std.json.push_str(mut out, ask.words[row.index].w)
+        out.push_byte(']')
     }
     out.push_byte(']')
     .Some(out)
@@ -218,4 +232,12 @@ priv fn triple(mut p: std.json.Pull) -> (f64, f64, f64) fails { std.json.Bad } {
     p.next_elem_kind()?
     let c = p.read_f64()?
     (a, b, c)
+}
+
+/// A bounded positional piece, in picture time. Call heard() for the sound track.
+pub fn read_piece(mut p: std.json.Pull) -> Piece fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    let v: [f64; 6] = [0.0; 6]
+    for k in 0..6 { v[k] = rushes_kernels.reader.seconds(mut p)? }
+    let copy = rushes_kernels.fields.flag(mut p)?
+    Piece { src0: v[0], src1: v[1], out0: v[2], out1: v[3], sound0: v[4], sound1: v[5], copy }
 }

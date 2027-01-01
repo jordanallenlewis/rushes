@@ -53,6 +53,7 @@ from ..render.compose import (
     Source,
     WindowSources,
     _esc,
+    _read_span,
     compose_window,
     concat_windows,
     conform_bumper,
@@ -415,6 +416,45 @@ def _portrait(
     return (sw, sh), portrait_filters(path, 0, fps, ctx.w(RENDER_DIR) / "portrait.crop", w, h)
 
 
+def _edit_windows(runtime: float, fps: float, overlays: list[dict], intro: dict | None, edges: list[int]) -> list[Window]:
+    """Split the output before measuring how many parts can be made at once."""
+    from ..native.exact import pick
+    from ..native.render import render_windows
+
+    def python() -> list[Window]:
+        windows = _without_intro_gap(split_windows(runtime, fps, overlays), intro, fps)
+        return limit_runs(windows, edges, fps, int(MAX_RUNS))
+
+    return pick(
+        "render_windows",
+        lambda: render_windows(runtime, fps, overlays, intro_frame_range({"intro": intro}), edges, int(MAX_RUNS)),
+        python,
+        strict=True,
+    )
+
+
+def _camera_filters(sources: WindowSources, windows: list[Window]) -> dict | None:
+    """Prepare the camera expressions once per output, after resource and dissolve splits."""
+    from ..native.exact import mode, pick
+    from ..native.render import camera_runs
+    from ..render.camera import move_filter
+
+    if not sources.moves or mode() == "off":
+        return None
+    spans = [_read_span(w, sources, "base") for w in windows]
+
+    def python() -> dict:
+        filters = {}
+        for lo, hi in spans:
+            at = lo
+            for r in sources.runs("base", lo, hi):
+                filters[at, r.frames] = move_filter(sources.moves, at, r.frames)
+                at += r.frames
+        return filters
+
+    return pick("camera_runs", lambda: camera_runs(sources, spans), python, strict=True)
+
+
 def window_path(
     ctx: Ctx,
     ing: dict,
@@ -525,9 +565,7 @@ def window_path(
     blur = redact_mod.as_windows(boxes, *sources.src_size)
     sources.redact = {str(o["id"]): o for o in blur}
     intro_decision = edl.get("intro")
-    windows = split_windows(float(edl["runtime"]), fps, [*overlays, *blur])
-    windows = _without_intro_gap(windows, intro_decision, fps)
-    windows = limit_runs(windows, [p.f0 for p in pieces], fps, int(MAX_RUNS))  # bounded decoders per window
+    windows = _edit_windows(float(edl["runtime"]), fps, [*overlays, *blur], intro_decision, [p.f0 for p in pieces])
     selected = None
     if frame_range is not None:
         lo, hi = (int(value) for value in frame_range)
@@ -564,8 +602,10 @@ def window_path(
         ctx.events.notice("notice", f"{text}. Converted once with a video program it is faster.")
     todo = several.plan(ctx, windows, sources, read_mb, gap_s)
     windows = todo.windows  # the long ones in parts
+    sources.move_filters = _camera_filters(sources, windows)
     # windows are most of the work; the delivery encode is the last fifth
     parts = several.compose_all(ctx, todo, sources, ass, enc, rd, (0.0, 0.8))
+    sources.move_filters = None  # the held tail has its own source runs
     mix = master_audio(ctx)
     timeline_frames = round(float(edl["runtime"]) * f)
     spans: list[list[int]] = []

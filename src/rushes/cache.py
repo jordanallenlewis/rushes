@@ -58,6 +58,8 @@ _CODE_FINGERPRINT_EXCLUDE = frozenset(
         "rushes.native.highlights",
         "rushes.native.recording",
         "rushes.native.camera",
+        "rushes.native.cards",
+        "rushes.native.render",
         "rushes.native.exact",  # compiled functions with Python's own answers, to the last bit: who gave one changes nothing
         "rushes.native.v2",  # exact picture reconstruction
         "rushes.native.transcript",

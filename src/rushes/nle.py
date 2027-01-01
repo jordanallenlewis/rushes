@@ -143,16 +143,31 @@ def _cut(ctx: Ctx, edl: dict, ing: dict, fps: float, off: int) -> list[Clip]:
     return sorted(out, key=lambda c: c.start)
 
 
-def _moves(ctx: Ctx, cut: list[Clip], off: int) -> int:
+def _moves(ctx: Ctx, cut: list[Clip], off: int, *, batch: bool = False) -> int:
     """Sample each camera move onto the V1 clips it spans as (clip frame, scale, centre x, centre y) keyframes."""
     from .render.moves_io import load_segments  # noqa: PLC0415
 
     segs = load_segments(ctx)
+    if batch and segs:
+        from .native.exact import pick
+        from .native.render import nle_keys
+
+        keys = pick("nle_keys", lambda: nle_keys(cut, segs, off, KEY_STEP), lambda: _keyframes(cut, segs, off), strict=True)
+    else:
+        keys = _keyframes(cut, segs, off)
+    for c, row in zip(cut, keys, strict=True):
+        c.keyframes[:] = row
+    return len(segs)
+
+
+def _keyframes(cut: list[Clip], segs: list, off: int) -> list:
+    out = [list(c.keyframes) for c in cut]
 
     def key(f: int, value: tuple[float, float, float]) -> None:
-        c = next((c for c in cut if c.start <= off + f < c.end and "piece" in c.meta), None)
-        if c is not None:
-            c.keyframes.append((off + f - c.start, *(round(v, 5) for v in value)))
+        for i, c in enumerate(cut):
+            if c.start <= off + f < c.end and "piece" in c.meta:
+                out[i].append((off + f - c.start, *(round(v, 5) for v in value)))
+                break
 
     for s in segs:
         for f in sorted({*range(s.f0, s.f1, KEY_STEP), s.f1 - 1}):
@@ -160,9 +175,7 @@ def _moves(ctx: Ctx, cut: list[Clip], off: int) -> int:
         for f in (s.f0 - 1, s.f1):  # outside a move the picture is at rest: NLEs would hold the last keyframe
             if f >= 0 and not any(o.f0 <= f < o.f1 for o in segs):
                 key(f, (1.0, 0.5, 0.5))
-    for c in cut:
-        c.keyframes.sort()
-    return len(segs)
+    return [sorted(row) for row in out]
 
 
 def _overlays(ctx: Ctx, fps: float, off: int) -> list[Track]:
@@ -289,7 +302,7 @@ def _sfx(ctx: Ctx, fps: float, off: int, assets: dict) -> list[Clip]:
     return out
 
 
-def build(ctx: Ctx, *, bake_moves: bool = False) -> Layered:
+def build(ctx: Ctx, *, bake_moves: bool = False, _batch: bool = False) -> Layered:
     """The run's decisions as tracks, every clip at its master-time frame."""
     edl, ing = _read(ctx, "edl.json"), _read(ctx, "ingest.json")
     master = read_artifact(ctx.o("master.json"), "master") if ctx.o("master.json").exists() else None
@@ -315,7 +328,7 @@ def build(ctx: Ctx, *, bake_moves: bool = False) -> Layered:
             path = Path(outro).expanduser()
             cut.append(Clip(path.name, str(path), at, master["frames"] - at, 0, {"outro": True}))
     notes = []
-    if n := _moves(ctx, cut, off):
+    if n := _moves(ctx, cut, off, batch=_batch):
         notes.append(f"{n} camera move(s) as scale/centre keyframes on V1")
     tracks = [Track("V1 cut", "video", cut), *_overlays(ctx, fps, off)]
     if bake_moves and master and n and ctx.o("master.mp4").is_file():
@@ -748,7 +761,7 @@ def write_layered(ctx: Ctx) -> Path | None:
     if ctx.p("render.export_timeline", True) != "layered" or restricted(ctx):
         dst.unlink(missing_ok=True)
         return None
-    tl = build(ctx, bake_moves=True)
+    tl = build(ctx, bake_moves=True, _batch=True)
     dst.write_text(otio_json(tl, {m: r for m in tl.media() if (r := _relative(m, dst.parent))}), encoding="utf-8")
     return dst
 
@@ -778,7 +791,7 @@ def export_zip(
         from . import privacy  # noqa: PLC0415
 
         raise RushesError("usage", f"no editable-timeline export: the project is restricted ({why})", fix=privacy.EXPORT_FIX)
-    tl = build(ctx, bake_moves=kind == "otio")
+    tl = build(ctx, bake_moves=kind == "otio", _batch=True)
     urls, names, missing, withheld = {}, set(), [], []
     files = {}
     for m in tl.media():

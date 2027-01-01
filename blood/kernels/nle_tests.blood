@@ -1,0 +1,8 @@
+namespace rushes_kernels.nle
+
+test "clip changes and rest keys at the ends of an eased move" {
+    provide { Trig, rushes_kernels.layout.Math } {
+        let got = keys("[4,1,[[1,4],[4,9]],[[1,6,1,2,0.5,0.5,0.6,0.4,1]]]")?
+        assert got.to_str()? == "[[0,1,1.0,0.5,0.5],[1,2,2.0,0.6,0.4],[0,0,1.0,0.5,0.5],[1,3,1.0,0.5,0.5]]"
+    }
+}

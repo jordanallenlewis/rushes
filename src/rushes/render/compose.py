@@ -104,6 +104,7 @@ class WindowSources:
     hwdec: dict[str, tuple[list[str], str]] = field(default_factory=dict)  # recordings the GPU decodes (`render.hwdec`)
     warn: Callable[[str], None] | None = None  # tells the user something while the step goes on (the run's event stream)
     held: set[str] = field(default_factory=set)  # recordings whose early end the user was told
+    move_filters: dict[tuple[int, int], str] | None = None  # one per (output start, length) after window planning
 
     @property
     def col(self) -> Colour:
@@ -543,7 +544,7 @@ def _write_window(
             cam_last = f"cb{k}"
 
     def base_chain(at: int, frames: int) -> str:  # the move (if any) after the plan, before the fit's one scale
-        mv = move_filter(S.moves, at, frames)
+        mv = move_filter(S.moves, at, frames) if S.move_filters is None else S.move_filters[at, frames]
         return (
             ";".join([*head, f"[{last}]null{pre}{exposure_match.filters(S.match, at, frames)}{',' + mv if mv else ''}[pre]"])
             + ";"

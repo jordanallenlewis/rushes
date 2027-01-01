@@ -990,7 +990,7 @@ def _phrase_matches(words: list[dict], phrase: str) -> list[tuple[int, int]]:
     return [(i, i + n - 1) for i in range(len(got) - n + 1) if n and got[i : i + n] == want]
 
 
-def detect(words: list[dict], sources: list[dict] | None = None) -> list[dict]:
+def detect(words: list[dict], sources: list[dict] | None = None, *, _matches: dict | None = None) -> list[dict]:
     """Find explicit source triggers and directly spoken HTTP(S) URLs, in take-word order.
 
     Explicit entries accept ``phrase`` (preferred) or ``trigger`` plus ``url``. A URL is never guessed for a vague
@@ -1004,7 +1004,7 @@ def detect(words: list[dict], sources: list[dict] | None = None) -> list[dict]:
         if not raw_phrase or not phrase or not url:
             continue
         material = {key: str(source[key]) for key in ("html", "screenshot") if source.get(key)}
-        for w0, w1 in _phrase_matches(words, raw_phrase):
+        for w0, w1 in _phrase_matches(words, raw_phrase) if _matches is None else _matches[raw_phrase]:
             out.append(
                 {"phrase": phrase, "url": url, "w0": w0, "w1": w1, "source": "explicit"}
                 | {f"_{key}": value for key, value in material.items()}
@@ -1810,10 +1810,11 @@ def plan(
     min_s: float = 3.0,
     max_s: float = 6.0,
     vetoes: list[dict] | None = None,
+    _prepared: tuple[list, dict] | None = None,
 ) -> Plan:
     """Place one card at the sentence containing each source trigger, on the output frame grid."""
     lo, hi = max(0.0, float(min_s)), max(float(min_s), float(max_s))
-    kept = kept_words(words, pieces)
+    kept, matches = (kept_words(words, pieces), None) if _prepared is None else _prepared
     by_i = {w.i: w for w in kept}
     sent_of: dict[int, dict] = {}
     for sentence in sentences or []:
@@ -1833,7 +1834,7 @@ def plan(
                 }
             )
     total = round(float(runtime) * fps)
-    for hit in detect(words, sources):
+    for hit in detect(words, sources, _matches=matches):
         first = by_i.get(int(words[hit["w0"]].get("i", hit["w0"])))
         last = by_i.get(int(words[hit["w1"]].get("i", hit["w1"])))
         if first is None or last is None:

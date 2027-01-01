@@ -155,9 +155,7 @@ class Said:
 
 def stutters(ws: list[W.Word]) -> list[W.Word]:
     """Without the false starts the voice still has: "we're, we're still, we're still on" is set as "we're still on"."""
-    out = [w for w in ws if not re_cut(w.text)]
-    if len(out) > 3 and W.bare(out[-1].text) in ("right", "okay", "ok", "yeah") and out[-2].text.endswith(","):
-        out = [*out[:-2], replace(out[-2], text=out[-2].text.rstrip(","))]  # "..., right?" is a habit, not the thought
+    out = _without_hesitations(ws)
     k = 0
     while k < len(out):
         for n in (4, 3, 2, 1):
@@ -171,6 +169,17 @@ def stutters(ws: list[W.Word]) -> list[W.Word]:
                     k = max(0, k - 4) - 1
                     break
         k += 1
+    return _capitalized(ws, out)
+
+
+def _without_hesitations(ws: list[W.Word]) -> list[W.Word]:
+    out = [w for w in ws if not re_cut(w.text)]
+    if len(out) > 3 and W.bare(out[-1].text) in ("right", "okay", "ok", "yeah") and out[-2].text.endswith(","):
+        out = [*out[:-2], replace(out[-2], text=out[-2].text.rstrip(","))]  # "..., right?" is a habit, not the thought
+    return out
+
+
+def _capitalized(ws: list[W.Word], out: list[W.Word]) -> list[W.Word]:
     if out and out[0].i != ws[0].i and ws[0].text[:1].isupper():
         out[0] = replace(out[0], text=out[0].text[:1].upper() + out[0].text[1:])
     return out
@@ -180,7 +189,7 @@ def re_cut(text: str) -> bool:
     return text.endswith(("-", "\u2014")) and len(text) > 1
 
 
-def spoken(ctx: Ctx) -> list[Said]:
+def spoken(ctx: Ctx, *, batch: bool = False) -> list[Said]:
     """The kept sentences with their words in output time, spelled as the captions spell them."""
     from ..trims import is_filler  # noqa: PLC0415
     from .captions import caption_stream, remove_pause_commas, sentence_starts, settle_capitals  # noqa: PLC0415
@@ -214,14 +223,26 @@ def spoken(ctx: Ctx) -> list[Said]:
     fps = output_fps(edl, read_artifact(ctx.w("ingest.json"), "ingest"))
     for s in out:
         s.f0, s.f1 = round(s.words[0].t0 * fps), round(s.words[-1].t1 * fps)
-        s.words = stutters(s.words)
+    if batch:
+        from ..native.cards import type_stutters
+        from ..native.exact import pick
+
+        grouped_words = pick(
+            "type_stutters", lambda: type_stutters([s.words for s in out]), lambda: [stutters(s.words) for s in out], strict=True
+        )
+        for s, ws in zip(out, grouped_words, strict=True):
+            s.words = ws
+    else:
+        for s in out:
+            s.words = stutters(s.words)
     return [s for s in out if s.words]
 
 
-def chosen(ctx: Ctx) -> list[Said]:
+def chosen(ctx: Ctx, *, batch: bool = False) -> list[Said]:
     """The sentences ``graphics.type.where`` asks for: all of them, or (``key``) the most telling third."""
     where = settings(ctx)["where"]
-    rows = [s for s in spoken(ctx) if len(s.words) > 1 or W.is_number(s.words[0].text)]
+    sentences = spoken(ctx, batch=True) if batch else spoken(ctx)
+    rows = [s for s in sentences if len(s.words) > 1 or W.is_number(s.words[0].text)]
     if where != "off" and (asks := pins.asks(ctx, "spokentype")):
         pieces = read_artifact(ctx.w("edl.json"), "edl")["pieces"]
         front = max((p["f1"] for p in pieces if p.get("cold_open")), default=0)
@@ -364,30 +385,52 @@ class Fit:
         return self.ax + b[0] * self.bx, self.ay + b[1] * self.by, b[2] * self.bx, b[3] * self.by
 
 
-def shots_of(pieces: list[Piece], track: dict, fit: Fit, segs: list, fps: float, off: float) -> list[Shot]:
+def shots_of(
+    pieces: list[Piece], track: dict, fit: Fit, segs: list, fps: float, off: float, *, batch: bool = False
+) -> list[Shot]:
     """The pieces, split again where the recording itself cuts, each with its median face."""
     faces = track.get("faces") or [] if track.get("face_engine") else []
     cuts = [float(s["t"]) for s in track.get("scenes") or []]
-    out = []
+    spans = []
     for k, p in enumerate(pieces):
         inner = sorted({p.f0 + round((t - p.src0) * fps) for t in cuts if p.src0 < t < p.src1})
         edges = [p.f0, *[f for f in inner if p.f0 + 2 < f < p.f1 - 2], p.f1]
         for a, b in zip(edges, edges[1:]):
             t0, t1 = p.src0 + (a - p.f0) / fps, p.src0 + (b - p.f0) / fps
+            spans.append((a, b, k, t0, t1))
+
+    def samples() -> list[list[dict]]:
+        selected = []
+        for _, _, _, t0, t1 in spans:
             rows = [s for s in faces if t0 - 0.1 <= float(s["t"]) <= t1 + 0.1]
             if not rows and faces:
                 rows = [min(faces, key=lambda s: abs(float(s["t"]) - (t0 + t1) / 2))]
-            seen = [s for s in rows if s.get("box")]
-            boxes = []
-            for s in seen:
-                m = moved_box(s["box"], segs, min(b - 1, max(a, p.f0 + round((float(s["t"]) - p.src0) * fps))))
-                if m:
-                    boxes.append(fit.box(m))
-            many = [int(s.get("n") or (1 if s.get("box") else 0)) for s in rows]
-            yaws = [float(s["yaw"]) for s in seen if s.get("yaw") is not None]
-            ok = len(boxes) >= max(1, 0.5 * len(rows))
-            face = tuple(float(v) for v in np.median(np.array(boxes), axis=0)) if ok else None
-            out.append(Shot(a, b, k, face, int(np.median(many)) if many else 0, float(np.median(yaws)) if yaws else None))
+            selected.append(rows)
+        return selected
+
+    if batch and faces and spans:
+        from ..native.cards import face_windows
+        from ..native.exact import pick
+
+        chosen_rows = pick(
+            "shot_faces", lambda: face_windows(faces, [(a, b) for _, _, _, a, b in spans], None), samples, strict=True
+        )
+    else:
+        chosen_rows = samples()
+    out = []
+    for (a, b, k, _, _), rows in zip(spans, chosen_rows, strict=True):
+        p = pieces[k]
+        seen = [s for s in rows if s.get("box")]
+        boxes = []
+        for s in seen:
+            m = moved_box(s["box"], segs, min(b - 1, max(a, p.f0 + round((float(s["t"]) - p.src0) * fps))))
+            if m:
+                boxes.append(fit.box(m))
+        many = [int(s.get("n") or (1 if s.get("box") else 0)) for s in rows]
+        yaws = [float(s["yaw"]) for s in seen if s.get("yaw") is not None]
+        ok = len(boxes) >= max(1, 0.5 * len(rows))
+        face = tuple(float(v) for v in np.median(np.array(boxes), axis=0)) if ok else None
+        out.append(Shot(a, b, k, face, int(np.median(many)) if many else 0, float(np.median(yaws)) if yaws else None))
     return out
 
 
@@ -1028,14 +1071,7 @@ def _edit(edits: dict, w: W.Word) -> dict:
 def grouped(sc: Scene, said: Said, edits: dict, late: float = 0.0) -> list[list[W.Word]]:
     """A sentence's groups; one never runs across a cut to somebody who stands on the other side. A word said within
     ``late`` seconds before such a cut belongs to the picture after it: before it nobody could read it."""
-    turns = [b.f0 for a, b in zip(sc.shots, sc.shots[1:]) if a.side != b.side]
-    rows: list[list[W.Word]] = [[]]
-    fps_cut = sorted(turns)
-    for w in said.words:
-        f = w.t0
-        if rows[-1] and any(rows[-1][-1].t0 < c - late <= f for c in fps_cut):
-            rows.append([])
-        rows[-1].append(w)
+    rows = _turns(sc, said, late)
     out = []
     for row in rows:
         k = 0
@@ -1054,6 +1090,18 @@ def grouped(sc: Scene, said: Said, edits: dict, late: float = 0.0) -> list[list[
             out.append(row[at : at + n])
             k = at + n
     return out
+
+
+def _turns(sc: Scene, said: Said, late: float) -> list[list[W.Word]]:
+    turns = [b.f0 for a, b in zip(sc.shots, sc.shots[1:]) if a.side != b.side]
+    rows: list[list[W.Word]] = [[]]
+    fps_cut = sorted(turns)
+    for w in said.words:
+        f = w.t0
+        if rows[-1] and any(rows[-1][-1].t0 < c - late <= f for c in fps_cut):
+            rows.append([])
+        rows[-1].append(w)
+    return rows
 
 
 def by_word(edits: list[dict], took: dict[int, float]) -> dict[int, dict]:
@@ -1132,9 +1180,18 @@ def gap_in(people: np.ndarray) -> tuple[float, float] | None:
     return max(((a / w + 0.012, b / w - 0.012) for a, b in gaps), key=lambda g: g[1] - g[0], default=None)
 
 
+def _rooms(area: list[float], size: tuple[int, int], large: float) -> tuple:
+    width, height = size
+    return tuple(
+        (area[2] * share * width, min(area[3] * deep, 1.0 if height > width else 0.62) * height, large)
+        for share in (1.0, 0.86, 0.72, 0.6, 0.48, 0.38)
+        for deep in (1.0, 0.6)
+    )
+
+
 def place_block(
     ws: list[W.Word], cfg: dict, size: tuple[int, int], people: np.ndarray, busy: np.ndarray, area: list[float],
-    want: tuple[float, float], e: dict, cap: float | None = None,
+    want: tuple[float, float], e: dict, cap: float | None = None, layouts: dict | None = None,
 ) -> Block | None:  # fmt: skip
     """The largest way to set the group that has a clear place; None when nothing readable fits."""
     Wd, H = size
@@ -1147,34 +1204,38 @@ def place_block(
     if e.get("place"):
         want = (float(e["place"][0]), float(e["place"][1]))
     best: tuple[float, Block] | None = None
-    for share in (1.0, 0.86, 0.72, 0.6, 0.48, 0.38):
-        for deep in (1.0, 0.6):
-            room = (area[2] * share * Wd, min(area[3] * deep, 0.62 if not tall else 1.0) * H)
-            if e.get("lines"):
-                laid, base = by_hand(ws, e["lines"], pair, room, large)
-            else:
-                laid, base = W.set_lines(ws, lambda ln: D.line_width(pair, ln), room, large)
-            base = min(base, large)
-            if base < small:
-                continue
-            for shrink in (1.0, 0.86, 0.74):
-                b = base * shrink
-                if b < small:
-                    break
-                box = block_box(laid, pair, b, (0.0, 0.0), size)
-                spot = P.free_spot(people, busy, (box[2], box[3]), area, want)
-                if e.get("place"):  # the hand decides, inside the frame
-                    x = min(max(0.02, want[0] - box[2] / 2), 0.98 - box[2])
-                    y = min(max(0.02, want[1] - box[3] / 2), 0.98 - box[3])
-                    spot = P.Spot((x, y, box[2], box[3]), 0.0)
-                if spot is None:
-                    continue
-                c = (spot.box[0] + box[2] / 2, spot.box[1] + box[3] / 2)
-                off = 1.3 * abs(c[0] - want[0]) + 0.9 * abs(c[1] - want[1])
-                cost = -2.4 * math.log(b / large) + off + 25 * spot.clear
-                if best is None or cost < best[0]:
-                    best = (cost, Block(laid, b, (*spot.box[:2], box[2], box[3]), c, spot.clear))
+    rooms = _rooms(area, size, large)
+    choices = layouts[tuple(ws), rooms] if layouts is not None and not e.get("lines") else None
+    for trial, (width, height, _) in enumerate(rooms):
+        if choices:
+            _, wide, high, *ends = choices[trial]
+            base = min(large, width / wide, height / high)  # a NumPy number stays one: it rounds in its own way
+            laid = [replace(w, line=q) for q, (a, b) in enumerate(zip([0, *ends], ends)) for w in ws[a:b]]
+        elif e.get("lines"):
+            laid, base = by_hand(ws, e["lines"], pair, (width, height), large)
+        else:
+            laid, base = W.set_lines(ws, lambda ln: D.line_width(pair, ln), (width, height), large)
+        base = min(base, large)
+        if base < small:
+            continue
+        for shrink in (1.0, 0.86, 0.74):
+            b = base * shrink
+            if b < small:
                 break
+            box = (0.0, 0.0, wide * b / Wd, high * b / H) if choices else block_box(laid, pair, b, (0.0, 0.0), size)
+            spot = P.free_spot(people, busy, (box[2], box[3]), area, want)
+            if e.get("place"):  # the hand decides, inside the frame
+                x = min(max(0.02, want[0] - box[2] / 2), 0.98 - box[2])
+                y = min(max(0.02, want[1] - box[3] / 2), 0.98 - box[3])
+                spot = P.Spot((x, y, box[2], box[3]), 0.0)
+            if spot is None:
+                continue
+            c = (spot.box[0] + box[2] / 2, spot.box[1] + box[3] / 2)
+            off = 1.3 * abs(c[0] - want[0]) + 0.9 * abs(c[1] - want[1])
+            cost = -2.4 * math.log(b / large) + off + 25 * spot.clear
+            if best is None or cost < best[0]:
+                best = (cost, Block(laid, b, (*spot.box[:2], box[2], box[3]), c, spot.clear))
+            break
     return best[1] if best else None
 
 
@@ -1330,10 +1391,10 @@ def spokentype(ctx: Ctx) -> None:
     total = max((p.f1 for p in pieces), default=0)
     fit = Fit.of(src, size, str(pic.get("fit", "pad")))
     an = read_artifact(ctx.w("analysis.json"), "analysis") if ctx.w("analysis.json").exists() else {}
-    shots = shots_of(pieces, (an.get("rushes") or {}).get("main") or {}, fit, segs, fps, 0.0)
+    shots = shots_of(pieces, (an.get("rushes") or {}).get("main") or {}, fit, segs, fps, 0.0, batch=True)
     words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
     took = {int(w.get("i", k)): float(w["t0"]) for k, w in enumerate(words)}
-    selected = chosen(ctx)
+    selected = chosen(ctx, batch=True)
     asked = {w: a for s in selected for w, a in s.pins.items()}
     under = Under(ctx, pieces, ing, fit, segs, fps, src)
     if asked:
@@ -1375,12 +1436,24 @@ def spokentype(ctx: Ctx) -> None:
     frames_all = sum(sc.f1 - sc.f0 for sc in scenes)
     done = 0
     parts: list[tuple[Scene, Maps, list[dict]]] = []
+    from ..native.exact import mode
+
+    batch = mode() != "off" and not edits and not cfg.get("refused")
+    observed = []
     for sc in scenes:
         ctx.events.progress(fraction=0.3 * done / max(1, frames_all))
         maps = look(ctx, under, sc, (P.MAP_W, max(2, round(P.MAP_W * size[1] / size[0]))))
-        rows = plan_scene(sc, maps, cfg, size, fps, edits, skipped, under, took)
+        if batch:
+            observed.append((sc, maps))
+        else:
+            rows = plan_scene(sc, maps, cfg, size, fps, edits, skipped, under, took)
+            parts += trimmed(sc, maps, rows, shots, fps, total, join)
         done += sc.f1 - sc.f0
+    planned = _plan_scenes(observed, cfg, size, fps, edits, under, took) if observed else []
+    for (sc, maps), (rows, missing) in zip(observed, planned, strict=True):
+        skipped.extend(missing)
         parts += trimmed(sc, maps, rows, shots, fps, total, join)
+    observed.clear()
     done, frames_all = 0, sum(sc.f1 - sc.f0 for sc, _, _ in parts)
     for n, (sc, maps, rows) in enumerate(parts):
         for r in rows:
@@ -1451,27 +1524,102 @@ def plan_scene(
     took: dict[int, float],
 ) -> list[dict]:
     """The scene's blocks: words, sizes, lines, places and frames."""
-    every: list[tuple[Said, list[W.Word], dict[int, float]]] = []
-    for s in sc.said:
-        score = dict(enumerate(W.weights(s.words, [False] * (len(s.words) - 1) + [True])))
-        at = {id(w): score[k] for k, w in enumerate(s.words)}
-        in_frames = Said(s.sid, s.words, s.f0, s.f1)
-        for g in grouped(replace(sc, shots=[replace(x, f0=x.f0 / fps) for x in sc.shots]), in_frames, edits, LATE / fps):  # type: ignore[arg-type]
-            every.append((s, g, {k: at.get(id(w), 0.0) for k, w in enumerate(g)}))
-    top = {s.sid: max((W.leading(g, list(q.values())) for t, g, q in every if t is s), default=0.0) for s in sc.said}
+    every, top = _groups(sc, fps, edits)
     rows, missing = lay_scene(sc, maps, cfg, size, fps, edits, under, took, list(every), top, None)
     if len(rows) > 1:  # one size and one axis for the whole scene, as far as the people allow
-        sizes = [w["size"] / W.SIZES[w["level"]] for r in rows for w in r["words"][:1]]
-        middle = [r["box"][0] + r["box"][2] / 2 for r in rows]
-        house = (1.12 * float(np.median(sizes)) * size[1], float(np.median(middle)))
+        house = _house(rows, size)
         rows, missing = lay_scene(sc, maps, cfg, size, fps, edits, under, took, list(every), top, house)
     skipped += missing
     return rows
 
 
+def _groups(sc: Scene, fps: float, edits: dict, prepared: dict | None = None) -> tuple[list, dict]:
+    every: list[tuple[Said, list[W.Word], dict[int, float]]] = []
+    for s in sc.said:
+        score = prepared[id(s)][1] if prepared is not None else W.weights(s.words, [False] * (len(s.words) - 1) + [True])
+        at = {id(w): score[k] for k, w in enumerate(s.words)}
+        groups = prepared[id(s)][0] if prepared is not None else grouped(_seconds_scene(sc, fps), s, edits, LATE / fps)
+        for g in groups:
+            every.append((s, g, {k: at.get(id(w), 0.0) for k, w in enumerate(g)}))
+    top = {s.sid: max((W.leading(g, list(q.values())) for t, g, q in every if t is s), default=0.0) for s in sc.said}
+    return every, top
+
+
+def _seconds_scene(sc: Scene, fps: float) -> Scene:
+    return replace(sc, shots=[replace(x, f0=x.f0 / fps) for x in sc.shots])  # type: ignore[arg-type]
+
+
+def _house(rows: list[dict], size: tuple[int, int]) -> tuple[float, float]:
+    sizes = [w["size"] / W.SIZES[w["level"]] for r in rows for w in r["words"][:1]]
+    middle = [r["box"][0] + r["box"][2] / 2 for r in rows]
+    return (1.12 * float(np.median(sizes)) * size[1], float(np.median(middle)))
+
+
+def _plan_scenes(
+    observed: list[tuple[Scene, Maps]],
+    cfg: dict,
+    size: tuple[int, int],
+    fps: float,
+    edits: dict,
+    under: Under,
+    took: dict,
+) -> list[tuple[list[dict], list[dict]]]:
+    """Batch the measured groups across scenes, then repeat only for scenes needing a common size and axis."""
+    from ..native.cards import type_groups, type_layout
+    from ..native.exact import pick
+
+    def python() -> list:
+        result = []
+        for sc, maps in observed:
+            missing = []
+            result.append((plan_scene(sc, maps, cfg, size, fps, edits, missing, under, took), missing))
+        return result
+
+    def compiled() -> list | None:
+        scenes = [_seconds_scene(sc, fps) for sc, _ in observed]
+        sentences = [s for sc in scenes for s in sc.said]
+        rows_by_sentence = [(s, row) for sc in scenes for s in sc.said for row in _turns(sc, s, LATE / fps)]
+        data = type_groups([row for _, row in rows_by_sentence], [s.words for s in sentences])
+        if data is None:
+            return None
+        breaks, scores = data
+        prepared: dict = {id(s): ([], score) for s, score in zip(sentences, scores, strict=True)}
+        for (s, _), parts in zip(rows_by_sentence, breaks, strict=True):
+            prepared[id(s)][0].extend(parts)
+        groups = [_groups(sc, fps, edits, prepared) for sc, _ in observed]
+        result: list = [None] * len(groups)
+        houses: dict = dict.fromkeys(range(len(groups)))
+        layouts: dict = {}
+        for _ in range(2):
+            if not houses:
+                break
+            jobs: dict = {}
+            for i, house in houses.items():
+                lay_scene(*observed[i], cfg, size, fps, edits, under, took, *groups[i], house, collect=jobs)
+            requests = [job for job in jobs if job not in layouts]
+            if requests:
+                answers = type_layout(requests, cfg["fonts"])
+                if answers is None:
+                    return None
+                layouts.update(zip(requests, answers, strict=True))
+            retry = {}
+            for i, house in houses.items():
+                result[i] = lay_scene(*observed[i], cfg, size, fps, edits, under, took, *groups[i], house, layouts=layouts)
+                rows = result[i][0]
+                if house is None and len(rows) > 1:
+                    retry[i] = _house(rows, size)
+            houses = retry
+        return result
+
+    if edits or cfg.get("refused"):
+        return python()
+    return pick("type_layout", compiled, python, strict=True)
+
+
 def lay_scene(
     sc: Scene, maps: Maps, cfg: dict, size: tuple[int, int], fps: float, edits: dict, under: Under, took: dict[int, float],
     every: list[tuple[Said, list[W.Word], dict[int, float]]], top: dict[int, float], house: tuple[float, float] | None,
+    *, layouts: dict | None = None, collect: dict | None = None,
 ) -> tuple[list[dict], list[dict]]:  # fmt: skip
     """The blocks of a scene and the groups left out. ``house``: the scene's largest base size and its middle line."""
     tall = size[1] > size[0]
@@ -1523,6 +1671,13 @@ def lay_scene(
         area, wish = area_for(shots, tall)
         if any(x.faces > 1 for x in shots) and (gap := gap_in(people)):  # between the two of them, not over one's shoulder
             area, wish = [gap[0], area[1], gap[1] - gap[0], area[3]], ((gap[0] + gap[1]) / 2, wish[1])
+        if collect is not None:
+            large = max(SMALLEST[tall] * min(size), min(usual, house[0])) if house else usual
+            rooms = _rooms(area, size, large)
+            collect[tuple(ws), rooms] = None
+            if any(w.level == "big" for w in ws):
+                collect[tuple(replace(w, level="strong") if w.level == "big" else w for w in ws), rooms] = None
+            return None, want, 0.0
         if house is not None and shots and _inside((house[1], wish[1]), area):
             wish = (house[1], wish[1])
         if want is not None and _inside(want, area):  # blocks of a scene follow each other in the same place
@@ -1541,14 +1696,14 @@ def lay_scene(
         block = as_shown(ws, cfg, size, taken[-1], pin) if pin and not avoid else None
         if pin and block is None:
             wish = (float(pin["place"][0]), float(pin["place"][1]))
-        block = block or place_block(ws, cfg, size, taken[0], busy, area, wish, e, cap)
+        block = block or place_block(ws, cfg, size, taken[0], busy, area, wish, e, cap, layouts)
         if len(taken) > 1 and (block is None or block.base < SOFTER * (cap or usual)):
-            deeper = place_block(ws, cfg, size, taken[1], busy, area, wish, e, cap)
+            deeper = place_block(ws, cfg, size, taken[1], busy, area, wish, e, cap, layouts)
             if deeper and (block is None or block.base < SOFTER * deeper.base):
                 block = deeper
         if block is None and e.get("big") is None and any(w.level == "big" for w in ws):  # a tight shot: less large
             calm = [replace(w, level="strong" if w.level == "big" else w.level) for w in ws]
-            block = place_block(calm, cfg, size, taken[-1], busy, area, wish, e, cap)
+            block = place_block(calm, cfg, size, taken[-1], busy, area, wish, e, cap, layouts)
         if block is None:
             return None, want, 0.0
         laid = D.lay_words(block.words, cfg["fonts"], block.base, (block.centre[0] * size[0], block.centre[1] * size[1]))

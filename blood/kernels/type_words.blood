@@ -1,0 +1,115 @@
+/// Two take-wide passes. Repetitions go before selection. Group breaks depend on the later camera turns.
+namespace rushes_kernels.type_words
+
+@derive(Copy)
+struct Word { id: u64, comma: bool, function: bool, short: bool, dash: bool }
+
+priv fn repeats(mut p: std.json.Pull) -> Vec<u64> fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    let words: Vec<Word> = []
+    let keep: Vec<u64> = []
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        let id = rushes_kernels.fields.count(mut p)?
+        let flags = rushes_kernels.fields.count(mut p)?
+        if flags > 15 || keep.len() >= 4096 { fail rushes_kernels.reader.Unsupported {} }
+        keep.push(words.len())
+        words.push(Word { id, comma: flags & 1 != 0, function: flags & 2 != 0, short: flags & 4 != 0, dash: flags & 8 != 0 })
+        rushes_kernels.reader.end(mut p)?
+    }
+    let k: u64 = 0
+    while k < keep.len() {
+        let n: u64 = 4
+        while n > 0 {
+            if k + 2 * n <= keep.len() {
+                let a = words[keep[k]]
+                let b = words[keep[k + n - 1]]
+                let same = n > 1 || b.dash || (b.comma && a.function) || a.short
+                for j in 0..n {
+                    if words[keep[k + j]].id != words[keep[k + n + j]].id { same = false }
+                }
+                if same { break }
+            }
+            n -= 1
+        }
+        if n == 0 { k += 1 }
+        else {
+            for i in k..keep.len() - n { keep[i] = keep[i + n] }
+            keep.truncate(keep.len() - n)
+            k = k.saturating_sub(4)
+        }
+    }
+    keep
+}
+
+priv fn groups(mut p: std.json.Pull, limit: u64, duration: f64) -> Vec<u64> fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    let row: Vec<(f64, f64, f64)> = []
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        let a = rushes_kernels.reader.seconds(mut p)?
+        let b = rushes_kernels.reader.seconds(mut p)?
+        let penalty = rushes_kernels.reader.seconds(mut p)?
+        rushes_kernels.reader.end(mut p)?
+        row.push((a, b, penalty))
+    }
+    let n = row.len()
+    let best = Vec.filled(n + 1, 1e100f64)
+    let prev = Vec.filled(n + 1, 0u64)
+    best[0] = 0.0
+    for j in 1..=n {
+        for i in j.saturating_sub(limit + 3)..j {
+            let m = j - i
+            let delta = m.to_f64() - 6.0
+            let secs = row[j - 1].1 - row[i].0
+            let cost = best[i] + 0.9 + 0.045 * (delta * delta) + (if m < 3 && n >= 3 { 1.2 } else { 0.0 })
+            cost += 3.0 * m.saturating_sub(limit).to_f64() + 1.5 * std.f64.max(0.0, secs - duration)
+            if j < n { cost += row[j - 1].2 }
+            if cost < best[j] {
+                best[j] = cost
+                prev[j] = i
+            }
+        }
+    }
+    let ends: Vec<u64> = []
+    let j = n
+    while j > 0 {
+        ends.push(j)
+        j = prev[j]
+    }
+    ends.reverse()
+    ends
+}
+
+pub fn plan(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    if json.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+    let p = std.json.Pull.new(json)
+    p.enter_array()?
+    let limit = rushes_kernels.fields.count(mut p)?
+    if limit > 64 { fail rushes_kernels.reader.Unsupported {} }
+    let duration = rushes_kernels.reader.seconds(mut p)?
+    rushes_kernels.reader.array(mut p)?
+    let out = std.bytes.Bytes.with_capacity(256)
+    out.push_byte('[')
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        let positions = if limit == 0 { repeats(mut p)? } else { groups(mut p, limit, duration)? }
+        if out.len() > 1 { out.push_byte(',') }
+        out.push_byte('[')
+        for i in 0..positions.len() {
+            if i > 0 { out.push_byte(',') }
+            out.push_u64(positions[i])
+        }
+        out.push_byte(']')
+    }
+    if limit != 0 {
+        rushes_kernels.reader.array(mut p)?
+        while p.next_elem_kind()?.is_some() {
+            p.enter_array()?
+            if out.len() > 1 { out.push_byte(',') }
+            weights(mut p, mut out)?
+        }
+    }
+    rushes_kernels.reader.end(mut p)?
+    if !p.at_end() { fail rushes_kernels.reader.Unsupported {} }
+    out.push_byte(']')
+    out
+}
