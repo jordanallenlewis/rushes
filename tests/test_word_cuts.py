@@ -1,6 +1,7 @@
 """One word taken out of the edit, or put back (#1061)."""
 
 import json
+import random
 
 import numpy as np
 import pytest
@@ -165,6 +166,39 @@ def test_a_word_that_runs_into_its_neighbour_is_known_before_it_is_taken_out():
     pieces = [{"src0": 0.4, "src1": 2.0, "sids": [0]}]
     (row,) = wc.listed(pieces, lambda i: 0, words_of(SOUND), set(), [], [], {1, 2})
     assert [w.get("tight") for w in row] == [None, True, True, None]
+
+
+def test_listed_uses_the_first_matching_piece_in_edit_order():
+    rng = random.Random(23)
+    for _ in range(1000):
+        pieces = []
+        for _ in range(rng.randrange(9)):
+            start = rng.randrange(4)
+            pieces.append(
+                {
+                    "src0": start,
+                    "src1": start + rng.randrange(1, 4),
+                    "sids": rng.choices(range(3), k=rng.randrange(4)),
+                    "cold_open": rng.random() < 0.1,
+                    "rush": rng.choice(["main", "main", "other"]),
+                }
+            )
+        words, sids = [], {}
+        expected = [[] for _ in pieces]
+        for i in range(rng.randrange(10)):
+            t = rng.randrange(6) + i / 100
+            text = rng.choice(["yes", "猫", "نعم", "हाँ"])
+            words.append({"w": text, "t0": t, "t1": t + 0.2})
+            sid = sids[i] = rng.randrange(4)
+            own = [k for k, p in enumerate(pieces) if not p["cold_open"] and p["rush"] == "main" and sid in p["sids"]]
+            if not own:
+                continue
+            plays = [k for k in own if pieces[k]["src0"] <= t + 0.1 < pieces[k]["src1"]]
+            before = [k for k in own if pieces[k]["src0"] <= t + 0.1]
+            pick = plays[0] if plays else (max if before else min)(before or own, key=lambda k: pieces[k]["src0"])
+            expected[pick].append((text, t, not plays))
+        rows = wc.listed(pieces, sids.get, words, set(), [], [])
+        assert [[(r["text"], r["src0"], "out" in r) for r in piece] for piece in rows] == expected
 
 
 def test_words_the_recogniser_gave_one_time_are_listed_and_cut_as_one():

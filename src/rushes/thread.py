@@ -94,13 +94,14 @@ def read_change(
     *,
     meant: list[int] | None = None,
     peek: bool = False,
+    review: fb.TurnReview | None = None,
 ) -> tuple[dict, dict | None, bool]:
     """The proposal, its original note if any, and whether a model may try. Only this request is tried,
     counting earlier notes so asking for the same step again takes another step."""
     if offer := answer_offer(text, messages, profile.name):
         parsed = {"text": text, "changes": [], "via": "rules", "message": offer.get("note", ""), **offer}
     else:
-        parsed = directions.parse_to_run(ctx, profile, text, at=at, selected=selected, meant=meant)
+        parsed = directions.parse_to_run(ctx, profile, text, at=at, selected=selected, meant=meant, review=review)
     if parsed["understood"] or parsed.get("refused"):
         return parsed, None, False
     note = {"text": parsed.get("note", text), "scope": "video", "t": float(at or 0)}
@@ -109,6 +110,7 @@ def read_change(
         profile,
         dry_run=True,
         peek=peek,
+        review=review,
         direction=_merge({}, parsed, note),
         prior_notes=fb.read_doc(ctx.take).get("notes", []),
     )

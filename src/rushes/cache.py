@@ -32,7 +32,7 @@ except ImportError:  # Windows
 T = TypeVar("T")
 
 _CHUNK = 1 << 20
-_SRC: dict[tuple[str, int, int], tuple[str, list[str]]] = {}  # (file, size, mtime_ns) -> (sha, imported modules)
+_SRC: dict[tuple[str, int, int, int, int], tuple[str, list[str]]] = {}  # file identity -> (sha, imported modules)
 # These modules control runtime resource use and diagnostics only. Their callers are still fingerprinted, but changing
 # pool sizing or sampling must not invalidate cached media whose bytes are independent of those choices.
 # Scheduling only: compute sizing, utilization sampling and the GPU lease (when and where work runs, never its bytes; a
@@ -124,7 +124,7 @@ def _find(module: str, seen: dict[str, Path | None], folders: dict[Path, set[str
 
 def _read_source(path: Path, module: str) -> tuple[str, list[str]]:
     st = path.stat()
-    k = (str(path), st.st_size, st.st_mtime_ns)
+    k = (str(path), st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
     if k not in _SRC:
         data = path.read_bytes()
         pkg = module if path.name == "__init__.py" else module.rpartition(".")[0]
@@ -237,11 +237,13 @@ def stage_key(
     tool_fp: str | None,
     profile_subset: dict,
     input_fps: list[str],
+    *,
+    fingerprint: Callable[[str], str] | None = None,
 ) -> str:
     blob = {
         "stage": name,
         "version": version,
-        "code": code_fingerprint(module),
+        "code": (fingerprint or code_fingerprint)(module),
         "engine": engine_fp,
         "tool": tool_fp,
         "profile": profile_subset,

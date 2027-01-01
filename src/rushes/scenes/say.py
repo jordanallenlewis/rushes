@@ -13,9 +13,11 @@ from __future__ import annotations
 import functools
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar
 
 from ..phrases import is_function
 from . import shapes as S
@@ -133,20 +135,55 @@ class Place:
     land: str
 
 
+_T = TypeVar("_T")
+_forms: ContextVar[dict | None] = ContextVar("word_forms", default=None)
+
+
+@contextmanager
+def word_cache() -> Generator[None, None, None]:
+    """Share word lookups across overlapping scene candidates in one request."""
+    token = _forms.set({read: functools.cache(read) for read in (_bare, _ends, _stops, _single)})
+    try:
+        yield
+    finally:
+        _forms.reset(token)
+
+
+def _lookup(read: Callable[[str], _T], text: str) -> _T:
+    forms = _forms.get()
+    return (forms[read] if forms is not None else read)(text)
+
+
 def bare(text: str) -> str:
+    return _lookup(_bare, text)
+
+
+def _bare(text: str) -> str:
     return re.sub(r"^[^\w$£€]+|[^\w%]+$", "", text.replace("\u2019", "'")).lower()
 
 
 def ends(text: str) -> bool:
     """Whether the speaker's phrase ends here (a comma, a full stop)."""
+    return _lookup(_ends, text)
+
+
+def _ends(text: str) -> bool:
     return bool(re.search(r"[.!?,;:…][\"'\u201d\u2019)]*$", text))
 
 
 def stops(text: str) -> bool:
+    return _lookup(_stops, text)
+
+
+def _stops(text: str) -> bool:
     return bool(re.search(r"[.!?…][\"'\u201d\u2019)]*$", text))
 
 
 def single(word: str) -> str:
+    return _lookup(_single, word)
+
+
+def _single(word: str) -> str:
     if word in _IRREGULAR:
         return _IRREGULAR[word]
     if len(word) > 4 and word.endswith("ies"):

@@ -42,6 +42,90 @@ def test_undo_reloaded(ctx):
     assert not conversation.history(ctx.take)["messages"][1].get("undoable")
 
 
+def test_change_builds_once_before_and_once_after_the_edit(ctx, monkeypatch):
+    from rushes import review_pack
+    from rushes.cache import EditsLock, RunLock
+    from rushes.contract import RushesError
+
+    builds = []
+    build = review_pack.build
+
+    def trace(*args, **kwargs):
+        for lock in (RunLock(ctx.outdir), EditsLock(ctx.take, shared=False)):
+            with pytest.raises(RushesError) as error, lock:
+                pytest.fail("review outside the edit locks")
+            assert error.value.kind == "locked"
+        builds.append((ctx.take / "edits.json").exists())
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(review_pack, "build", trace)
+    result = conversation.turn(ctx, "change", "no music", None, None, None)
+    assert result["reply"]["status"] == "applied"
+    assert builds == [False, True]
+    assert "<take>/edits.json" in read_artifact(ctx.w("draft/review.json"), "review_pack")["inputs"]
+    conversation.turn(ctx, "change", "no music", None, None, None)
+    assert builds == [False, True, True]  # a new turn reads again, with nothing to publish afterwards
+
+
+def test_a_caption_changed_between_parsing_and_apply_keeps_its_new_revision(ctx, monkeypatch):
+    from rushes import feedback
+    from rushes.artifacts import write_artifact
+
+    first = read_artifact(ctx.w("draft/review.json"), "review_pack")["captions"][0]
+    save = feedback.save
+
+    def intervening_edit(*args, **kwargs):
+        result = save(*args, **kwargs)
+        captions = read_artifact(ctx.w("captions.json"), "captions")
+        captions["cues"][0]["text"] = "A newer line"
+        write_artifact(ctx.w("captions.json"), "captions", captions)
+        return result
+
+    monkeypatch.setattr(feedback, "save", intervening_edit)
+    result = conversation.turn(ctx, "change", 'Change this caption to "My line"', None, first["id"], None)
+    assert result["reply"]["status"] == "unchanged"
+    assert not (ctx.take / "edits.json").exists()
+    latest = read_artifact(ctx.w("draft/review.json"), "review_pack")["captions"][0]
+    assert latest["id"] == first["id"] and latest["rev"] != first["rev"]
+    assert latest["text"] == "A newer line"
+
+
+def test_a_turn_rechecks_the_profile_live_overlays_and_optional_files(ctx, monkeypatch):
+    from rushes import feedback, overlays
+    from rushes.artifacts import write_artifact
+
+    review = feedback.TurnReview()
+    monkeypatch.setattr(overlays, "live", lambda ctx, owner: True)
+    first = review.read(ctx)
+    assert review.read(ctx) is first
+    ctx.profile.values["captions.lines"] = ctx.p("captions.lines", 1) + 1
+    second = review.read(ctx)
+    assert second is not first
+    monkeypatch.setattr(overlays, "live", lambda ctx, owner: False)
+    assert second["overlays"] and not review.read(ctx)["overlays"]
+    write_artifact(ctx.take / "edits.json", "edits", {"cut": [0]})
+    assert "<take>/edits.json" in review.read(ctx)["inputs"]
+    ctx.w("draft/review.md").unlink()
+    review.read(ctx)
+    assert ctx.w("draft/review.md").is_file()
+
+
+def test_a_turn_does_not_overwrite_another_feedback_save(ctx, monkeypatch):
+    from rushes import feedback
+
+    save = feedback.save
+
+    def concurrent_save(*args, **kwargs):
+        save(ctx.take, ctx.outdir, {"decisions": [], "text": "A second review"}, ctx.profile)
+        return save(*args, **kwargs)
+
+    monkeypatch.setattr(feedback, "save", concurrent_save)
+    with pytest.raises(feedback.Changed):
+        conversation.turn(ctx, "change", "no music", None, None, None)
+    assert feedback.read_doc(ctx.take)["text"] == "A second review"
+    assert not (ctx.take / "edits.json").exists()
+
+
 def test_undo_one_change_preserves_later_work(ctx):
     conversation.turn(ctx, "change", "no music", None, None, None)
     conversation.turn(ctx, "change", "captions at the top", None, None, None)

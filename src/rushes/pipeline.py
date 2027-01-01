@@ -36,7 +36,7 @@ import tempfile
 import threading
 import time
 import traceback
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1035,6 +1035,7 @@ def cache_key(
         tool_fingerprint(st.tool),
         values,
         _input_fps(ctx, st.input_paths(ctx), st.name, asked=asked),
+        fingerprint=ctx._shared.get("code_fingerprint"),
     )
 
 
@@ -1667,6 +1668,22 @@ def _rest_waits(ctx: Ctx, names: list[str]) -> None:
             mark(ctx, n, "held", **said, **_before(old))
 
 
+@contextmanager
+def _stage_code(*ctxs: Ctx) -> Generator[None, None, None]:
+    """Only code stays fixed between the requested, retained and final keys of a run."""
+    from .cache import code_fingerprint  # noqa: PLC0415
+
+    fingerprint = functools.cache(code_fingerprint)
+    fresh = [ctx for ctx in ctxs if "code_fingerprint" not in ctx._shared]  # draft locks can nest
+    for ctx in fresh:
+        ctx._shared["code_fingerprint"] = fingerprint
+    try:
+        yield
+    finally:
+        for ctx in fresh:
+            ctx._shared.pop("code_fingerprint", None)
+
+
 def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool = False, only: list[str] | None = None) -> bool:
     lock = RunLock(ctx.outdir)
     try:
@@ -1677,7 +1694,7 @@ def run(ctx: Ctx, start: str | None = None, stop: str | None = None, force: bool
         raise
     try:
         # the take's edits.json, shared with every profile: no feedback apply rewrites it while this run reads it
-        with importlib.import_module(".versions", __package__).job(), _edits_lock(ctx):
+        with importlib.import_module(".versions", __package__).job(), _edits_lock(ctx), _stage_code(ctx):
             from .draft_held import promote_held  # noqa: PLC0415 - out/ files a draft held back (v0.3 R1)
 
             restore_replaced(ctx.outdir)
@@ -1804,7 +1821,7 @@ def run_lock(outdir: Path, *ctxs: Ctx) -> Iterator[RunLock]:
             owner = lease.open_run(ctxs[0]).owner
             for ctx in ctxs[1:]:
                 lease.open_run(ctx, owner=owner)
-        with importlib.import_module(".versions", __package__).job():
+        with importlib.import_module(".versions", __package__).job(), _stage_code(*ctxs):
             yield lock
     finally:
         _release_when_done(lock, list(ctxs))

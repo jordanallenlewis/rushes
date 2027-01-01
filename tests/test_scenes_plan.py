@@ -10,6 +10,29 @@ def test_plain_talk_gets_no_scene():
     assert plan.choose([]) == []
 
 
+def test_word_forms_are_shared_only_within_one_selection(monkeypatch):
+    from unittest.mock import Mock
+
+    from rushes.scenes import say
+
+    words = timed(" ".join([TEXTS["coffee"]] * 3))
+    expected = plan.choose(words)
+    readers = []
+    for name in ("_bare", "_single", "_ends", "_stops"):
+        read = Mock(wraps=getattr(say, name))
+        monkeypatch.setattr(say, name, read)
+        readers.append(read)
+    for _ in range(2):
+        assert plan.choose(words) == expected
+        for read in readers:
+            seen = [c.args[0] for c in read.call_args_list]
+            assert seen and len(seen) == len(set(seen))
+            read.reset_mock()
+    assert say.single(word="cherries") == "cherry"
+    assert say.single(word="cherries") == "cherry"
+    assert say._single.call_count == 2
+
+
 @pytest.mark.parametrize("name", TEXTS)
 def test_a_planned_scene_is_sound(name):
     words = timed(TEXTS[name])

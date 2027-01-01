@@ -952,6 +952,42 @@ def split_joins(edl: dict, broll: dict | None, layout: dict | None) -> list[dict
     return rows
 
 
+def revision(run: Path, take: Path) -> tuple[dict, dict]:
+    """Files that can change a turn's review, including optional inputs absent at the first read.
+
+    The pack's own inputs list omits empty decisions and files used only to choose between draft and master.
+    Under the run and edits locks, compare file identities as well as times so a replacement counts too.
+    """
+    work, out = run / "work", run / "out"
+    draft = work / DRAFT_DIR
+    paths = [
+        take / "edits.json",
+        take / "thread.json",
+        run / "state.json",
+        draft / "state.json",
+        draft / "draft.json",
+        out / "master.json",
+        out / "qa.json",
+        out / "shorts.json",
+        out / "review/review.md",
+    ]
+    for folder in (work, work / "pins", work / "followed", work / "overlays", draft / "work", draft / "work/overlays"):
+        paths.extend(folder.glob("*.json"))
+    paths.extend(draft.glob("*.mp4"))
+
+    def stamps(files: list[Path]) -> dict:
+        result = {}
+        for path in files:
+            try:
+                st = path.stat()
+            except FileNotFoundError:
+                continue
+            result[path] = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        return result
+
+    return stamps(paths), stamps([draft / "review.json", draft / "review.md"])
+
+
 def build(
     run: Path,
     dest: Path | None = None,
