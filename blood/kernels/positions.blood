@@ -1,0 +1,20 @@
+/// Stable ordering for decisions indexed by word position.
+namespace rushes_kernels.positions
+
+/// Indices in increasing key order, including ties in their original order. Keys are positions in a list of size n.
+pub fn ordered(keys: [u64], n: u64) -> Vec<u64> {
+    let start = Vec.filled(n, 0u64)
+    for k in keys { start[k] += 1 }
+    let pos: u64 = 0
+    for i in 0..n {
+        let count = start[i]
+        start[i] = pos
+        pos += count
+    }
+    let order = Vec.filled(keys.len(), 0u64)
+    for i in 0..keys.len() {
+        order[start[keys[i]]] = i
+        start[keys[i]] += 1
+    }
+    order
+}

@@ -1,0 +1,473 @@
+/// Speech trims in the pass order of rushes.trims.detect. All indices are positions in the input.
+namespace rushes_kernels.trims
+
+// Set positions in _trim_vocabulary.
+const FILL: u64 = 0
+const DOUBLE: u64 = 1
+const FUNCTION: u64 = 2
+const MARKER: u64 = 3
+const S_IS: u64 = 4
+const JOINER: u64 = 5
+const FRONT: u64 = 6
+const HALF: u64 = 7
+const NEGATION: u64 = 8
+const LETTER: u64 = 9
+const UNIT: u64 = 10
+const NUMBER: u64 = 11
+const ARTICLE: u64 = 12
+const SMALL: u64 = 13
+const STARTER: u64 = 14
+const PIECE: u64 = 15
+const LINK: u64 = 16
+const OPENER: u64 = 17
+const CLAUSE: u64 = 18
+const SUBJECT: u64 = 19
+const BEGUN: u64 = 20
+const SIDE: u64 = 21
+const REFERENT: u64 = 22
+const SHARED: u64 = 23
+const NAME: u64 = 24
+const GRADE: u64 = 25
+const BE: u64 = 26
+
+struct Vocabulary {
+    sets: Map<str, u64>
+    after: Set<(str, str)>
+    doubled: Set<(str, str)>
+    contracts: Vec<(str, str, str)>
+    suffix: Vec<(str, str)>
+    extra: Set<str>
+}
+
+@derive(Copy)
+struct Rules {
+    english: bool, fillers: bool, repeats: bool, starts: bool, lists: bool, unsure: bool
+    most: u64, restart: u64, pause: f64, reach: u64, again: u64
+}
+
+struct Word {
+    raw: str, norm: str, bits: u64, t0: f64, t1: f64, sentence: Option<i64>, part: u64 = 0
+    filler: bool, unheard: bool, brk: bool, punct: bool, capital: bool, digit: bool, decimal: bool
+    ends_number: bool, ends_half: bool, new_sentence: bool
+    piece: str = "", upper: u64 = 0, piece_cap: bool = false, single: bool = false
+    raw_low: bool = false, rest_low: bool = false, no_word: bool = false
+}
+
+fn Word.has(w: Word, group: u64) -> bool { (w.bits & (1u64 << group)) != 0 }
+
+fn Vocabulary.has(v: Vocabulary, s: str, group: u64) -> bool {
+    ((v.sets.lookup(s) ?? 0) & (1u64 << group)) != 0
+}
+
+fn norm(lower: str) -> str {
+    let s = ""
+    let quotes: u64 = 0
+    for c: u32 in lower.chars() {
+        if c == '\'' && !s.is_empty() { quotes += 1 }
+        if rushes_kernels.letters.is_word(c) {
+            while quotes > 0 {
+                s.push("'")
+                quotes -= 1
+            }
+            s.push_scalar(c)
+        }
+    }
+    s
+}
+
+fn collapse(s: str) -> str {
+    let out = ""
+    let prev: u32 = 0
+    for c: u32 in s.chars() {
+        if c != prev { out.push_scalar(c) }
+        prev = c
+    }
+    out
+}
+
+fn subject(s: str) -> view str {
+    let end = s.find("'") ?? s.len()
+    s[0..end]
+}
+
+fn decimal(s: rushes_kernels.words.Spelling, i: u64) -> bool { (s.flags(i) & rushes_kernels.words.DECIMAL) != 0 }
+
+fn upper(s: rushes_kernels.words.Spelling, i: u64) -> bool { (s.flags(i) & rushes_kernels.words.UPPER) != 0 }
+
+fn low(s: rushes_kernels.words.Spelling, a: u64, b: u64) -> bool {
+    let seen = false
+    for i in a..b {
+        let bits = s.flags(i)
+        if (bits & (rushes_kernels.words.UPPER | rushes_kernels.words.TITLE)) != 0 { return false }
+        if (bits & rushes_kernels.words.LOWER) != 0 { seen = true }
+    }
+    seen
+}
+
+fn letter(s: rushes_kernels.words.Spelling, cs: [u32], i: u64) -> bool {
+    rushes_kernels.letters.is_word(cs[i]) && cs[i] != '_' && !decimal(s, i)
+}
+
+/// Full match of _CUT_OFF, including the case of its captured letters.
+fn cut_off(s: rushes_kernels.words.Spelling, cs: [u32], mut w: Word) {
+    let b = cs.len()
+    while b > 0 && rushes_kernels.letters.one_of(",.…", cs[b - 1]) { b -= 1 }
+    if b < 2 || cs[b - 1] != '-' { return }
+    b -= 1
+    let a: u64 = 0
+    while a < b && !rushes_kernels.letters.is_word(cs[a]) { a += 1 }
+    if a == b { return }
+    for i in a..b { if !letter(s, cs, i) { return } }
+    for i in a..b {
+        w.piece.push_scalar(cs[i])
+        if upper(s, i) { w.upper += 1 }
+    }
+    w.single = b == a + 1
+    w.piece_cap = upper(s, a)
+    w.raw_low = low(s, 0, cs.len())
+    w.rest_low = low(s, a + 1, b)
+    w.no_word = w.has(PIECE) && !w.piece.contains("İ") && (low(s, a, b) || (b - a > 2 && w.rest_low))
+}
+
+fn read_word(mut r: rushes_kernels.words.Reader, v: Vocabulary) -> Word fails { std.json.Bad } {
+    r.p.enter_array()?
+    let s = r.spelling()?
+    let t0 = r.number()?
+    let t1 = r.number()?
+    let sentence: Option<i64> = .None
+    if r.p.next_elem_kind()? is .Some(.Null) { r.p.read_null()? } else { sentence = .Some(r.p.read_i64()?) }
+    let unheard = r.flag()?
+    r.end()?
+    let cs = rushes_kernels.letters.of(s.raw)
+    let n = rushes_kernels.words.shown(cs)
+    let capital = !cs.is_empty() && upper(s, 0)
+    let brk = (n > 0 && rushes_kernels.letters.one_of(",;:-–—…", cs[n - 1]))
+        || (n >= 3 && cs[n - 1] == '.' && cs[n - 2] == '.' && cs[n - 3] == '.')
+    let punct = !cs.is_empty() && !rushes_kernels.letters.is_word(cs[cs.len() - 1])
+    let ends_half = n > 1 && cs[n - 1] == '-' && letter(s, cs, n - 2)
+    let last = n
+    while last > 0 && !rushes_kernels.letters.is_word(cs[last - 1]) { last -= 1 }
+    let ends_number = last > 0 && decimal(s, last - 1)
+    let digit = false
+    for i in 0..cs.len() { if (s.flags(i) & rushes_kernels.words.DIGIT) != 0 { digit = true } }
+    let nw = norm(s.lower)
+    let single_decimal = ends_number && nw == std.text.from_scalar(cs[last - 1])
+    let bits = v.sets.lookup(nw) ?? 0
+    let filler = !nw.is_empty() && (v.has(collapse(nw), FILL) || v.extra.contains(nw))
+    let new_sentence = capital && v.has(subject(norm(s.lower.replace("’", "'"))), STARTER)
+    let w = Word { raw: s.raw.clone(), norm: nw, bits, t0, t1, sentence, filler, unheard, brk, punct, capital,
+        digit, decimal: single_decimal, ends_number, ends_half, new_sentence }
+    if w.raw.contains("-") { cut_off(s, cs, mut w) }
+    w
+}
+
+fn pairs(mut r: rushes_kernels.words.Reader) -> Set<(str, str)> fails { std.json.Bad } {
+    let out = Set.new<(str, str)>()
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        out.insert((r.string()?, r.string()?))
+        r.end()?
+    }
+    out
+}
+
+fn vocabulary(mut r: rushes_kernels.words.Reader) -> Vocabulary fails { std.json.Bad } {
+    let v = Vocabulary { sets: r.groups(27)?, after: pairs(mut r)?, doubled: pairs(mut r)?, contracts: [], suffix: [], extra: Set.new<str>() }
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let word = r.string()?
+        r.array()?
+        v.contracts.push((word, r.string()?, r.string()?))
+        r.end()?
+        r.end()?
+    }
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let ending = r.string()?
+        r.array()?
+        v.suffix.push((ending, r.string()?))
+        r.end()?
+        r.end()?
+    }
+    v
+}
+
+// Codes correspond to the extra fields _cand receives in native.exact.
+const FILLER: u64 = 0
+const REPEAT: u64 = 1
+const START: u64 = 2
+const LIST: u64 = 3
+const BROKEN: u64 = 4
+
+@derive(Copy)
+struct Candidate { a: u64, b: u64, kind: u64, original: u64 }
+
+fn add(mut found: Vec<Candidate>, mut covered: Vec<bool>, a: u64, b: u64, kind: u64) {
+    found.push(Candidate { a, b, kind, original: a })
+    if kind != LIST { for i in a..=b { covered[i] = true } }
+}
+
+fn same(w: [Word], a: u64, b: u64, run_on: bool) -> bool {
+    if run_on { w[a].part == w[b].part } else { w[a].sentence == w[b].sentence }
+}
+
+/// Ignore the words repeated before the next clause. A name or a number still counts in an unfinished phrase.
+fn new_content(w: [Word], tail: [u64], after: [u64], run_on: bool) -> bool {
+    let trails = w[tail[tail.len() - 1]].has(FUNCTION)
+    let repeated = Set.new<str>()
+    for i in after {
+        if !same(w, tail[0], i, run_on) { break }
+        repeated.insert(w[i].norm.clone())
+        if w[i].brk { break }
+    }
+    for i in tail {
+        if repeated.contains(w[i].norm) { continue }
+        if w[i].norm == "one" || w[i].capital || w[i].digit { return true }
+        if !trails && !w[i].has(FUNCTION) && !(w[i].norm == "person" && repeated.contains("people")) { return true }
+    }
+    false
+}
+
+fn stutter(w: [Word], c: [u64], j: u64, english: bool) -> bool {
+    if j + 1 >= c.len() { return false }
+    let a = c[j - 1]
+    let b = c[j]
+    let next = c[j + 1]
+    if w[b].has(MARKER) && same(w, b, next, false) && w[next].has(FUNCTION) { return true }
+    if !english || !std.text.eq_ignore_ascii_case(w[a].raw, "is,") || !std.text.eq_ignore_ascii_case(w[b].raw, "is")
+        || !w[next].norm.ends_with("ing") || w[b].t0 - w[a].t1 > 0.3 || !same(w, a, next, false) { return false }
+    for i in 0..a { if w[i].norm == "what" && same(w, i, a, false) { return false } }
+    true
+}
+
+fn matches(w: [Word], c: [u64], a: u64, j: u64, k: u64) -> bool {
+    for m in 0..k {
+        if w[c[a + m]].norm.is_empty() || w[c[a + m]].norm != w[c[j + m]].norm { return false }
+    }
+    true
+}
+
+fn all_same(w: [Word], c: [u64]) -> bool {
+    for i in c { if w[i].norm != w[c[0]].norm { return false } }
+    true
+}
+
+/// Search longest prefix first. A list is reported once and does not cover the words for later passes.
+fn repeats(w: [Word], c: [u64], rules: Rules, mut covered: Vec<bool>, mut found: Vec<Candidate>) {
+    let search = if rules.lists { std.num.max(rules.most, rules.restart) } else { rules.most }
+    let listed: u64 = 0
+    let a: u64 = 0
+    while a < c.len() {
+        let on = a + 1
+        let hit = false
+        let ia = c[a]
+        for k in [3u64, 2, 1] {
+            for len in k..search + 1 {
+                let j = a + len
+                if j + k > c.len() || !same(w, ia, c[j + k - 1], false) { break }
+                if !matches(w, c, a, j, k) { continue }
+                if (w[ia].has(DOUBLE) || w[ia].decimal) && all_same(w, c[a..j + k])
+                    && (len > 1 || !stutter(w, c, j, rules.english)) { continue }
+                if len == 2 && k == 1 && w[c[a + 1]].has(LINK) && w[ia].raw.ends_with("-") { continue }
+                let last = c[j - 1]
+                if len == k {
+                    if len > rules.most { continue }
+                    if k == 2 && w[c[a + 1]].norm == "and" && j + k < c.len() && w[c[j + k]].norm == w[ia].norm {
+                        on = j + k
+                        break
+                    }
+                    if rules.repeats { add(mut found, mut covered, ia, last, REPEAT) }
+                } else {
+                    if !w[last].brk && w[c[j]].t0 - w[last].t1 < rules.pause && c[j] == last + 1 { continue }
+                    if w[ia].norm == "and" && w[last].has(SIDE) && j + len < c.len() && w[c[j + len]].has(REFERENT) { continue }
+                    if new_content(w, c[a + k..j], c[j + k..std.num.min(c.len(), j + len + 2)], false) {
+                        if rules.lists && a >= listed {
+                            add(mut found, mut covered, ia, last, LIST)
+                            listed = j
+                        }
+                        break
+                    }
+                    if len > rules.most || (k == 1 && (len > 2 || (w[c[a + 1]].norm == "and" && !w[ia].has(FUNCTION)))) { continue }
+                    if rules.starts { add(mut found, mut covered, ia, last, START) }
+                }
+                on = j
+                hit = true
+                break
+            }
+            if hit || on > a + 1 { break }
+        }
+        a = on
+    }
+}
+
+fn write(found: [Candidate], n: u64) -> std.bytes.Bytes {
+    let keys: Vec<u64> = []
+    for row in found { keys.push(row.a) }
+    let out = std.bytes.Bytes.new()
+    out.push_byte('[')
+    for i in rushes_kernels.positions.ordered(keys, n) {
+        let row = found[i]
+        if out.len() > 1 { out.push_byte(',') }
+        out.push_byte('[')
+        out.push_u64(row.a)
+        out.push_byte(',')
+        out.push_u64(row.b)
+        out.push_byte(',')
+        out.push_u64(row.kind)
+        out.push_byte(',')
+        out.push_u64(row.original)
+        out.push_byte(']')
+    }
+    out.push_byte(']')
+    out
+}
+
+pub fn detect(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad } {
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let v = vocabulary(mut r)?
+    let rules = Rules { english: r.flag()?, fillers: r.flag()?, repeats: r.flag()?, starts: r.flag()?, lists: r.flag()?,
+        unsure: r.flag()?, most: r.count()?, restart: r.count()?, pause: r.number()?, reach: r.count()?, again: r.count()? }
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        v.extra.insert(norm(r.spelling()?.lower))
+        r.end()?
+    }
+    let w: Vec<Word> = []
+    let content: Vec<u64> = []
+    r.array()?
+    while r.next()? {
+        let word = read_word(mut r, v)?
+        let i = w.len()
+        if i > 0 {
+            word.part = w[i - 1].part
+            if word.sentence != w[i - 1].sentence && word.t0 - w[i - 1].t1 >= rules.pause { word.part += 1 }
+        }
+        if !word.filler { content.push(i) }
+        w.push(word)
+    }
+    r.end()?
+    if !r.p.at_end() { fail rushes_kernels.words.bad() }
+    let covered = Vec.filled(w.len(), false)
+    let found: Vec<Candidate> = []
+    repeats(w, content, rules, mut covered, mut found)
+    if rules.starts {
+        broken_starts(w, v, rules, mut covered, mut found)
+        restarts(w, v, content, rules, mut covered, mut found)
+    }
+    if rules.fillers {
+        let k: u64 = 0
+        while k < w.len() {
+            let a = k
+            k += 1
+            if !w[a].filler || covered[a] { continue }
+            while k < w.len() && w[k].filler && !covered[k] && same(w, a, k, false) { k += 1 }
+            add(mut found, mut covered, a, k - 1, FILLER)
+        }
+    }
+    write(found, w.len())
+}
+
+struct Tokens { text: Vec<str>, owner: Vec<u64>, start: Vec<bool> }
+
+fn Tokens.pair(mut t: Tokens, k: u64, a: str, b: str) {
+    t.text.push(a.clone())
+    t.text.push(b.clone())
+    t.owner.push(k)
+    t.owner.push(k)
+    t.start.push(true)
+    t.start.push(false)
+}
+
+fn expand(mut t: Tokens, v: Vocabulary, k: u64, w: Word) -> bool {
+    for (word, a, b) in v.contracts {
+        if word == w.norm {
+            t.pair(k, a, b)
+            return true
+        }
+    }
+    let n = w.norm.len()
+    for (s, b) in v.suffix {
+        if n > s.len() && w.norm.ends_with(s) {
+            t.pair(k, w.norm[0..n - s.len()].clone(), b)
+            return true
+        }
+    }
+    if w.norm.ends_with("'s") && v.has(w.norm[0..n - 2], S_IS) {
+        t.pair(k, w.norm[0..n - 2].clone(), "is")
+        return true
+    }
+    false
+}
+
+fn tokens(w: [Word], v: Vocabulary, content: [u64], english: bool) -> Tokens {
+    let t = Tokens { text: [], owner: [], start: [] }
+    for k in content {
+        if w[k].norm.is_empty() { continue }
+        if english && w[k].norm.contains("'") && expand(mut t, v, k, w[k]) { continue }
+        t.text.push(w[k].norm.clone())
+        t.owner.push(k)
+        t.start.push(true)
+    }
+    t
+}
+
+/// The nearest matching prefix decides. Its remaining content must all come back.
+fn restart(w: [Word], v: Vocabulary, t: Tokens, covered: [bool], p: u64, limit: u64) -> Option<u64> {
+    let n = t.text.len()
+    let a = t.owner[p]
+    if !t.start[p] || covered[a] { return .None }
+    for q in p + 3..n - 1 {
+        if t.owner[q] - a > limit || !same(w, a, t.owner[q + 1], true) { break }
+        if !t.start[q] || t.text[p] != t.text[q] || t.text[p + 1] != t.text[q + 1] { continue }
+        let m: u64 = 2
+        while m < q - p && q + m < n && t.text[p + m] == t.text[q + m] && same(w, a, t.owner[q + m], true) { m += 1 }
+        if m >= q - p { break }
+        for x in p..q { if covered[t.owner[x]] { return .None } }
+        let end = std.num.min(n, q + m + (q - p) + 2)
+        let tail = false
+        for x in p + m..q {
+            if v.has(t.text[x], FUNCTION) { continue }
+            tail = true
+            let repeated = false
+            for y in q + m..end { if t.text[x] == t.text[y] { repeated = true } }
+            if !repeated { return .None }
+        }
+        if tail && !new_content(w, t.owner.view_of()[p + m..q], t.owner.view_of()[q + m..end], true) { return .Some(q) }
+        break
+    }
+    .None
+}
+
+fn with_opener(w: [Word], covered: [bool], a: u64, b: u64) -> u64 {
+    if same(w, b, b + 1, false) { return a }
+    let first = a
+    let k = a
+    while k > 0 && same(w, k - 1, a, false) {
+        k -= 1
+        if covered[k] || !(w[k].filler || w[k].has(OPENER)) { return a }
+        if !w[k].filler { first = k }
+    }
+    first
+}
+
+fn restarts(w: [Word], v: Vocabulary, content: [u64], rules: Rules, mut covered: Vec<bool>, mut found: Vec<Candidate>) {
+    let t = tokens(w, v, content, rules.english)
+    let rows: Vec<(u64, u64)> = []
+    let p: u64 = 0
+    while p < t.text.len() {
+        if restart(w, v, t, covered, p, rules.restart) is .Some(q) {
+            rows.push((t.owner[p], t.owner[q] - 1))
+            p = q
+        } else { p += 1 }
+    }
+    for (original, b) in rows {
+        let a = with_opener(w, covered, original, b)
+        add(mut found, mut covered, a, b, START)
+        found[found.len() - 1].original = original
+    }
+}

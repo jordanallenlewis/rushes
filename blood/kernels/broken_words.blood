@@ -1,0 +1,161 @@
+/// Which hyphens mark abandoned speech, and how far back the speaker went. The detector never uses the
+/// separate caption-only "guess" option of rushes.trims.broken_words.
+namespace rushes_kernels.trims
+
+fn name_end(w: [Word], k: u64) -> bool { w[k].norm == "fi" && k > 0 && w[k - 1].has(NAME) }
+
+fn half_a_word(w: [Word], k: u64, unsure: bool) -> bool {
+    if k > 0 && w[k].norm != w[k - 1].norm && (w[k - 1].has(NUMBER) || w[k - 1].ends_number || w[k - 1].ends_half) {
+        return false
+    }
+    return !name_end(w, k) && !w[k].has(NUMBER) && (unsure || (!w[k].single && !w[k].has(FRONT)))
+}
+
+fn shared_half(w: [Word], k: u64, next: u64) -> bool {
+    return w[next].has(SHARED) || (w[next].has(JOINER) && w[k].piece_cap && next + 1 < w.len()
+        && (w[next + 1].capital || w[next + 1].raw.contains("-")))
+}
+
+fn counts(w: [Word], k: u64, next: u64) -> bool {
+    return w[k].has(NUMBER) || (w[k].has(UNIT) && k > 0 && w[k - 1].ends_number) || shared_half(w, k, next)
+}
+
+fn grade(w: [Word], k: u64) -> bool {
+    w[k].single && w[k].piece_cap && k > 0 && w[k - 1].has(LETTER)
+}
+
+fn written_apart(w: [Word], v: Vocabulary, k: u64, next: u64) -> bool {
+    if w[next].has(JOINER) { return shared_half(w, k, next) }
+    if v.doubled.contains((w[k].piece.clone(), w[next].norm.clone())) || v.doubled.contains((w[k].norm.clone(), w[next].norm.clone())) {
+        return true
+    }
+    name_end(w, k) || (grade(w, k) && w[k].piece != "I" && (w[next].has(FUNCTION) || w[next].norm == "during"))
+}
+
+fn first_half(w: [Word], v: Vocabulary, k: u64, next: u64) -> bool {
+    if counts(w, k, next) || w[k].has(HALF) || v.after.contains((w[k].norm.clone(), w[next].norm.clone())) || w[k].upper > 1 {
+        return true
+    }
+    !w[next].has(CLAUSE) && (w[k].piece == "I" || (grade(w, k) && w[next].has(GRADE)))
+}
+
+fn completes(w: [Word], k: u64, next: u64) -> bool {
+    w[next].norm.len() > w[k].norm.len() && w[next].norm.starts_with(w[k].norm)
+}
+
+fn broken_off(w: [Word], v: Vocabulary, k: u64, next: u64, unsure: bool) -> bool {
+    if completes(w, k, next) { return unsure || !written_apart(w, v, k, next) }
+    if next > k + 1 {
+        return if unsure { !counts(w, k, next) } else { !first_half(w, v, k, next) }
+    }
+    let known = w[k].has(FRONT) || w[k].has(HALF) || w[k].has(NEGATION) || !w[k].rest_low
+    unsure && !known && half_a_word(w, k, false) && !counts(w, k, next)
+}
+
+fn own(w: Word) -> bool { w.has(ARTICLE) || w.has(SMALL) }
+
+fn small(w: Word, v: Vocabulary) -> bool {
+    if w.has(FUNCTION) || own(w) { return true }
+    let sub = subject(w.norm)
+    v.has(sub, FUNCTION) || v.has(sub, ARTICLE) || v.has(sub, SMALL)
+}
+
+fn goes_back(w: [Word], v: Vocabulary, k: u64, between: [u64], reach: u64) -> Option<u64> {
+    let p = k
+    while p > 0 && k - p < reach {
+        p -= 1
+        if w[p].punct { return .None }
+        if w[p].norm != w[between[0]].norm { continue }
+        for i in p..k {
+            if w[i].has(ARTICLE) || w[i].has(BEGUN) { continue }
+            let said = false
+            for j in between { if w[i].norm == w[j].norm { said = true } }
+            if !said { return .None }
+        }
+        for j in between {
+            if small(w[j], v) { continue }
+            let said = false
+            for i in p..k { if w[i].norm == w[j].norm { said = true } }
+            if !said { return .None }
+        }
+        return .Some(p)
+    }
+    .None
+}
+
+fn again(w: [Word], v: Vocabulary, k: u64, between: [u64], rules: Rules) -> Option<u64> {
+    if !half_a_word(w, k, rules.unsure) || !(rules.unsure || w[k].no_word) { return .None }
+    let first = between[0]
+    if w[first].has(JOINER) && !own(w[first]) { return .None }
+    if goes_back(w, v, k, between, rules.again) is .Some(back) { return .Some(back) }
+    if between.len() >= rules.reach || w[k].has(NEGATION) || (w[k].norm == "st" && !rules.unsure) { return .None }
+    let article = k > 0 && w[k - 1].has(ARTICLE) && !w[k - 1].punct
+    let new = w[first].new_sentence
+    if !new && article && w[k].raw_low {
+        let sub = subject(w[first].norm)
+        let be = if sub.len() < w[first].norm.len() {
+            v.has(w[first].norm[sub.len() + 1..w[first].norm.len()], BE)
+        } else { between.len() > 1 && w[between[1]].has(BE) }
+        new = v.has(sub, SUBJECT) && be
+    }
+    if !new { return .None }
+    for j in between { if !small(w[j], v) { return .None } }
+    .Some(if article { k - 1 } else { k })
+}
+
+fn broken_words(w: [Word], v: Vocabulary, rules: Rules) -> Vec<bool> {
+    let broken = Vec.filled(w.len(), false)
+    for k in 0..w.len() {
+        if w[k].piece.is_empty() { continue }
+        let after: Vec<u64> = []
+        for j in k + 1..std.num.min(w.len(), k + 1 + rules.again * 2) {
+            if w[j].filler { continue }
+            after.push(j)
+            if after.len() >= rules.again || completes(w, k, j) { break }
+        }
+        if after.is_empty() { continue }
+        let n = after.len() - 1
+        if n > 0 && completes(w, k, after[n]) {
+            if again(w, v, k, after.view_of()[0..n], rules) is .Some(back) {
+                for i in back..=k { broken[i] = true }
+                continue
+            }
+        }
+        if broken_off(w, v, k, after[0], rules.unsure) { broken[k] = true }
+    }
+    broken
+}
+
+fn clause_front(w: [Word], v: Vocabulary, first: u64, a: u64) -> bool {
+    for i in first..a { if w[i].punct { return false } }
+    let k = first
+    while k < a && w[k].has(OPENER) { k += 1 }
+    if k == a || !v.has(subject(w[k].norm), SUBJECT) { return false }
+    for i in k + 1..a { if !w[i].has(BEGUN) { return false } }
+    true
+}
+
+fn broken_starts(w: [Word], v: Vocabulary, rules: Rules, mut covered: Vec<bool>, mut found: Vec<Candidate>) {
+    let broken = broken_words(w, v, rules)
+    for i in 0..w.len() { if covered[i] || w[i].unheard { broken[i] = false } }
+    // Every run sees coverage as it was at the end of the repeat pass.
+    let rows: Vec<(u64, u64)> = []
+    let k: u64 = 0
+    while k < w.len() {
+        let a = k
+        k += 1
+        if !broken[a] { continue }
+        while k < w.len() && broken[k] { k += 1 }
+        let b = k - 1
+        let next = k
+        while next < w.len() && w[next].filler { next += 1 }
+        if k == w.len() || !same(w, a, if next < w.len() { next } else { b }, false) { continue }
+        let first = a
+        while first > 0 && same(w, first - 1, a, false) && !covered[first - 1] && b - first < rules.most { first -= 1 }
+        let begins = first == 0 || !same(w, first - 1, a, false)
+        let new = !w[k].norm.starts_with(w[b].norm) && w[k].new_sentence
+        let front = begins && new && b - first < rules.most && clause_front(w, v, first, a)
+        rows.push((if front { first } else { a }, b))
+    }
+    for row in rows { add(mut found, mut covered, row.0, row.1, BROKEN) }
+}

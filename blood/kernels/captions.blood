@@ -1,0 +1,218 @@
+/// Group a caption track in word positions. No text or times leave the library.
+namespace rushes_kernels.captions
+
+fn Track.chars(t: Track, a: u64, b: u64) -> u64 {
+    t.w[b - 1].offset + t.w[b - 1].length - t.w[a].offset
+}
+
+fn Track.pause(t: Track, j: u64) -> f64 { t.w[j].t0 - t.w[j - 1].t1 }
+
+fn Track.sentence(t: Track, j: u64) -> bool { t.w[j - 1].tier == 3 || t.w[j].opens }
+
+fn Track.too_long(t: Track, c: Span) -> bool {
+    c.size() > 1 && (t.w[c.b - 1].t1 + t.r.hold - t.w[c.a].t0 > t.r.max_s + t.r.eps
+        || t.chars(c.a, c.b).to_f64() / t.r.cps > t.r.max_s)
+}
+
+/// fits only asks whether a legal split exists. _split_rows ranks every fitting pair above all others.
+/// If it fails, split_lines tries balanced layouts starting at lines + 1, all rejected by fits.
+fn Track.fits(t: Track, c: Span, lines: u64) -> bool {
+    if c.size() <= 1 || t.chars(c.a, c.b) <= t.r.width { return true }
+    if lines < 2 || t.chars(c.a, c.b) > 2 * t.r.width + 1 { return false }
+    for j in c.a + 1..c.b {
+        if t.chars(c.a, j) > t.r.width { return false }
+        if t.chars(j, c.b) <= t.r.width { return true }
+    }
+    false
+}
+
+fn Track.one(t: Track, c: Span) -> bool { t.fits(c, t.r.lines) && !t.too_long(c) }
+
+fn Track.weak(t: Track, c: Span) -> bool {
+    if t.chars(c.a, c.b) < 9 { return true }
+    for i in c.a..c.b { if !t.w[i].stop { return false } }
+    true
+}
+
+/// Prefer a clean break, then enough text on both sides, then the strongest boundary. Ties keep the first position.
+fn Track.phrase_point(t: Track, c: Span, cuts: bool) -> u64 {
+    let best = c.a
+    let score: u64 = 0
+    let distance: u64 = 0
+    for j in c.a + 1..c.b {
+        let left = t.chars(c.a, j)
+        let right = t.chars(j, c.b)
+        let sized = left >= 10 && right >= 10
+        let breath = (cuts && t.w[j].cut) || t.pause(j) > t.r.soft + t.r.eps
+        let rank = (if t.w[j].clean { 2u64 } else { 0 }) + (if sized { 1u64 } else { 0 })
+        let boundary = (rank * 4 + t.w[j - 1].tier) * 3 + t.w[j].rank
+        let value = boundary * 2 + (if breath { 1u64 } else { 0 })
+        let d = std.i64.abs((2 * left).to_i64() - t.chars(c.a, c.b).to_i64()).to_u64()
+        if best == c.a || value > score || (value == score && d < distance) {
+            best = j
+            score = value
+            distance = d
+        }
+    }
+    best
+}
+
+/// In reading repair the strongest break is punctuation followed by the widest pause, within tolerance.
+fn Track.split_point(t: Track, c: Span) -> u64 {
+    let ok = false
+    let punct = false
+    let widest = 0.0
+    for j in c.a + 1..c.b {
+        if !t.w[j].clean { continue }
+        let marked = t.w[j - 1].punct
+        if punct && !marked { continue }
+        if !ok || (marked && !punct) || t.pause(j) > widest { widest = t.pause(j) }
+        ok = true
+        punct = marked
+    }
+    if ok {
+        for j in c.a + 1..c.b {
+            if t.w[j].clean && (!punct || t.w[j - 1].punct) && std.f64.abs(t.pause(j) - widest) <= t.r.eps { return j }
+        }
+    }
+    c.a + c.size() / 2
+}
+
+/// The explicit stack visits left before right in both passes.
+fn Track.split(t: Track, c: Span, reading: bool, mut out: Vec<Span>) fails { std.NotFound, std.json.Bad } {
+    let todo: Vec<Span> = [c]
+    while !todo.is_empty() {
+        let part = todo.pop()?
+        if !t.too_long(part) && (reading || t.fits(part, t.r.lines)) {
+            out.push(part)
+            continue
+        }
+        let j = if reading { t.split_point(part) } else { t.phrase_point(part, true) }
+        if j <= part.a || j >= part.b { fail rushes_kernels.words.bad() }
+        todo.push(Span { a: j, b: part.b })
+        todo.push(Span { a: part.a, b: j })
+    }
+}
+
+fn pair(out: [Span], i: u64) -> Span { Span { a: out[i].a, b: out[i + 1].b } }
+
+fn merge(mut out: Vec<Span>, i: u64) fails { std.NotFound } {
+    let b = out.remove(i + 1)?.b
+    out[i].b = b
+}
+
+fn shift(mut out: Vec<Span>, i: u64, j: u64) {
+    out[i].b = j
+    out[i + 1].a = j
+}
+
+@derive(Copy)
+enum Side { Leading, Trailing }
+
+/// A re-split must produce exactly two strong parts. This is possible only when both children fit immediately.
+fn Track.absorb(t: Track, mut out: Vec<Span>, i: u64, side: Side, reading: bool) -> bool {
+    let c = pair(out, i)
+    if t.one(c) { return false }
+    let j = t.phrase_point(c, !reading)
+    let leading = side is .Leading
+    if (leading && j <= out[i].b) || (!leading && j >= out[i].b) { return false }
+    for part in [Span { a: c.a, b: j }, Span { a: j, b: c.b }] {
+        if !t.one(part) || (if reading { part.size() == 1 } else { t.weak(part) }) { return false }
+    }
+    shift(mut out, i, j)
+    true
+}
+
+fn Track.carry(t: Track, c: Span) -> u64 {
+    let j = c.b
+    while j > c.a + 1 && j < t.w.len() {
+        let last = t.w[j - 1]
+        if !last.dangling || last.tier == 3 { break }
+        if t.w[j].opens && (last.bare.is_empty() || last.bare != t.w[j].bare) { break }
+        j -= 1
+    }
+    j
+}
+
+fn Track.join_weak(t: Track, mut out: Vec<Span>) fails { std.NotFound } {
+    let i: u64 = 0
+    while i < out.len() {
+        let c = out[i]
+        if t.weak(c) {
+            let next = i + 1 < out.len() && !t.sentence(c.b) && t.pause(c.b) <= t.r.merge + t.r.eps
+            let prev = i > 0 && !t.sentence(c.a)
+            if next && t.fits(pair(out, i), t.r.lines) {
+                merge(mut out, i)?
+                continue
+            }
+            if prev && t.fits(pair(out, i - 1), t.r.lines) {
+                merge(mut out, i - 1)?
+                continue
+            }
+            if next && t.absorb(mut out, i, .Leading, false) {
+                i += 1
+                continue
+            }
+            if prev && t.absorb(mut out, i - 1, .Trailing, false) { continue }
+        }
+        i += 1
+    }
+    for k in 1..out.len() {
+        let end = t.carry(out[k - 1])
+        shift(mut out, k - 1, end)
+    }
+}
+
+/// A cue that grew when a neighbour passed words to it must fit the lines again.
+fn Track.fitting_prefix(t: Track, c: Span) -> u64 {
+    let best = c.a + 1
+    let score: u64 = 0
+    for j in c.a + 1..c.b {
+        if !t.fits(Span { a: c.a, b: j }, t.r.lines) { continue }
+        let rank: u64 = if t.w[j].clean { 2 } else if !t.w[j - 1].dangling { 1 } else { 0 }
+        let value = rank * 2 + (if t.w[j - 1].paused { 1u64 } else { 0 })
+        if value >= score {
+            score = value
+            best = j
+        }
+    }
+    best
+}
+
+fn Track.phrases(t: Track) -> Vec<Span> fails { std.NotFound, std.json.Bad } {
+    let parts: Vec<Span> = []
+    let a: u64 = 0
+    for b in 1..t.w.len() + 1 {
+        if b < t.w.len() && !t.sentence(b) && t.pause(b) <= (if t.w[b].cut { t.r.merge } else { t.r.pause }) + t.r.eps { continue }
+        t.split(Span { a, b }, false, mut parts)?
+        let last = parts.len() - 1
+        a = t.carry(parts[last])
+        parts[last].b = a
+    }
+    t.join_weak(mut parts)?
+    let out: Vec<Span> = []
+    for part in parts {
+        let c = part
+        while !t.fits(c, t.r.lines) {
+            let j = t.fitting_prefix(c)
+            t.split(Span { a: c.a, b: j }, true, mut out)?
+            c.a = j
+        }
+        t.split(c, true, mut out)?
+    }
+    out
+}
+
+pub fn chunks(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad, std.NotFound } {
+    let t = read(json)?
+    let parts = t.phrases()?
+    t.fit_reading(mut parts)?
+    let out = std.bytes.Bytes.new()
+    out.push_byte('[')
+    for c in parts {
+        if out.len() > 1 { out.push_byte(',') }
+        out.push_u64(c.b)
+    }
+    out.push_byte(']')
+    out
+}

@@ -3002,7 +3002,10 @@ def captions(ctx: Ctx) -> None:
     cfg = caption_fonts.prepare(ctx, cfg, [ow, added], speech)
     C = cfg["captions"]
     if lang == "en":
-        chunks = chunk_words(ow, int(C["max_chars"]), int(C["lines"]), rules, cut_at, runtime, sentence_starts(src_idx, sents))
+        from ..native.exact import caption_chunks, pick  # noqa: PLC0415
+
+        args = (ow, int(C["max_chars"]), int(C["lines"]), rules, cut_at, runtime, sentence_starts(src_idx, sents))
+        chunks = pick("caption_chunks", lambda: caption_chunks(*args), lambda: chunk_words(*args), strict=True)
     else:
         brand = cfg["brand"]
         measure = text_measurer(_caption_family(C, brand), bool(C.get("bold")), str(brand.get("font_dir") or ""))

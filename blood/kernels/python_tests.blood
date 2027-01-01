@@ -29,3 +29,9 @@ test "rounding a duration uses its binary value and preserves negative zero" {
     assert rounded(1.0625, 3) == 1.062 && rounded(1.1875, 3) == 1.188
     assert std.f64.to_bits(rounded(-0.0001, 3)) == std.f64.to_bits(-0.0)
 }
+
+test "millisecond ties go to even" {
+    assert round3(0.0625) == 0.062
+    assert round3(0.1875) == 0.188
+    assert round3(-0.0625) == -0.062
+}

@@ -1,0 +1,201 @@
+/// Reading rules, word properties and phrase boundaries for the list path of rushes.stages.captions.
+namespace rushes_kernels.captions
+
+struct Rules {
+    width: u64, lines: u64, max_s: f64, cps: f64, fps: f64, pause: f64, hold: f64, late: f64
+    min_f: i64, max_f: i64, flash: i64, gap: i64, chain: i64, delay: i64
+    runtime: Option<f64>, merge: f64, eps: f64, soft: f64
+}
+
+struct Word {
+    t0: f64, t1: f64, raw: str, bare: str, offset: u64, length: u64
+    alpha: bool, capital: bool, can_open: bool, opens: bool, start: i64, finish: i64, delay: i64
+    tier: u64, rank: u64, paused: bool, punct: bool, stop: bool, dangling: bool, quantity: bool
+    particle: bool, scale: bool, clean: bool = false, cut: bool = false
+}
+
+struct Track { w: Vec<Word>, r: Rules, cuts: Vec<f64> }
+
+/// A non-empty range of the same words, b excluded.
+@derive(Copy)
+struct Span { a: u64, b: u64 }
+
+fn Span.size(c: Span) -> u64 { c.b - c.a }
+
+fn frame(t: f64, fps: f64) -> i64 { std.f64.ceil((t - 0.00001) * fps - 0.5).to_i64() }
+
+fn bare(s: str) -> str {
+    let out = ""
+    for c: u32 in s.chars() {
+        if c == '\'' || rushes_kernels.letters.is_word(c) || rushes_kernels.letters.is_mark(c) { out.push_scalar(c) }
+    }
+    out
+}
+
+fn terminal(cs: [u32]) -> bool {
+    let n = rushes_kernels.words.shown(cs)
+    while n > 0 && rushes_kernels.letters.one_of("\"'’”»›)]}>」』】〕〉》", cs[n - 1]) { n -= 1 }
+    if n == 0 { return false }
+    cs[n - 1] == '?' || cs[n - 1] == '!' || (cs[n - 1] == '.' && (n < 3 || cs[n - 2] != '.' || cs[n - 3] != '.'))
+}
+
+fn is_decimal(s: rushes_kernels.words.Spelling, i: u64) -> bool {
+    (s.flags(i) & rushes_kernels.words.DECIMAL) != 0
+}
+
+/// NUMERAL.fullmatch after stripping sentence punctuation. A superscript digit is not a decimal digit.
+fn numeral(s: rushes_kernels.words.Spelling, cs: [u32]) -> bool {
+    let a: u64 = 0
+    let b = cs.len()
+    while a < b && rushes_kernels.letters.one_of(".,!?;:", cs[a]) { a += 1 }
+    while a < b && rushes_kernels.letters.one_of(".,!?;:", cs[b - 1]) { b -= 1 }
+    if a < b && rushes_kernels.letters.one_of("$$£€", cs[a]) { a += 1 }
+    if a == b || !is_decimal(s, a) { return false }
+    a += 1
+    while a < b && (is_decimal(s, a) || cs[a] == ',' || cs[a] == '.') { a += 1 }
+    if a == b { return true }
+    if b == a + 1 { return rushes_kernels.letters.one_of("%xX°", cs[a]) }
+    if b != a + 2 { return false }
+    (cs[a] == 's' && cs[a + 1] == 't') || (cs[a] == 'n' && cs[a + 1] == 'd')
+        || (cs[a] == 'r' && cs[a + 1] == 'd') || (cs[a] == 't' && cs[a + 1] == 'h')
+}
+
+fn upper(s: rushes_kernels.words.Spelling, i: u64) -> bool {
+    (s.flags(i) & rushes_kernels.words.UPPER) != 0
+}
+
+fn can_open(s: rushes_kernels.words.Spelling, cs: [u32], name: str, sets: Map<str, u64>) -> bool {
+    let i: u64 = 0
+    while i < cs.len() && rushes_kernels.letters.one_of("\"'([“‘", cs[i]) { i += 1 }
+    if i == cs.len() || !upper(s, i) || (i + 1 < cs.len() && upper(s, i + 1)) { return false }
+    let first: u64 = 0
+    while first < name.len() && name.byte(first) == '\'' { first += 1 }
+    ((sets.lookup(name[first..name.len()]) ?? 0) & 64) != 0
+}
+
+/// The bounds here and in read keep frame products, lengths and trial sums in the exact integer range.
+fn seconds(x: f64) -> f64 fails { std.json.Bad } {
+    if !(std.f64.abs(x) <= 100000000.0) { fail rushes_kernels.words.bad() }
+    x
+}
+
+fn read_word(mut p: rushes_kernels.words.Reader, sets: Map<str, u64>, r: Rules, restarts: Set<i64>, offset: u64) -> Word fails { std.json.Bad } {
+    p.p.enter_array()?
+    let t0 = seconds(p.number()?)?
+    let t1 = seconds(p.number()?)?
+    let spelling = p.spelling()?
+    let opens = p.flag()?
+    p.end()?
+    let cs = rushes_kernels.letters.of(spelling.raw)
+    let n = rushes_kernels.words.shown(cs)
+    let length = cs.len()
+    let alpha = length > 0 && (spelling.flags(0) & rushes_kernels.words.ALPHA) != 0
+    let capital = length > 0 && upper(spelling, 0)
+    let name = bare(spelling.lower)
+    let opener = can_open(spelling, cs, name, sets)
+    // Bit positions follow _caption_vocabulary: stop, dangling, particle, scale, number, fraction, opener, clause, phrase.
+    let bits = sets.lookup(name) ?? 0
+    let rank: u64 = if (bits & 128) != 0 { 2 } else if (bits & 256) != 0 { 1 } else { 0 }
+    let tier: u64 = if terminal(cs) { 3 } else if n > 0 && rushes_kernels.letters.one_of(";:", cs[n - 1]) { 2 }
+        else if spelling.raw.ends_with(",") { 1 } else { 0 }
+    let paused = n > 0 && rushes_kernels.letters.one_of(",;:", cs[n - 1])
+    let punct = n > 0 && rushes_kernels.letters.one_of(".?!,;:", cs[n - 1])
+    let start = frame(t0, r.fps)
+    let delay = if restarts.contains(start) { 0 } else { r.delay }
+    let quantity = (bits & 48) != 0 || numeral(spelling, cs)
+    let scale = name == "of" || (bits & 8) != 0
+    Word { t0, t1, raw: spelling.raw, bare: name, offset, length, alpha, capital, can_open: opener, opens,
+        start, finish: frame(t1 + r.hold, r.fps), delay, tier, rank, paused, punct, stop: (bits & 1) != 0,
+        dangling: (bits & 2) != 0, particle: (bits & 4) != 0, quantity, scale }
+}
+
+fn clean(last: Word, next: Word) -> bool {
+    if last.tier == 3 { return true }
+    if !last.paused && (next.scale || (last.quantity && next.rank == 0)) { return false }
+    !last.dangling && (!next.particle || last.paused)
+}
+
+fn cut_between(cuts: [f64], a: Word, b: Word) -> bool {
+    let left = (a.t0 + a.t1) / 2.0
+    let right = (b.t0 + b.t1) / 2.0
+    for cut in cuts { if left < cut && cut <= right { return true } }
+    false
+}
+
+fn key(w: Word) -> (u64, str) {
+    let at = rushes_kernels.python.round6(w.t0)
+    (if at == 0.0 { 0 } else { std.f64.to_bits(at) }, w.raw.clone())
+}
+
+fn boundaries(mut w: Vec<Word>, cuts: [f64], cased: bool) {
+    let opens = Set.new<(u64, str)>()
+    for i in 1..w.len() {
+        if w[i].opens || w[i - 1].tier == 3 || (cased && w[i].can_open) { opens.insert(key(w[i])) }
+        let boundary = clean(w[i - 1], w[i])
+        let cut = cut_between(cuts, w[i - 1], w[i])
+        w[i].clean = boundary
+        w[i].cut = cut
+    }
+    // Two distinct words can have the same rounded time and spelling. Both get the same decision.
+    for i in 0..w.len() {
+        let yes = opens.len() > 0 && opens.contains(key(w[i]))
+        w[i].opens = yes
+    }
+}
+
+fn read(json: [u8]) -> Track fails { std.json.Bad } {
+    if json.len() > 67108864 { fail rushes_kernels.words.bad() }
+    let p = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    p.p.enter_array()?
+    let sets = p.groups(9)?
+    let width = p.count()?
+    let lines = p.count()?
+    let min_s = seconds(p.number()?)?
+    let max_s = seconds(p.number()?)?
+    let cps = p.number()?
+    let gap = p.count()?.to_i64()
+    let fps = p.number()?
+    let pause = seconds(p.number()?)?
+    let hold = seconds(p.number()?)?
+    let chain_s = seconds(p.number()?)?
+    let late = seconds(p.number()?)?
+    if lines < 1 || fps <= 0.0 || fps > 10000.0 || cps < 0.01 || max_s <= 0.0 || min_s < 0.0 {
+        fail rushes_kernels.words.bad()
+    }
+    let restarts = Set.new<i64>()
+    p.array()?
+    while p.next()? { restarts.insert(p.p.read_i64()?) }
+    let cuts: Vec<f64> = []
+    p.array()?
+    while p.next()? { cuts.push(seconds(p.p.read_f64()?)?) }
+    let runtime: Option<f64> = .None
+    if p.p.next_elem_kind()? is .Some(.Null) { p.p.read_null()? } else { runtime = .Some(seconds(p.p.read_f64()?)?) }
+    let merge = p.number()?
+    let eps = p.number()?
+    let soft = p.number()?
+    let flash_s = seconds(p.number()?)?
+    let min_f = std.f64.ceil(min_s * fps - 0.000001).to_i64()
+    let max_f = std.f64.floor(max_s * fps + 0.000001).to_i64()
+    let flash = std.num.max(1i64, std.f64.ceil(flash_s * fps - 0.000001).to_i64())
+    let delay = std.num.max(0i64, std.f64.floor(late * fps + 0.000001).to_i64())
+    let .Some(chain) = rushes_kernels.python.round_whole(chain_s * fps) else { fail rushes_kernels.words.bad() }
+    let r = Rules { width, lines, max_s, cps, fps, pause, hold, late, min_f, max_f, flash, gap, chain, delay, runtime, merge, eps, soft }
+    let w: Vec<Word> = []
+    let offset: u64 = 0
+    let alpha: u64 = 0
+    let capitals: u64 = 0
+    p.array()?
+    while p.next()? {
+        let word = read_word(mut p, sets, r, restarts, offset)?
+        if word.alpha {
+            alpha += 1
+            if word.capital { capitals += 1 }
+        }
+        offset += word.length + 1
+        w.push(word)
+    }
+    p.end()?
+    if !p.p.at_end() { fail rushes_kernels.words.bad() }
+    boundaries(mut w, cuts, 2 * capitals < alpha)
+    Track { w, r, cuts }
+}

@@ -38,3 +38,8 @@ pub fn Sum.add(mut s: Sum, x: f64) {
 pub fn Sum.value(s: Sum) -> f64 {
     if s.carry && s.lost != 0.0 && std.f64.is_finite(s.lost) { s.total + s.lost } else { s.total }
 }
+
+/// Whole milliseconds in the caption reading window. Binary multiplication by 1000 can lose the side of a tie.
+pub fn round3(x: f64) -> f64 {
+    std.num.parse_f64(std.text.fmt_f64_fixed_ties_even(x, 3)) ?? x
+}

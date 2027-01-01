@@ -1,0 +1,14 @@
+namespace rushes_kernels.trims
+
+test "quotes belong inside a word and repeated letters collapse by code point" {
+    assert norm("''it's.''") == "it's"
+    assert collapse(norm("äähmmm")) == "ähm"
+    assert subject("it's") == "it"
+}
+
+test "a repeat leaves the second copy, a purposeful double stays" {
+    let sets = r#"["um","very","","","","","","","","","","","","","","","","","","","","","","","","",""]"#
+    let words = r#"[["Um",0,1,null,false],["the",1,2,null,false],["the",2,3,null,false],["very",3,4,null,false],["very",4,5,null,false]]"#
+    let ask = "[$sets,[],[],[],[],true,true,true,true,true,false,5,8,0.15,4,6,[],$words]"
+    assert detect(ask)?.to_str()? == "[[0,0,0,0],[1,1,1,1]]"
+}

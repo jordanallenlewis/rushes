@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 17 }
+pub fn c_abi() -> u32 { 18 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -368,5 +368,19 @@ pub fn c_short_windows(json: [u8], mut out: [u8], mut need: u64) -> i32 {
     let got = rushes_kernels.shorts.short_windows(json) catch {
         std.json.Bad { .. } | rushes_kernels.reader.Unsupported {} => return rushes_kernels.text.PYTHON
     }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+/// One transcript to the positions of its speech trims.
+@export("rushes_trim_candidates")
+pub fn c_trim_candidates(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.trims.detect(json) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+/// Ordinary word lists only. Each number is the position after the last word of a cue.
+@export("rushes_caption_chunks")
+pub fn c_caption_chunks(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.captions.chunks(json) catch { std.json.Bad { .. } | std.NotFound {} => return rushes_kernels.text.PYTHON }
     rushes_kernels.text.hand_over(got, mut out, mut need)
 }

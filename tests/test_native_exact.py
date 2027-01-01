@@ -16,6 +16,7 @@ from rushes import native
 from rushes import timeline as T
 from rushes.native import exact
 from rushes.stages import transcribe as S
+from tests.test_captions_edited_words import caption_take  # noqa: F401 - fixture
 
 LIB = os.environ.get("RUSHES_NATIVE_LIB", "")
 built = pytest.mark.skipif(not LIB, reason="RUSHES_NATIVE_LIB is not set (blood/build.sh makes the library)")
@@ -600,12 +601,13 @@ def test_the_tolerance_is_pythons():
 def test_no_key_names_the_exact_functions():
     from rushes.cache import _CODE_FINGERPRINT_EXCLUDE, fingerprint_modules
 
-    assert "rushes.native.exact" in _CODE_FINGERPRINT_EXCLUDE  # for the step that will call it
+    assert "rushes.native.exact" in _CODE_FINGERPRINT_EXCLUDE
     names = fingerprint_modules("rushes.stages.cut")
     assert "rushes.timeline" in names and not [n for n in names if n.startswith("rushes.native")]
     assert "rushes.native.exact" not in fingerprint_modules("rushes.stages.transcribe")
     assert not [n for n in fingerprint_modules("rushes.layout") if n.startswith("rushes.native")]
     assert "rushes.native.exact" not in fingerprint_modules("rushes.stages.shorts")
+    assert "rushes.native.exact" not in fingerprint_modules("rushes.stages.captions")
 
 
 def _layout_case(lengths, fps, config, cues=None, bad=(), pins=()):
@@ -1046,7 +1048,7 @@ def test_select_sections_in_the_cut(monkeypatch, tmp_path):
         assert not edl["reject"]
         answers.append((edl["kept_sentences"], ctx.w("selection.json").read_bytes()))
     assert all(a == answers[0] for a in answers)
-    assert calls == ["select_sections"] * 3 and native.differences["select_sections"] == 0.0
+    assert calls.count("select_sections") == 3 and native.differences["select_sections"] == 0.0
 
 
 @pytest.mark.parametrize("name", ["select_sections", "short_windows"])
@@ -1355,3 +1357,347 @@ def test_short_windows_empty_winner_stops_before_rendering(monkeypatch, ctx_fact
     monkeypatch.setattr(shorts, "_short_windows_python", lambda *_: pytest.fail("fell back"))
     with pytest.raises(StageFailed, match="could not find the words"):
         shorts.shorts(ctx)
+
+
+@built
+def test_trim_candidates_match_every_field(monkeypatch):
+    from rushes import trims
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    cases = [
+        "",
+        "uh um, uh... uh",
+        "so so these are",
+        "what it is, is sitting",
+        "it is, is sitting",
+        "the the the the the",
+        "very very very",
+        "again and again and again",
+        "day- to- day",
+        "the year before, and the year before, and the year before that",
+        "we saw heat, we saw rain",
+        "This is a fi- It's the fifth",
+        "a fi- it's the fifth",
+        "in the st- in the street",
+        "fi- fifth",
+        "a C- in chemistry",
+        "Wi- uh Fi",
+        "New- uh York",
+        "U- und Straßenbahn",
+        "pre- and post-war",
+        "T- shirt",
+        "D- Day",
+        "re- recording",
+        "AI- uh powered",
+        "24 h- uh high",
+        "twenty- uh two",
+        "not- nothing",
+        "we are seeing the impacts of those. We're seeing those impacts",
+        "a fi- It’s the fifth",
+        "ΑΘΗΝΑΣ αθηνας ΟΣ Σ Ι İ i é e 今日 今日 ٢ ٢ ² ²",
+        "we saw A2, we saw 3B",
+        "a ‘fi-, uh b",
+        "is, is writing",
+        "I won’t, I won't",
+        "It is happening now it's happening",
+        "the first person, the first people",
+    ]
+    for line in cases:
+        for unsure in (True, False):
+            words = _take(line.split(), 1001 / 30000)
+            opts = dict(include_lists=True, unsure=unsure)
+            same(exact.trim_candidates(words, **opts), trims.detect(words, **opts))
+    words = _take("Uh, and we are seeing the impacts of those. We're seeing those impacts".split())
+    opts = dict(sent_of={i: int(i >= 9) for i in range(len(words))})
+    want = trims.detect(words, **opts)
+    assert "restart_t0" in want[-1]
+    same(exact.trim_candidates(words, **opts), want)
+    words = _take(["uh", "οΣ", "", "the", "the", "fi-", "five"] * 3000)
+    same(exact.trim_candidates(words), trims.detect(words))
+
+
+@built
+def test_random_trim_candidates(monkeypatch):
+    from rushes import trims
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    rng = random.Random(1704)
+    pool = sorted(set().union(*trims._LEX.values(), trims._CONTRACT))
+    pool += ["we" + suffix for suffix, _ in trims._SUFFIX]
+    pool += (
+        "x2 ΟΣ ος İ Straße إ ² ٢ ٢- é a a it it's It’s we the the that you so yes he is fi- fifth st- street re- really".split()
+    )
+    pool += ["", "a\n", "'i'", "uh...\n", "we—", "go,", "like", "é", "ン", "‘fi-"]
+    for _ in range(2000):
+        line = rng.choices(pool, k=rng.randrange(1, 23))
+        i = rng.randrange(len(line))
+        line[i:i] = line[max(0, i - rng.randint(1, 5)) : i]
+        t, words = -0.0, []
+        for word in line:
+            end = t + rng.choice([0, 0.125, 1001 / 24000, 1001 / 60000])
+            words.append(
+                {"w": word + rng.choice(["", "", "", ",", "-", "…", "."]), "t0": t, "t1": end, "unheard": rng.random() < 0.04}
+            )
+            t = end + rng.choice([0, 0.14999999, 0.15, 0.15000001, 0.3, 0.3000001])
+        opts = dict(
+            lang=rng.choice([*trims._LEX, "en-US", "zz", None]),
+            extra_fillers=rng.choice([(), ["like", "İ", "a"]]),
+            include_lists=rng.random() < 0.6,
+            max_fs_words=rng.randrange(9),
+            max_restart_words=rng.randrange(13),
+            sent_of=rng.choice([None, {k: k // 8 for k in range(len(words)) if rng.random() < 0.9}]),
+            unsure=rng.random() < 0.5,
+            fillers=rng.random() < 0.8,
+            repeats=rng.random() < 0.8,
+            false_starts=rng.random() < 0.8,
+        )
+        same(exact.trim_candidates(words, **opts), trims.detect(words, **opts))
+
+
+def test_only_cut_uses_compiled_trims(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from rushes import trims
+    from rushes.stages import cut
+
+    words = _take(["uh", "it", "works"])
+    ctx = SimpleNamespace(w=lambda name: tmp_path / name, p={}.get, profile=SimpleNamespace(source={}, get={}.get))
+    monkeypatch.setattr(cut.languages, "confirmed", lambda _: "en")
+
+    def run():
+        return cut.word_trims(ctx, words, dict.fromkeys(range(3), 0), {0}, {}, {}, env=None, misheard={})[0]
+
+    monkeypatch.setattr(exact, "trim_candidates", lambda *a, **kw: [])  # deliberately misses "uh"
+    assert run()[0]["reason"] == "filler"
+    monkeypatch.setenv("RUSHES_NATIVE", "shadow")
+    assert run()[0]["reason"] == "filler" and native.differences["trim_candidates"] == 1
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    assert run() == []
+    assert trims.leftovers(words)["fillers"] == [{"t": 0.0, "words": "uh"}]
+    monkeypatch.setattr(exact, "trim_candidates", lambda *a, **kw: None)
+    with pytest.raises(native.RushesError, match="trim_candidates"):
+        run()
+    monkeypatch.setenv("RUSHES_NATIVE", "auto")
+    assert run()[0]["reason"] == "filler"
+
+
+@built
+def test_trim_artifact_and_qa(tmp_path, monkeypatch):
+    from tests.test_trims import _cut_then_qa, _ran_on_ctx
+
+    ctx = _ran_on_ctx(tmp_path)
+    calls = []
+
+    def recorded(name, data):
+        calls.append(name)
+        return native.text(name, data)
+
+    monkeypatch.setattr(exact, "text", recorded)
+    edl, items, words, qa = _cut_then_qa(ctx)
+    expected = ctx.w("trims.json").read_bytes()
+    assert items and not calls and qa.gates["edit_no_repeats"]
+    for mode in ("auto", "shadow", "only"):
+        calls.clear()
+        monkeypatch.setenv("RUSHES_NATIVE", mode)
+        got, found, kept, checked = _cut_then_qa(ctx)
+        assert calls == ["trim_candidates"]
+        assert ctx.w("trims.json").read_bytes() == expected
+        same((got, found, kept, checked.gates), (edl, items, words, qa.gates))
+    assert native.differences["trim_candidates"] == 0
+
+
+@built
+def test_trim_document_bounds_and_retry(monkeypatch):
+    from rushes import trims
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    words = _take(["uh", "the", "the"])
+    monkeypatch.setattr(exact, "text", lambda name, data: native.text(name, data, 1))
+    same(exact.trim_candidates(words), trims.detect(words))
+    assert native.text("trim_candidates", b"[]") is None
+    assert native.text("trim_candidates", b"\xff") is None
+    assert exact.trim_candidates(words, max_fs_words=2**40) is None
+    assert exact.trim_candidates(_take(["\u1c89"])) is None
+    assert exact.trim_candidates(_take(["\ud800"])) is None
+    assert exact.trim_candidates([{"w": "uh", "t0": 1 << 53, "t1": 0}]) is None
+    assert exact.trim_candidates(words, sent_of={0: 1 << 100}) is None
+    assert exact.trim_candidates(iter(words)) is None
+
+
+@pytest.mark.parametrize("name", ["trim_candidates", "caption_chunks"])
+def test_speech_library_failures(monkeypatch, name):
+    from types import SimpleNamespace
+
+    def call():
+        if name == "caption_chunks":
+            return exact.caption_chunks([[0, 1, "um"]])
+        return exact.trim_candidates(_take(["um"]))
+
+    monkeypatch.setenv("RUSHES_NATIVE", "auto")
+    monkeypatch.setenv("RUSHES_NATIVE_LIB", "")
+    assert call() is None
+    monkeypatch.setenv("RUSHES_NATIVE_LIB", "different-interface")
+    monkeypatch.setattr(native.ctypes, "CDLL", lambda _: SimpleNamespace(rushes_abi=lambda: native.ABI - 1))
+    assert call() is None
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    with pytest.raises(native.RushesError, match="interface"):
+        call()
+    monkeypatch.setattr(native, "_load", lambda path: _Refuses())
+    with pytest.raises(native.RushesError, match="code 7"):
+        call()
+
+
+def _compare_captions(words, width, lines, rules, cuts=(), runtime=None, starts=()):
+    from rushes.stages import captions as c
+
+    args = (words, width, lines, rules, cuts, runtime, starts)
+    want = c.chunk_words(*args)
+    got = exact.caption_chunks(*args)
+    same(got, want)
+    assert list(map(len, got)) == list(map(len, want))
+    assert all(x is y for x, y in zip(itertools.chain.from_iterable(got), words, strict=True))
+    same([c.split_lines(g, width, lines) for g in got], [c.split_lines(g, width, lines) for g in want])
+    same(c.cue_frames(got, rules, runtime), c.cue_frames(want, rules, runtime))
+
+
+@built
+def test_caption_chunks_at_boundaries(monkeypatch):
+    from rushes.stages import captions as c
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    _compare_captions([], 12, 1, c.Reading())
+    phrases = [
+        "The boat drifted across the water, and into the bay; then turned back.",
+        "And and And we keep finding out about two degrees Fahrenheit.",
+        "The Sky Was Blue Then We Left By Boat",
+        "Wait... really?” Then ‘we’ll’ look at it...and it goes on.",
+        "One fifth of the €20,000.00 plus 3x the 19th and ٤٥° Celsius",
+        "he said...’ you mean?」 the time is right.】 they said!",
+        "ΟΣ ος İ Σ é 今日。 Ａ ไทย 한국어 😀 “And word… a a a.",
+        "One. Two. Three. Four. Five. Six. Seven. Eight. Nine.",
+        "Then to the " + "x" * 200 + " which would go on and on",
+    ]
+    for fps in (24000 / 1001, 30000 / 1001, 60000 / 1001, 25):
+        for line in phrases:
+            words = [[(i * 5 + 0.5) / fps, (i * 5 + 4.5) / fps, s] for i, s in enumerate(line.split())]
+            for late, lines in ((0, 1), (0.25, 2)):
+                rules = c.Reading(fps=fps, max_late_s=late, restart_frames=frozenset({5, 15}))
+                _compare_captions(words, 16, lines, rules, [words[2][0]], words[-1][0] + 0.01, [2])
+    # Same key after rounding, including negative zero. A capital on a quoted word, and a newline before $.
+    _compare_captions(
+        [[-0.0, 0, "and"], [0.0000004, 0.1, "and"], [1, 1.2, "'And"], [2, 3, "x.\n"], [3, 3.1, "x"]],
+        10,
+        1,
+        c.Reading(),
+        starts={1},
+    )
+    words = [[i * 0.35, i * 0.35 + 0.3, w] for i, w in enumerate(phrases[0].split() * 1500)]
+    _compare_captions(words, 32, 1, c.Reading(fps=30000 / 1001))
+
+
+@built
+def test_random_caption_chunks(monkeypatch):
+    from rushes.stages import captions as c
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    rng = random.Random(1705)
+    pool = sorted(c.STOP | c.PARTICLES | c.CLAUSE_OPENERS | c.FRACTION_WORDS)
+    pool += "a a and two and fish degrees °C Fahrenheit of the other hand turn out ΟΣ İ ٢ ² ١st 12th 3X 界 é".split()
+    pool += ["", "wait…", "wait...", "Wait...’", "we?」", "word.\n", "a\n", "x" * 45, "can't", '"And', "e.g.", "one two"]
+    pauses = [x + d for x in (0.15, 0.5, 1.2) for d in (0, 0.00149, 0.0015, 0.00151)]
+    for _ in range(1500):
+        fps = rng.choice(FPS[:-1])
+        t = rng.choice([0, 0.0, -0.0, 0.5 / fps, 0.0000005])
+        words = []
+        for _ in range(rng.randint(1, 19)):
+            s = rng.choice(pool)
+            if rng.randrange(5) == 0:
+                s = s.title()
+            end = t + rng.choice([0.01, 1 / fps, 0.12, 0.22, 0.5, 0.8])
+            words.append([t, end, s + rng.choice(["", "", "", "", ",", ";", ".", "?”"])])
+            t = end + rng.choice([0, 0, 0.001, -0.001, rng.choice(pauses)])
+        cuts = [rng.choice(w[:2]) for w in words if rng.random() < 0.17]
+        starts = {i for i in range(len(words)) if rng.random() < 0.15}
+        rules = c.Reading(
+            fps=fps,
+            min_s=rng.choice([0.25, 0.5, 0.83]),
+            max_s=rng.choice([1.5, 3, 7]),
+            gap_frames=rng.randrange(4),
+            hold_s=rng.choice([0, 0.18, 0.25]),
+            pause_s=rng.choice([0.15, 0.5]),
+            chain_s=rng.choice([0, 0.5]),
+            max_late_s=rng.choice([0, 0.25, 0.5]),
+            max_cps=rng.choice([12, 17, 28]),
+            restart_frames=frozenset(c.frame_of(words[i][0], fps) for i in starts),
+        )
+        _compare_captions(
+            words,
+            rng.choice([10, 16, 24, 32]),
+            rng.choice([1, 2]),
+            rules,
+            cuts,
+            rng.choice([None, end, end - 0.05, end + 0.25]),
+            starts,
+        )
+
+
+@built
+def test_caption_document_bounds_and_retry(monkeypatch):
+    from rushes.stages import captions as c
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    monkeypatch.setattr(exact, "text", lambda name, data: native.text(name, data, 1))
+    words = [[0, 1, "Hello.", 24], [1, 2, "Again.", 25]]
+    _compare_captions(words, 10, 1, c.Reading())
+    assert native.text("caption_chunks", b"[]") is None
+    assert native.text("caption_chunks", b"\xff") is None
+    assert exact.caption_chunks([[0, 1, "\u1c89"]]) is None
+    assert exact.caption_chunks([[0, 1, "\ud800"]]) is None
+    assert exact.caption_chunks([[0, math.nan, "hello"]]) is None
+    assert exact.caption_chunks(words, rules=c.Reading(fps=1e10)) is None
+    assert exact.caption_chunks(words, runtime=1e15) is None
+    assert exact.caption_chunks(words, 1 << 70) is None
+    assert exact.caption_chunks([[0, "one", "hello"]]) is None
+    assert exact.caption_chunks(words, cuts=iter([1.0])) is None
+
+
+@built
+def test_caption_artifacts_and_subtitle_bytes(caption_take, monkeypatch):  # noqa: F811
+    from rushes.stages import captions as c
+
+    ctx = caption_take
+    ctx.profile.values["captions.max_chars"] = 9
+    files = [ctx.w("captions.json"), ctx.w("words_out.json"), ctx.w("captions.ass"), ctx.o("captions.srt"), ctx.o("captions.vtt")]
+    calls = []
+
+    def recorded(name, data):
+        calls.append(name)
+        return native.text(name, data)
+
+    monkeypatch.setattr(exact, "text", recorded)
+    c.captions(ctx)
+    assert not calls
+    expected = [f.read_bytes() for f in files]
+    for mode in ("auto", "shadow", "only"):
+        calls.clear()
+        monkeypatch.setenv("RUSHES_NATIVE", mode)
+        c.captions(ctx)
+        assert calls == ["caption_chunks"]
+        assert [f.read_bytes() for f in files] == expected
+    assert native.differences["caption_chunks"] == 0
+    calls.clear()
+    monkeypatch.setattr(c.languages, "confirmed", lambda _: "fr")
+    c.captions(ctx)
+    assert not calls
+
+
+def test_caption_check_uses_python(monkeypatch):
+    from rushes.stages import captions as c
+    from rushes.stages import qa
+
+    words = [[0, 0.2, "Look."], [1, 2, "Again."]]
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    monkeypatch.setattr(exact, "caption_chunks", lambda *args: [words])
+    assert c.chunk_words(words) == [[words[0]], [words[1]]]
+    ok, info = qa.caption_sentences_check([{"t0": 0, "text": "Look. Again."}], words)
+    assert not ok and info["crossing"][0]["at"] == "Again."

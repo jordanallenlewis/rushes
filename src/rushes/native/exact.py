@@ -17,16 +17,18 @@ import ctypes
 import itertools
 import json
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from typing import TYPE_CHECKING, TypeVar
 
 import numpy as np
 
+from ..contract import RushesError
 from . import _F64, _I64, NONE, _done, _lock, _view, differences, library, mode, text
 
 if TYPE_CHECKING:
     from ..direct.select import Section, Selection
     from ..layout import Unit
+    from ..stages.captions import Reading
     from ..timeline import Piece
 
 T = TypeVar("T")
@@ -252,15 +254,222 @@ def short_windows(
     return spans, wins
 
 
-def pick(name: str, compiled: Callable[[], T | None], python: Callable[[], T]) -> T:
+def pick(name: str, compiled: Callable[[], T | None], python: Callable[[], T], *, strict: bool = False) -> T:
     """The answer of the version ``RUSHES_NATIVE`` asks for. ``shadow`` notes 1 in ``differences`` for an answer that was
     not Python's, and 0 when there was none."""
     m = mode()
     got = None if m == "off" else compiled()
     if got is not None and m != "shadow":
         return got
+    if strict and m == "only":
+        raise RushesError("internal", f"compiled {name} cannot handle this input")
     want = python()
     if got is not None:
         with _lock:
             differences[name] = max(differences.get(name, 0.0), float(repr(got) != repr(want)))
     return want
+
+
+def _spelling(word: str) -> str | tuple:
+    """Only non-ASCII words need Python's Unicode version and context-sensitive casing."""
+    if type(word) is not str:
+        raise TypeError
+    if word.isascii():
+        return word
+    props = [
+        c.isupper()
+        | (c.islower() << 1)
+        | ((c.istitle() and not c.isupper()) << 2)
+        | (c.isdecimal() << 3)
+        | (c.isdigit() << 4)
+        | (c.isalpha() << 5)
+        for c in word
+    ]
+    return word, word.lower(), props
+
+
+def _trim_vocabulary(lang: str) -> tuple:
+    """Space-separated sets in the order in trims.blood. Send just this language."""
+    from .. import trims as t
+
+    groups = (
+        t._LEX.get(lang, t._LEX["en"]),
+        t._DOUBLES.get(lang, ()),
+        t.FUNCTION_WORDS,
+        t._MARKER_DOUBLES.get(lang, ()),
+        t._S_IS,
+        t._JOINERS,
+        t._WHOLE_FRONTS,
+        t._FIRST_HALVES,
+        t._NEGATIONS,
+        t._BEFORE_A_LETTER,
+        t._UNITS,
+        t._NUMBER_WORDS,
+        t._words(t._ARTICLES, lang),
+        t._words(t._SMALL, lang),
+        t._words(t._STARTERS, lang),
+        t._PIECES if lang in t._JUDGED else (),
+        t._COMPOUND_LINKS,
+        t.OPENERS,
+        t._STARTS_CLAUSE,
+        t._SUBJECTS,
+        t._BEGUN,
+        t._TIME_SIDES,
+        t._TIME_REFERENTS,
+        t._SHARED_LINKS,
+        t._NAME_FRONTS,
+        t._AFTER_GRADE,
+        t._SUBJECT_VERBS,
+    )
+    pairs = [(a, b) for a, bs in t._AFTER_UH.items() for b in sorted(bs)]
+    doubled = [(a, b) for a, bs in t._DOUBLED.items() for b in sorted(bs)]
+    return [" ".join(sorted(g)) for g in groups], pairs, doubled, list(t._CONTRACT.items()), t._SUFFIX
+
+
+def trim_candidates(
+    words: list[dict],
+    lang: str = "en",
+    *,
+    fillers: bool = True,
+    repeats: bool = True,
+    false_starts: bool = True,
+    extra_fillers: tuple[str, ...] | list[str] = (),
+    include_lists: bool = False,
+    max_fs_words: int = 5,
+    max_restart_words: int = 8,
+    sent_of: dict[int, int] | None = None,
+    unsure: bool = False,
+) -> list[dict] | None:
+    """One transcript in, candidate positions and decisions out. Python keeps the spelling and original times."""
+    from .. import trims
+
+    if library() is None or not _listed(words, extra_fillers) or type(lang) not in (str, type(None)):
+        return None
+    if sent_of is not None and type(sent_of) is not dict:
+        return None
+    language = (lang or "en").split("-")[0].lower()
+    flags = (fillers, repeats, false_starts, include_lists, unsure)
+    if any(type(v) is not bool for v in flags) or any(type(v) is not int for v in (max_fs_words, max_restart_words)):
+        return None
+    try:
+        rows = []
+        for i, w in enumerate(words):
+            sentence = sent_of.get(i) if sent_of else None
+            if sentence is not None and type(sentence) is not int:
+                return None
+            rows.append((_spelling(w["w"]), _seconds(w["t0"]), _seconds(w["t1"]), sentence, bool(w.get("unheard"))))
+        data = [
+            *_trim_vocabulary(language),
+            language == "en",
+            *flags,
+            max_fs_words,
+            max_restart_words,
+            trims.BREAK_PAUSE,
+            trims._BROKEN_REACH,
+            trims._AGAIN_REACH,
+            [(_spelling(s),) for s in extra_fillers],
+            rows,
+        ]
+        ask = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if (got := text("trim_candidates", ask)) is None:
+        return None
+    result = []
+    for a, b, kind, original in json.loads(got):
+        if not 0 <= a <= original <= b < len(words) or kind not in range(5):
+            return None
+        candidate = trims._cand(words, ("filler", "repeat", "false_start", "false_start", "false_start")[kind], a, b)
+        if kind == 3:
+            candidate["why"] = "parallel_list"
+        elif kind == 4:
+            candidate["broken"] = True
+        elif original != a:
+            candidate["restart_t0"] = float(words[original]["t0"])
+        result.append(candidate)
+    return result
+
+
+def _caption_vocabulary() -> list[str]:
+    from .. import caption_english as en
+
+    groups = (
+        en.STOP,
+        en.DANGLING,
+        en.PARTICLES,
+        en.SCALE_NAMES,
+        en.NUMBER_WORDS,
+        en.FRACTION_WORDS,
+        en.OPENERS,
+        en.CLAUSE_OPENERS,
+        en.PHRASE_OPENERS,
+    )
+    return [" ".join(sorted(g)) for g in groups]
+
+
+def caption_chunks(
+    words: list[list],
+    max_chars: int = 32,
+    lines: int = 1,
+    rules: Reading | None = None,
+    cuts: Sequence[float] = (),
+    runtime: float | None = None,
+    starts: Collection[int] = (),
+) -> list[list[list]] | None:
+    """Group ordinary word lists. Endpoints alone cross back, so later spelling and timing edits share the words."""
+    from ..stages import captions as c
+
+    if library() is None or type(words) is not list or not _listed(cuts):
+        return None
+    if rules is None:
+        rules = c.Reading()
+    if type(rules) is not c.Reading or not isinstance(starts, (list, tuple, set, frozenset, range)):
+        return None
+    if type(max_chars) is not int or type(lines) is not int or type(rules.gap_frames) is not int:
+        return None
+    if not isinstance(rules.restart_frames, (list, tuple, set, frozenset)):
+        return None
+    if any(type(i) is not int for i in rules.restart_frames):
+        return None
+    try:
+        rows = []
+        firsts = set(starts) if isinstance(starts, (list, tuple)) else starts
+        for i, word in enumerate(words):
+            if type(word) not in (list, tuple) or len(word) < 3:
+                return None
+            rows.append((_seconds(word[0]), _seconds(word[1]), _spelling(word[2]), i in firsts))
+        data = [
+            _caption_vocabulary(),
+            max_chars,
+            lines,
+            _seconds(rules.min_s),
+            _seconds(rules.max_s),
+            _seconds(rules.max_cps),
+            rules.gap_frames,
+            _seconds(rules.fps),
+            _seconds(rules.pause_s),
+            _seconds(rules.hold_s),
+            _seconds(rules.chain_s),
+            _seconds(rules.max_late_s),
+            sorted(rules.restart_frames),
+            [_seconds(t) for t in cuts],
+            None if runtime is None else _seconds(runtime),
+            c.MERGE_GAP,
+            c.EPS_T,
+            c.SOFT_PAUSE_S,
+            c.MIN_FLASH_S,
+            rows,
+        ]
+        ask = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if (got := text("caption_chunks", ask)) is None:
+        return None
+    chunks = []
+    a = 0
+    for b in json.loads(got):
+        if type(b) is not int or not a < b <= len(words):
+            return None
+        chunks.append(words[a:b])
+        a = b
+    return chunks if a == len(words) else None

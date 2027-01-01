@@ -175,6 +175,12 @@ _PIECES = frozenset(
     sch schl schm schn schr schw scr""".split()
 )
 _COMPOUND_LINKS = frozenset("to by in for and after".split())  # "day- to- day", "step- by- step"
+_TIME_SIDES = frozenset({"before", "after"})
+_TIME_REFERENTS = frozenset({"that", "it"})
+_SHARED_LINKS = frozenset({"and", "or", "to"})
+_NAME_FRONTS = frozenset({"sci", "wi", "hi", "lo", "semper"})
+_AFTER_GRADE = frozenset({"in", "at", "on", "for", "but", "because"})
+_SUBJECT_VERBS = frozenset({"s", "re", "is", "are", "was", "were"})
 _BROKEN_REACH = 4  # words after a broken-off one in which it has to be said whole
 _AGAIN_REACH = 6  # the same when every word before it is said again as well
 BREAK_PAUSE = 0.15  # s: a pause this long before a restart counts as a break
@@ -418,7 +424,7 @@ def _auxiliary_stutter(words: list[dict], content: list[int], j: int, lng: str, 
 
 def _parallel(run: list[str], after: str) -> bool:
     """``run`` is an item that comes back to point further away: "and the year before, and the year before that"."""
-    return run[0] == "and" and run[-1] in {"before", "after"} and after in {"that", "it"}
+    return run[0] == "and" and run[-1] in _TIME_SIDES and after in _TIME_REFERENTS
 
 
 def _new_content(words: list[dict], nw: list[str], tail: list[int], after: list[int], same_sent) -> bool:
@@ -474,7 +480,7 @@ def _no_word(written: str, lang: str) -> bool:
 def _shared_half(words: list[dict], nw: list[str], k: int, nxt: int) -> bool:
     """ "pre- and post-war", "U- und Straßenbahn": the piece ``k`` shares the second half of the word after the "and"."""
     beyond = words[nxt + 1]["w"] if nxt + 1 < len(words) else ""
-    return nw[nxt] in {"and", "or", "to"} or (
+    return nw[nxt] in _SHARED_LINKS or (
         nw[nxt] in _JOINERS and _piece(words[k]["w"])[:1].isupper() and (beyond[:1].isupper() or "-" in beyond)
     )
 
@@ -500,7 +506,7 @@ def _written_apart(words: list[dict], nw: list[str], k: int, nxt: int) -> bool:
 
 def _name_end(nw: list[str], k: int) -> bool:
     """ "sci fi-", "wi fi-": the piece ``k`` ends a name of two words."""
-    return nw[k] == "fi" and k > 0 and nw[k - 1] in {"sci", "wi", "hi", "lo", "semper"}
+    return nw[k] == "fi" and k > 0 and nw[k - 1] in _NAME_FRONTS
 
 
 def _first_half(words: list[dict], nw: list[str], k: int, nxt: int) -> bool:
@@ -514,7 +520,7 @@ def _first_half(words: list[dict], nw: list[str], k: int, nxt: int) -> bool:
     if nw[nxt] in _STARTS_CLAUSE:
         return False
     grade = len(piece) == 1 and piece.isupper() and before in _BEFORE_A_LETTER
-    return piece == "I" or (grade and nw[nxt] in {"in", "at", "on", "for", "but", "because"})  # "a C- uh, in chemistry"
+    return piece == "I" or (grade and nw[nxt] in _AFTER_GRADE)  # "a C- uh, in chemistry"
 
 
 def _counts(words: list[dict], nw: list[str], k: int, nxt: int) -> bool:
@@ -781,7 +787,7 @@ def broken_words(
         new = _new_sentence(words[after[0]]["w"], lang)
         if not new and article and words[k]["w"].islower():  # the recogniser wrote no capital: "a fi- it's the fifth"
             subject, _, be = between[0].partition("'")
-            new = subject in _SUBJECTS and (be or (between[1:] or [""])[0]) in {"s", "re", "is", "are", "was", "were"}
+            new = subject in _SUBJECTS and (be or (between[1:] or [""])[0]) in _SUBJECT_VERBS
         return range(k - article, k + 1) if new and all(x in small or x.split("'")[0] in small for x in between) else None
 
     for k in range(len(words)):

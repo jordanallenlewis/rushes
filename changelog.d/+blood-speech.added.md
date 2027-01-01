@@ -1,0 +1,1 @@
+- The optional Blood library can find speech trims for the cut and group English captions. Rebuild the library after updating. Python remains the default.
