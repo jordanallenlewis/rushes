@@ -295,7 +295,7 @@ def test_the_check_looks_at_the_held_picture_and_still_finds_a_hole_there(ctx_fa
 
 @pytest.mark.parametrize("end", [False, True])
 @pytest.mark.parametrize(("length", "gradient"), [(3, False), (13, False), (13, True)])
-def test_a_short_card_between_samples_is_held_and_checked(ctx_factory, tmp_path, end, length, gradient):
+def test_a_short_card_between_samples_is_held_and_checked(ctx_factory, tmp_path, end, length, gradient, monkeypatch):
     from rushes.stages import cut, qa
 
     def picture(i):
@@ -316,13 +316,16 @@ def test_a_short_card_between_samples_is_held_and_checked(ctx_factory, tmp_path,
 
     run = qa.QARun(ctx=ctx, Q={}, master=main, probe={})
     run._arts["work/edl.json"] = edl
-    qa.scene_cut_in_piece_gate(run)
-    assert run.gates.get("scene_cut_in_piece") is False
-    assert run.info["scene_cut_in_piece"][0]["frames"] == 1
     cut.hold_foreign_shots(ctx, pieces, FPS)
     assert pieces[0].get("hold") == ([[74, 75]] if end else [[0, 1]])
+    monkeypatch.setattr(holds, "grey_frames", lambda *args: pytest.fail("read a saved edge again"))
     qa.scene_cut_in_piece_gate(run)
     assert run.gates["scene_cut_in_piece"]
+    # Same recording, same frames. Removing the hold must still change QA's answer.
+    del pieces[0]["hold"]
+    qa.scene_cut_in_piece_gate(run)
+    assert run.gates["scene_cut_in_piece"] is False
+    assert run.info["scene_cut_in_piece"][0]["frames"] == 1
 
 
 def test_a_piece_whose_hold_changes_is_blurred_again(ctx_factory, tmp_path, asked):

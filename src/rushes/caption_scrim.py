@@ -16,6 +16,7 @@ Boxes are normalised ``(x, y, w, h)`` of the frame; times are output seconds.
 
 from __future__ import annotations
 
+import struct
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +26,7 @@ import numpy as np
 
 from .caption_colour import CLOSE_SHARE, close_share, rgb_of
 from .captions_place import EDGE_STRONG, Box
+from .picture_cache import PictureCache
 
 SCRIM_MODES = ("auto", "always", "off")
 SCRIM_BUSY = 0.12  # strong-edge share in the caption box above which auto draws a scrim (a speaker's band: ~0.04-0.07)
@@ -182,6 +184,48 @@ def _decode(
     return got
 
 
+_SIZE = struct.Struct(">II")  # height and width after rotation and downscaling
+
+
+def _pack_sample(picture: Any, colour: bool) -> bytes:
+    gray, rgb = picture if colour else (picture, None)
+    return _SIZE.pack(*gray.shape) + gray.tobytes() + (rgb.tobytes() if rgb is not None else b"")
+
+
+def _unpack_sample(raw: bytes, width: int, colour: bool) -> Any:
+    if len(raw) < _SIZE.size:
+        return None
+    h, w = _SIZE.unpack_from(raw)
+    pixels = np.frombuffer(raw, np.uint8, offset=_SIZE.size)
+    n = h * w
+    if not n or w > width or pixels.size != n + (3 * (h // 2) * (w // 2) if colour else 0):
+        return None
+    gray = pixels[:n].reshape(h, w)
+    return (gray, pixels[n:].reshape(h // 2, w // 2, 3)) if colour else gray
+
+
+def _band_samples(path: Path, fps: float, width: int, want: set[int], colour: bool, work: Path | None) -> dict[int, Any]:
+    """Share exact source samples only. Never save a nearest-frame substitute or use it to satisfy a miss."""
+    how: tuple = ("rgb24", _gray_and_half) if colour else ()
+    if work is None:
+        return _decode(path, fps, width, want, *how)
+    cache = PictureCache(work, path)
+    # FFmpeg gray differs from gray calculated from rgb24. Keep the two conversions separate.
+    conversion = "rgb24-gray-and-half-v1" if colour else "gray"
+    keys = {i: cache.key("band", fps, i, width, "area", conversion) for i in want}
+    got = {}
+    for i, key in keys.items():
+        raw = cache.read(key, 8 * 1024 * 1024)
+        if raw and (picture := _unpack_sample(raw, width, colour)) is not None:
+            got[i] = picture
+    if missing := want - got.keys():
+        fresh = _decode(path, fps, width, missing, *how)
+        cache.save((keys[i], _pack_sample(frame, colour)) for i, frame in fresh.items())
+        got.update(fresh)
+    # _nearest breaks ties by insertion order, previously always the order of the stream.
+    return dict(sorted(got.items()))
+
+
 def picture_sampler(
     times: Sequence[float],
     spans: Sequence[dict],
@@ -190,6 +234,8 @@ def picture_sampler(
     base_fps: float,
     width: int,
     colour: bool = False,
+    *,
+    work: Path | None = None,
 ) -> Callable[[float], np.ndarray | None]:
     """``frame_at(t)``: the gray picture at output time ``t`` among ``times``, as the viewer sees it under the
     captions: a B-roll span's rendered clip (``clip``, its frame 0 at the span's ``out0``) while one shows, else the
@@ -204,9 +250,8 @@ def picture_sampler(
             by_clip.setdefault(str(s["clip"]), set()).add(int(round((t - float(s["out0"])) * CLIP_FPS)))
         elif (bt := to_base(t)) is not None:
             base_want.add(int(round(bt * base_fps)))
-    how: tuple = ("rgb24", _gray_and_half) if colour else ()
-    clips = {c: _decode(Path(c), CLIP_FPS, width, w, *how) for c, w in by_clip.items() if Path(c).is_file()}
-    base_frames = _decode(base, base_fps, width, base_want, *how) if base is not None and base_want else {}
+    clips = {c: _band_samples(Path(c), CLIP_FPS, width, w, colour, work) for c, w in by_clip.items() if Path(c).is_file()}
+    base_frames = _band_samples(base, base_fps, width, base_want, colour, work) if base is not None and base_want else {}
 
     def picture_at(t: float) -> Any:
         s = in_span(t)

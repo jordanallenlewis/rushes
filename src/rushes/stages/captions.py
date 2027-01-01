@@ -15,6 +15,7 @@ its start), never hidden.
 The take's edits.json ``captions`` overrides (``{t, text?, hide?}``, `apply_overrides`) then change or hide single cues.
 
 Invariants:
+- Share only matching source samples, keeping gray and colour reads separate. Test: tests/test_caption_samples.py::test_only_matching_samples_are_reused
 - Each approved name is written where its own words play. Test: tests/test_storyboard_follow.py::test_the_full_transcript_uses_each_approved_spelling
 - Both subtitle modes add the intro only to exported tracks. Test: tests/test_captions_edited_words.py::test_subtitle_tracks_follow_the_intro
 - A following cue waits for the large words to leave. Test: tests/test_spokentype_stage.py::test_a_different_caption_waits_for_the_large_words_to_leave
@@ -2489,7 +2490,7 @@ def picture_frames(ctx: Ctx, cues: list[dict], pieces: list, bspans: list[dict],
     if rush is None and not any(b.get("clip") for b in bspans):
         return None
     try:
-        return scrim_mod.picture_sampler(times, bspans, rush, to_rush, PROBE_FPS, PROBE_WIDTH, colour)
+        return scrim_mod.picture_sampler(times, bspans, rush, to_rush, PROBE_FPS, PROBE_WIDTH, colour, work=ctx.work)
     except (RushesError, OSError, ValueError, KeyError) as e:
         log(f"captions: no picture probe ({e}); placement uses faces and overlays only")
         return None

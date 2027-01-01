@@ -18,7 +18,7 @@ Generated from `components/registry.yaml` by `python -m rushes.contracts`. Do no
 | earshot | contract | rushes.generate.earshot_sfx:EarshotProvider.generate |
 | faster-whisper | contract | rushes.engines.asr:faster_whisper |
 | ffmpeg | contract | rushes.hardware:encoder_args |
-| ffmpeg-detectors | contract | rushes.media:detect_runs |
+| ffmpeg-detectors | contract | rushes.stages.qa:_read_pictures |
 | ffmpeg-normalize | contract | rushes.stages.audio:audio |
 | ffmpeg-voice-chain | contract | rushes.stages.audio:audio |
 | ffprobe-start-time-offsets-ffmpeg-axcorr | contract | rushes.stages.ingest:ingest |

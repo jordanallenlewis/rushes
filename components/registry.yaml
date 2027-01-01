@@ -1819,10 +1819,12 @@ components:
   - cpu
   notes: Plus ffprobe stream checks and a per-platform spec check (resolution, fps, duration, size).
   invocation:  # layer 1 (DESIGN 8.3): tests/contracts/test_ffmpeg_detectors.py. signalstats and astats are not run.
-    entry: rushes.media:detect_runs
-    checked: "2026-12-22"
+    entry: rushes.stages.qa:_read_pictures
+    checked: "2027-01-01"
     argv: {"-hide_banner": true, "-f": "null"}
-    picture: "scale=320:-2,blackdetect=d={max_black:.2f}:pix_th=0.06,freezedetect=n=0.002:d={shortest:.2f}"
+    picture: "[0:v:0]split[video][small];[video]scale=320:-2,blackdetect=d={max_black:.2f}:pix_th=0.06,freezedetect=n=0.002:d={shortest:.2f}[events];[small]scale=96:{height}:flags=area,format=gray[gray]"
+    picture_argv: {"-map": "[events]", "-an": true}
+    gray_output: ["-map", "[gray]", "-an", "-f", "rawvideo", "-"]
     opening: "scale=320:-2,blackdetect=d=0.1:pix_th=0.06"
     silence: "silencedetect=noise={db}dB:d={max_pause}"
     loudness: "ebur128=peak=true:framelog=verbose"  # peak=true is the true peak

@@ -72,6 +72,7 @@ Invariants:
 - Say when too little speech remains to measure. Test: tests/test_audio_harshness.py::test_too_little_voice_cannot_be_measured_from_the_loud_tail
 - Report a large crop as a notice even with camera moves off. Test: tests/test_canvas.py::test_qa_reports_the_planned_crop_without_moves
 - Check settled letters at phone width too. Test: tests/test_spokentype_stage.py::test_a_settled_frame_can_fail_only_on_a_phone
+- Run black and freeze detection on the 320-wide branch and scale the blank check from the master. Test: tests/test_qa_pictures.py::test_split_matches_both_reads
 - Confirm speech freezes on camera pixels outside burned captions. Test: tests/test_holds.py::test_caption_change_under_speech
 - Check burned caption alignment and reject unrequested graphics. Test: tests/test_modern_captions.py::test_requested_cards_and_rows
 - Fail unexpected ready-tool fallbacks and report missing tools. Test: tests/test_toolreport.py::test_first_choice_gate
@@ -80,6 +81,7 @@ Invariants:
 - Measure family effects against the voice alone. Test: tests/test_sfx_family.py::test_a_family_needs_the_voice_alone_even_without_a_music_dip
 - Which device screens a matte changes no gate. Test: tests/test_qa_alpha.py::test_the_check_is_the_same_with_and_without_a_paired_device
 - Report the source of the held picture for a matte fault. Test: tests/test_held_frames.py::test_the_check_looks_at_the_held_picture_and_still_finds_a_hole_there
+- Recheck holds from source pixels even when an edge was already read. Test: tests/test_held_frames.py::test_a_short_card_between_samples_is_held_and_checked
 - Check every stored matte frame for possible interior dips. Test: tests/test_qa_v2.py::test_matte_dips_do_not_depend_on_piece_boundaries
 
 
@@ -148,7 +150,7 @@ from ..footage import owed
 from ..gatehelp import LOWER_MUSIC, failure, pause_where, track_hint
 from ..intro import speech_floor_db
 from ..lint import MAX_CPS, MIN_FLASH_S, caption_timing, card_reading, lint_text
-from ..media import count_frames, detect_runs, probe, video_stream
+from ..media import count_frames, probe, video_stream
 from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, cancelled, load_stages, load_state, stage, tool_fingerprint
 from ..render.camera import Seg, transform_at, unzoom_region
 from ..render.moves_io import load_dissolves, load_segments
@@ -185,6 +187,7 @@ class QARun:
     notices: list[str] = field(default_factory=list)  # reported in qa.json ``notices``, never a failure
     warn_only: set[str] = field(default_factory=set)  # gates a family reports as a warning only on this run
     _arts: dict = field(default_factory=dict)
+    picture_scan: tuple[str, np.ndarray] | None = None  # when cuts_on_beat needed the pictures first
 
     def art(self, rel: str, name: str, default: Any = None) -> Any:
         """The artifact ``rel`` (``work/edl.json``) read once, or ``default`` when it does not exist."""
@@ -1146,40 +1149,35 @@ def soft_edge_metric(frames: np.ndarray, boundary: int, radius: int) -> dict:
     }
 
 
-def _qa_gray_frames(path: Path, width: int = 96, fps: float | None = None) -> np.ndarray:
-    """Decode one small gray frame per master frame for blank and insert-edge gates."""
+def _read_pictures(path: Path, detectors: str = "", *, fps: float | None = None) -> tuple[str, np.ndarray]:
+    """Detector messages and one small gray picture per frame. Only authored inserts need fps conversion."""
     v = video_stream(probe(path)) or {}
     sw, sh = int(v.get("width") or 0), int(v.get("height") or 0)
     if not sw or not sh:
-        return np.empty((0, 0, 0), np.uint8)
+        return "", np.empty((0, 0, 0), np.uint8)
+    width = 96
     height = max(2, round(sh * width / sw / 2) * 2)
-    raw = run(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-i",
-            path,
-            "-map",
-            "0:v:0",
-            "-an",
-            "-vf",
-            (f"fps={fps:g}," if fps else "") + f"scale={width}:{height}:flags=area,format=gray",
-            "-f",
-            "rawvideo",
-            "-",
-        ],
-        capture_output=True,
-    ).stdout
+    gray = (f"fps={fps:g}," if fps else "") + f"scale={width}:{height}:flags=area,format=gray"
+    if detectors:
+        # Split before either scale. The null output writes no bytes, so only gray pixels reach stdout.
+        graph = f"[0:v:0]split[video][small];[video]{detectors}[events];[small]{gray}[gray]"
+        cmd = ["ffmpeg", "-hide_banner", "-i", path, "-filter_complex", graph]
+        cmd += ["-map", "[events]", "-an", "-f", "null", "-", "-map", "[gray]", "-an"]
+    else:
+        cmd = ["ffmpeg", "-v", "error", "-i", path, "-map", "0:v:0", "-an", "-vf", gray]
+    result = run([*cmd, "-f", "rawvideo", "-"], capture_output=True)
+    raw = result.stdout
     n = len(raw) // (width * height)
-    return np.frombuffer(raw[: n * width * height], np.uint8).reshape(n, height, width)
+    return result.stderr.decode("utf-8", errors="replace"), np.frombuffer(raw[: n * width * height], np.uint8).reshape(
+        n, height, width
+    )
 
 
 @functools.lru_cache(maxsize=16)
 def _flat_asset_indices(path: str, size: int, digest: str, fps: float) -> frozenset[int]:
     """Flat conformed frames in one authored insert; size and content digest make the cache safe across replacements."""
     del size, digest
-    return frozenset(flat_frame_indices(_qa_gray_frames(Path(path), fps=fps)))
+    return frozenset(flat_frame_indices(_read_pictures(Path(path), fps=fps)[1]))
 
 
 def _authored_flat_master_frames(r: QARun) -> set[int]:
@@ -1230,15 +1228,21 @@ def insert_picture_gates(r: QARun, frames: np.ndarray) -> None:
     r.info["insert_edges"] = {"requested_hard": requested_hard, "measured": measured, "insert_start": start}
 
 
-def picture_detector_gates(r: QARun) -> None:
+def _master_scan(r: QARun) -> tuple[str, np.ndarray]:
     Q = r.Q
-    max_freeze = float(Q["max_freeze"])
-    speech_freeze = float(Q.get("max_freeze_speech_s", 0.0) or 0.0)
-    shortest = min((x for x in (max_freeze, speech_freeze) if x > 0), default=0.0)
-    vf = f"scale=320:-2,blackdetect=d={max(0.1, float(Q['max_black'])):.2f}:pix_th=0.06"
+    limits = [float(Q.get(key) or 0) for key in ("max_freeze", "max_freeze_speech_s")]
+    shortest = min((x for x in limits if x > 0), default=0.0)
+    vf = f"scale=320:-2,blackdetect=d={max(0.1, float(Q.get('max_black', 0.5))):.2f}:pix_th=0.06"
     if shortest > 0:
         vf += f",freezedetect=n=0.002:d={shortest:.2f}"
-    e = detect_runs(r.master, vf)
+    return _read_pictures(r.master, vf)
+
+
+def picture_detector_gates(r: QARun) -> None:
+    max_freeze = float(r.Q["max_freeze"])
+    speech_freeze = float(r.Q.get("max_freeze_speech_s", 0.0) or 0.0)
+    e, frames = getattr(r, "picture_scan", None) or _master_scan(r)
+    r.picture_scan = None
     blacks = [(float(x), float(y)) for x, y in re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", e)]
     r.info["black_runs"] = blacks
     r.gates["no_black"] = all(b0 > r.duration - 3 for b0, _ in blacks)
@@ -1256,7 +1260,7 @@ def picture_detector_gates(r: QARun) -> None:
         bad = [(a, b) for a, b in bad if not _camera_moves(r, a, b, off)]
         r.info["frozen_under_speech"] = [{"start": a, "end": b, "frames": round((b - a) * r.fps)} for a, b in bad[:20]]
         r.gates["frozen_under_speech"] = not bad
-    insert_picture_gates(r, _qa_gray_frames(r.master))
+    insert_picture_gates(r, frames)
 
 
 def _camera_moves(r: QARun, start: float, end: float, offset: float) -> bool:
@@ -2626,7 +2630,8 @@ def cuts_on_beat_gate(r: QARun, wav: Path) -> None:
         return
     beats = np.asarray(doc["beats"], float)
     beats = beats + np.interp(beats, [x["t"] for x in heard], [x["lag_ms"] for x in heard]) / 1000
-    pictures = _qa_gray_frames(r.master).astype(np.float32)
+    r.picture_scan = _master_scan(r)
+    pictures = r.picture_scan[1].astype(np.float32)
     change = np.concatenate([[0.0], np.abs(np.diff(pictures, axis=0)).mean((1, 2))]) if len(pictures) else np.zeros(0)
     first = round(head * fps)
     off, seen = [], 0
@@ -2892,6 +2897,7 @@ def scene_cut_in_piece_gate(r: QARun) -> None:
         damage.frame_ranges(main, fps),
         offset,
         rush=Path(ing["main"]) if ing.get("main") else None,
+        work=r.ctx.work if ing.get("main") else None,
     )
     if visible:
         ranges, offset = damage.frame_ranges(cam, fps), video_offset_s(ing, "cam")

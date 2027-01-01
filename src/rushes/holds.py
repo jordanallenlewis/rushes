@@ -45,7 +45,8 @@ import numpy as np
 from .compute import thread_count
 from .damage import piece_offsets
 from .media import source_frame
-from .scene_cuts import cut_samples, frame_diffs, grey_frames
+from .picture_cache import PictureCache
+from .scene_cuts import cut_samples, frame_diffs, grey_filter, grey_frames
 from .util import log
 
 T = TypeVar("T")
@@ -257,6 +258,7 @@ def mark_holds(
     damaged: Sequence[tuple[int, int]] = (),
     offset: float = 0.0,
     rush: Path | None = None,
+    work: Path | None = None,
 ) -> list[dict]:
     """Set ``hold`` on each placed EDL piece (``f0``/``f1`` at ``fps``) that crosses into a foreign stretch, and return
     one decision per held piece (for ``work/decisions.json``): its index, source stretches, frames and reasons.
@@ -265,7 +267,7 @@ def mark_holds(
     ``damaged``: frame ranges of the rush at ``fps`` that no picture may show; ``offset``: rush time minus Take time."""
     scenes = sorted(float(s) for s in scenes)
     decisions: list[dict] = []
-    near = _edge_pictures(rush, pieces, fps, offset, faces)
+    near = _edge_pictures(rush, pieces, fps, offset, faces, work)
     for i, p in enumerate(pieces):
         p.pop("hold", None)
         over = p.pop("over", None)  # the end of a word over a scene cut (``rushes.word_over_scene``): always held
@@ -296,7 +298,7 @@ def _looks_at_edges(p: dict, faces: Sequence[dict]) -> bool:
 
 
 def _edge_pictures(
-    rush: Path | None, pieces: Sequence[dict], fps: float, offset: float, faces: Sequence[dict]
+    rush: Path | None, pieces: Sequence[dict], fps: float, offset: float, faces: Sequence[dict], work: Path | None = None
 ) -> Pictures | None:
     """Read the pictures around every edge at once: each needs its own short decode, and one after another they took most
     of the cut stage. An edge that cannot be read raises where its piece is judged."""
@@ -311,9 +313,21 @@ def _edge_pictures(
                 asked[max(0, edge - reach), edge + reach] = None
     if not asked:
         return None
-    with ThreadPoolExecutor(min(EDGE_READERS, len(asked), thread_count()), thread_name_prefix="rushes-edges") as pool:
-        found = {at: pool.submit(grey_frames, rush, *at, fps) for at in asked}
-    return lambda start, end: found[start, end].result()
+    cache = PictureCache(work, rush)
+    cached, missing = {}, {}
+    for start, end in asked:
+        key = cache.key("edge", start, end, fps, grey_filter(start, end, fps))
+        raw = cache.read(key, (end - start) * 90 * 160)
+        if raw and len(raw) % (90 * 160) == 0:
+            cached[start, end] = np.frombuffer(raw, np.uint8).reshape(-1, 90, 160)
+        else:
+            missing[start, end] = key
+    if not missing:
+        return lambda start, end: cached[start, end]
+    with ThreadPoolExecutor(min(EDGE_READERS, len(missing), thread_count()), thread_name_prefix="rushes-edges") as pool:
+        found = {at: pool.submit(grey_frames, rush, *at, fps) for at in missing}
+    cache.save((missing[at], f.result().tobytes()) for at, f in found.items() if f.exception() is None)
+    return lambda start, end: cached[start, end] if (start, end) in cached else found[start, end].result()
 
 
 def _edge_cuts(
@@ -437,13 +451,14 @@ def unheld_crossings(
     key: str = "hold",
     visible: Sequence[tuple[int, int]] | None = None,
     rush: Path | None = None,
+    work: Path | None = None,
 ) -> list[dict]:
     """QA: pieces whose source range crosses a scene cut into a foreign stretch, or holds damaged frames, that no hold
     covers. ``key``: where the pieces keep the holds of this file (``cam_hold`` for a separate camera).
     Limit the check to the output frame ranges in ``visible`` when given."""
     scenes = sorted(float(s) for s in scenes)
     out: list[dict] = []
-    near = _edge_pictures(rush, pieces, fps, offset, faces)
+    near = _edge_pictures(rush, pieces, fps, offset, faces, work)
     for i, p in enumerate(pieces):
         frames = int(p["f1"]) - int(p["f0"])
         starts, spans = _foreign(p, frames, fps, scenes, faces, activity, offset, near)
