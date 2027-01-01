@@ -1,0 +1,27 @@
+namespace rushes_kernels.audio
+
+test "oversampled peak reduction includes a short final block and rejects a short output" {
+    let out: Vec<f32> = [0.0, 0.0]
+    assert peaks([0.5, -2.0, 0.25], 2, mut out)
+    assert out[0] == 2.0 && out[1] == 0.25
+    assert !peaks([0.0, 1.0], 0, mut out)
+    assert !peaks([1.0, 2.0, 3.0], 1, mut out)
+    assert !peaks([1.0, std.f64.NAN], 1, mut out)
+}
+
+test "a stereo bed adds the power of each channel even in opposite phase" {
+    let out: Vec<f64> = [1.0, 0.0, 0.0]
+    assert power([1.0, -1.0, 0.5, 0.0], 2, mut out)
+    assert out[0] == 0.0 && out[1] == 1.0 && out[2] == 1.125
+    assert !power([1.0], 2, mut out)
+}
+
+test "stereo samples share one envelope after the mono buses are centred" {
+    let out: Vec<f32> = [0.0, 0.0]
+    assert mix([0.25], [-0.5], [0.5, -0.5], 0.5, mut out)
+    assert out[0] == 0.375 && out[1] == -0.625
+    assert scale([0.5, -0.5], [0.5], 2, 0.5, mut out)
+    assert out[0] == 0.125 && out[1] == -0.125
+    assert !scale([0.5], [], 2, 1.0, mut out)
+    assert !split([0.0, 0.0], [], [0.5, 0.5], mut out)
+}

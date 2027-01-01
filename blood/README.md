@@ -20,7 +20,7 @@ Every change is built and compared with Python on all three.
 blood/build.sh        # checks, tests, builds the library and prints its path
 export RUSHES_NATIVE_LIB="$PWD/blood/dist/librushes_kernels.so"
 export RUSHES_NATIVE=auto
-uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py
+uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py tests/test_native_audio.py
 ```
 
 On Windows, run the script in Git Bash, with the Visual Studio Build Tools and the Windows SDK installed. The library is
@@ -167,6 +167,20 @@ corrected matte with the usual chroma filter before the existing composite.
 The adapter checks plane types, sizes and code limits. The limit is 65,536 per side and 67,108,864 samples.
 Invalid block sizes, crops or output lengths return 3. A refusal discards the private buffers. In `only`
 it fails the composite. In `shadow` Python returns its own planes, clipping mask and matte.
+
+### Decoded audio
+
+Interface 20 takes typed sample buffers. Each call handles one complete pass between filters, measurements or
+NumPy powers. The joins take the whole edit at once. Peak reduction uses the existing ten-second chunks after
+SciPy resamples them, with the same padding and overlap. Files, click detection, room tone, spectral analysis,
+loudness and quality checks stay in Python.
+
+`kernels/joins.blood` assembles the voice. `kernels/envelopes.blood` computes gain curves and
+`kernels/audio.blood` handles peaks, bed power and mixing. Import adapters with
+`from ..native.audio import name` at the processing call. Shadow compares the dtype, shape and every bit of
+each result, including float64 gain curves. A wrong buffer length, a step outside 1 to 1,000,000 samples
+(4,000,000 after oversampling) or an unsupported detector returns no answer. See the
+[measurements and limits](audio.md) and `tests/test_native_audio.py`.
 
 ## Move a decision
 

@@ -78,12 +78,14 @@ __all__ = [
     "yuv_to_rgb",
 ]
 
-ABI = 19  # rushes_abi() in blood/kernels/abi.blood
+ABI = 20  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 DONE, SMALL, PYTHON, NONE = 1, 2, 3, 4  # what a call returns (blood/kernels/text.blood); 0 is a trap
 log = logging.getLogger(__name__)
 differences: dict[str, float] = {}  # shadow: the largest difference seen, by function
 _lock = threading.Lock()
+# Whether this NumPy multiplies and adds in one rounding in np.interp, as its builds for ARM do. Asked of NumPy, not of the processor.
+FUSED = bool(np.interp(1 - 2**-30, [0.0, 1.0], [-1.0, 2**-30]) != 0)
 
 _U8 = ctypes.POINTER(ctypes.c_uint8)
 _U16 = ctypes.POINTER(ctypes.c_uint16)
@@ -200,6 +202,24 @@ def _load(path: str) -> ctypes.CDLL | str:
         for call, kind in ((lib.rushes_yuv_codes_u8, _U8), (lib.rushes_yuv_codes_u16, _U16)):
             call.argtypes = [_F32, _N, kind, _N] + [ctypes.c_float] * 3
             call.restype = ctypes.c_int32
+        f32, f64, i64, size, one = [_F32, _N], [_F64, _N], [_I64, _N], [ctypes.c_uint64], [ctypes.c_uint32]
+        audio = {
+            "peaks": f64 + size + f32,
+            "power": f64 + size + f64,
+            "mix": f32 * 3 + [ctypes.c_float] + f32,
+            "scale": f32 + f64 + size + [ctypes.c_float] + f32,
+            "split": f64 * 3 + f32,
+            "blocks": f64 + size + f64,
+            "curve": f64 * 2 + size + [ctypes.c_uint32] + f64 + one + f64 * 2,
+            "smooth": f64 + [ctypes.c_double] * 2 + size + one + f64 * 2,
+            "interpolate": f64 + size + one + f64,
+            "breaths": i64 + f64 + size * 2 + one + f64 * 2,
+            "ride": f64 * 2 + [_U8, _N] + size + f64 + one + f64,
+            "splice": f32 + i64 * 3 + f32 + i64 + f64 + f32,
+        }
+        for name, args in audio.items():
+            call = getattr(lib, f"rushes_audio_{name}")
+            call.argtypes, call.restype = args, ctypes.c_int32
         lib.rushes_frame_pieces.argtypes = [_F64, _N, ctypes.c_double, _F64, _N, _I64, _N]
         lib.rushes_frame_pieces.restype = ctypes.c_int32
         for call in (lib.rushes_to_output, lib.rushes_to_take):
@@ -809,9 +829,10 @@ def text(name: str, data: bytes, room: int = 0) -> bytes | None:
     return out[: need.value].tobytes()
 
 
-def pick(name: str, compiled: Callable[[], T | None], python: Callable[[], T], *, strict: bool = False) -> T:
+def pick(name: str, compiled: Callable[[], T | None], python: Callable[[], T], *, strict: bool = False, exact: bool = False) -> T:
     """The answer of the version ``RUSHES_NATIVE`` asks for: one array, or several.
-    With ``strict``, ``only`` refuses even inputs that the compiled version explicitly leaves to Python."""
+    With ``strict``, ``only`` refuses even inputs that the compiled version explicitly leaves to Python.
+    With ``exact``, shadow records one for any difference in dtype, shape or bits, including signed zeros."""
     m = mode()
     got = None if m == "off" else compiled()
     if got is not None and m != "shadow":
@@ -820,7 +841,18 @@ def pick(name: str, compiled: Callable[[], T | None], python: Callable[[], T], *
         raise RushesError("internal", f"compiled {name} cannot handle this input")
     want = python()
     if got is not None:
-        gap = max(map(_gap, got, want)) if isinstance(got, tuple) else _gap(got, want)
+        if exact:
+            pairs = zip(got, want, strict=True) if isinstance(got, tuple) else [(got, want)]
+            gap = float(
+                any(
+                    a.dtype != b.dtype
+                    or a.shape != b.shape
+                    or not np.array_equal(a.ravel().view(np.uint8), b.ravel().view(np.uint8))
+                    for a, b in pairs
+                )
+            )
+        else:
+            gap = max(map(_gap, got, want)) if isinstance(got, tuple) else _gap(got, want)
         with _lock:
             differences[name] = max(differences.get(name, 0.0), gap)
     return want
