@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import threading
 from types import SimpleNamespace
 
 import numpy as np
@@ -663,3 +664,26 @@ def test_caption_change_under_speech(tmp_path, mouth_moves):
     picture_detector_gates(r)
     assert not r.gates["no_freeze"]
     assert r.gates["frozen_under_speech"] is mouth_moves
+
+
+def test_edge_pictures_are_read_together_and_fail_apart(monkeypatch, tmp_path):
+    """Every edge is read once and at the same time. One that cannot be read keeps the stored times of its piece only."""
+    together, asked = threading.Barrier(4, timeout=20), []
+    frames = np.full((400, 90, 160), 200, np.uint8)
+    frames[103:] = 40
+
+    def read(path, first, end, fps):
+        asked.append((first, end))
+        together.wait()
+        if first > 250:
+            raise OSError("No pictures at this cut.")
+        return frames[first:end]
+
+    monkeypatch.setattr(holds, "grey_frames", read)
+    monkeypatch.setattr(holds, "thread_count", lambda: 4)
+    pieces = [dict(src0=a / 30, src1=b / 30, f0=0, f1=b - a) for a, b in ((20, 100), (280, 340))]
+    near = holds._edge_pictures(tmp_path / "shot.mkv", pieces, 30.0, 0.0, FACES_ON)
+    assert sorted(asked) == [(5, 35), (85, 115), (265, 295), (325, 355)]
+    assert holds._edge_cuts(near, 20, 100, 30.0, 0.0, FACES_ON)[0] == [103 / 30]
+    with pytest.raises(OSError):
+        holds._edge_cuts(near, 280, 340, 30.0, 0.0, FACES_ON)
