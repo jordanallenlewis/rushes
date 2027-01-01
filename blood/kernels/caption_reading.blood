@@ -1,0 +1,217 @@
+/// Reading-speed repair. All trials run against the entire current grouping, including the runtime walk-back.
+namespace rushes_kernels.captions
+
+fn Track.need(t: Track, c: Span) -> i64 {
+    let seconds = t.chars(c.a, c.b).to_f64() / t.r.cps
+    std.num.max(t.r.min_f, std.f64.ceil(seconds * t.r.fps - 0.000001).to_i64())
+}
+
+fn Track.readable(t: Track, c: Span, until: f64) -> bool {
+    let frames = t.need(c) + t.r.gap
+    let window = rushes_kernels.python.round3(until - t.w[c.a].t0)
+    (window + t.r.eps) * t.r.fps >= frames.to_f64() - 0.5
+}
+
+fn Track.list_part(t: Track, c: Span, j: u64) -> bool {
+    if t.w[j].rank == 0 { return false }
+    for i in c.a..j { if t.w[i].bare == t.w[j].bare { return true } }
+    false
+}
+
+fn Track.speech_split(t: Track, c: Span, end: Option<f64>) -> Option<u64> {
+    let early = t.w[c.b - 1].t0 - t.w[c.a].t0 > 1.0 + t.r.eps
+    let choices: Vec<(f64, u64)> = []
+    let top: u64 = 0
+    let least = 0.0
+    for j in c.a + 1..c.b {
+        let pause = t.pause(j) > t.r.pause + t.r.eps
+        let list = t.list_part(c, j)
+        if !pause && !(early && list) { continue }
+        if !t.w[j].clean || (j == c.b - 1 && t.pause(j) <= t.r.soft + t.r.eps) { continue }
+        if !t.readable(Span { a: c.a, b: j }, t.w[j].t0) { continue }
+        if end is .Some(until) {
+            if !t.readable(Span { a: j, b: c.b }, until) { continue }
+        }
+        let rank = (if pause { 8u64 } else { 0 }) + (if list { 4u64 } else { 0 }) + t.w[j - 1].tier
+        if rank < top { continue }
+        if rank > top {
+            top = rank
+            choices.clear()
+        }
+        let lead = rushes_kernels.python.larger(t.w[j - 1].t0 - t.w[c.a].t0, t.w[c.b - 1].t0 - t.w[j].t0)
+        if choices.is_empty() || lead < least { least = lead }
+        choices.push((lead, j))
+    }
+    for (lead, j) in choices { if std.f64.abs(lead - least) <= t.r.eps { return .Some(j) } }
+    .None
+}
+
+fn Track.spans(t: Track, c: Span) -> bool { cut_between(t.cuts, t.w[c.a], t.w[c.b - 1]) }
+
+fn Track.can_join(t: Track, j: u64) -> bool {
+    t.pause(j) <= t.r.merge + t.r.eps && !t.w[j].cut && !t.sentence(j)
+}
+
+fn Track.merge_short(t: Track, mut out: Vec<Span>, i: u64) -> Option<u64> fails { std.NotFound } {
+    let c = out[i]
+    if c.b == t.w.len() || t.w[c.b].cut || t.spans(c) || t.readable(c, t.w[c.b].t0) { return .None }
+    let prev = i > 0 && t.can_join(c.a)
+    let next = t.can_join(c.b)
+    let left = prev && t.one(pair(out, i - 1))
+    let right = next && t.one(pair(out, i))
+    if left || right {
+        // The first pause within EPS_T of the smaller one wins.
+        let k = if left && (!right || t.pause(c.a) - t.pause(c.b) <= t.r.eps) { i - 1 } else { i }
+        merge(mut out, k)?
+        return .Some(k)
+    }
+    if c.size() == 1 {
+        if next && !t.spans(out[i + 1]) && t.absorb(mut out, i, .Leading, true) { return .Some(i) }
+        if prev && !t.spans(out[i - 1]) && t.absorb(mut out, i - 1, .Trailing, true) { return .Some(i - 1) }
+    }
+    .None
+}
+
+@derive(Copy)
+struct Frames { start: i64, end: i64 }
+
+/// cue_frames without pictures. The following cue can shorten the previous one, so examine durations only
+/// after that correction. A runtime can squeeze a different cue at the other end of the track.
+fn Track.violation(t: Track, out: [Span]) -> Option<u64> fails { std.json.Bad } {
+    let r = t.r
+    let fs: Vec<Frames> = Vec.with_capacity(out.len())
+    for i in 0..out.len() {
+        let c = out[i]
+        let word = t.w[c.a]
+        let f0 = word.start
+        if i > 0 {
+            if fs[i - 1].end + r.gap > word.start + word.delay {
+                fs[i - 1].end = std.num.max(fs[i - 1].start + r.flash, word.start + word.delay - r.gap)
+            }
+            f0 = std.num.max(f0, fs[i - 1].end + r.gap)
+        }
+        let f1 = std.num.max(t.w[c.b - 1].finish, f0 + t.need(c))
+        if i + 1 < out.len() {
+            let limit = t.w[out[i + 1].a].start - r.gap
+            if limit - f1 < r.chain { f1 = limit }
+        }
+        fs.push(Frames { start: f0, end: std.num.max(std.num.min(f1, f0 + r.max_f), f0 + r.min_f) })
+    }
+    if r.min_f == 0 {
+        for f in fs { if f.end == f.start { fail rushes_kernels.words.bad() } }
+    }
+    for i in 0..out.len() {
+        let w = t.w[out[i].a]
+        if (i > 0 && fs[i].start > w.start + w.delay) || fs[i].end - fs[i].start < r.flash { return .Some(i) }
+    }
+    if r.runtime is .Some(runtime) {
+        let rt = std.f64.floor(runtime * r.fps + 0.000001).to_i64()
+        let floor = std.num.min(r.flash, std.num.max(1i64, rt))
+        let next = rt + r.gap
+        let i = fs.len()
+        while i > 0 {
+            i -= 1
+            let end = std.num.min(fs[i].end, next - r.gap)
+            next = std.num.max(0i64, std.num.min(fs[i].start, end - floor))
+            if std.num.max(end, next + 1) - next < floor { return .Some(i) }
+        }
+    }
+    .None
+}
+
+fn Track.merge_unshowable(t: Track, mut out: Vec<Span>, wrap: u64) fails { std.json.Bad, std.NotFound } {
+    let trials = 4 * out.len() + 8
+    while !out.is_empty() {
+        let .Some(bad) = t.violation(out)? else { return }
+        if out.len() < 2 { return }
+        let k = std.num.max(bad, 1u64)
+        let c = pair(out, k - 1)
+        let moved = false
+        if trials > 0 && !t.fits(c, wrap) {
+            let j = out[k].a
+            while j > c.a + 1 {
+                j -= 1
+                if !t.fits(Span { a: c.a, b: j }, wrap) || !t.fits(Span { a: j, b: c.b }, wrap) { continue }
+                // A rejected trial only moved this boundary, which the next trial or merge replaces.
+                shift(mut out, k - 1, j)
+                let v = t.violation(out)?
+                if (v ?? out.len()) > k {
+                    moved = true
+                    break
+                }
+            }
+        }
+        if !moved { merge(mut out, k - 1)? }
+        trials = trials.saturating_sub(1)
+    }
+}
+
+fn Track.fit_reading(t: Track, mut out: Vec<Span>) fails { std.json.Bad, std.NotFound } {
+    let room = (t.r.gap + t.r.flash + 1).to_f64() / t.r.fps
+    let single = t.r.lines == 1 && t.r.late == 0.0
+    let wrap = if single { 1u64 } else { t.r.lines + 1 }
+    let i: u64 = 0
+    while i + 1 < out.len() {
+        let c = out[i]
+        if !t.w[c.b].cut && !t.spans(c) && t.w[c.b].t0 - t.w[c.a].t0 < room - t.r.eps && t.fits(pair(out, i), wrap) {
+            merge(mut out, i)?
+        } else { i += 1 }
+    }
+    i = 0
+    while i < out.len() {
+        if t.merge_short(mut out, i)? is .Some(k) {
+            i = k.saturating_sub(1)
+            continue
+        }
+        let c = out[i]
+        let end: Option<f64> = if c.b < t.w.len() { .Some(t.w[c.b].t0) } else { t.r.runtime }
+        if t.speech_split(c, end) is .Some(j) {
+            out[i].b = j
+            out.insert(i + 1, Span { a: j, b: c.b })?
+        } else { i += 1 }
+    }
+    t.merge_unshowable(mut out, wrap)?
+    if single {
+        t.borrow_words(mut out)?
+        t.merge_unshowable(mut out, 1)?
+    }
+}
+
+/// Zero delay and one line. Prefer a balanced split with at least two words on each side to any merge.
+fn Track.borrow_words(t: Track, mut out: Vec<Span>) fails { std.NotFound } {
+    let i: u64 = 0
+    while i < out.len() {
+        let best = out.len()
+        let point: u64 = 0
+        let cost: u64 = 0
+        if out[i].size() == 1 {
+            for k in i.saturating_sub(1)..i + 1 {
+                if k + 1 >= out.len() { continue }
+                let edge = out[k].b
+                if t.sentence(edge) || t.w[edge].cut || t.pause(edge) > t.r.pause + t.r.eps { continue }
+                let c = pair(out, k)
+                for j in c.a + 2..c.b - 1 {
+                    if !t.w[j].clean || !t.one(Span { a: c.a, b: j }) || !t.one(Span { a: j, b: c.b }) { continue }
+                    let diff = std.i64.abs((j - c.a).to_i64() - (c.b - j).to_i64()).to_u64()
+                    if point == 0 || diff < cost {
+                        best = k
+                        point = j
+                        cost = diff
+                    }
+                }
+                if point == 0 && !t.too_long(c) && (best == out.len() || t.chars(c.a, c.b) < cost) {
+                    best = k
+                    cost = t.chars(c.a, c.b)
+                }
+            }
+        }
+        if best == out.len() { i += 1 }
+        else if point == 0 {
+            merge(mut out, best)?
+            i = best + 1
+        } else {
+            shift(mut out, best, point)
+            i = best + 2
+        }
+    }
+}

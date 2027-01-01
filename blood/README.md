@@ -1,8 +1,9 @@
 # Blood kernels and engines
 
 Parts of Rushes written in [Blood](https://github.com/anomalyco/blood), built as a C library that Python loads: array
-maths and whole decisions: the automatic layout, the earned-value sections and the automatic Shorts windows. The
-smaller time and word functions are written and compared, but no step calls those yet.
+maths and whole decisions: the automatic layout, the earned-value sections, the automatic Shorts windows, speech trims
+and the grouping of English captions. The smaller time and word functions are written and compared, but no step calls
+those yet.
 Python keeps its own version of everything here, and is what runs unless you ask for the library. The decision is in
 [ADR 0029](../docs/design/adr/0029-blood-behind-a-switch.md), the order of work in
 [the plan](../docs/design/plans/blood.md).
@@ -66,6 +67,10 @@ to another Clang.
 | `kernels/masks.blood` | Keep vectors and the part of each vector later decisions can see |
 | `kernels/stable.blood` | Descending order that keeps ties in input order |
 | `kernels/reader.blood` | Required fields of positional JSON records |
+| `kernels/words.blood` | Reading word rows, case and word lists supplied by Python |
+| `kernels/positions.blood` | Stable order by word position |
+| `kernels/trims.blood`, `kernels/broken_words.blood` | Fillers, repeats, broken words and restarts for the cut |
+| `kernels/caption_words.blood`, `kernels/captions.blood`, `kernels/caption_reading.blood` | Caption boundaries and reading time |
 | `kernels/text.blood` | How text is handed back, and what a call returns |
 | `kernels/*_tests.blood` | Blood's own tests |
 | `kernels/abi.blood` | The functions Python calls |
@@ -140,6 +145,13 @@ leaves the whole take to Python, which also supplies the constraint diagnostics.
 pieces as heard, scores the spans and returns word ranges and title slices. Python keeps the original text, checks
 the words and renders the clips. Requests over 16 MiB, times over a billion seconds in magnitude, more than 500,000
 candidates or over 16 million code points across spans (counting four per word range) return status 3.
+
+### Speech trims and captions
+
+For speech trims and English captions, Python sends the word lists with each request. Non-ASCII words also carry
+Python’s lower-case spelling and character properties. The library returns positions and decisions. Python uses the
+original words to build trim records and caption chunks. With `only`, an eligible stage call that returns no answer
+raises an error. QA, international captions and the helpers called directly still use Python.
 
 ## Move a decision
 

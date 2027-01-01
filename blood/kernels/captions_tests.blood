@@ -1,0 +1,21 @@
+namespace rushes_kernels.captions
+
+test "an ellipsis stays open even before a closing quote" {
+    assert !terminal(rushes_kernels.letters.of("wait...”"))
+    assert terminal(rushes_kernels.letters.of("wait.”\n"))
+    assert terminal(rushes_kernels.letters.of("wait.."))
+}
+
+test "frame ties go to the earlier frame" {
+    assert frame(0.5, 25.0) == 12
+    assert frame(0.50002, 25.0) == 13
+}
+
+test "a sentence break stays unless the runtime cannot show both cues" {
+    let sets = r#"["","","","","","","","",""]"#
+    let words = r#"[[0,0.2,"Look.",false],[0.5,0.7,"Listen.",false]]"#
+    let input = "[$sets,32,1,0.5,7,28,0,30,0.5,0.18,0.5,0.25,[],[],"
+    let tail = ",1.2,0.0015,0.15,0.25,$words]"
+    assert chunks("${input}1.5$tail")?.to_str()? == "[1,2]"
+    assert chunks("${input}0.3$tail")?.to_str()? == "[2]"
+}

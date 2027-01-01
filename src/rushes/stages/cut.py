@@ -1596,15 +1596,21 @@ def word_trims(
     if not words or lang != "en":
         return [], set(), timing, []
     pf5_notice(ctx.profile)
-    found = trimlib.detect(
-        words,
-        lang,
+    from ..native.exact import pick, trim_candidates  # noqa: PLC0415
+
+    options: dict[str, Any] = dict(
         extra_fillers=list(ctx.p("cut.filler_words") or []),
         include_lists=True,
         max_fs_words=int(ctx.p("cut.max_false_start_words", 5)),
         max_restart_words=int(ctx.p("cut.max_restart_words", 8)),
         sent_of=sent_of,
         unsure=approved is not None,
+    )
+    found = pick(
+        "trim_candidates",
+        lambda: trim_candidates(words, lang, **options),
+        lambda: trimlib.detect(words, lang, **options),
+        strict=True,
     )
     found = [t for t in found if all(sent_of.get(k) in kept for k in range(t["w0"], t["w1"] + 1))]
     if approved is not None:

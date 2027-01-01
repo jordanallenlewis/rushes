@@ -1,0 +1,110 @@
+/// The private word documents use fixed-length rows. Missing and extra columns both leave the answer to Python.
+namespace rushes_kernels.words
+
+pub fn bad() -> std.json.Bad { std.json.Bad { at: 0, expected: "word document", found: .Other } }
+
+@derive(Copy)
+pub struct Reader { p: std.json.Pull }
+
+pub fn Reader.next(mut r: Reader) -> bool fails { std.json.Bad } { r.p.next_elem_kind()?.is_some() }
+
+pub fn Reader.end(mut r: Reader) fails { std.json.Bad } {
+    if r.next()? { fail bad() }
+}
+
+pub fn Reader.array(mut r: Reader) fails { std.json.Bad } {
+    if !r.next()? { fail bad() }
+    r.p.enter_array()?
+}
+
+pub fn Reader.string(mut r: Reader) -> str fails { std.json.Bad } {
+    if !r.next()? { fail bad() }
+    r.p.read_str()?
+}
+
+pub fn Reader.flag(mut r: Reader) -> bool fails { std.json.Bad } {
+    if !r.next()? { fail bad() }
+    r.p.read_bool()?
+}
+
+pub fn Reader.number(mut r: Reader) -> f64 fails { std.json.Bad } {
+    if !r.next()? { fail bad() }
+    let x = r.p.read_f64()?
+    if !std.f64.is_finite(x) { fail bad() }
+    x
+}
+
+pub fn Reader.count(mut r: Reader) -> u64 fails { std.json.Bad } {
+    if !r.next()? { fail bad() }
+    let n = r.p.read_u64()?
+    if n > 2147483647 { fail bad() }
+    n
+}
+
+/// One bit per set in the order sent by Python. One lookup tells us every set that contains the word.
+pub fn Reader.groups(mut r: Reader, n: u64) -> Map<str, u64> fails { std.json.Bad } {
+    if n > 64 { fail bad() }
+    let table = Map.new<str, u64>()
+    r.array()?
+    for i in 0..n {
+        let row = r.string()?
+        if row.is_empty() { continue }
+        for s in move row.split(" ") {
+            let bits = table.lookup(s) ?? 0
+            table.insert(s, bits | (1u64 << i))
+        }
+    }
+    r.end()?
+    table
+}
+
+/// ASCII travels alone. For other scripts Python supplies its lower case (including final sigma and dotted I)
+/// and the properties that depend on the Unicode version. One flag byte per original code point.
+pub struct Spelling { raw: str, lower: str, props: Vec<u8> }
+
+pub fn Reader.spelling(mut r: Reader) -> Spelling fails { std.json.Bad } {
+    let kind = r.p.next_elem_kind()?
+    if kind is .Some(.Str) {
+        let raw = r.p.read_str()?
+        if !std.text.is_ascii(raw) { fail bad() }
+        let lower = std.text.ascii_lower_str(raw)
+        return Spelling { raw, lower, props: [] }
+    }
+    if !(kind is .Some(.Array)) { fail bad() }
+    r.p.enter_array()?
+    let raw = r.string()?
+    let lower = r.string()?
+    let props: Vec<u8> = []
+    r.array()?
+    for c: u32 in raw.chars() {
+        if rushes_kernels.letters.is_newer(c) { fail bad() }
+        let v = r.count()?
+        if v > 63 { fail bad() }
+        props.push(v.to_u8())
+    }
+    r.end()?
+    r.end()?
+    Spelling { raw, lower, props }
+}
+
+pub const UPPER: u8 = 1
+pub const LOWER: u8 = 2
+pub const TITLE: u8 = 4
+pub const DECIMAL: u8 = 8
+pub const DIGIT: u8 = 16
+pub const ALPHA: u8 = 32
+
+pub fn Spelling.flags(s: Spelling, i: u64) -> u8 {
+    if !s.props.is_empty() { return s.props[i] }
+    let c = s.raw.byte(i)
+    if c >= 'A' && c <= 'Z' { UPPER | ALPHA }
+    else if c >= 'a' && c <= 'z' { LOWER | ALPHA }
+    else if c >= '0' && c <= '9' { DECIMAL | DIGIT }
+    else { 0 }
+}
+
+/// Length at which Python's regular expression '$' can match before the final newline.
+pub fn shown(cs: [u32]) -> u64 {
+    let n = cs.len()
+    if n > 0 && cs[n - 1] == '\n' { n - 1 } else { n }
+}

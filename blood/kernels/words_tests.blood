@@ -1,0 +1,16 @@
+namespace rushes_kernels.words
+
+test "overlapping word lists and original case" {
+    let r = Reader { p: std.json.Pull.new(r#"[["it is","is",""],"Is",["ΟΣ","ος",[33,33]],true,0.5]"#) }
+    r.p.enter_array()?
+    let groups = r.groups(3)?
+    assert groups.get("is")? == 3 && groups.get("it")? == 1
+    let first = r.spelling()?
+    assert first.lower == "is" && first.flags(1) == (LOWER | ALPHA)
+    let second = r.spelling()?
+    assert second.lower == "ος" && second.flags(1) == (UPPER | ALPHA)
+    assert r.flag()? && r.number()? == 0.5
+    r.end()?
+    assert r.p.at_end()
+    assert shown(rushes_kernels.letters.of("it\n")) == 2
+}
