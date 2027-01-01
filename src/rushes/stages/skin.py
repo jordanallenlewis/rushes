@@ -252,6 +252,9 @@ PIECES_AT_ONCE = 4
 # peaked at 16.9 GB for the stage's process (about 3 GB each over its own ~4.5 GB); a second piece in a process of its
 # own added 4.5 GB (13.5 GB against 9 GB for one in-process piece).
 PIECE_GB_4K = {"numpy": 3.0, "torch": 2.2, "process": 4.5}
+# The part of a process that is the same at any picture size: PyTorch and the models. Only its frames and pipes shrink.
+# Measured with PyTorch on an AMD card (ten pieces each, peak of a process with its pipes): 2.7 GB at 1080p and at 720p.
+PROCESS_GB = 2.2
 # Extra for a GPU that shares host RAM (an integrated GPU: its allocations do not show in the process's RSS and may not
 # be charged to its cgroup, so the headroom check would not see them): the piece's frames and filter buffers there.
 SHARED_GPU_GB_4K = 1.2  # measured: 0.7-1.05 GB of GTT for one 4K piece on an AMD 890M under ROCm, 1.74 GB for two
@@ -263,10 +266,11 @@ MEMORY_SHARE = 0.75  # of the headroom the pieces may take together; the rest is
 
 
 def piece_memory_gb(size: tuple[int, int], *, device=None, processes: bool = False) -> float:  # noqa: ANN001
-    """Host memory one piece in flight takes (`PIECE_GB_4K`), plus its device buffers on a shared-memory GPU."""
+    """Host memory one piece in flight takes (`PIECE_GB_4K`, of which `PROCESS_GB` at any size), plus its device buffers on a shared-memory GPU."""
     scale = max(0.1, size[0] * size[1] / (3840 * 2160))
     kind = "process" if processes else "torch" if device is not None else "numpy"
-    gb = PIECE_GB_4K[kind] * scale
+    fixed = PROCESS_GB if processes else 0.0
+    gb = fixed + (PIECE_GB_4K[kind] - fixed) * scale
     if shared_memory_gpu(device):
         gb += SHARED_GPU_GB_4K * scale
     return gb
