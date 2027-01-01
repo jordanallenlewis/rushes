@@ -621,7 +621,7 @@ def _put(out: dict, name: str, value: Any, sure: float, at: list[float] | None =
     }
 
 
-def read(path: str | Path, stop: Callable[[], bool] | None = None) -> dict:
+def read(path: str | Path, stop: Callable[[], bool] | None = None, *, _check: bool = False) -> dict:
     """The reading of one video: ``{schema, seconds, size, phrases, values}``. ``stop`` is asked at every picture; when it says
     so, the reading ends with `frames.Stopped`."""
     v = Video.open(Path(path), stop)
@@ -648,7 +648,7 @@ def read(path: str | Path, stop: Callable[[], bool] | None = None) -> dict:
         tracks, marks = without_marks(tracks_of(looks), len(looks), min(size))
         found = phrases_of(written(tracks))
         out: dict[str, dict] = {}
-        _frame(out, v, pics)
+        _frame(out, v, pics, _check=_check)
         _text(out, v, found, size, len(looks), pool)
         if not found:
             every = tracks_of(before)
@@ -763,7 +763,26 @@ def _soften(out: dict) -> None:
             )
 
 
-def _frame(out: dict, v: Video, looks: list[tuple[float, np.ndarray]]) -> None:
+def _colours_of(pics: list[np.ndarray], *, check: bool = False) -> list[Rgb | None]:
+    """Keep area resampling in OpenCV. A finished edit is always scored through Python."""
+    if any(p.dtype != np.uint8 or p.ndim != 3 or p.shape[2] != 3 for p in pics):
+        return [picture.flat_colour(p) for p in pics]
+    previews = np.empty((len(pics), 54, 96, 3), np.uint8)
+    for p, dst in zip(pics, previews, strict=True):
+        cv2.resize(p, (96, 54), dst=dst, interpolation=cv2.INTER_AREA)
+
+    def python() -> list[Rgb | None]:
+        return [picture._flat(pic) for pic in previews]
+
+    if check:
+        return python()
+    from ..native.exact import pick
+    from ..native.reference import colours
+
+    return pick("reference_colours", lambda: colours(previews), python, strict=True)
+
+
+def _frame(out: dict, v: Video, looks: list[tuple[float, np.ndarray]], *, _check: bool = False) -> None:
     w, h = v.size
     pics = [p for _, p in looks]
     _put(out, "frame.shape", round(w / h, 3), 1.0, [], f"{w} x {h}")
@@ -787,7 +806,7 @@ def _frame(out: dict, v: Video, looks: list[tuple[float, np.ndarray]]) -> None:
         [0.0] if how else [],
         "in most pictures" if how else "",
     )
-    flats = [(t, picture.flat_colour(p)) for t, p in looks]
+    flats = [(t, c) for (t, _), c in zip(looks, _colours_of(pics, check=_check), strict=True)]
     drawn = [(t, c) for t, c in flats if c is not None]
     share = len(drawn) / len(flats)
     _put(

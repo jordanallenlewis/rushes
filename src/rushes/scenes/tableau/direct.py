@@ -109,14 +109,25 @@ class Way:
         u = np.clip((np.asarray(t, float) - self.f) / self.d, 0.0, 1.0)
         up, down = math.sqrt(max(1.0, self.a[1] - self.top)), math.sqrt(max(1.0, self.b[1] - self.top))
         rise = up / (up + down)
-        y = np.where(
-            u > rise,
-            self.top + (self.b[1] - self.top) * ((u - rise) / (1 - rise)) ** 2,
-            self.top + (self.a[1] - self.top) * ((rise - u) / rise) ** 2,
-        )
-        side = u * u * u * (u * (6 * u - 15) + 10) if self.glide else u**self.side  # as the camera goes
-        size = self.size[0] + (self.size[1] - self.size[0]) * (1 - (1 - np.clip(u * self.grow, 0, 1)) ** 3)
-        return self.a[0] + (self.b[0] - self.a[0]) * side, y, size
+        y = _foot(u, self.a[1], self.b[1], self.top, rise)
+        side = _glide(u) if self.glide else u**self.side
+        return self.a[0] + (self.b[0] - self.a[0]) * side, y, _height(u, *self.size, self.grow)
+
+
+def _foot(u: Any, start: Any, end: Any, top: Any, rise: Any) -> Any:
+    return np.where(
+        u > rise,
+        top + (end - top) * ((u - rise) / (1 - rise)) ** 2,
+        top + (start - top) * ((rise - u) / rise) ** 2,
+    )
+
+
+def _glide(u: Any) -> Any:
+    return u * u * u * (u * (6 * u - 15) + 10)
+
+
+def _height(u: Any, start: Any, end: Any, grow: Any) -> Any:
+    return start + (end - start) * (1 - (1 - np.clip(u * grow, 0, 1)) ** 3)
 
 
 def rock(f: float, fps: float) -> tuple[float, float]:
@@ -125,12 +136,38 @@ def rock(f: float, fps: float) -> tuple[float, float]:
     return 1.3 * math.sin(2 * math.pi * t / 2.9), 3.0 * math.sin(2 * math.pi * t / 2.3 + 1)
 
 
+@dataclass
+class Alternatives:
+    """A private stream per flight. The search can try flights together without changing the draws."""
+
+    draw: Callable[[int], Way]
+    rng: np.random.Generator | None = None
+    centre: float = 0.0
+    source: dict | None = None
+    half: float | None = None
+
+    def __call__(self, k: int) -> Way:
+        return self.draw(k)
+
+    def winner(self, k: int) -> Way:
+        """Skip the losing draws. A crown interleaves bounded integers with uniforms."""
+        if self.rng is not None and k:
+            if self.source is not None:
+                for _ in range(k):
+                    self.rng.integers(len(self.source["crown"]))
+                    self.rng.random()
+            else:
+                draws = 3 * k if self.half is not None else k + max(0, k - 40)
+                self.rng.bit_generator.random_raw(draws, output=False)
+        return self.draw(k)
+
+
 class Item:
     """One of a crowd. ``ways``: where it goes, one after the other; each has other ways to fly that end the same."""
 
     def __init__(self) -> None:
         self.ways: list[Way] = []
-        self.other: list[Callable[[int], Way] | None] = []
+        self.other: list[Alternatives | None] = []
         self.pale: tuple[float, float] | None = None  # from when on, and in how many frames, it steps back
 
     def __call__(self, t: float) -> Pose | None:
@@ -236,12 +273,16 @@ class Set:
 
     def camera(self, f: float) -> Cam:
         """The moves, and a slow way in that never stops."""
+        return Cam(*self._position(f, glide))
+
+    def _position(self, f: Any, ease: Callable[[Any], Any]) -> tuple[Any, Any, Any]:
+        """The same camera for a single frame and for the half-frame grid of the search."""
         x, z = self.start, 1.0
         for m in self.moves:
-            u = glide((f - m.f0) / max(1.0, m.f1 - m.f0))
+            u = ease((f - m.f0) / max(1.0, m.f1 - m.f0))
             x, z = x + (m.x - x) * u, z + (m.zoom - z) * u
         z *= 1.0 + 0.045 * f / self.frames
-        return Cam(x + 64.0 * f / self.frames, z, (self.pivot - HORIZON) * (z - 1))
+        return x + 64.0 * f / self.frames, z, (self.pivot - HORIZON) * (z - 1)
 
 
 def seen(x: Any, y: Any, cam: Any, par: float = 1.0) -> tuple[Any, Any, Any]:
@@ -251,8 +292,7 @@ def seen(x: Any, y: Any, cam: Any, par: float = 1.0) -> tuple[Any, Any, Any]:
 
 
 def glide(u: float) -> float:
-    u = min(1.0, max(0.0, u))
-    return u * u * u * (u * (6 * u - 15) + 10)
+    return _glide(min(1.0, max(0.0, u)))
 
 
 def out(u: float) -> float:
@@ -571,12 +611,12 @@ class Director:
         """The middle of the picture from ``f`` to the end, where the camera stands and goes slowly on."""
         return self.at + 32.0 * (1 + max(0.0, f) / self.set.frames)
 
-    def lower(self, way: Way) -> Callable[[int], Way]:
+    def lower(self, way: Way) -> Alternatives:
         """The same way in a flatter arc, step by step."""
         flat = min(way.a[1], way.b[1])
-        return lambda k: changed(way, top=flat - (flat - way.top) * max(0.02, 1 - k / 40))
+        return Alternatives(lambda k: changed(way, top=flat - (flat - way.top) * max(0.02, 1 - k / 40)))
 
-    def falls(self, way: Way, source: dict | None) -> Callable[[int], Way]:
+    def falls(self, way: Way, source: dict | None) -> Alternatives:
         """Other ways to the same place: from elsewhere in the picture it falls out of, else from further aside, and in the
         end low from beside the frame."""
         rng, (bx, by), x = np.random.default_rng(self.k), way.b, self.at
@@ -593,7 +633,7 @@ class Director:
             a = (x + side * 1130.0, float(rng.uniform(600, 780)))
             return changed(way, a=a, top=min(a[1], by) - float(rng.uniform(4, 130)))
 
-        return other
+        return Alternatives(other, rng, x, source)
 
     def do_become(self, step: dict, f: float) -> None:
         """Out of ``from``, which stays behind at the side: many fall out of it, one steps out of it."""
@@ -753,7 +793,7 @@ class Director:
             self.set.steam.append(Steam(tx, ty - 10.0, last - self.s(0.3), 330.0))
         src["n"] = 0
 
-    def arcs(self, way: Way, half: float) -> Callable[[int], Way]:
+    def arcs(self, way: Way, half: float) -> Alternatives:
         rng = np.random.default_rng(self.k + int(way.a[0]))
 
         def other(k: int) -> Way:
@@ -761,7 +801,7 @@ class Director:
             side = float(rng.uniform(max(0.42, 1 - 0.02 * k), 1))
             return changed(way, b=b, side=side, top=way.b[1] - float(rng.uniform(30, max(50.0, 170.0 - 2 * k))))
 
-        return other
+        return Alternatives(other, rng, half=half)
 
     def side(self, step: dict, f: float) -> None:
         """One of a row, its words over it; the camera moves to the middle of those that are there."""
@@ -1255,33 +1295,41 @@ class Director:
     # ------------------------------------------------------------------------------------------- flights
     def settle(self) -> None:
         """Every flight takes the first of its ways that no word is in."""
-        t = np.arange(0, 2 * self.set.frames + 1) / 2
-        cam = np.array([self.set.camera(f) for f in t]).T
-        walls = [(w, *box_of(w, cam)) for w in self.set.words]
-        gone = self.s(GONE_S)
-        for th in self.set.things:
-            if not isinstance(it := th.pose, Item):
+        from ...native.exact import pick
+        from ...native.tableau import search
+
+        flights = [
+            (th.pose, n, self.art.reach[th.art], other)
+            for th in self.set.things
+            if isinstance(th.pose, Item)
+            for n, (_, other) in enumerate(zip(th.pose.ways, th.pose.other))
+            if other is not None
+        ]
+        if not flights or not self.set.words:
+            return
+        t = np.arange(2 * self.set.frames + 1) / 2
+        cam = np.array(self.set._position(t, lambda u: _glide(np.clip(u, 0.0, 1.0))))
+        walls = [(w.f - 1, w.until + self.s(GONE_S), box_of(w, cam)) for w in self.set.words]
+        ways: list[Way] = []
+
+        def python() -> list[int]:
+            ways.extend(it.ways[n] for it, n, _, _ in flights)
+            return _search(flights, ways, t, cam, walls)
+
+        choices = pick("tableau", lambda: search(flights, cam, walls), python, strict=True)
+        for i, ((it, n, _, other), count) in enumerate(zip(flights, choices, strict=True)):
+            if not it.ways or not count:
                 continue
-            wide = self.art.reach[th.art]
-            for n, (way, other) in enumerate(list(zip(it.ways, it.other))):
-                if other is None:
-                    continue
-                a, b = (int(2 * max(0, way.f)), int(2 * min(self.set.frames, way.f + way.d + way.bounce)) + 2)
-                near = [
-                    (l[a:b], u[a:b], r[a:b], d[a:b], (t[a:b] >= w.f - 1) & (t[a:b] <= w.until + gone)) for w, l, u, r, d in walls
-                ]
-                near = [q for q in near if q[4].any()]
-                if not near:
-                    continue
-                for k in range(160):
-                    if clear(way, t[a:b], cam[:, a:b], near, wide):
-                        break
-                    way = other(k)
-                else:
-                    if n == 0 and way.ground != way.b[1]:  # a heap does without it: it says no number
-                        it.ways.clear()
-                        break
+            # Reconstruct through the original draw so NumPy scalars keep their exact types.
+            way = ways[i] if ways else other.winner(count - 1)
+            if count == 160 and n == 0 and way.ground != way.b[1]:
+                it.ways.clear()
+            else:
                 it.ways[n] = way
+
+
+Flight = tuple[Item, int, float, Alternatives]
+Wall = tuple[float, float, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]
 
 
 def beside(steps: Sequence[dict]) -> dict[str, tuple[int, int]]:
@@ -1329,15 +1377,58 @@ def box_of(w: Words, cam: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarra
     return l, u, r, d
 
 
-def clear(way: Way, t: np.ndarray, cam: np.ndarray, walls: list, wide: float) -> bool:
-    x, y, h = way.at(t)
-    y = np.where(t > way.f + way.d, y - 16.0, y)  # the small hop
-    x, y, z = seen(x, y - 0.40 * h, cam)
-    r = h * z * wide + ROOM
-    for l, u, rt, d, there in walls:
-        if (there & (np.hypot(x - np.clip(x, l, rt), y - np.clip(y, u, d)) < r)).any():
-            return False
-    return True
+def _search(flights: list[Flight], ways: list[Way], t: np.ndarray, cam: np.ndarray, walls: list[Wall]) -> list[int]:
+    """Test a row per flight. Only rows that hit a word draw another path on the next pass."""
+    if not flights:
+        return []
+    choices = [0] * len(flights)
+    first = np.array([int(2 * max(0, w.f)) for w in ways])
+    last = np.array([int(2 * min(t[-1], w.f + w.d + w.bounce)) + 2 for w in ways])
+    # Short flights use the same grid, masked after their last half-frame.
+    width = max(0, (last - first).max())
+    frame = first[:, None] + np.arange(width)
+    valid = (frame < last[:, None]) & (frame < len(t))
+    frame = np.minimum(frame, len(t) - 1)
+    times = t[frame]
+    near = []
+    for begin, end, box in walls:
+        there = valid & (times >= begin) & (times <= end)
+        if there.any():
+            near.append((there, *box))
+    if not near:
+        return choices
+    at = np.array([w.f for w in ways])[:, None]
+    duration = np.array([w.d for w in ways])[:, None]
+    u = np.clip((times - at) / duration, 0.0, 1.0)
+    hop = times > at + duration
+    start, end, grow, wide = np.array([(*w.size, w.grow, f[2]) for w, f in zip(ways, flights)]).T[:, :, None]
+    h = _height(u, start, end, grow)
+    radius = h * (1 + (cam[1, frame] - 1)) * wide + ROOM
+    active = np.arange(len(ways))
+    for k in range(160):
+        paths = [(*w.a, *w.b, w.top, w.side, w.glide) for w in (ways[i] for i in active)]
+        ax, ay, bx, by, top, side, glide = np.array(paths).T[:, :, None]
+        up, down = np.sqrt(np.maximum(1.0, ay - top)), np.sqrt(np.maximum(1.0, by - top))
+        progress = u[active]
+        y = _foot(progress, ay, by, top, up / (up + down))
+        y = np.where(hop[active], y - 16.0, y)
+        x = ax + (bx - ax) * np.where(glide, _glide(progress), progress**side)
+        j = frame[active]
+        x, y, _ = seen(x, y - 0.40 * h[active], cam[:, j])
+        hit = np.zeros(len(active), bool)
+        for there, l, upper, right, bottom in near:
+            row, col = np.nonzero(there[active])
+            f = j[row, col]
+            px, py = x[row, col], y[row, col]
+            dist = np.hypot(px - np.clip(px, l[f], right[f]), py - np.clip(py, upper[f], bottom[f]))
+            hit[row[dist < radius[active[row], col]]] = True
+        active = active[hit]
+        if not len(active):
+            break
+        for i in active:
+            choices[i] = k + 1
+            ways[i] = flights[i][3](k)
+    return choices
 
 
 def changed_pose(p: Pose, **new: Any) -> Pose:
@@ -1364,13 +1455,13 @@ def spread(
     if keep is not None:
         cand = cand[((cand[:, 0] - keep[0]) / keep[1]) ** 2 + ((cand[:, 1] - 815.0) / 78.0) ** 2 > 1]
     flat = cand * np.array([1.0, 1.6 if n >= 40 else 1.2])  # the ground is seen at a slant
+    # Only distances from the sampled places can affect the next choice.
+    trials = rng.integers(len(cand), size=(max(0, n - 1), FEW if n >= 40 else 6 * FEW))
     chosen = [0]
-    far = np.hypot(*(flat - flat[0]).T)
-    for _ in range(n - 1):
-        some = rng.integers(len(cand), size=FEW if n >= 40 else 6 * FEW)  # a few lie evenly, many as they fall
-        i = int(some[far[some].argmax()])
-        chosen.append(i)
-        far = np.minimum(far, np.hypot(*(flat - flat[i]).T))
+    for some in trials:
+        dx, dy = (flat[some, None] - flat[chosen]).T
+        far = np.hypot(dx, dy).min(axis=0)
+        chosen.append(int(some[far.argmax()]))
     got = cand[chosen]
     got = got[rng.permutation(len(got))]
     return [(float(x), float(y), size * (0.80 + 0.28 * (y - ys[0]) / (ys[1] - ys[0]))) for x, y in got]

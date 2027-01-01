@@ -30,6 +30,8 @@ import re
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -1293,6 +1295,39 @@ def listener(target: str | None) -> Iterator[Callable[..., None]]:
             out.close()
 
 
+@dataclass
+class _Sketch:
+    """Only for the early and complete previews of one read. Both can share mutable shot and word rows."""
+
+    speech: str = ""
+    pictures: str = ""
+    units: list[dict] | None = None
+    plan: str = ""
+    layout: dict | None = None
+
+    def prepare(self, look: dict, prof: Any) -> None:
+        # Snapshot mutable values, including number types. A new cut can split a sentence.
+        rows, shots = [], []
+        for r in look["files"]:
+            row = r.copy()
+            row.pop("start", None)  # derived from durations
+            shots.append([row.pop(k, None) for k in ("shots", "copies", "bad", "problem")])
+            rows.append((row, [s["t0"] for s in r["shots"][1:]]))
+        speech = repr((rows, prof.name, prof.values, prof.source))
+        pictures = repr((shots, look["library"]))
+        if self.speech != speech:
+            self.units = self.layout = None
+        elif self.pictures != pictures:
+            self.layout = None
+            if self.units and board.speaks(self.units):
+                # The first picture can arrive after the words. Only the shot numbers changed.
+                for u in self.units:
+                    u["shot"] = board.shot_at(look, u["file"], u["t0"], u["t1"])
+            else:
+                self.units = None
+        self.speech, self.pictures = speech, pictures
+
+
 class Maker:
     """``rushes storyboard make``: the light read, the rules sketch, the story, the improving. ``tell(kind, **data)``
     hears everything ``read.Reader`` tells, then ``sketch`` (a playable document), ``story`` (the same with reasons),
@@ -1342,13 +1377,21 @@ class Maker:
         if scan.is_file():
             shutil.copyfile(scan, mine)
 
-    def sketch(self, look: dict) -> tuple[list[dict], Plan, Story, dict]:
+    def sketch(self, look: dict, reuse: _Sketch | None = None) -> tuple[list[dict], Plan, Story, dict]:
         from .read import give_roles  # noqa: PLC0415
 
         give_roles(look["files"])
         look.setdefault("library", library(self.ctx))
         board.number_shots(look)
-        units = board.units_of(look, self.prof)
+        if reuse is not None:
+            reuse.prepare(look, self.prof)
+        units = reuse.units if reuse is not None else None
+        if units is None:
+            units = board.units_of(look, self.prof, _propose=True)
+            if reuse is not None:
+                reuse.units = units
+        else:
+            board.start_times(look)
         if not units:
             from ..contract import RushesError  # noqa: PLC0415
 
@@ -1356,18 +1399,24 @@ class Maker:
                               fix="add footage, or a recording somebody speaks in")  # fmt: skip
         story = Story(self.ctx, look, units, self.tell)
         plan = story.apply_house(story.settle(rules_plan(look, units, self.prof, story.maker_words)))
-        return units, plan, story, self.document(look, units, plan)
+        return units, plan, story, self.document(look, units, plan, reuse=reuse)
 
-    def document(self, look: dict, units: list[dict], plan: Plan, **extra: Any) -> dict:
+    def document(self, look: dict, units: list[dict], plan: Plan, *, reuse: _Sketch | None = None, **extra: Any) -> dict:
         from ..serve import start  # noqa: PLC0415
         from . import plugins  # noqa: PLC0415
 
         about = maker_words(self.prof, self.ctx.take)
-        doc = house_style(
-            board.lay_out(look, units, plan, self.prof, mend=run_on.mend, **extra),
-            self.prof,
-            cards_asked(self.prof, about),
-        )
+        # Insert timing may consult a newly available year counter. Rebuild those layouts every time.
+        if reuse is None or extra or any(note.get("seen") for note in plan.notes.values()):
+            doc = board.lay_out(look, units, plan, self.prof, mend=run_on.mend, **extra)
+        else:
+            key = repr(plan)
+            if reuse.layout is None or reuse.plan != key:
+                reuse.layout = board.lay_out(look, units, plan, self.prof, mend=run_on.mend)
+                reuse.plan = key
+            # A listener may keep or change its preview. The final pass owns the original.
+            doc = reuse.layout if "counter" in look else deepcopy(reuse.layout)
+        doc = house_style(doc, self.prof, cards_asked(self.prof, about))
         try:
             entries = edit_log.snapshot(self.ctx.take) if (self.ctx.take / edit_log.LOG).is_file() else {}
         except RushesError:
@@ -1376,22 +1425,24 @@ class Maker:
         return plugins.suggest(doc, look, self.prof, about, entries, self.run_dir / "work", suggestions)
 
     def make(self, *, model: bool = True, improve: bool = True) -> dict:
-        early: list[dict] = []
+        reuse = _Sketch()
 
         def on_words() -> None:  # the words are there, some pictures are not: already something to play
             if any(r["words"] for r in self.reader.rows):
-                early.append(self.sketch({"files": [dict(r, shots=list(r["shots"])) for r in self.reader.rows]})[-1])
+                files = [dict(r, shots=[s.copy() for s in r["shots"]]) for r in self.reader.rows]
+                early = self.sketch({"files": files}, reuse)[-1]
                 self.mark("sketch")
-                self.tell("sketch", board=self.write(early[0]), complete=False)
+                self.tell("sketch", board=self.write(early), complete=False)
 
         look = self.reader.read(on_words)
-        units, plan, story, doc = self.sketch(look)
+        units, plan, story, doc = self.sketch(look, reuse)
         self.seconds.setdefault("sketch", self.reader.seconds["read"])
         self.mark("sketch_with_pictures")
         self.tell("sketch", board=self.write(doc), complete=True)
         self._for_disclosure(look)
         look["counter"] = self._counter(look)
-        doc = self.document(look, units, plan)
+        reuse.prepare(look, self.prof)
+        doc = self.document(look, units, plan, reuse=reuse)
         if model and not any(u.get("preserve") for u in units):
             doc = self._story(look, units, plan, story, doc, improve)
         self._scenes(doc, look)

@@ -22,6 +22,7 @@ import re
 import textwrap
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -79,7 +80,13 @@ def _clean(words: list[dict], idx: list[int]) -> str:
         if idx[k] - idx[k - 1] > 1:  # a stumble went: its comma goes with it
             said[k - 1] = said[k - 1].rstrip(",-–—") or said[k - 1]
     for k in range(1, len(said)):  # a capital the recogniser put in the middle of a sentence
-        if not _END.search(said[k - 1]) and said[k] != "I" and not said[k].startswith("I'") and is_function(said[k]):
+        if (
+            said[k][:1].lower() != said[k][:1]
+            and not _END.search(said[k - 1])
+            and said[k] != "I"
+            and not said[k].startswith("I'")
+            and is_function(said[k])
+        ):
             said[k] = said[k][:1].lower() + said[k][1:]
     text = " ".join(said)
     text = re.sub(r"\s+([,.?!;:])", r"\1", text)
@@ -87,14 +94,29 @@ def _clean(words: list[dict], idx: list[int]) -> str:
     return re.sub(r"[,\s-]+$", "", text) if text.rstrip().endswith((",", "-")) else text.strip()
 
 
-def removed_words(row: dict, sents: list[dict], prof: Any) -> set[int]:
+def removed_words(row: dict, sents: list[dict], prof: Any, *, _propose: bool = False) -> set[int]:
     """The stumbles the profile takes out (``cut.fillers``, ``cut.repeats``, ``cut.false_starts``)."""
     keys = {"filler": "cut.fillers", "repeat": "cut.repeats", "false_start": "cut.false_starts"}
     kinds = {k for k, key in keys.items() if prof.get(key, "keep") == "remove"}
     if not kinds or not row["words"] or languages.base(row.get("language")) != "en":
         return set()
     sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
-    found = trims.detect(row["words"], "en", extra_fillers=list(prof.get("cut.filler_words") or []), sent_of=sent_of)
+    extra = list(prof.get("cut.filler_words") or [])
+
+    def python() -> list[dict]:
+        return trims.detect(row["words"], "en", extra_fillers=extra, sent_of=sent_of)
+
+    if _propose:
+        from ..native.exact import pick, trim_candidates
+
+        found = pick(
+            "storyboard_trims",
+            lambda: trim_candidates(row["words"], "en", extra_fillers=extra, sent_of=sent_of),
+            python,
+            strict=True,
+        )
+    else:
+        found = python()
     return {
         i
         for t in found
@@ -103,19 +125,41 @@ def removed_words(row: dict, sents: list[dict], prof: Any) -> set[int]:
     }
 
 
-def _split(words: list[dict], idx: list[int], edges: list[float], max_pause: float) -> list[list[int]]:
+def _split(
+    words: list[dict], idx: list[int], edges: list[float], max_pause: float, norm: Callable[[str], str] = broll.norm
+) -> list[list[int]]:
     """A long sentence in clauses: at commas, breaths and turns ("but", "which") and where the picture changes."""
-    long = _played(words, idx, max_pause)[0]
+    if len(idx) < 2:
+        return [idx]
+    # Each prefix uses the same additions as _played. Subtracting two prefixes for the suffix
+    # would move half-centisecond ties, so add the right side forward only for plausible breaks.
+    durations = [words[i]["t1"] - words[i]["t0"] for i in idx]
+    gaps = [words[j]["t0"] - words[i]["t1"] for i, j in zip(idx, idx[1:])]
+    pauses = [max(0.0, min(g, STUMBLE_GAP_S if j - i > 1 else max_pause)) for i, j, g in zip(idx, idx[1:], gaps)]
+    prefix = [0.0 + durations[0]]
+    for d, pause in zip(durations[1:], pauses):
+        prefix.append(prefix[-1] + d + pause)
+    long = round(prefix[-1], 2)
+    if long <= UNIT_S and not edges:
+        return [idx]
     best = None
-    for k in range(1, len(idx)):
-        left, right = words[idx[k - 1]], words[idx[k]]
-        gap = right["t0"] - left["t1"]
-        a, b = _played(words, idx[:k], max_pause)[0], _played(words, idx[k:], max_pause)[0]
-        if min(a, b) < UNIT_MIN_S or (k + 1 < len(idx) and broll.norm(left["w"]) in _TIE):
+    for k, gap in enumerate(gaps, 1):
+        a = round(prefix[k - 1], 2)
+        if a < UNIT_MIN_S:
             continue
-        turn = broll.norm(right["w"]) in _TURN
+        left, right = words[idx[k - 1]], words[idx[k]]
+        if k + 1 < len(idx) and norm(left["w"]) in _TIE:
+            continue
+        turn = norm(right["w"]) in _TURN
         clause = bool(_CLAUSE.search(left["w"]))
         if not (clause or turn or gap >= 0.35) and long <= BEAT_GOOD_S:
+            continue
+        suffix = 0.0 + durations[k]
+        for j in range(k + 1, len(idx)):
+            suffix += durations[j]
+            suffix += pauses[j - 1]
+        b = round(suffix, 2)
+        if b < UNIT_MIN_S:
             continue
         picture = any(left["t1"] - 0.4 <= e <= right["t0"] + 0.4 for e in edges)
         score = 1.2 * clause + min(gap, 0.8) + 0.7 * turn - 1.2 * abs(a - b) / long + 0.8 * picture
@@ -124,10 +168,17 @@ def _split(words: list[dict], idx: list[int], edges: list[float], max_pause: flo
     if best is None or (long <= UNIT_S and not best[2]):
         return [idx]
     k = best[1]
-    return [*_split(words, idx[:k], edges, max_pause), *_split(words, idx[k:], edges, max_pause)]
+    return [*_split(words, idx[:k], edges, max_pause, norm), *_split(words, idx[k:], edges, max_pause, norm)]
 
 
-def units_of(look: dict, prof: Any) -> list[dict]:
+def start_times(look: dict) -> None:
+    start = 0.0
+    for r in look["files"]:
+        r["start"] = round(start, 3)
+        start += float(r["duration"]) or 5.0
+
+
+def units_of(look: dict, prof: Any, *, _propose: bool = False) -> list[dict]:
     """Every part of the material that can be kept, dropped or moved, numbered from 1 in the order of the recordings.
     ``flag`` marks what the rules leave out: a retake, talk to the editor, a pure filler or a line cut off at the end."""
     from .. import speech_text
@@ -135,15 +186,12 @@ def units_of(look: dict, prof: Any) -> list[dict]:
     from ..stages.transcribe import sentences_from_words  # noqa: PLC0415
 
     out: list[dict] = []
-    start = 0.0
+    start_times(look)
     talk = [r for r in look["files"] if r["role"] == "talk"]
     # Just as in the full edit, one uncertain recording protects the whole
     # sequence. Neither a shorter target nor a model may override that.
     preserve = any(languages.base(r.get("language")) != "en" for r in talk)
     max_pause = float("inf") if preserve else float(prof.get("cut.max_pause", 0.9))
-    for r in look["files"]:
-        r["start"] = round(start, 3)
-        start += float(r["duration"]) or 5.0
     for r in talk:
         words = r["words"]
         sents = sentences_from_words(words, float(prof.get("transcribe.sentence_gap", 1.6)), None, r.get("language") or "")
@@ -151,7 +199,8 @@ def units_of(look: dict, prof: Any) -> list[dict]:
             sents, set(prof.get("retakes.filler_words") or []), prof.get("retakes.editor_phrases") or [],
             int(prof.get("retakes.min_shared_words", 3)),
         ) if not preserve and prof.get("retakes.enabled", True) else {}  # fmt: skip
-        gone = set() if preserve else removed_words(r, sents, prof)
+        gone = set() if preserve else removed_words(r, sents, prof, _propose=_propose)
+        norm = lru_cache(maxsize=4096)(broll.norm)
         # a recording that stops right after the sentence cuts nothing off: that ending stays, and the page mentions it
         no_start, no_end = (
             {int(k) for k, why in (r.get("edges") or {}).get(side, {}).items() if why != SOURCE_ENDS}
@@ -169,7 +218,7 @@ def units_of(look: dict, prof: Any) -> list[dict]:
             if not preserve and s is sents[-1] and not _END.search(words[idx[-1]]["w"]):
                 flag = flag or "cut_off"
             whole = _apart(words, idx, r.get("unclear") or [])
-            parts = whole if flag else [p for w in whole for p in _split(words, w, edges, max_pause)]
+            parts = whole if flag else [p for w in whole for p in _split(words, w, edges, max_pause, norm)]
             for n, part in enumerate(parts):
                 played, trimmed = _played(words, part, max_pause)
                 a, b = words[part[0]]["t0"], words[part[-1]]["t1"]
