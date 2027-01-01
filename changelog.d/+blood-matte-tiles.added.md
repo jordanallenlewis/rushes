@@ -1,0 +1,1 @@
+- The compiled maths (`RUSHES_NATIVE`, off by default) now also picks the matte tiles that need work, masks the subject when checking for dropouts and finds the box around unsupported strands.

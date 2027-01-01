@@ -127,16 +127,27 @@ fn excess(field: [f32], one: [f32], sign: f32, mut support: [f32]) {
     for i in 0..support.len() { support[i] = std.f32.max(support[i], field[i] - sign * one[i]) }
 }
 
+fn valid(n: u64, w: u64, l: Limits) -> bool {
+    if w == 0 || w > 65536 || n % w != 0 || n / w > 65536 || n == 0 { return false }
+    if l.reach > 1024 || !(l.gap >= 0.0 && l.gap <= 1000.0) || !(l.fade > 0.0 && l.fade <= 1000.0) { return false }
+    true
+}
+
 /// For every pixel of `alpha` (rows of `w`, with a subject somewhere) the ramp, how far its colour lies outside the
 /// colours of the background around it (0..1), and whether there is any background around it.
 /// False when the sizes do not fit together.
 pub fn evidence(alpha: [f32], rgb: [f32], mut ramp: [f32], mut support: [f32], mut known: [u8], w: u64, l: Limits) -> bool {
     let n = alpha.len()
-    if w == 0 || w > 65536 || n % w != 0 || n / w > 65536 || n == 0 { return false }
-    if rgb.len() == 0 || rgb.len() % n != 0 || ramp.len() != n || support.len() != n || known.len() != n { return false }
-    if l.reach > 1024 || !(l.gap >= 0.0 && l.gap <= 1000.0) || !(l.fade > 0.0 && l.fade <= 1000.0) { return false }
-    let c = rgb.len() / n
+    if !valid(n, w, l) || rgb.len() == 0 || rgb.len() % n != 0 { return false }
+    if ramp.len() != n || support.len() != n || known.len() != n { return false }
     ramp_of(alpha, mut ramp, w, l)
+    colour(alpha, rgb, mut support, mut known, w, l)
+    true
+}
+
+fn colour(alpha: [f32], rgb: [f32], mut support: [f32], mut known: [u8], w: u64, l: Limits) {
+    let n = alpha.len()
+    let c = rgb.len() / n
     std.slice.fill(mut support, 0.0)
     std.slice.fill(mut known, 1)
     let field: Vec<f32> = Vec.filled(n, 0.0)
@@ -155,7 +166,6 @@ pub fn evidence(alpha: [f32], rgb: [f32], mut ramp: [f32], mut support: [f32], m
         let part = std.num.clamp(support[i] / l.tolerance, 0.0, 1.0)
         support[i] = if known[i] == 0 { 1.0 } else { part }
     }
-    true
 }
 
 /// Take `part` (0..1, rows of `part_w`) times the matte into `out` (rows of `w`) from pixel (`x0`, `y0`) on, wherever
@@ -170,6 +180,83 @@ pub fn thin(mut out: [u16], part: [f32], w: u64, part_w: u64, x0: u64, y0: u64, 
             let v = out[from + x]
             let less = std.f32.round_ties_even(part[y * part_w + x] * v.to_f32()).to_u16()
             out[from + x] = if v.to_u32() < low { less } else { v }
+        }
+    }
+    true
+}
+
+/// The smallest rectangle of pixels with alpha and a nonzero ramp, plus the margin for colour.
+pub fn candidates(alpha: [f32], mut ramp: [f32], mut bounds: [u32], w: u64, l: Limits) -> bool {
+    if !valid(alpha.len(), w, l) || ramp.len() != alpha.len() || bounds.len() != 4 { return false }
+    std.slice.fill(mut bounds, 0)
+    ramp_of(alpha, mut ramp, w, l)
+    let h = alpha.len() / w
+    let top = h
+    let bottom: u64 = 0
+    let left = w
+    let right: u64 = 0
+    let subject = false
+    let background = false
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x
+            if alpha[i] >= l.core { subject = true }
+            if alpha[i] < l.background { background = true }
+            if alpha[i] > 0.0 && ramp[i] > 0.0 {
+                top = std.num.min(top, y)
+                bottom = y + 1
+                left = std.num.min(left, x)
+                right = std.num.max(right, x + 1)
+            }
+        }
+    }
+    if subject && background && bottom > 0 {
+        let r = std.num.max(l.reach, 1)
+        bounds[0] = (top - std.num.min(top, r)).to_u32()
+        bounds[1] = std.num.min(bottom + r, h).to_u32()
+        bounds[2] = (left - std.num.min(left, r)).to_u32()
+        bounds[3] = std.num.min(right + r, w).to_u32()
+    }
+    true
+}
+
+/// Only empty background takes a neighbour's drop. Keep the one-pixel rim when enlarging a strand.
+fn around(own: [f32], w: u64, y: u64, x: u64) -> f32 {
+    let best: f32 = 0.0
+    for j in y - std.num.min(y, 1)..std.num.min(y + 2, own.len() / w) {
+        for k in x - std.num.min(x, 1)..std.num.min(x + 2, w) {
+            best = std.f32.max(best, own[j * w + k])
+        }
+    }
+    best
+}
+
+/// The working-size drop and its half-open bounds (all zero for no hits).
+pub fn drops(alpha: [f32], rgb: [f32], ramp: [f32], mut drop: [f32], mut bounds: [u32], w: u64, l: Limits, threshold: f32) -> bool {
+    let n = alpha.len()
+    if !valid(n, w, l) || rgb.len() == 0 || rgb.len() % n != 0 { return false }
+    if ramp.len() != n || drop.len() != n || bounds.len() != 4 { return false }
+    std.slice.fill(mut bounds, 0)
+    let own: Vec<f32> = Vec.filled(n, 0.0)
+    let known: Vec<u8> = Vec.filled(n, 0)
+    colour(alpha, rgb, mut own, mut known, w, l)
+    for i in 0..n {
+        own[i] = if alpha[i] > 0.0 { ramp[i] * (1.0 - own[i]) } else { 0.0 }
+    }
+    for y in 0..n / w {
+        for x in 0..w {
+            let i = y * w + x
+            let d = if alpha[i] > 0.0 { own[i] } else { around(own, w, y, x) }
+            drop[i] = d
+            if d > threshold {
+                if bounds[1] == 0 {
+                    bounds[0] = y.to_u32()
+                    bounds[2] = x.to_u32()
+                }
+                bounds[1] = (y + 1).to_u32()
+                bounds[2] = std.num.min(bounds[2], x.to_u32())
+                bounds[3] = std.num.max(bounds[3], (x + 1).to_u32())
+            }
         }
     }
     true

@@ -23,3 +23,17 @@ test "only low values get thinner, and sizes that do not fit are refused" {
     assert !thin(mut out, [0.5, 0.5], 4, 2, 3, 0, 30000)
     assert !thin(mut out, [0.5, 0.5], 4, 2, 0, 1, 30000)
 }
+
+test "strand regions reject short buffers and keep a margin for the background" {
+    let l = Limits { core: 0.5, background: 0.05, gap: 1.0, fade: 2.0, reach: 1, tolerance: 0.1 }
+    let bounds: Vec<u32> = Vec.filled(4, 9)
+    let ramp: Vec<f32> = Vec.filled(6, 9.0)
+    let drop: Vec<f32> = Vec.filled(6, 9.0)
+    let a: [f32] = [1.0, 0.0, 0.0, 0.0, 0.2, 0.0]
+    assert !candidates(a, mut ramp, mut bounds[0..3], 6, l)
+    assert candidates(a, mut ramp, mut bounds, 6, l)
+    assert bounds[0] == 0 && bounds[1] == 1 && bounds[2] == 3 && bounds[3] == 6
+    assert !drops(a, [0.0], ramp, mut drop, mut bounds, 6, l, 0.001)
+    assert drops(a, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], ramp, mut drop, mut bounds, 6, l, 0.001)
+    assert drop[2] == 0.0 && drop[3] == 1.0 && drop[4] == 1.0 && drop[5] == 1.0
+}

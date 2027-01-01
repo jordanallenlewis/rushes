@@ -119,16 +119,25 @@ def _picture(rgb: np.ndarray, box: Box) -> np.ndarray:
     return uniform_filter(np.asarray(rgb[box], np.float32) / np.float32(255), size=(3, 3, 1), mode="nearest")
 
 
+def _hide(alpha: np.ndarray) -> np.ndarray:
+    """Pixels to exclude from the background, including the subject's soft edge."""
+    from scipy.ndimage import binary_dilation  # noqa: PLC0415
+
+    return native.pick(
+        "dropout_hide",
+        lambda: native.dropout_hide(alpha, BACKGROUND_ALPHA),
+        lambda: binary_dilation(alpha > BACKGROUND_ALPHA, iterations=2),
+    )
+
+
 def _background(pictures: Iterable[np.ndarray], alphas: Iterable[np.ndarray]) -> np.ndarray:
     """Per pixel the median colour over the pictures on which it was background; NaN where it never was.
 
     The matte of a frame that lost a hand calls the hand background too. The median outvotes those few frames."""
-    from scipy.ndimage import binary_dilation  # noqa: PLC0415
-
     stack, hide = [], []
     for picture, alpha in zip(pictures, alphas):
         stack.append(picture)
-        hide.append(binary_dilation(alpha > BACKGROUND_ALPHA, iterations=2))
+        hide.append(_hide(alpha))
     seen, hidden = np.stack(stack), np.stack(hide)
 
     def python() -> np.ndarray:

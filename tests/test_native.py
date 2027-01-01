@@ -363,3 +363,220 @@ def test_a_workers_matte_is_named_after_the_workers_library(monkeypatch, tmp_pat
     _library(monkeypatch, tmp_path)  # what this computer has does not matter to them
     assert (key(plain), key(plain, req)) == python and (key(theirs), key(theirs, req)) == named
     assert compiled_material(birefnet) == {"native": native.made_by()}  # what a worker with this library says
+
+
+def _readonly(x):
+    x.setflags(write=False)
+    return x
+
+
+@built
+@pytest.mark.parametrize("shape", [(1, 19), (37, 1), (53, 77), (81, 129)])
+def test_tile_edges_and_fill_decisions(monkeypatch, shape):
+    from concurrent.futures import ThreadPoolExecutor
+
+    rng = np.random.default_rng(17)
+    h, w = shape
+    rgb = _readonly(rng.integers(0, 256, (h, 2 * w, 3), np.uint8)[::-1, ::2])
+    a = rng.random((h, 2 * w), np.float32)[:, ::2]
+    a[:, :16] = 0.0
+    a[:, 16:32] = 1.0
+    a[:, 32:48] = rng.integers(253, 258, a[:, 32:48].shape) / 65535
+    _readonly(a)
+    small = A.MattePost(shape, (9, 13), 2, 1e-4, 0.6, 0.8)
+    expected = small.g_lo(a)
+    with ThreadPoolExecutor(3) as pool:
+
+        def run(mode):
+            monkeypatch.setenv("RUSHES_NATIVE", mode)
+            p = A.MattePost(shape, shape, 2, 1e-4, 0.6, 0.8, pool, tile=16, near=4 / 65535)
+            np.testing.assert_array_equal(small.g_lo(a), expected)
+            prepared = p.prepare(a, a)
+            frames = [p.push_guided(a, rgb), p.push(a, rgb, prepared=prepared), p.push_guided(a, rgb, reset=True)]
+            return frames, (prepared[1], p.prev_c, p.computed, p.tiles)
+
+        want, counts = run("off")
+        for mode in ("only", "shadow"):
+            got, actual = run(mode)
+            assert actual == counts
+            for q, ref in zip(got, want):
+                assert q.dtype == np.uint16 and np.abs(q.astype(int) - ref).max() <= (0 if mode == "shadow" else 2)
+    for name in ("guide", "flat", "fills"):
+        assert native.differences[name] == 0
+    if w > 48:
+        for name in ("indices", "tile_light", "apply", "gather", "tile_values"):
+            assert native.differences[name] == 0
+
+
+@built
+def test_temporal_step_boundary_and_nonfinite_inputs(monkeypatch):
+    zero = np.zeros((16, 16), np.float32)
+    now = zero + np.nextafter(np.float32(A._STEP_MOTION), np.float32(1))
+
+    def step():
+        post = A.MattePost(zero.shape, zero.shape, 2, 1e-3, 1, 0)
+        post.push_guided(zero, zero)
+        return post.push_guided(zero + 1, now)
+
+    want = step()
+    a = np.array([[1.0, 0.1, np.nan, 0.3]], np.float32)
+    maps = A._guided_maps(a, np.ones_like(a), 1, 1e-3)
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    np.testing.assert_array_equal(step(), want)
+    np.testing.assert_array_equal(A._guided_maps(a, np.ones_like(a), 1, 1e-3), maps)
+    big, small = zero[None, :9, :9], zero[None, :1, :1]
+    assert np.isnan(A._temporal_tiles(big, big, small + np.nan, small, 1)).all()
+    taps = (small[0].astype(int), small[0].astype(int), small[0])
+    assert np.isnan(native.enlarge(np.array([[[0, 0.8, 0.5, 1]]], np.float32), small + np.nan, taps, taps)).all()
+
+
+def test_shadow_reports_a_missing_value_or_different_shape(monkeypatch):
+    monkeypatch.setenv("RUSHES_NATIVE", "shadow")
+    want = np.zeros(1)
+    for got in (np.array([np.nan]), np.zeros(2)):
+        native.differences.clear()
+        assert native.pick("mask", lambda got=got: got, lambda: want) is want
+        assert native.differences["mask"] == float("inf")
+
+
+@built
+@pytest.mark.parametrize("shape", [(1, 1), (1, 17), (19, 1), (37, 131)])
+def test_dropout_masks_and_background_are_exact(monkeypatch, shape):
+    from rushes.picture import dropout
+
+    rng = np.random.default_rng(102)
+    h, w = shape
+    pictures = rng.random((5, h, 2 * w, 3), np.float32)[:, ::-1, 1::2]
+    _readonly(pictures)
+    alpha = rng.choice(np.array([0, 0.05, 0.05001, np.nan], np.float32), (5, h, 2 * w))[:, :, ::-2]
+    for masks in (np.zeros_like(alpha), np.ones_like(alpha), alpha):
+        _readonly(masks)
+        monkeypatch.setenv("RUSHES_NATIVE", "off")
+        hidden = [dropout._hide(a) for a in masks]
+        want = dropout._background(iter(pictures), iter(masks))
+        for mode in ("only", "shadow"):
+            monkeypatch.setenv("RUSHES_NATIVE", mode)
+            for a, mask in zip(masks, hidden):
+                got = dropout._hide(a)
+                assert got.dtype == bool and got.tobytes() == mask.tobytes()
+            np.testing.assert_array_equal(dropout._background(iter(pictures), iter(masks)), want)
+    assert native.differences["dropout_hide"] == native.differences["median"] == 0
+
+
+@built
+def test_dropout_nan_and_broadcast_are_left_to_python(monkeypatch):
+    from rushes.picture import dropout
+
+    pictures = np.array([np.nan, 0, 1], np.float32).reshape(3, 1, 1, 1)
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    np.testing.assert_array_equal(dropout._background(pictures, np.zeros((3, 1, 1), np.float32)), [[[0.5]]])
+    assert dropout._background([np.ones((1, 2, 3), np.float32)], [np.zeros((2, 1), np.float32)]).shape == (2, 2, 3)
+    assert native.median(np.zeros((1, 4, 2, 3), np.float32), np.zeros((1, 4, 2), bool), slice(None, None, 2)) is None
+
+
+@built
+@pytest.mark.parametrize("shape", [(31, 73), (51, 1003), (76, 1920), (132, 3840)])
+def test_strand_boxes_keep_factors_and_counts_are_exact(monkeypatch, shape):
+    from rushes.picture import strands
+
+    rng = np.random.default_rng(433)
+    h, w = shape
+    a = np.zeros((h, w * 2), np.uint16)[:, ::-2]
+    a[:, w // 4 : w // 2] = 65535
+    a[1 : h // 3, 3 * w // 4 : 3 * w // 4 + 9] = 13000
+    a[-6:, -6:] = 9000
+    rgb = _readonly(rng.integers(105, 119, (h, 2 * w, 3), np.uint8)[::-1, ::2])
+    for q in (np.zeros_like(a), np.full_like(a, 65535), np.full_like(a, 9000), a):
+        _readonly(q)
+        monkeypatch.setenv("RUSHES_NATIVE", "off")
+        expected = strands._drop_box(q, rgb)
+        counts = strands.strand_residue(strands._unit(q), rgb)
+        assert (expected is not None) == (q is a)
+        for mode in ("only", "shadow"):
+            monkeypatch.setenv("RUSHES_NATIVE", mode)
+            got = strands._drop_box(q, rgb)
+            if expected is None:
+                assert got is None and strands.drop_strands(q, rgb) is q
+            else:
+                assert got[0] == expected[0]
+                np.testing.assert_array_equal(got[1], expected[1])
+            assert strands.strand_residue(strands._unit(q), rgb) == counts
+    assert native.differences["strand_drops"] == 0
+
+
+@built
+def test_nan_colour_uses_the_installed_python_filters(monkeypatch):
+    from rushes.picture import strands
+
+    a = np.array([[1, 0, 0, 0, 0.1, 0, 0, 0]], np.float32)
+    rgb = np.zeros((*a.shape, 3), np.float32)
+    rgb[0, 4, 0] = np.nan
+    want = strands._evidence(a, rgb, 8)
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    for got, expected in zip(strands._evidence(a, rgb, 8), want):
+        np.testing.assert_array_equal(got, expected)
+    assert strands._drop_box(a, rgb) is None
+
+
+@built
+@pytest.mark.parametrize(
+    "name",
+    [
+        "guide",
+        "constants",
+        "indices",
+        "gather",
+        "tile_light",
+        "apply",
+        "fills",
+        "dropout_hide",
+        "strand_candidates",
+        "strand_drops",
+    ],
+)
+def test_new_calls_discard_refused_answers(monkeypatch, name):
+    from rushes.picture import dropout, strands
+
+    a = np.zeros((17, 39), np.float32)
+    a[:, 2:11] = 1.0
+    a[6:11, 30] = 0.2
+    rgb = np.zeros((*a.shape, 3), np.uint8)
+
+    def run():
+        if name == "dropout_hide":
+            return dropout._background([rgb.astype(np.float32)], [a])
+        if name.startswith("strand"):
+            return strands.drop_strands(np.rint(a * 65535).astype(np.uint16), rgb)
+        if name == "guide":
+            return A.MattePost(a.shape, (5, 12), 1, 1e-3, 1, 0).g_lo(a)
+        p = A.MattePost(a.shape, a.shape, 1, 1e-3, 1, 0)
+        if name == "gather":
+            return p.push_guided(a, rgb)
+        return p.push(a, rgb)
+
+    want = run()
+    monkeypatch.setenv("RUSHES_NATIVE", "auto")
+    lib = native.library()
+    monkeypatch.setattr(lib, "rushes_" + name, lambda *_: 0)
+    monkeypatch.setattr(lib, "blood_last_trap_code", lambda: 7)
+    np.testing.assert_array_equal(run(), want)
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    with pytest.raises(RushesError, match=f"{name} stopped with code 7"):
+        run()
+
+
+@built
+def test_shapes_are_checked_before_flattening(monkeypatch):
+    from rushes.picture import strands
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    a = np.zeros((1, 1, 2), np.float32)
+    luma = np.zeros((1, 9, 10), np.float32)
+    assert native.temporal(luma, luma.transpose(0, 2, 1), a, a, 1.0) is None
+    assert native.guided(a[0], a[0].astype(np.float64), 1, 1e-3) is None
+    assert native.strand_evidence(a[0], a[0], *strands._limits(2)) is None
+    assert native.tiles(a[0], np.zeros((1, 2), int), np.zeros((2, 1), int)) is None
+    for empty in (np.empty((0, 7), np.float32), np.empty((3, 0), np.float32)):
+        assert native.dropout_hide(empty, 0.05) is None
+        assert native.strand_candidates(empty, *strands._limits(7)) is None
+        assert native.guide(empty, (1, 1)) is None

@@ -40,7 +40,7 @@ pub fn weight(diff: f32, motion: f32, delta: f32, strength: f32) -> f32 {
 
 /// Smooth one tile over time. The brightness tiles carry `HALO` extra pixels on every side; the mattes do not.
 /// `sums` holds one row of nine-pixel sums for every brightness row.
-fn tile(now: [f32], before: [f32], alpha: [f32], last: [f32], mut out: [f32], mut sums: [f32], h: u64, w: u64, strength: f32) {
+fn tile(now: [f32], before: [f32], alpha: [f32], last: [f32], mut out: [f32], mut sums: [f32], h: u64, w: u64, strength: f32) -> bool {
     let wide = w + 2 * HALO
     for y in 0..h + 2 * HALO {
         let a = now[y * wide..y * wide + wide]
@@ -51,6 +51,7 @@ fn tile(now: [f32], before: [f32], alpha: [f32], last: [f32], mut out: [f32], mu
             sums[y * w + x] = s
         }
     }
+    let unsure: u32 = 0
     for y in 0..h {
         let mid = (y + HALO) * wide + HALO
         for x in 0..w {
@@ -59,24 +60,33 @@ fn tile(now: [f32], before: [f32], alpha: [f32], last: [f32], mut out: [f32], mu
             let i = y * w + x
             let delta = alpha[i] - last[i]
             let diff = std.f32.abs(now[mid + x] - before[mid + x])
-            out[i] = unit(last[i] + weight(diff, s / 81.0, delta, strength) * delta)
+            let motion = s / 81.0
+            // The two nine-term float sums can round across the sharp step. Within the rounding
+            // margin (or with a NaN) ask the installed Python blur which side to take.
+            let clear = std.f32.abs(motion - STEP_MOTION) > 0.000000005
+            let v = last[i] + weight(diff, motion, delta, strength) * delta
+            unsure = unsure | (if clear && !std.f32.is_nan(v) { 0 } else { 1 })
+            out[i] = unit(v)
         }
     }
+    unsure == 0
 }
 
-/// Smooth a stack of `h` x `w` tiles. False when the sizes do not fit together; `out` is then left alone.
-pub fn temporal(now: [f32], before: [f32], alpha: [f32], last: [f32], mut out: [f32], h: u64, w: u64, strength: f32) -> bool {
-    if h == 0 || w == 0 || h > 65536 || w > 65536 { return false }
+/// Smooth a stack of `h` x `w` tiles. 0 for bad sizes, 3 to repeat in Python, 1 for a usable result.
+pub fn temporal(now: [f32], before: [f32], alpha: [f32], last: [f32], mut out: [f32], h: u64, w: u64, strength: f32) -> i32 {
+    if h == 0 || w == 0 || h > 65536 || w > 65536 { return 0 }
     let small = h * w
     let big = (h + 2 * HALO) * (w + 2 * HALO)
     let n = out.len() / small
-    if out.len() != n * small || alpha.len() != out.len() || last.len() != out.len() { return false }
-    if now.len() != n * big || before.len() != now.len() { return false }
+    if out.len() != n * small || alpha.len() != out.len() || last.len() != out.len() { return 0 }
+    if now.len() != n * big || before.len() != now.len() { return 0 }
     let sums: Vec<f32> = Vec.filled((h + 2 * HALO) * w, 0.0)
     for i in 0..n {
         let s = i * small
         let b = i * big
-        tile(now[b..b + big], before[b..b + big], alpha[s..s + small], last[s..s + small], mut out[s..s + small], mut sums, h, w, strength)
+        if !tile(now[b..b + big], before[b..b + big], alpha[s..s + small], last[s..s + small], mut out[s..s + small], mut sums, h, w, strength) {
+            return rushes_kernels.text.PYTHON
+        }
     }
-    true
+    rushes_kernels.text.DONE
 }

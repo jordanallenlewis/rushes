@@ -1,0 +1,28 @@
+namespace rushes_kernels.dropout
+
+/// One dilation with scipy's default cross. The centre already counts, so repeating it
+/// at a missing neighbour is equivalent to leaving that neighbour out.
+fn cross(src: [u8], mut dst: [u8], w: u64) {
+    let h = src.len() / w
+    for y in 0..h {
+        let p = y * w
+        let a = if y == 0 { p } else { p - w }
+        let b = if y + 1 == h { p } else { p + w }
+        let line = src[p..p + w]
+        for x in 0..w {
+            let left = if x == 0 { 0 } else { x - 1 }
+            let right = std.num.min(x + 1, w - 1)
+            dst[p + x] = src[a + x] | src[b + x] | line[left] | line[x] | line[right]
+        }
+    }
+}
+
+/// Hide the subject and the two pixels around it before taking the median background.
+pub fn hide(alpha: [f32], mut out: [u8], w: u64, limit: f32) -> bool {
+    if w == 0 || w > 65536 || alpha.len() != out.len() || alpha.len() % w != 0 { return false }
+    for i in 0..alpha.len() { out[i] = if alpha[i] > limit { 1 } else { 0 } }
+    let mid: Vec<u8> = Vec.filled(alpha.len(), 0)
+    cross(out, mut mid, w)
+    cross(mid, mut out, w)
+    true
+}

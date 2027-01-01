@@ -25,6 +25,7 @@ from __future__ import annotations
 import ctypes
 import functools
 import hashlib
+import itertools
 import logging
 import os
 import threading
@@ -39,10 +40,15 @@ from ..contract import RushesError
 __all__ = [
     "ABI",
     "MODES",
+    "constants",
     "differences",
+    "dropout_hide",
     "enlarge",
+    "fills",
     "grow",
+    "guide",
     "guided",
+    "indices",
     "library",
     "luma_rgb",
     "made_by",
@@ -50,14 +56,17 @@ __all__ = [
     "mode",
     "pick",
     "soften",
+    "strand_candidates",
+    "strand_drops",
     "strand_evidence",
     "strand_thin",
     "temporal",
     "text",
+    "tiles",
     "warp",
 ]
 
-ABI = 9  # rushes_abi() in blood/kernels/abi.blood
+ABI = 12  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 DONE, SMALL, PYTHON, NONE = 1, 2, 3, 4  # what a call returns (blood/kernels/text.blood); 0 is a trap
 log = logging.getLogger(__name__)
@@ -99,11 +108,28 @@ def _load(path: str) -> ctypes.CDLL | str:
         lib.rushes_temporal.restype = ctypes.c_int32
         lib.rushes_guided.argtypes = [_F32, _N] * 3 + [ctypes.c_uint64] * 3 + [ctypes.c_float]
         lib.rushes_guided.restype = ctypes.c_int32
+        lib.rushes_guide.argtypes = [_F32, _N] * 2 + [ctypes.c_uint64] * 2
+        lib.rushes_guide.restype = ctypes.c_int32
+        lib.rushes_constants.argtypes = [_F32, _N, _U32, _N, _F32, _N, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_double]
+        lib.rushes_constants.restype = ctypes.c_int32
+        lib.rushes_fills.argtypes = [_F64, _N, _U8, _N, ctypes.c_uint64]
+        lib.rushes_fills.restype = ctypes.c_int32
+        lib.rushes_indices.argtypes = [_U32, _N] + [_I64, _N] * 2 + [ctypes.c_uint64] * 4
+        lib.rushes_indices.restype = ctypes.c_int32
+        tile_args = [_U32, _N] * 2 + [_F32, _N, ctypes.c_uint64, ctypes.c_uint64]
+        lib.rushes_gather.argtypes = [_F32, _N] + tile_args
+        lib.rushes_gather.restype = ctypes.c_int32
+        lib.rushes_tile_light.argtypes = [_U8, _N] + tile_args
+        lib.rushes_tile_light.restype = ctypes.c_int32
+        lib.rushes_apply.argtypes = [_F32, _N] * 2 + tile_args
+        lib.rushes_apply.restype = ctypes.c_int32
         taps = [_U32, _N, _U32, _N, _F32, _N]
         lib.rushes_enlarge.argtypes = [_F32, _N] * 2 + taps * 2 + [_F32, _N, ctypes.c_uint64, ctypes.c_uint64]
         lib.rushes_enlarge.restype = ctypes.c_int32
         lib.rushes_soften.argtypes = [_F32, _N] * 2 + [_U16, _N, ctypes.c_uint64]
         lib.rushes_soften.restype = ctypes.c_int32
+        lib.rushes_dropout_hide.argtypes = [_F32, _N, _U8, _N, ctypes.c_uint64, ctypes.c_float]
+        lib.rushes_dropout_hide.restype = ctypes.c_int32
         lib.rushes_median.argtypes = [_F32, _N, _U8, _N, _F32, _N] + [ctypes.c_uint64] * 4
         lib.rushes_median.restype = ctypes.c_int32
         lib.rushes_grow.argtypes = [_U8, _N, _U8, _N, ctypes.c_uint64, ctypes.c_double]
@@ -112,6 +138,11 @@ def _load(path: str) -> ctypes.CDLL | str:
         lib.rushes_warp.restype = ctypes.c_int32
         lib.rushes_strand_evidence.argtypes = [_F32, _N] * 4 + [_U8, _N, _F64, _N] + [ctypes.c_uint64] * 2
         lib.rushes_strand_evidence.restype = ctypes.c_int32
+        region = [_U32, _N, _F64, _N, ctypes.c_uint64, ctypes.c_uint64]
+        lib.rushes_strand_candidates.argtypes = [_F32, _N] * 2 + region
+        lib.rushes_strand_candidates.restype = ctypes.c_int32
+        lib.rushes_strand_drops.argtypes = [_F32, _N] * 4 + region + [ctypes.c_float]
+        lib.rushes_strand_drops.restype = ctypes.c_int32
         lib.rushes_strand_thin.argtypes = [_U16, _N, _F32, _N] + [ctypes.c_uint64] * 4 + [ctypes.c_uint32]
         lib.rushes_strand_thin.restype = ctypes.c_int32
         lib.rushes_frame_pieces.argtypes = [_F64, _N, ctypes.c_double, _F64, _N, _I64, _N]
@@ -197,9 +228,11 @@ def temporal(now: np.ndarray, before: np.ndarray, alpha: np.ndarray, last: np.nd
     """One step of the matte's smoothing over time for a stack of tiles ``(n, h, w)``; ``now`` and ``before`` are their
     brightness with 4 more pixels on every side. None when Python has to do it."""
     lib = library()
-    if lib is None or not alpha.size:
+    if lib is None or alpha.ndim != 3 or not alpha.size or last.shape != alpha.shape:
         return None
-    _, h, w = alpha.shape
+    n, h, w = alpha.shape
+    if now.shape != (n, h + 8, w + 8) or before.shape != now.shape:
+        return None
     out = np.empty(alpha.shape, np.float32)
     ins = [_f32(x) for x in (now, before, alpha, last)]
     views = [v for x in ins for v in _view(x, _F32)]
@@ -211,7 +244,7 @@ def temporal(now: np.ndarray, before: np.ndarray, alpha: np.ndarray, last: np.nd
 def guided(alpha: np.ndarray, guide: np.ndarray, r: int, eps: float) -> np.ndarray | None:
     """``rushes.picture.alpha.guided_lo`` as one array ``(h, w, 4)``; None when Python has to do it."""
     lib = library()
-    if lib is None or not alpha.size or alpha.shape != guide.shape:
+    if lib is None or not alpha.size or alpha.shape != guide.shape or guide.dtype != np.float32 or not np.isfinite(alpha).all():
         return None
     h, w = alpha.shape
     out = np.empty((h, w, 4), np.float32)
@@ -221,6 +254,79 @@ def guided(alpha: np.ndarray, guide: np.ndarray, r: int, eps: float) -> np.ndarr
 
 
 Taps = tuple[np.ndarray, np.ndarray, np.ndarray]  # per tile and line: first neighbour, second, how far between them
+
+
+def guide(src: np.ndarray, shape: tuple[int, int]) -> np.ndarray | None:
+    """The frame's brightness at the matte's working size."""
+    lib = library()
+    if lib is None or src.ndim != 2 or not src.size or min(shape) < 1:
+        return None
+    if src.shape[0] % shape[0] == 0 and src.shape[1] % shape[1] == 0:
+        return None  # integer ratios use block means
+    out = np.empty(shape, np.float32)
+    status = lib.rushes_guide(*_view(_f32(src), _F32), *_view(out, _F32), src.shape[1], shape[1])
+    return out if _done(lib, "guide", status) else None
+
+
+def constants(src: np.ndarray, boxes: np.ndarray, near: float) -> np.ndarray | None:
+    """Per rectangle of alpha or guided maps, the fill value or NaN for a tile that needs work."""
+    lib = library()
+    if lib is None or src.dtype != np.float32 or src.ndim < 2 or src.shape[2:] not in ((), (4,)) or not src.size:
+        return None
+    if boxes.ndim != 2 or boxes.shape[1] != 4 or not boxes.size:
+        return None
+    out = np.empty(len(boxes), np.float32)
+    views = *_view(_f32(src), _F32), *_view(np.ascontiguousarray(boxes, np.uint32), _U32), *_view(out, _F32)
+    status = lib.rushes_constants(*views, src.shape[1], 1 if src.ndim == 2 else 4, near)
+    return out if _done(lib, "constants", status) else None
+
+
+def fills(values: np.ndarray) -> np.ndarray | None:
+    """Which tiles and all their neighbours share a constant value."""
+    lib = library()
+    if lib is None or values.ndim != 2 or not values.size:
+        return None
+    out = np.empty(values.shape, bool)
+    status = lib.rushes_fills(*_view(np.ascontiguousarray(values, np.float64), _F64), *_view(out, _U8), values.shape[1])
+    return out if _done(lib, "fills", status) else None
+
+
+def indices(keys: list[tuple[int, int]], shape: tuple[int, int], tile: int, halo: int) -> tuple[np.ndarray, np.ndarray] | None:
+    """Rows and columns for each tile, with its halo clamped to the frame."""
+    lib = library()
+    if lib is None or not keys or not 0 <= halo <= tile:
+        return None
+    xy = np.fromiter(itertools.chain.from_iterable(keys), np.uint32, 2 * len(keys))
+    rows = np.empty((len(keys), tile + 2 * halo), np.int64)
+    cols = np.empty_like(rows)
+    status = lib.rushes_indices(*_view(xy, _U32), *_view(rows, _I64), *_view(cols, _I64), *shape, tile, halo)
+    return (rows, cols) if _done(lib, "indices", status) else None
+
+
+def tiles(src: np.ndarray, ry: np.ndarray, cx: np.ndarray, light: np.ndarray | None = None) -> np.ndarray | None:
+    """Gather alpha, compute RGB brightness or apply full-size maps at MattePost._idx's clamped tile indices."""
+    lib = library()
+    if lib is None or not src.size or ry.ndim != 2 or ry.shape != cx.shape or not ry.size:
+        return None
+    n, side = ry.shape
+    shape = n, side, side
+    if light is not None:
+        if src.ndim != 3 or src.shape[2] != 4 or light.shape != shape or src.dtype != np.float32 or light.dtype != np.float32:
+            return None
+        name, call = "apply", lib.rushes_apply
+        views = *_view(_f32(src), _F32), *_view(_f32(light), _F32)
+    elif src.ndim == 2 and src.dtype == np.float32:
+        name, call = "gather", lib.rushes_gather
+        views = _view(_f32(src), _F32)
+    elif src.ndim == 3 and src.shape[2] == 3 and src.dtype == np.uint8:
+        name, call = "tile_light", lib.rushes_tile_light
+        views = _view(np.ascontiguousarray(src), _U8)
+    else:
+        return None
+    out = np.empty(shape, np.float32)
+    rows, cols = (np.ascontiguousarray(i, np.uint32) for i in (ry, cx))
+    status = call(*views, *_view(rows, _U32), *_view(cols, _U32), *_view(out, _F32), src.shape[1], side)
+    return out if _done(lib, name, status) else None
 
 
 def enlarge(maps: np.ndarray, light: np.ndarray, rows: Taps, cols: Taps) -> np.ndarray | None:
@@ -248,16 +354,28 @@ def soften(tiles: np.ndarray, weights: np.ndarray, side: int) -> np.ndarray | No
     return out if _done(lib, "soften", status) else None
 
 
+def dropout_hide(alpha: np.ndarray, limit: float) -> np.ndarray | None:
+    """The subject and its two-pixel margin for the dropout background."""
+    lib = library()
+    if lib is None or alpha.ndim != 2 or alpha.dtype != np.float32 or not alpha.size:
+        return None
+    out = np.empty(alpha.shape, bool)
+    status = lib.rushes_dropout_hide(*_view(_f32(alpha), _F32), *_view(out, _U8), alpha.shape[1], limit)
+    return out if _done(lib, "dropout_hide", status) else None
+
+
 def median(pictures: np.ndarray, hide: np.ndarray, rows: slice | None = None) -> np.ndarray | None:
     """Per value the median over the pictures ``(n, h, w, c)`` that ``hide`` ``(n, h, w)`` leaves in, for some ``rows`` or
     all; NaN where none is left. None when Python has to do it."""
     lib = library()
     if lib is None or pictures.dtype != np.float32 or hide.dtype != bool or not pictures.size:
         return None
-    if not (pictures.flags.c_contiguous and hide.flags.c_contiguous):
+    if pictures.ndim != 4 or hide.shape != pictures.shape[:3] or not (pictures.flags.c_contiguous and hide.flags.c_contiguous):
         return None  # a copy for every band of rows would cost more than it saves
     n, h, w, c = pictures.shape
-    first, last, _ = (rows or slice(None)).indices(h)
+    first, last, step = (rows or slice(None)).indices(h)
+    if step != 1 or last <= first or np.isnan(pictures[:, first:last]).any():
+        return None  # NaNs require a separate count per channel
     out = np.empty((last - first, w, c), np.float32)
     status = lib.rushes_median(*_view(pictures, _F32), *_view(hide, _U8), *_view(out, _F32), n, w, c, first)
     return out if _done(lib, "median", status) else None
@@ -289,13 +407,55 @@ def warp(prev: np.ndarray, affine: np.ndarray, corner: tuple[int, int], box: tup
     return out if _done(lib, "warp", lib.rushes_warp(*_view(src, _F32), *_view(out, _F32), *_view(move, _F64), *sizes)) else None
 
 
+def _strand_inputs(alpha: np.ndarray, rgb: np.ndarray) -> bool:
+    return (
+        alpha.ndim == 2
+        and rgb.ndim == 3
+        and alpha.dtype == rgb.dtype == np.float32
+        and rgb.shape[:2] == alpha.shape
+        and bool(rgb.size)
+        and bool(np.isfinite(rgb).all())
+    )
+
+
+def strand_candidates(
+    alpha: np.ndarray, limits: tuple[float, float, float, float, float], reach: int
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Distance ramp and the region that needs colour evidence, with its margin."""
+    lib = library()
+    if lib is None or alpha.ndim != 2 or alpha.dtype != np.float32 or not alpha.size:
+        return None
+    ramp, bounds = np.empty(alpha.shape, np.float32), np.empty(4, np.uint32)
+    views = *_view(_f32(alpha), _F32), *_view(ramp, _F32), *_view(bounds, _U32)
+    status = lib.rushes_strand_candidates(*views, *_view(np.array(limits, np.float64), _F64), alpha.shape[1], reach)
+    return (ramp, bounds) if _done(lib, "strand_candidates", status) else None
+
+
+def strand_drops(
+    alpha: np.ndarray,
+    rgb: np.ndarray,
+    ramp: np.ndarray,
+    limits: tuple[float, float, float, float, float],
+    reach: int,
+    threshold: float,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Drop factors at the working size and the bounds of all hits."""
+    lib = library()
+    if lib is None or not _strand_inputs(alpha, rgb) or ramp.shape != alpha.shape:
+        return None
+    drop, bounds = np.empty(alpha.shape, np.float32), np.empty(4, np.uint32)
+    views = *_view(_f32(alpha), _F32), *_view(_f32(rgb), _F32), *_view(_f32(ramp), _F32), *_view(drop, _F32), *_view(bounds, _U32)
+    status = lib.rushes_strand_drops(*views, *_view(np.array(limits, np.float64), _F64), alpha.shape[1], reach, threshold)
+    return (drop, bounds) if _done(lib, "strand_drops", status) else None
+
+
 def strand_evidence(
     alpha: np.ndarray, rgb: np.ndarray, limits: tuple[float, float, float, float, float], reach: int
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
     """``picture.strands._evidence`` for a matte that has a subject. ``limits``: core, background, gap, fade, tolerance.
     None when Python has to do it."""
     lib = library()
-    if lib is None or alpha.dtype != np.float32 or rgb.dtype != np.float32 or rgb.shape[:2] != alpha.shape or not alpha.size:
+    if lib is None or not _strand_inputs(alpha, rgb):
         return None
     a, c = np.ascontiguousarray(alpha), np.ascontiguousarray(rgb)
     ramp, support, known = np.empty(a.shape, np.float32), np.empty(a.shape, np.float32), np.empty(a.shape, bool)
@@ -319,8 +479,13 @@ T = TypeVar("T", np.ndarray, tuple[np.ndarray, ...])
 
 
 def _gap(got: np.ndarray, want: np.ndarray) -> float:
-    off = np.abs(np.asarray(got, np.float64) - np.asarray(want, np.float64))
-    return float(np.max(off, where=~(np.isnan(got) & np.isnan(want)), initial=0.0))
+    if got.shape != want.shape:
+        return float("inf")
+    with np.errstate(invalid="ignore"):
+        off = np.abs(np.asarray(got, np.float64) - np.asarray(want, np.float64))
+    same = (got == want) | (np.isnan(got) & np.isnan(want))
+    gap = float(np.max(off, where=~same, initial=0.0))
+    return float("inf") if np.isnan(gap) else gap
 
 
 def text(name: str, data: bytes, room: int = 0) -> bytes | None:

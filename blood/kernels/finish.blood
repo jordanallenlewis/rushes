@@ -30,7 +30,10 @@ fn blend(top: [f32], low: [f32], part: f32, light: [f32], mut out: [f32]) {
         let offset = a[1] + (b[1] - a[1]) * part
         let least = a[2] + (b[2] - a[2]) * part
         let most = a[3] + (b[3] - a[3]) * part
-        out[x] = std.f32.min(std.f32.max(factor * light[x] + offset, least), most)
+        let q = factor * light[x] + offset
+        let lower = if q < least { least } else { q }
+        let clipped = if lower > most { most } else { lower }
+        out[x] = if std.f32.is_nan(least + most) { std.f32.NAN } else { clipped }
     }
 }
 

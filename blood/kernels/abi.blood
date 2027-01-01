@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 9 }
+pub fn c_abi() -> u32 { 12 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -10,10 +10,10 @@ pub fn c_luma_rgb(rgb: [u8], mut out: [f32]) -> i32 {
     if rushes_kernels.matte.luma(rgb, mut out) { 1 } else { 0 }
 }
 
-/// 1 when done, 0 when the sizes do not fit (or after a trap).
+/// 1 when done, 3 when the step needs Python, 0 for bad sizes or a trap.
 @export("rushes_temporal")
 pub fn c_temporal(now: [f32], before: [f32], alpha: [f32], last: [f32], mut out: [f32], h: u64, w: u64, strength: f32) -> i32 {
-    if rushes_kernels.matte.temporal(now, before, alpha, last, mut out, h, w, strength) { 1 } else { 0 }
+    rushes_kernels.matte.temporal(now, before, alpha, last, mut out, h, w, strength)
 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
@@ -56,16 +56,20 @@ pub fn c_warp(from: [f32], mut out: [f32], map: [f64], from_w: u64, w: u64, c: u
     if rushes_kernels.warp.affine(from, mut out, from_w, w, c, x0, y0, m) { 1 } else { 0 }
 }
 
+fn strand_limits(limits: [f64], reach: u64) -> rushes_kernels.strands.Limits {
+    rushes_kernels.strands.Limits {
+        core: limits[0].to_f32(), background: limits[1].to_f32(), gap: limits[2], fade: limits[3], reach: reach,
+        tolerance: limits[4].to_f32(),
+    }
+}
+
 /// `limits`: core, background, gap, fade and tolerance. 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_strand_evidence")
 pub fn c_strand_evidence(
     alpha: [f32], rgb: [f32], mut ramp: [f32], mut support: [f32], mut known: [u8], limits: [f64], w: u64, reach: u64,
 ) -> i32 {
     if limits.len() != 5 { return 0 }
-    let l = rushes_kernels.strands.Limits {
-        core: limits[0].to_f32(), background: limits[1].to_f32(), gap: limits[2], fade: limits[3], reach: reach,
-        tolerance: limits[4].to_f32(),
-    }
+    let l = strand_limits(limits, reach)
     if rushes_kernels.strands.evidence(alpha, rgb, mut ramp, mut support, mut known, w, l) { 1 } else { 0 }
 }
 
@@ -116,4 +120,70 @@ pub fn c_sentences(json: [u8], mut out: [u8], mut need: u64) -> i32 {
     let ask = rushes_kernels.sentences.read(json) catch { std.json.Bad { .. } | rushes_kernels.sentences.Left {} => return rushes_kernels.text.PYTHON }
     let found = rushes_kernels.sentences.split(ask) catch { rushes_kernels.sentences.Left {} => return rushes_kernels.text.PYTHON }
     rushes_kernels.text.hand_over(rushes_kernels.sentences.write(ask, found), mut out, mut need)
+}
+
+/// 1 when done, 0 when the sizes or tile bounds do not fit.
+@export("rushes_constants")
+pub fn c_constants(src: [f32], boxes: [u32], mut out: [f32], w: u64, step: u64, near: f64) -> i32 {
+    if rushes_kernels.tiles.constants(src, boxes, mut out, w, step, near) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes or indices do not fit.
+@export("rushes_gather")
+pub fn c_gather(src: [f32], rows: [u32], cols: [u32], mut out: [f32], w: u64, side: u64) -> i32 {
+    if rushes_kernels.tiles.gather(src, rows, cols, mut out, w, side) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes or indices do not fit.
+@export("rushes_tile_light")
+pub fn c_tile_light(rgb: [u8], rows: [u32], cols: [u32], mut out: [f32], w: u64, side: u64) -> i32 {
+    if rushes_kernels.tiles.light(rgb, rows, cols, mut out, w, side) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes or indices do not fit.
+@export("rushes_apply")
+pub fn c_apply(maps: [f32], light: [f32], rows: [u32], cols: [u32], mut out: [f32], w: u64, side: u64) -> i32 {
+    if rushes_kernels.tiles.apply(maps, light, rows, cols, mut out, w, side) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit.
+@export("rushes_guide")
+pub fn c_guide(src: [f32], mut out: [f32], w: u64, width: u64) -> i32 {
+    if rushes_kernels.guide.down(src, mut out, w, width) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit.
+@export("rushes_dropout_hide")
+pub fn c_dropout_hide(alpha: [f32], mut out: [u8], w: u64, limit: f32) -> i32 {
+    if rushes_kernels.dropout.hide(alpha, mut out, w, limit) { 1 } else { 0 }
+}
+
+/// The same limits as strand_evidence. 1 when done, 0 for bad sizes or a trap.
+@export("rushes_strand_drops")
+pub fn c_strand_drops(
+    alpha: [f32], rgb: [f32], ramp: [f32], mut drop: [f32], mut bounds: [u32], limits: [f64], w: u64, reach: u64, threshold: f32,
+) -> i32 {
+    if limits.len() != 5 { return 0 }
+    let l = strand_limits(limits, reach)
+    if rushes_kernels.strands.drops(alpha, rgb, ramp, mut drop, mut bounds, w, l, threshold) { 1 } else { 0 }
+}
+
+/// The same limits as strand_evidence. 1 when done, 0 for bad sizes or a trap.
+@export("rushes_strand_candidates")
+pub fn c_strand_candidates(alpha: [f32], mut ramp: [f32], mut bounds: [u32], limits: [f64], w: u64, reach: u64) -> i32 {
+    if limits.len() != 5 { return 0 }
+    let l = strand_limits(limits, reach)
+    if rushes_kernels.strands.candidates(alpha, mut ramp, mut bounds, w, l) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit.
+@export("rushes_fills")
+pub fn c_fills(values: [f64], mut out: [u8], w: u64) -> i32 {
+    if rushes_kernels.tiles.fills(values, mut out, w) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes or tile indices do not fit.
+@export("rushes_indices")
+pub fn c_indices(keys: [u32], mut rows: [i64], mut cols: [i64], h: u64, w: u64, tile: u64, halo: u64) -> i32 {
+    if rushes_kernels.tiles.indices(keys, mut rows, mut cols, h, w, tile, halo) { 1 } else { 0 }
 }
