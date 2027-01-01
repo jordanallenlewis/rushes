@@ -23,6 +23,11 @@ def ran(monkeypatch):
         ran.append([str(a) for a in cmd])
         return ""
 
+    def capture(cmd, **kwargs):
+        record(cmd)
+        return SimpleNamespace(stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(qa, "run", capture)
     for module in (media, cut, qa):
         monkeypatch.setattr(module, "stderr_of", record)
     return ran
@@ -30,7 +35,7 @@ def ran(monkeypatch):
 
 def _picture(monkeypatch) -> None:
     monkeypatch.setattr(qa, "insert_picture_gates", lambda *a: None)
-    monkeypatch.setattr(qa, "_qa_gray_frames", lambda path: [])
+    monkeypatch.setattr(qa, "probe", lambda path: {"streams": [{"codec_type": "video", "width": 1920, "height": 1080}]})
     run = SimpleNamespace(Q={"max_freeze": 2.0, "max_black": 0.5}, master="m.mp4", duration=10.0, info={}, gates={})
     qa.picture_detector_gates(run)
 
@@ -56,7 +61,7 @@ def _opening(monkeypatch, tmp_path) -> None:
 
 
 RUNS = {
-    "picture": ("-vf", lambda mp, tmp: _picture(mp)),
+    "picture": ("-filter_complex", lambda mp, tmp: _picture(mp)),
     "opening": ("-vf", _opening),
     "silence": (
         "-af",
@@ -77,7 +82,7 @@ def test_the_stream_check_honours_the_contract(monkeypatch):
         assert contracts.argv_mismatches(ran[0][:i] + ran[0][i + 1 :], CONTRACT["probe_argv"]), flag
 
 
-VALUES = {"max_black": 0.5, "shortest": 2.0, "db": -35, "max_pause": 0.6}
+VALUES = {"height": 54, "max_black": 0.5, "shortest": 2.0, "db": -35, "max_pause": 0.6}
 
 
 def _capture(name: str, ran, monkeypatch, tmp_path) -> list[str]:
@@ -87,6 +92,11 @@ def _capture(name: str, ran, monkeypatch, tmp_path) -> list[str]:
 
 def _mismatches(argv: list[str], name: str) -> list[str]:
     want = CONTRACT[name]
+    if name == "picture":
+        first = argv.index("-") + 1
+        if argv[first:] != CONTRACT["gray_output"]:
+            return ["missing gray output"]
+        argv = argv[:first]
     out = contracts.argv_mismatches(argv, CONTRACT["argv"])
     return out + contracts.argv_mismatches(argv, {RUNS[name][0]: want.format(**VALUES), **CONTRACT.get(f"{name}_argv", {})})
 

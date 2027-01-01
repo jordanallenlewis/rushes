@@ -327,7 +327,7 @@ def run_stage(tmp_path, chart: Image.Image, title="", kind="data", large=(), unt
     from rushes.stages import qa
     from rushes.stages.captions import captions
 
-    prof = load("talking-head", hardware="cpu")
+    prof = load("talking-head", hardware="cpu", overrides=["transcribe.language=en"])
     prof.values.update({"render.width": W, "render.height": H, "captions.accent_numbers": False} | values)
     ctx = Ctx(take=tmp_path, outdir=tmp_path / "run", profile=prof)
     take = tmp_path / "take.mp4"
@@ -386,7 +386,7 @@ def run_stage(tmp_path, chart: Image.Image, title="", kind="data", large=(), unt
     }
     write_artifact(ctx.w("broll.json"), "broll", {"spans": [span]})
     if large:
-        prof.values["graphics.type"] = {"where": "key"}
+        ctx.profile.values["graphics.type"] = {"where": "key"}
         write_artifact(ctx.w("type.json"), "type", type_doc(large, said))
     sf.write(ctx.w("voice.wav"), np.zeros(16000 * 14, np.float32), 16000)
     captions(ctx)
@@ -535,8 +535,18 @@ def test_with_no_free_place_over_the_chart_the_word_stays_plain(tmp_path):
 def test_the_gate_finds_the_fault_in_a_track_without_the_repair(tmp_path, monkeypatch):
     from rushes.stages import captions as stage
 
+    reads = []
+    original = cs._decode
+
+    def record(path, fps, width, want, *args):
+        if width == stage.PROBE_WIDTH:
+            reads.append((path.name, fps))
+        return original(path, fps, width, want, *args)
+
+    monkeypatch.setattr(cs, "_decode", record)
     monkeypatch.setattr(stage, "plain_words", lambda *a, **k: None)
     _cj, _shot, r = run_stage(tmp_path, Image.new("RGB", (W, H), YELLOW))
+    assert sorted(reads) == [("chart.mp4", cs.CLIP_FPS), ("take.mp4", stage.PROBE_FPS)]
     assert r.gates["caption_legibility"] is False
     assert r.info["caption_legibility"]["illegible"][0]["word_colour"] == GOLD
 

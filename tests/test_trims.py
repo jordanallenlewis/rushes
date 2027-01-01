@@ -838,6 +838,7 @@ def test_cut_fingerprint_leaves_out_the_review_pack():
         "rushes.damage",  # damaged source frames (#696): what counts as damage to avoid refingerprints cut
         "rushes.scene_cuts",  # hard cuts at the edges of kept pieces decide picture holds
         "rushes.holds",  # picture holds over another shot in a kept piece (#400): a hold rule change refingerprints cut
+        "rushes.picture_cache",  # the pictures holds compares, shared with the captions and the final check
         "rushes.pauses",  # which pauses the edit keeps on purpose: a rule change refingerprints cut
         "rushes.single_words",  # which single words are left over from a removed sentence
         "rushes.decisions",  # the work/decisions.json writer the holds are logged with

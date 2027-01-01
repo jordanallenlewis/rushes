@@ -41,10 +41,14 @@ def cut_samples(diffs: np.ndarray) -> list[int]:
     return cuts
 
 
+def grey_filter(start: int, end: int, fps: float) -> str:
+    return f"{cfr_filter(fps)},trim=start_pts={start}:end_pts={end},scale=160:90:flags=area,format=gray"
+
+
 def grey_frames(rush: Path, start: int, end: int, fps: float) -> np.ndarray:
     """Read [start, end) on the same frame grid as the render, keeping the rush's timestamps across the seek."""
     seek = max(0, start - 1) / fps
-    vf = f"{cfr_filter(fps)},trim=start_pts={start}:end_pts={end},scale=160:90:flags=area,format=gray"
+    vf = grey_filter(start, end, fps)
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-copyts", "-start_at_zero", "-ss", f"{seek:.6f}"]
     cmd += ["-threads", "1", *MEDIA_INPUT, "-i", rush, "-map", "0:v:0", "-an", "-filter_threads", "1"]
     cmd += ["-vf", vf, "-fps_mode", "passthrough", "-frames:v", str(end - start), "-f", "rawvideo", "-"]

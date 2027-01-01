@@ -1839,7 +1839,7 @@ def hold_foreign_shots(ctx: Ctx, pieces: list[dict], out_fps: float, offset: flo
     except Exception:  # noqa: BLE001 - holds are a safeguard, never a reason to stop the cut
         return []
     rush = Path(source) if source else None
-    held = holdslib.mark_holds(pieces, out_fps, scenes, faces, activity, damaged, offset, rush)
+    held = holdslib.mark_holds(pieces, out_fps, scenes, faces, activity, damaged, offset, rush, work=ctx.work)
     return _record_holds(ctx, pieces, held)
 
 
