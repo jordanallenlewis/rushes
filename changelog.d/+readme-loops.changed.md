@@ -1,0 +1,1 @@
+- The README opens with a wide banner and shows each main feature as a short loop: planning, cutting filler words, captions, background removal and sharing the work between computers.

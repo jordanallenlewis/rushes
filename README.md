@@ -1,24 +1,12 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/rushes-wordmark-strands.webp">
-    <img src="docs/assets/brand/rushes-wordmark.svg" alt="Rushes" width="360">
-  </picture>
-</h1>
-
-<p align="center"><b>Your computer is now an editing crew.</b></p>
-
-<p align="center">Rushes is a free and open source AI video editor that runs on your own computer.<br>
-Raw recording in, finished video out. No account, no AI plan needed.</p>
-
-<!-- The 20-second film from rushes.cloud. What it shows and where the pictures come from: docs/assets/demo/MANIFEST.md -->
 <p align="center">
-  <a href="https://rushes.cloud"><picture>
-    <source type="image/avif" srcset="docs/assets/demo/hero.avif">
-    <img src="docs/assets/demo/hero.webp" width="800"
-      alt="One plain clip of a man talking at his desk comes apart into sheets of glass in front of a black hole. Each sheet adds one thing: BiRefNet softens the room, Cinetic makes a moving title that says Mars, Bloodshot adds a rover in 3D and HyperFrames puts the words on time. The sheets close again and the finished video plays.">
-  </picture></a><br>
-  <sub><a href="docs/assets/demo/MANIFEST.md">How this film was made</a></sub>
+  <a href="https://rushes.cloud"><img src="docs/assets/readme/banner.webp" width="100%"
+    alt="Loose video clips drift in from the left towards the Rushes logo above the Earth. One finished video with captions and charts comes out on the right."></a>
 </p>
+
+<h1 align="center">Rushes</h1>
+
+<p align="center">The free and open source AI video editor that runs on your own computer.<br>
+Raw recording in, finished video out. No account, no AI plan needed.</p>
 
 <p align="center">
   <a href="https://pypi.org/project/rushes/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/pypi/rushes.svg?variant=outline&amp;size=xs&amp;mode=dark"><img alt="PyPI version" src="https://shieldcn.dev/pypi/rushes.svg?variant=outline&amp;size=xs&amp;mode=light"></picture></a>
@@ -37,6 +25,11 @@ Raw recording in, finished video out. No account, no AI plan needed.</p>
   <a href="https://rushes.cloud/discord">Discord</a> ·
   <a href="https://github.com/jordanallenlewis/rushes/discussions">Discussions</a> ·
   <a href="https://rushes.cloud">Website</a>
+</p>
+
+<p align="center">
+  <img src="docs/assets/readme/made.webp" width="100%"
+    alt="First the plain interview with the words “This is what you filmed”. Then the edit Rushes made of it: captions that light up word by word, a temperature chart, a rainfall map and the speaker beside them.">
 </p>
 
 Give Rushes an interview, a talk to camera, a screen recording, a vlog or a podcast. It detects the language
@@ -93,6 +86,33 @@ If Rushes saved you an edit, a star helps others find it.
 
 ## What it does
 
+**It plans first.** You see every scene before anything is rendered. Move one, change one, then say go.
+
+<p align="center"><img src="docs/assets/readme/plan.webp" width="100%"
+  alt="Five scenes hang on a line above the Earth: opening, question, proof, stakes and ending. “Want a different start?” The proof moves to the front. “Happy with the plan? Say go.”"></p>
+
+**It cuts the filler.** For English speech, “um”, “uh”, long pauses and retakes go. Every cut has a reason you can read and undo.
+
+<p align="center"><img src="docs/assets/readme/um.webp" width="100%"
+  alt="The sentence “Today um we uh fly to like the Moon” loses its filler words one by one until “Today we fly to the Moon” is left."></p>
+
+**It adds captions.** Each word lights up as it is spoken.
+
+<p align="center"><img src="docs/assets/readme/captions.webp" width="100%"
+  alt="“It adds captions, word by word” in front of Jupiter. Each word turns blue in turn."></p>
+
+**It takes you out of the room.** Blur the background or cut yourself out. No green screen needed.
+
+<p align="center"><img src="docs/assets/readme/background.webp" width="100%"
+  alt="A man talks in his office. The room disappears and he goes on talking in front of the stars."></p>
+
+**It runs on your computers.** One is enough. Pair a few and they share the heavy work. Nothing has to be uploaded.
+
+<p align="center"><img src="docs/assets/readme/computers.webp" width="100%"
+  alt="A laptop, a desktop and an old gaming PC on the night side of the Earth send pieces of a picture up until the video is complete."></p>
+
+### Everything it does
+
 | Part | What Rushes does |
 |---|---|
 | **Storyboard** | See the video as a sketch, show the real pages you name, find free footage with its source and terms, and change it before anything is rendered |
@@ -144,6 +164,11 @@ compare camera and caption looks on your recording. Remove a word to see the new
 You can also finish in [your own editor](docs/how-to/nle-export.md).
 
 **How is it different from other editors?** [An honest comparison](docs/explanation/comparison.md).
+
+<p align="center">
+  <a href="https://rushes.cloud/discord"><img src="docs/assets/readme/community.webp" width="100%"
+    alt="Show what you made. Help build what comes next. Join us on Discord."></a>
+</p>
 
 ## Contributing
 
