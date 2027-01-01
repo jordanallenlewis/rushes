@@ -690,19 +690,21 @@ def hand_occluder(rgb: np.ndarray, box: list[float] | None) -> float:
     top, bottom = max(0, round(y0 + 0.50 * height)), min(H, round(y1 + 1.25 * height))
     if right <= left or bottom <= top:
         return 0.0
-    ycc = cv2.cvtColor(rgb, cv2.COLOR_RGB2YCrCb)
+    ycc = cv2.cvtColor(rgb[top:bottom, left:right], cv2.COLOR_RGB2YCrCb)
     skin = (ycc[..., 1] > 133) & (ycc[..., 1] < 180) & (ycc[..., 2] > 77) & (ycc[..., 2] < 135) & (ycc[..., 0] > 45)
-    yy, xx = np.mgrid[:H, :W]
+    yy, xx = np.ogrid[top:bottom, left:right]
     face = ((xx - (x0 + x1) / 2) / max(width * 0.62, 1)) ** 2 + ((yy - (y0 + y1) / 2) / max(height * 0.62, 1)) ** 2 <= 1
     neck = (xx > x0 + 0.31 * width) & (xx < x1 - 0.31 * width) & (yy >= y1) & (yy < y1 + 0.65 * height)
-    region = np.zeros((H, W), bool)
-    region[top:bottom, left:right] = True
-    candidate = (skin & region & ~face & ~neck).astype(np.uint8)
+    candidate = (skin & ~face & ~neck).astype(np.uint8)
+    # The 3x3 erosion sees zeros just outside the region, but OpenCV's own border at a real frame edge.
+    dy, dx = int(top > 0), int(left > 0)
+    candidate = cv2.copyMakeBorder(candidate, dy, int(bottom < H), dx, int(right < W), cv2.BORDER_CONSTANT, value=0)
     candidate = cv2.morphologyEx(candidate, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     count, _labels, stats, _ = cv2.connectedComponentsWithStats(candidate, connectivity=8)
     area = 0
     for index in range(1, count):
         x, y, w, _h, pixels = stats[index]
+        x, y = x + (left - dx), y + (top - dy)
         enters = x <= x0 or x + w >= x1 or y <= y1 + 0.25 * height
         if enters and pixels >= 0.008 * width * height:
             area += int(pixels)

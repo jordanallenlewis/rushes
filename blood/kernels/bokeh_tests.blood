@@ -1,0 +1,42 @@
+namespace rushes_kernels.bokeh
+
+test "the range comes from marked values in reach" {
+    let low: Vec<f32> = Vec.filled(2, 9.0)
+    let high: Vec<f32> = Vec.filled(2, 9.0)
+    let y: [f32] = [1.0, 7.0, 3.0, 4.0, 5.0, 6.0, 7.0]
+    assert range_near(y, [0, 0, 1, 1, 0, 0, 0], [1, 0, 0, 0, 0, 0, 1], mut low, mut high, 7, 1, 3)
+    assert low[0] == 3.0 && high[0] == 4.0 && low[1] == 4.0 && high[1] == 4.0
+    assert range_near(y, [0, 0, 1, 1, 0, 0, 0], [1, 0, 0, 0, 0, 0, 1], mut low, mut high, 7, 2, 1)
+    assert low[0] == 3.0 && high[0] == 4.0 && low[1] == std.f32.INFINITY && high[1] == -std.f32.INFINITY
+}
+
+test "sizes that do not fit are refused near an edge" {
+    let low: Vec<f32> = [9.0]
+    let high: Vec<f32> = [9.0]
+    assert !range_near([1.0], [1, 1], [1], mut low, mut high, 1, 1, 1)
+    assert !range_near([1.0], [1], [0], mut low, mut high, 1, 1, 1)
+    assert !range_near([std.f32.NAN], [1], [1], mut low, mut high, 1, 1, 1)
+    assert !range_near([1.0], [1], [1], mut low, mut high, 1, 0, 1)
+    assert !range_near([0.0, -0.0], [1, 1], [1, 0], mut low, mut high, 2, 1, 1)
+    assert low[0] == 9.0
+}
+
+test "clipped and visibly clamped pixels each count once, only on the band" {
+    let counts: Vec<i64> = [9, 9, 9]
+    let levels: [f32] = [0.0, 0.5, 0.5, 0.5]
+    let limits: [f32] = [0.05, 0.04, 0.96, 0.02]
+    assert band_range([0.0, 0.9, 0.6, 0.5], levels, levels, levels, [1, 1, 1, 0], [0, 1, 0, 1], [1, 0, 1, 0], limits, mut counts, 4, 1)
+    assert counts[0] == 2 && counts[1] == 3 && counts[2] == 2
+    assert !band_range(levels, levels, levels, levels, [1], [1], [1], limits, mut counts, 4, 1)
+}
+
+test "round a tie to even and report a chroma clip across its whole cell" {
+    let p = Plane { w: 3, h: 1, sx: 2, sy: 2, lo: 16.0, hi: 240.0, edge: 0.02, span: 0.08, luma: false }
+    let dst: Vec<u8> = [0, 0]
+    let clip: Vec<u8> = [0, 0, 0]
+    let empty: [f32] = []
+    assert composite([16u8, 42], [16u8, 44], [240u8, 43], [0.5, 0.5], empty, empty, mut dst, mut clip, p)
+    assert dst[0] == 16 && dst[1] == 42
+    assert clip[0] == 1 && clip[1] == 1 && clip[2] == 0
+    assert !composite([16u8, 42], [16u8, 44], [240u8, 43], [0.5, 0.5], [1.0], empty, mut dst, mut clip, p)
+}

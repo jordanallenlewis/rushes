@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 12 }
+pub fn c_abi() -> u32 { 13 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -186,4 +186,112 @@ pub fn c_fills(values: [f64], mut out: [u8], w: u64) -> i32 {
 @export("rushes_indices")
 pub fn c_indices(keys: [u32], mut rows: [i64], mut cols: [i64], h: u64, w: u64, tile: u64, halo: u64) -> i32 {
     if rushes_kernels.tiles.indices(keys, mut rows, mut cols, h, w, tile, halo) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_dither")
+pub fn c_dither(from: [f32], mut out: [f32], w: u64, c: u64, x0: u64, y0: u64) -> i32 {
+    if rushes_kernels.skin.dither(from, mut out, w, c, x0, y0) { 1 } else { 0 }
+}
+
+/// The box as Python has it: the columns `x0..x1` and the rows `y0..y1` of a picture `wide` pixels wide.
+fn box_of(x0: u64, y0: u64, x1: u64, y1: u64, wide: u64) -> rushes_kernels.skin.Box {
+    rushes_kernels.skin.Box { w: x1.saturating_sub(x0), h: y1.saturating_sub(y0), x0: x0, y0: y0, wide: wide }
+}
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_retouch_u8")
+pub fn c_retouch_u8(from: [f32], tone: [f32], red: [f32], deltas: [f32], mut layer: [f32], mut frame: [u8], x0: u64, y0: u64, x1: u64, y1: u64, wide: u64, gain: f32, full: f32) -> i32 {
+    let b = box_of(x0, y0, x1, y1, wide)
+    if rushes_kernels.skin.render(from, tone, red, deltas, mut layer, mut frame, b, gain, full) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_retouch_u16")
+pub fn c_retouch_u16(from: [f32], tone: [f32], red: [f32], deltas: [f32], mut layer: [f32], mut frame: [u16], x0: u64, y0: u64, x1: u64, y1: u64, wide: u64, gain: f32, full: f32) -> i32 {
+    let b = box_of(x0, y0, x1, y1, wide)
+    if rushes_kernels.skin.render(from, tone, red, deltas, mut layer, mut frame, b, gain, full) { 1 } else { 0 }
+}
+
+/// The first nine numbers of `Matrix` in its order.
+fn matrix_of(n: [f32], sx: u64, sy: u64) -> rushes_kernels.skin.Matrix {
+    rushes_kernels.skin.Matrix {
+        full: n[0], r: n[1], g: n[2], b: n[3], blue: n[4], red: n[5], luma: n[6], chroma: n[7], one: n[8], sx: sx, sy: sy,
+    }
+}
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_splice_u8")
+pub fn c_splice_u8(mut luma: [u8], mut blue: [u8], mut red: [u8], layer: [f32], mask: [f32], mut keep: [u8], mut keep_c: [u8], numbers: [f32], x0: u64, y0: u64, x1: u64, y1: u64, wide: u64, wide_c: u64, sx: u64, sy: u64) -> i32 {
+    if numbers.len() != 9 { return 0 }
+    let b = box_of(x0, y0, x1, y1, wide)
+    if rushes_kernels.skin.splice(mut luma, mut blue, mut red, layer, mask, mut keep, mut keep_c, b, wide_c, matrix_of(numbers, sx, sy)) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_splice_u16")
+pub fn c_splice_u16(mut luma: [u16], mut blue: [u16], mut red: [u16], layer: [f32], mask: [f32], mut keep: [u8], mut keep_c: [u8], numbers: [f32], x0: u64, y0: u64, x1: u64, y1: u64, wide: u64, wide_c: u64, sx: u64, sy: u64) -> i32 {
+    if numbers.len() != 9 { return 0 }
+    let b = box_of(x0, y0, x1, y1, wide)
+    if rushes_kernels.skin.splice(mut luma, mut blue, mut red, layer, mask, mut keep, mut keep_c, b, wide_c, matrix_of(numbers, sx, sy)) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_mix")
+pub fn c_mix(from: [f32], matrix: [f32], mut out: [f32]) -> i32 {
+    if rushes_kernels.skin.mix(from, matrix, mut out) { 1 } else { 0 }
+}
+
+/// `face` holds the eight numbers of `Face` in its order. 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_beard")
+pub fn c_beard(mut out: [f32], face: [f64], w: u64, wide: u8) -> i32 {
+    if face.len() != 8 { return 0 }
+    let f = rushes_kernels.skin.Face {
+        x: face[0], y: face[1], ux: face[2], uy: face[3], eyes: face[4], vx: face[5], vy: face[6], mouth: face[7],
+    }
+    if rushes_kernels.skin.beard(mut out, w, f, wide != 0) { 1 } else { 0 }
+}
+
+/// 1 when done, 0 when the sizes do not fit (or after a trap).
+@export("rushes_range_near")
+pub fn c_range_near(y: [f32], mask: [u8], band: [u8], mut low: [f32], mut high: [f32], w: u64, k: u64, reach: u64) -> i32 {
+    if rushes_kernels.bokeh.range_near(y, mask, band, mut low, mut high, w, k, reach) { 1 } else { 0 }
+}
+
+/// `limits` holds the tolerance and three thresholds for invisible clamps. 1 when done, 0 for bad input or a trap.
+@export("rushes_band_range_luma")
+pub fn c_band_range_luma(
+    out: [f32], alpha: [f32], blurred: [f32], source: [f32], band: [u8], clipped: [u8], grain: [u8],
+    limits: [f32], mut counts: [i64], w: u64, r: u64,
+) -> i32 {
+    if rushes_kernels.bokeh.band_range(out, alpha, blurred, source, band, clipped, grain, limits, mut counts, w, r) { 1 } else { 0 }
+}
+
+fn plane_of(shape: [u32], limits: [f32]) -> rushes_kernels.bokeh.Plane {
+    rushes_kernels.bokeh.Plane {
+        w: shape[0].to_u64(), h: shape[1].to_u64(), sx: shape[2].to_u64(), sy: shape[3].to_u64(), luma: shape[4] != 0,
+        lo: limits[0], hi: limits[1], edge: limits[2], span: limits[3],
+    }
+}
+
+/// `shape`: full width and height, cell width and height, luma flag. `limits`: code bounds, edge start and span.
+@export("rushes_composite_yuv_u8")
+pub fn c_composite_yuv_u8(
+    src: [u8], new: [u8], old: [u8], alpha: [f32], low: [f32], high: [f32],
+    mut dst: [u8], mut clipped: [u8], shape: [u32], limits: [f32],
+) -> i32 {
+    if shape.len() != 5 || limits.len() != 4 { return 0 }
+    let p = plane_of(shape, limits)
+    if rushes_kernels.bokeh.composite(src, new, old, alpha, low, high, mut dst, mut clipped, p) { 1 } else { 0 }
+}
+
+/// The same plane with two bytes per code.
+@export("rushes_composite_yuv_u16")
+pub fn c_composite_yuv_u16(
+    src: [u16], new: [u16], old: [u16], alpha: [f32], low: [f32], high: [f32],
+    mut dst: [u16], mut clipped: [u8], shape: [u32], limits: [f32],
+) -> i32 {
+    if shape.len() != 5 || limits.len() != 4 { return 0 }
+    let p = plane_of(shape, limits)
+    if rushes_kernels.bokeh.composite(src, new, old, alpha, low, high, mut dst, mut clipped, p) { 1 } else { 0 }
 }

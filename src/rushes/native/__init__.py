@@ -40,8 +40,12 @@ from ..contract import RushesError
 __all__ = [
     "ABI",
     "MODES",
+    "band_range_luma",
+    "beard",
+    "composite_yuv",
     "constants",
     "differences",
+    "dither",
     "dropout_hide",
     "enlarge",
     "fills",
@@ -53,9 +57,13 @@ __all__ = [
     "luma_rgb",
     "made_by",
     "median",
+    "mix",
     "mode",
     "pick",
+    "range_near",
+    "retouch",
     "soften",
+    "splice",
     "strand_candidates",
     "strand_drops",
     "strand_evidence",
@@ -66,7 +74,7 @@ __all__ = [
     "warp",
 ]
 
-ABI = 12  # rushes_abi() in blood/kernels/abi.blood
+ABI = 13  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 DONE, SMALL, PYTHON, NONE = 1, 2, 3, 4  # what a call returns (blood/kernels/text.blood); 0 is a trap
 log = logging.getLogger(__name__)
@@ -145,6 +153,25 @@ def _load(path: str) -> ctypes.CDLL | str:
         lib.rushes_strand_drops.restype = ctypes.c_int32
         lib.rushes_strand_thin.argtypes = [_U16, _N, _F32, _N] + [ctypes.c_uint64] * 4 + [ctypes.c_uint32]
         lib.rushes_strand_thin.restype = ctypes.c_int32
+        lib.rushes_dither.argtypes = [_F32, _N] * 2 + [ctypes.c_uint64] * 4
+        lib.rushes_dither.restype = ctypes.c_int32
+        lib.rushes_mix.argtypes = [_F32, _N] * 3
+        lib.rushes_mix.restype = ctypes.c_int32
+        lib.rushes_beard.argtypes = [_F32, _N, _F64, _N, ctypes.c_uint64, ctypes.c_uint8]
+        lib.rushes_beard.restype = ctypes.c_int32
+        for call, kind in ((lib.rushes_retouch_u8, _U8), (lib.rushes_retouch_u16, _U16)):
+            call.argtypes = [_F32, _N] * 5 + [kind, _N] + [ctypes.c_uint64] * 5 + [ctypes.c_float] * 2
+            call.restype = ctypes.c_int32
+        for call, kind in ((lib.rushes_splice_u8, _U8), (lib.rushes_splice_u16, _U16)):
+            call.argtypes = [kind, _N] * 3 + [_F32, _N] * 2 + [_U8, _N] * 2 + [_F32, _N] + [ctypes.c_uint64] * 8
+            call.restype = ctypes.c_int32
+        lib.rushes_range_near.argtypes = [_F32, _N] + [_U8, _N] * 2 + [_F32, _N] * 2 + [ctypes.c_uint64] * 3
+        lib.rushes_range_near.restype = ctypes.c_int32
+        lib.rushes_band_range_luma.argtypes = [_F32, _N] * 4 + [_U8, _N] * 3 + [_F32, _N, _I64, _N] + [ctypes.c_uint64] * 2
+        lib.rushes_band_range_luma.restype = ctypes.c_int32
+        for call, kind in ((lib.rushes_composite_yuv_u8, _U8), (lib.rushes_composite_yuv_u16, _U16)):
+            call.argtypes = [kind, _N] * 3 + [_F32, _N] * 3 + [kind, _N, _U8, _N, _U32, _N, _F32, _N]
+            call.restype = ctypes.c_int32
         lib.rushes_frame_pieces.argtypes = [_F64, _N, ctypes.c_double, _F64, _N, _I64, _N]
         lib.rushes_frame_pieces.restype = ctypes.c_int32
         for call in (lib.rushes_to_output, lib.rushes_to_take):
@@ -475,6 +502,200 @@ def strand_thin(matte: np.ndarray, part: np.ndarray, corner: tuple[int, int], lo
     return out if _done(lib, "strand_thin", lib.rushes_strand_thin(*_view(out, _U16), *_view(p, _F32), *sizes)) else None
 
 
+_CODES = {np.dtype(np.uint8): ("u8", _U8), np.dtype(np.uint16): ("u16", _U16)}  # how a stored picture is handed over
+Box = tuple[int, int, int, int]  # x0, y0, x1, y1
+
+
+def dither(x: np.ndarray, corner: tuple[int, int]) -> np.ndarray | None:
+    """``picture.skin.dither_round`` of a float32 picture whose first pixel is at ``corner`` (y, x). None when Python has
+    to do it."""
+    lib = library()
+    if lib is None or x.dtype != np.float32 or x.ndim not in (2, 3) or not x.size or min(corner) < 0:
+        return None
+    src, out = np.ascontiguousarray(x), np.empty(x.shape, np.float32)
+    sizes = x.shape[1], x.size // (x.shape[0] * x.shape[1]), int(corner[1]), int(corner[0])
+    return out if _done(lib, "dither", lib.rushes_dither(*_view(src, _F32), *_view(out, _F32), *sizes)) else None
+
+
+def retouch(
+    frame: np.ndarray,
+    roi: np.ndarray,
+    weights: tuple[np.ndarray, np.ndarray],
+    deltas: np.ndarray,
+    box: Box,
+    gain: float,
+    full: float,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """``picture.skin.retouch_layer_render``: a copy of ``frame`` with the retouched ``box``, and the change alone. None
+    when Python has to do it."""
+    lib = library()
+    code = _CODES.get(frame.dtype)
+    x0, y0, x1, y1 = (int(v) for v in box)
+    h, w = y1 - y0, x1 - x0
+    if lib is None or code is None or frame.ndim != 3 or min(x0, y0) < 0 or min(h, w) < 1:
+        return None
+    ins = roi, *weights, deltas
+    shapes = (h, w, 3), (h, w, 1), (h, w, 1), (h, w, 6)
+    if any(a.dtype != np.float32 or a.shape != s for a, s in zip(ins, shapes, strict=True)) or frame.shape[2] != 3:
+        return None
+    out, layer = np.array(frame, order="C"), np.empty((h, w, 3), np.float32)
+    views = [v for a in (*ins, layer) for v in _view(_f32(a), _F32)]
+    call = getattr(lib, f"rushes_retouch_{code[0]}")
+    status = call(*views, *_view(out, code[1]), x0, y0, x1, y1, frame.shape[1], gain, full)
+    return (out, layer) if _done(lib, "retouch", status) else None
+
+
+def splice(
+    yuv: list[np.ndarray],
+    layer: np.ndarray,
+    mask: np.ndarray,
+    boxes: tuple[Box, Box],
+    numbers: tuple[float, ...],
+    step: tuple[int, int],
+) -> tuple[np.ndarray, ...] | None:
+    """``stages.skin.splice``: copies of the three planes with ``layer`` taken in, and where the brightness and the colour
+    of ``boxes`` had to stay. ``numbers``: the picture's largest value, the three weights of brightness, the divisors of
+    the two colours, the steps of brightness and colour, and the planes' largest value. ``step``: the pixels of
+    brightness for each one of colour, across and down. None when Python has to do it."""
+    lib = library()
+    if len(yuv) != 3 or any(p.ndim != 2 for p in yuv):
+        return None
+    code = _CODES.get(yuv[0].dtype)
+    (x0, y0, x1, y1), (cx0, cy0, cx1, cy1) = boxes
+    h, w, ch, cw = y1 - y0, x1 - x0, cy1 - cy0, cx1 - cx0
+    if lib is None or code is None or min(x0, y0) < 0 or min(h, w, ch, cw) < 1 or layer.shape != (h, w, 3):
+        return None
+    if any(p.dtype != yuv[0].dtype for p in yuv) or yuv[1].shape != yuv[2].shape or layer.dtype != np.float32:
+        return None
+    if mask.dtype != np.float32 or mask.ndim != 3 or mask.shape[:2] != yuv[0].shape:
+        return None
+    out = [np.array(p, order="C") for p in yuv]
+    keep, keep_c = np.empty((h, w), bool), np.empty((ch, cw), bool)
+    views = [v for p in out for v in _view(p, code[1])] + [v for a in (layer, mask) for v in _view(_f32(a), _F32)]
+    views += [v for k in (keep, keep_c) for v in _view(k, _U8)] + [*_view(np.array(numbers, np.float32), _F32)]
+    sizes = x0, y0, x1, y1, yuv[0].shape[1], yuv[1].shape[1], *step
+    status = getattr(lib, f"rushes_splice_{code[0]}")(*views, *(int(v) for v in sizes))
+    return (*out, keep, keep_c) if _done(lib, "splice", status) else None
+
+
+def mix(x: np.ndarray, m: np.ndarray) -> np.ndarray | None:
+    """``x @ m.T`` for float32 ``x`` ``(..., 3)`` and one or three rows of ``m``. None when Python has to do it."""
+    lib = library()
+    if lib is None or x.dtype != np.float32 or not x.ndim or x.shape[-1] != 3 or not x.size or m.shape not in ((1, 3), (3, 3)):
+        return None
+    src, out = np.ascontiguousarray(x), np.empty((*x.shape[:-1], len(m)), np.float32)
+    status = lib.rushes_mix(*_view(src, _F32), *_view(_f32(m), _F32), *_view(out, _F32))
+    return out if _done(lib, "mix", status) else None
+
+
+def beard(shape: tuple[int, int], face: tuple[float, ...], wide: bool) -> np.ndarray | None:
+    """``picture.skin._beard`` from the eyes' middle (x, y), the direction across them and their distance, and the
+    direction and distance to the mouth. None when Python has to do it."""
+    lib = library()
+    if lib is None or min(shape) < 1 or not np.isfinite(face).all():
+        return None
+    out = np.empty(shape, np.float32)
+    status = lib.rushes_beard(*_view(out, _F32), *_view(np.array(face, np.float64), _F64), shape[1], wide)
+    return out if _done(lib, "beard", status) else None
+
+
+def range_near(y: np.ndarray, mask: np.ndarray, band: np.ndarray, k: int, reach: int) -> tuple[np.ndarray, np.ndarray] | None:
+    """Per ``band`` sample the smallest and largest ``y`` (float32) where ``mask`` is set, among the blocks of ``k`` x
+    ``k`` pixels up to ``reach`` blocks away; infinities where there is none. None when Python has to do it."""
+    lib = library()
+    if lib is None or y.dtype != np.float32 or mask.dtype != bool or band.dtype != bool or y.ndim != 2 or not y.size:
+        return None
+    if not y.shape == mask.shape == band.shape:
+        return None
+    v, m, b = (np.ascontiguousarray(x) for x in (y, mask, band))
+    low, high = np.empty((2, np.count_nonzero(b)), np.float32)
+    views = *_view(v, _F32), *_view(m, _U8), *_view(b, _U8), *_view(low, _F32), *_view(high, _F32)
+    return (low, high) if _done(lib, "range_near", lib.rushes_range_near(*views, y.shape[1], k, reach)) else None
+
+
+def band_range_luma(
+    pictures: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+    masks: tuple[np.ndarray, np.ndarray, np.ndarray],
+    limits: tuple[float, float, float, float],
+    reach: int,
+) -> np.ndarray | None:
+    """Counts of bad, band and clipped pixels in the luma maps of output, alpha, blur and source."""
+    lib = library()
+    a = pictures[1]
+    if lib is None or a.ndim != 2 or not a.size or any(x.shape != a.shape for x in (*pictures, *masks)):
+        return None
+    counts = np.empty(3, np.int64)
+    views = [v for x in pictures for v in _view(_f32(x), _F32)]
+    views += [v for x in masks for v in _view(np.ascontiguousarray(x, bool), _U8)]
+    status = lib.rushes_band_range_luma(
+        *views, *_view(np.array(limits, np.float32), _F32), *_view(counts, _I64), a.shape[1], reach
+    )
+    return counts if _done(lib, "band_range_luma", status) else None
+
+
+Planes = tuple[np.ndarray, np.ndarray, np.ndarray]
+
+
+def composite_yuv(
+    base: Planes,
+    new: Planes,
+    old: Planes,
+    alpha: np.ndarray,
+    chroma: np.ndarray,
+    foreground: tuple[np.ndarray, np.ndarray],
+    keep: np.ndarray | None,
+    step: tuple[int, int],
+    limits: tuple[tuple[float, ...], tuple[float, ...]],
+) -> tuple[np.ndarray, ...] | None:
+    """Blend three planes and mark clips in a single full-size mask. A refused call discards all four arrays."""
+    lib = library()
+    code = _CODES.get(base[0].dtype)
+    if lib is None or code is None or alpha.ndim != 2 or not alpha.size:
+        return None
+    h, w = alpha.shape
+    sx, sy = step
+    if step not in ((1, 1), (2, 1), (2, 2)):
+        return None
+    if chroma.shape != (-(-h // sy), -(-w // sx)) or (keep is not None and keep.shape != alpha.shape):
+        return None
+    call = getattr(lib, f"rushes_composite_yuv_{code[0]}")
+    kept = keep_c = None if keep is None else np.asarray(keep, bool)
+    if kept is not None and sx == 2:
+        # Both chroma planes share the same cells. At an odd edge the missing samples repeat the last one.
+        keep_c = kept[::sy, ::sx].copy()
+        keep_c[:, : w // 2] |= kept[::sy, 1::2]
+        if sy == 2:
+            keep_c[: h // 2] |= kept[1::2, ::2]
+            keep_c[: h // 2, : w // 2] |= kept[1::2, 1::2]
+    clipped = np.zeros(alpha.shape, bool)
+    empty = np.empty(0, np.float32)
+    out = []
+    for i, planes in enumerate(zip(base, new, old, strict=True)):
+        a = alpha if i == 0 else chroma
+        if any(x.shape != a.shape or x.dtype != base[0].dtype for x in planes):
+            return None
+        bounds = limits[0 if i == 0 else 1]
+        dst = np.empty(a.shape, base[0].dtype)
+        np.clip(planes[1], bounds[0], bounds[1], out=dst)
+        shape = np.array([w, h, 1 if i == 0 else sx, 1 if i == 0 else sy, i == 0], np.uint32)
+        local = foreground if i == 0 else (empty, empty)
+        views = [v for x in planes for v in _view(np.ascontiguousarray(x), code[1])]
+        views += [v for x in (a, *local) for v in _view(_f32(x), _F32)]
+        status = call(
+            *views,
+            *_view(dst, code[1]),
+            *_view(clipped, _U8),
+            *_view(shape, _U32),
+            *_view(np.array(bounds, np.float32), _F32),
+        )
+        if not _done(lib, "composite_yuv", status):
+            return None
+        if kept is not None:
+            np.copyto(dst, planes[0], where=kept if i == 0 else keep_c)
+        out.append(dst)
+    return *out, clipped
+
+
 T = TypeVar("T", np.ndarray, tuple[np.ndarray, ...])
 
 
@@ -507,12 +728,15 @@ def text(name: str, data: bytes, room: int = 0) -> bytes | None:
     return out[: need.value].tobytes()
 
 
-def pick(name: str, compiled: Callable[[], T | None], python: Callable[[], T]) -> T:
-    """The answer of the version ``RUSHES_NATIVE`` asks for: one array, or several."""
+def pick(name: str, compiled: Callable[[], T | None], python: Callable[[], T], *, strict: bool = False) -> T:
+    """The answer of the version ``RUSHES_NATIVE`` asks for: one array, or several.
+    With ``strict``, ``only`` refuses even inputs that the compiled version explicitly leaves to Python."""
     m = mode()
     got = None if m == "off" else compiled()
     if got is not None and m != "shadow":
         return got
+    if strict and m == "only":
+        raise RushesError("internal", f"compiled {name} cannot handle this input")
     want = python()
     if got is not None:
         gap = max(map(_gap, got, want)) if isinstance(got, tuple) else _gap(got, want)

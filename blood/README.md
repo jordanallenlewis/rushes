@@ -47,6 +47,8 @@ to another Clang.
 | `kernels/dropout.blood` | The subject and its two-pixel margin to exclude from the background |
 | `kernels/median.blood` | The median over time, for the background without the subject |
 | `kernels/grow.blood` | A mask grown by a round distance |
+| `kernels/skin.blood` | Colour matrices, beard mask, dither, retouch layer and splice into the original YUV planes |
+| `kernels/bokeh.blood` | Masked luma ranges, the soft edge of the YUV composite and counts of bad and clipped pixels |
 | `kernels/warp.blood` | A layer moved with the face |
 | `kernels/strands.blood` | Which thin strands the picture supports and the box holding the rest |
 | `kernels/timeline.blood` | Clips on the output, take time to output time, and the words on them |
@@ -125,6 +127,8 @@ Times, words, captions, layout, cuts and profiles have to come out the same as P
 For `MattePost`, the largest accepted difference in a 16-bit matte is 2 levels of 65,535.
 Tile decisions, masks, counts and boxes must match byte for byte. The dropout background and strand
 keep factors must match Python exactly, including the positions of any missing values.
+Skin and background blur require identical pixels, masks and counts. For these calls `only` also rejects an input
+the library cannot handle. For instance, a masked range containing both signs of zero needs Python to settle ties.
 
 1. Measure first. Move a function only when its Python and NumPy time matters in a real run.
 2. Write down the largest difference you accept before you port it. For a matte that is 2 levels of 65,535.
