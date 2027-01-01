@@ -17,7 +17,8 @@ newer, and FFmpeg, the model libraries, HyperFrames and Node as separate tools. 
 - [x] The guided filter's low-resolution half (`guided_lo`)
 - [x] Builds and passes on Linux x86-64 and Windows x86-64
 - [ ] A build on a Mac
-- [ ] Profile the sample take, a 10-minute 1080p take and a 4K take with a matte. Rank functions by time in Python and NumPy
+- [x] Profile a 4K take, a 10-minute 1080p take and a 4K take with a matte, with and without a graphics card
+      ([what it showed](#what-the-profile-showed))
 - [x] A CI job that builds the library on Linux and runs `tests/test_native.py` (`.github/workflows/blood.yml`)
 - [x] The version that made a matte in its cache key: the library's content, on this computer or on the worker that
       made it. With `off` and `shadow` the keys are the ones from before
@@ -31,7 +32,9 @@ newer, and FFmpeg, the model libraries, HyperFrames and Node as separate tools. 
 - [x] Growing a mask by a round distance in `picture/plate.py` and `picture/skin.py` (no difference)
 - [x] The last change layer moved with the face in `stages/skin.py`, which measures shimmer (no difference)
 - [x] The strands the picture does not support, in `picture/strands.py` (no difference)
-- [ ] What the profile puts next, one function per change. Candidates: `picture/pockets.py`, `picture/dropout.py`, `audio/beats.py`
+- [x] The matte tiles that need work, their brightness, the full-size guided matte (at most 1 level of 65,535), the subject mask in
+      `picture/dropout.py` and the box around unsupported strands (no difference)
+- [ ] For computers without a graphics card: `_masked_range`, `composite_yuv` and `band_range_luma` in `picture/bokeh.py`
 - [x] One whole `rushes-engine-<id>` in Blood that passes `rushes.engines.testing.engine_contract`:
       `qa_alpha/screen-blood`, which says which frames of a matte cannot fail the check for holes. No accepted difference
 - [ ] The check for holes can use it: Rushes hands it the matte as PGM frames when a taste chooses it
@@ -75,6 +78,19 @@ No Python version is deleted before gate B.
 ## What stays
 FFmpeg, CTranslate2, ONNX Runtime, PyTorch, MediaPipe, OpenCV, the Svelte studio, the Tauri shell, pairing, uploads and
 update signatures.
+
+## What the profile showed
+Measured on Linux with Rushes 0.4.7. The shares are processor time in Rushes' own Python and NumPy, as a part of the whole edit.
+
+| Edit | Without a graphics card | With one |
+| --- | ---: | ---: |
+| 4K take, skin retouch | 19% | about 5% |
+| 1080p interview with matte, skin and background blur | about 29% | about 15% |
+
+The rest is FFmpeg, models and libraries that are compiled already. So moving all of the picture maths can make a whole edit about
+1.2 to 1.4 times as fast without a card, and less with one. The matte comes first: it has no version for the graphics card, so
+every computer gains. A ten-minute take has the same shape as a short one. The decisions in step 3 are about 1% of a run or less:
+they move to have one language, not for speed.
 
 ## First results
 One thread on a busy Core i9-11900K with Windows 11 and OpenCV installed. Made-up 1080p frames whose matte is full size,
