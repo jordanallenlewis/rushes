@@ -250,6 +250,9 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#101](https://github.com/jordanallenlewis/rushes/issues/101) macOS and Windows test suites must pass (nightly gate)  
   _0.9: Stable contract and trust; tests; platform:windows; platform:macos; ci_  
   The nightly build (#85, .github/workflows/nightly.yml) runs the full suite on ubuntu, macOS and Windows x Python 3.11 and 3.13.
+- [#1357](https://github.com/jordanallenlewis/rushes/issues/1357) **in progress, do not start** Move Rushes to Blood, behind a switch  
+  _Later: Move to Blood; enhancement; core: picture_  
+  Rushes moves to [Blood](https://github.com/anomalyco/blood), step by step, behind a switch that is off by default.
 - [#370](https://github.com/jordanallenlewis/rushes/issues/370) render: window writes one frame short of the plan on a variable-frame-rate source ("wrote 883 frames, the plan needs 884")  
   _no milestone_  
   On a screen-recording clip with a variable frame rate, the render stage fails with window 0-884: wrote 883 frames, the plan needs 884.
@@ -697,6 +700,9 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#1263](https://github.com/jordanallenlewis/rushes/issues/1263) Single black frames at the end of loud moments and words  
   _no milestone; bug; P3_  
   Left over from the work on loud moments without words.
+- [#1350](https://github.com/jordanallenlewis/rushes/issues/1350) Render only the seconds a change touches  
+  _no milestone; enhancement_  
+  A small change to a finished edit, such as one caption or one cut, makes the whole video again.
 
 ## Open pull requests
 
