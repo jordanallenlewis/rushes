@@ -9,6 +9,13 @@
 Free, forever. It runs on your own computer, with no account.</p>
 
 <p align="center">
+  <b><a href="https://github.com/jordanallenlewis/rushes/releases/latest">Download the desktop app</a></b> ·
+  <a href="https://rushes.cloud/#film">Hear the cuts</a> ·
+  <a href="docs/desktop.md#install">Install guide</a><br>
+  <sub>Free · Beta · Apache 2.0 · Windows 10 or 11, Linux and Macs with Apple silicon (macOS 15 or later)</sub>
+</p>
+
+<p align="center">
   <a href="https://pypi.org/project/rushes/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/pypi/rushes.svg?variant=outline&amp;size=xs&amp;mode=dark"><img alt="PyPI version" src="https://shieldcn.dev/pypi/rushes.svg?variant=outline&amp;size=xs&amp;mode=light"></picture></a>
   <a href="docs/how-to/install.md"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/python-3.11%2B.svg?variant=outline&amp;size=xs&amp;mode=dark&amp;logo=python"><img alt="Python 3.11 or newer" src="https://shieldcn.dev/badge/python-3.11%2B.svg?variant=outline&amp;size=xs&amp;mode=light&amp;logo=python"></picture></a>
   <a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/license-Apache--2.0.svg?variant=outline&amp;size=xs&amp;mode=dark"><img alt="License: Apache-2.0" src="https://shieldcn.dev/badge/license-Apache--2.0.svg?variant=outline&amp;size=xs&amp;mode=light"></picture></a>
@@ -51,7 +58,7 @@ video with Shorts and thumbnails. For English speech it can also cut silences, r
 
 ## Quick start
 
-You need Python 3.11 or newer, [FFmpeg](https://ffmpeg.org/download.html) and [pipx](https://pipx.pypa.io/).
+The [desktop app](docs/desktop.md#install) needs no terminal and no Python. For the command line you need Python 3.11 or newer, [FFmpeg](https://ffmpeg.org/download.html) and [pipx](https://pipx.pypa.io/).
 
 ```bash
 pipx install "rushes[asr,align,face,serve]"
@@ -70,9 +77,9 @@ about Venus and Jupiter. If the download fails, Rushes opens the built-in record
 [Linux, Windows and macOS, step by step](docs/how-to/install.md), with the container, optional parts,
 `rushes doctor` checks and [troubleshooting](docs/how-to/install.md#troubleshooting).
 
-The [**desktop app** for Windows and Linux](docs/desktop.md) opens the studio before optional downloads.
-In **Hardware**, you can install NVIDIA support while you edit on the processor. Rushes switches over
-between edits. On a Mac you can use the installation steps above.
+The [**desktop app**](docs/desktop.md) for Windows, Linux and Macs with Apple silicon opens the studio before optional
+downloads. In **Hardware**, you can install NVIDIA support while you edit on the processor. Rushes switches over
+between edits.
 
 [Compare the command line, studio, desktop app and agent skill](docs/explanation/surfaces.md).
 
@@ -98,12 +105,12 @@ If Rushes saved you an edit, a star helps others find it.
 **It cuts out the background.** Blur the room or leave it behind. No green screen needed.
 
 <p align="center"><img src="docs/assets/readme/background.webp" width="100%"
-  alt="A man talks in his office. The room disappears and he goes on talking in front of Mars. “No green screen.”"></p>
+  alt="A man talks in his office. The room disappears and he goes on talking in front of a blue moon. “No green screen.”"></p>
 
 **You are in the pilot’s seat.** Let it do as much or as little as you like. Switch parts on and off, choose the tools, and give it your taste.
 
 <p align="center"><img src="docs/assets/readme/seat.webp" width="100%"
-  alt="A gloved hand works the controls of a spacecraft: switches for captions, charts, B-roll and music, buttons with the logos of open source tools and a dial marked Taste. Then the sun rises over the Earth."></p>
+  alt="A gloved hand works the controls of a spacecraft: switches for captions, charts and B-roll, then a dial marked Taste. Then the pilot looks out at the Earth and smiles."></p>
 
 **It runs on your computers.** One is enough. Pair a few and they share the heavy work. Nothing has to be uploaded.
 
