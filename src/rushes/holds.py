@@ -35,18 +35,21 @@ from __future__ import annotations
 
 import math
 import subprocess
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TypeVar
 
 import numpy as np
 
+from .compute import thread_count
 from .damage import piece_offsets
 from .media import source_frame
 from .scene_cuts import cut_samples, frame_diffs, grey_frames
 from .util import log
 
 T = TypeVar("T")
+Pictures = Callable[[int, int], np.ndarray]  # the grey pictures of frames [start, end)
 
 TRANSITION_ACTIVITY = 0.08  # mean luma change per sample over a whole second: a hard cut on every sample (SCENE_MIN)
 FACE_SHARE = 0.5  # a stretch shows the presenter when at least this share of its face samples has a face
@@ -57,6 +60,7 @@ SURE_SAMPLES = 3  # samples without a face, and none with one, that make a shot 
 VOTE_EDGE_S = 0.02  # the vote leaves a scene cut this close to a piece edge out
 SCREEN_S = 1.0  # a longer stretch without the presenter, after a sliver of them, is a piece of the screen, not a slip
 SCENE_S = 6e-4  # how far a stored time can be off: analysis.json rounds to 0.1 ms, some recordings to whole milliseconds
+EDGE_READERS = 8  # short decodes at once around the edges, each with one thread
 EDGE_S = 0.001  # a scene cut this close to a piece edge is the edge itself; `piece_holds` says whether a frame shows it
 
 
@@ -261,11 +265,12 @@ def mark_holds(
     ``damaged``: frame ranges of the rush at ``fps`` that no picture may show; ``offset``: rush time minus Take time."""
     scenes = sorted(float(s) for s in scenes)
     decisions: list[dict] = []
+    near = _edge_pictures(rush, pieces, fps, offset, faces)
     for i, p in enumerate(pieces):
         p.pop("hold", None)
         over = p.pop("over", None)  # the end of a word over a scene cut (``rushes.word_over_scene``): always held
         frames = int(p["f1"]) - int(p["f0"])
-        _, spans = _foreign(p, frames, fps, scenes, faces, activity, offset, rush)
+        _, spans = _foreign(p, frames, fps, scenes, faces, activity, offset, near)
         if over:
             spans += [(float(over[0]), float(over[1]), "the next shot, while a word ends")]
         bad = _damaged_offsets(p, fps, damaged, offset)
@@ -286,15 +291,40 @@ def mark_holds(
     return decisions
 
 
+def _looks_at_edges(p: dict, faces: Sequence[dict]) -> bool:
+    return not p.get("loud") and p.get("rush", "main") == "main" and any(s.get("box") for s in faces)
+
+
+def _edge_pictures(
+    rush: Path | None, pieces: Sequence[dict], fps: float, offset: float, faces: Sequence[dict]
+) -> Pictures | None:
+    """Read the pictures around every edge at once: each needs its own short decode, and one after another they took most
+    of the cut stage. An edge that cannot be read raises where its piece is judged."""
+    if rush is None:
+        return None
+    reach = int(fps / 2)
+    asked = {}
+    for p in pieces:
+        if _looks_at_edges(p, faces):
+            first = source_frame(float(p["src0"]), offset, fps)
+            for edge in (first, first + int(p["f1"]) - int(p["f0"])):
+                asked[max(0, edge - reach), edge + reach] = None
+    if not asked:
+        return None
+    with ThreadPoolExecutor(min(EDGE_READERS, len(asked), thread_count()), thread_name_prefix="rushes-edges") as pool:
+        found = {at: pool.submit(grey_frames, rush, *at, fps) for at in asked}
+    return lambda start, end: found[start, end].result()
+
+
 def _edge_cuts(
-    rush: Path, first: int, end: int, fps: float, offset: float, faces: Sequence[dict]
+    read: Pictures, first: int, end: int, fps: float, offset: float, faces: Sequence[dict]
 ) -> tuple[list[float], list[tuple[float, float]]]:
     """Look half a second either side of each edge on the render grid. Also note still cards too short to sample."""
     reach = int(fps / 2)
     cuts, cards = [], []
     for edge in (first, end):
         start = max(0, edge - reach)
-        pictures = grey_frames(rush, start, edge + reach, fps)
+        pictures = read(start, edge + reach)
         diffs = frame_diffs(pictures)
         changes = cut_samples(diffs)
         if not changes:
@@ -321,18 +351,18 @@ def _foreign(
     faces: Sequence[dict],
     activity: Sequence[dict],
     offset: float,
-    rush: Path | None,
+    read: Pictures | None,
 ) -> tuple[list[float], list[tuple[float, float, str]]]:
     """Use the same frame boundaries in the edit and its final check."""
-    if p.get("loud") or p.get("rush", "main") != "main" or not any(s.get("box") for s in faces):
+    if not _looks_at_edges(p, faces):
         return scenes, []
     src0, src1 = float(p["src0"]), float(p["src1"])
     sampled = scenes
     exact, cards = [], []
-    if rush is not None:
+    if read is not None:
         first = source_frame(src0, offset, fps)
         try:
-            exact, cards = _edge_cuts(rush, first, first + frames, fps, offset, faces)
+            exact, cards = _edge_cuts(read, first, first + frames, fps, offset, faces)
         except (OSError, subprocess.CalledProcessError):
             log("The picture near the cut could not be read, so the existing shot times were kept.")
         else:
@@ -413,9 +443,10 @@ def unheld_crossings(
     Limit the check to the output frame ranges in ``visible`` when given."""
     scenes = sorted(float(s) for s in scenes)
     out: list[dict] = []
+    near = _edge_pictures(rush, pieces, fps, offset, faces)
     for i, p in enumerate(pieces):
         frames = int(p["f1"]) - int(p["f0"])
-        starts, spans = _foreign(p, frames, fps, scenes, faces, activity, offset, rush)
+        starts, spans = _foreign(p, frames, fps, scenes, faces, activity, offset, near)
         want = piece_holds(float(p["src0"]), frames, fps, spans, offset)
         want += _damaged_offsets(p, fps, damaged, offset)
         have = [(int(a), int(b)) for a, b in p.get(key) or ()]
