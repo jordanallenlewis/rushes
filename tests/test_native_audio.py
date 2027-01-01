@@ -94,7 +94,6 @@ def test_pcm_blocks_and_knot_bits(monkeypatch, dtype):
 
 
 @built
-@built
 def test_interpolation_rounds_as_this_numpy_does(monkeypatch):
     """NumPy's builds for ARM round once per multiply and add. Both ways are compared here, whichever this computer has."""
     monkeypatch.setenv("RUSHES_NATIVE", "only")
@@ -116,6 +115,7 @@ def test_interpolation_rounds_as_this_numpy_does(monkeypatch):
     assert np.any(pcm.interpolate(g, n, step) != fused)
 
 
+@built
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 def test_pcm_voice_passes(compare, dtype):
     rng = np.random.default_rng(68402)
