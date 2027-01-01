@@ -1,0 +1,137 @@
+/// The two luma tests around the soft edge of the YUV composite.
+namespace rushes_kernels.edge
+
+@derive(Copy)
+struct Limits { black: f32, white: f32, tolerance: f32, edge: f32, subject: f32, cap: f32 }
+
+/// The crop starts on the original block grid. Its last row and column can end within a block.
+@derive(Copy)
+struct Window { x: u64, y: u64, right: u64, bottom: u64, radius: u64, k: u64, stride: u64 }
+
+fn window(v: [u32], k: u64, stride: u64) -> Window {
+    Window { x: v[0].to_u64(), y: v[1].to_u64(), right: v[2].to_u64(), bottom: v[3].to_u64(),
+        radius: v[4].to_u64(), k: k, stride: stride }
+}
+
+fn valid(b: Window, h: u64) -> bool {
+    b.x < b.right && b.right <= b.stride && b.y < b.bottom && b.bottom <= h && b.radius <= 4096
+        && b.x % b.k == 0 && b.y % b.k == 0
+}
+
+struct Range { box: Window, width: u64, low: Vec<f32>, negative_high: Vec<f32> }
+
+/// No sample in reach means the two defaults. The final pass uses the old background for both
+/// defaults below half alpha, so a gap without any definite subject stays blurred.
+@inline
+fn Range.at(r: Range, x: u64, y: u64, lo: f32, hi: f32) -> (f32, f32) {
+    let p = (y - r.box.y) / r.box.k * r.width + (x - r.box.x) / r.box.k
+    if r.low[p] == std.f32.INFINITY { (lo, hi) } else { (r.low[p], -r.negative_high[p]) }
+}
+
+/// Accumulate one row of a block before shrinking across it, as in bokeh.range_near.
+/// Only definite, partly covered samples need unmixing.
+@overflow(wrap)
+fn take_row<T: rushes_kernels.skin.Code + std.Copy>(
+    src: [T], old: [T], alpha: [f32], mut low: [f32], mut high: [f32], l: Limits, foreground: bool,
+) {
+    for i in 0..src.len() {
+        let a = alpha[i]
+        let on = if foreground { a >= l.subject } else { a < l.edge }
+        let v = rushes_kernels.skin.Code.value<T>(src[i])
+        if foreground && on && a < 1.0 {
+            let back = rushes_kernels.skin.Code.value<T>(old[i])
+            v = std.num.clamp(l.black + ((v - l.black) - (1.0 - a) * (back - l.black)) / a, l.black, l.white)
+        }
+        low[i] = std.f32.min(low[i], if on { v } else { std.f32.INFINITY })
+        high[i] = std.f32.min(high[i], if on { -v } else { std.f32.INFINITY })
+    }
+}
+
+fn ranges<T: rushes_kernels.skin.Code + std.Copy>(
+    src: [T], old: [T], alpha: [f32], b: Window, l: Limits, foreground: bool,
+) -> Range {
+    let w = b.right - b.x
+    let width = (w + b.k - 1) / b.k
+    let n = width * ((b.bottom - b.y + b.k - 1) / b.k)
+    let low: Vec<f32> = Vec.filled(n, 0.0)
+    let high: Vec<f32> = Vec.filled(n, 0.0)
+    let a: Vec<f32> = Vec.filled(width * b.k, std.f32.INFINITY)
+    let z: Vec<f32> = Vec.filled(width * b.k, std.f32.INFINITY)
+    for y in b.y..b.bottom {
+        let p = y * b.stride + b.x
+        take_row(src[p..p+w], old[p..p+w], alpha[p..p+w], mut a[0..w], mut z[0..w], l, foreground)
+        if y % b.k != b.k - 1 && y + 1 < b.bottom { continue }
+        let q = (y - b.y) / b.k * width
+        rushes_kernels.bokeh.shrink(a, mut low[q..q + width], b.k)
+        rushes_kernels.bokeh.shrink(z, mut high[q..q + width], b.k)
+        std.slice.fill(mut a, std.f32.INFINITY)
+        std.slice.fill(mut z, std.f32.INFINITY)
+    }
+    rushes_kernels.strands.smallest_around(mut low, width, b.radius)
+    rushes_kernels.strands.smallest_around(mut high, width, b.radius)
+    Range { box: b, width: width, low: move low, negative_high: move high }
+}
+
+fn correct<T: rushes_kernels.skin.Code + std.Copy>(
+    src: [T], old: [T], mut alpha: [f32], visible: Window, subject: Window, l: Limits,
+) {
+    let room = ranges(src, old, alpha, visible, l, false)
+    let face = ranges(src, old, alpha, subject, l, true)
+    for y in visible.y..visible.bottom {
+        for x in visible.x..visible.right {
+            let i = y * visible.stride + x
+            let a = alpha[i]
+            if !(a >= 0.5 && a < 1.0) { continue }
+            let v = rushes_kernels.skin.Code.value<T>(src[i])
+            let b = rushes_kernels.skin.Code.value<T>(old[i])
+            let (lo, hi) = room.at(x, y, b, b)
+            let (dark, bright) = face.at(x, y, l.black, l.white)
+            let need: f32 = 0.0
+            if v < std.f32.min(b, lo) - l.tolerance {
+                let den = if b - dark > l.tolerance { b - dark } else { b - l.black }
+                need = (b - v) / std.f32.max(den, 1.0)
+            } else if v > std.f32.max(b, hi) + l.tolerance {
+                let den = if bright - b > l.tolerance { bright - b } else { l.white - b }
+                need = (v - b) / std.f32.max(den, 1.0)
+            }
+            alpha[i] = std.f32.max(a, std.f32.min(need, l.cap))
+        }
+    }
+}
+
+/// Python supplies a private copy of alpha and three regions from _band_crop. The first two
+/// are empty without a subject-side edge. Corrections cannot move a pixel into or out of the band.
+pub fn prepare<T: rushes_kernels.skin.Code + std.Copy>(
+    src: [T], old: [T], mut alpha: [f32], mut low: [f32], mut high: [f32], boxes: [u32], limits: [f32], w: u64, k: u64,
+) -> bool {
+    let n = src.len()
+    if w == 0 || w > 65536 || n % w != 0 || n / w > 65536 || n > 67108864 || k == 0 || k > 256 { return false }
+    if old.len() != n || alpha.len() != n || low.len() != high.len() || boxes.len() != 15 || limits.len() != 6 { return false }
+    let l = Limits { black: limits[0], white: limits[1], tolerance: limits[2], edge: limits[3], subject: limits[4], cap: limits[5] }
+    let visible = window(boxes, k, w)
+    let subject = window(boxes[5..10], k, w)
+    let band = window(boxes[10..15], k, w)
+    if !valid(band, n / w) { return false }
+    if visible.right != 0 {
+        if !valid(visible, n / w) || !valid(subject, n / w) { return false }
+        if subject.x > visible.x || subject.y > visible.y || subject.right < visible.right || subject.bottom < visible.bottom { return false }
+        correct(src, old, mut alpha, visible, subject, l)
+    }
+    // Newly definite foreground participates in this range, never in its own correction.
+    let face = ranges(src, old, alpha, band, l, true)
+    let at: u64 = 0
+    for y in band.y..band.bottom {
+        for x in band.x..band.right {
+            let i = y * w + x
+            let a = alpha[i]
+            if !(a >= l.edge && a < 1.0) { continue }
+            if at == low.len() { return false }
+            let b = rushes_kernels.skin.Code.value<T>(old[i])
+            let (lo, hi) = face.at(x, y, if a < 0.5 { b } else { l.black }, if a < 0.5 { b } else { l.white })
+            low[at] = lo
+            high[at] = hi
+            at += 1
+        }
+    }
+    at == low.len()
+}

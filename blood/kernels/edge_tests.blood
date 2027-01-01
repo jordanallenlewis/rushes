@@ -1,0 +1,27 @@
+namespace rushes_kernels.edge
+
+test "a corrected edge becomes evidence for its neighbour" {
+    let alpha: Vec<f32> = [0.5, 0.1, 1.0]
+    let low: Vec<f32> = [0.0, 0.0]
+    let high: Vec<f32> = [0.0, 0.0]
+    let boxes: [u32] = [0,0,3,1,1, 0,0,3,1,1, 0,0,3,1,1]
+    let limits: [f32] = [0.0, 255.0, 12.75, 0.02, 0.95, 0.999]
+    assert prepare([0u8, 0, 80], [255u8, 255, 255], mut alpha, mut low, mut high, boxes, limits, 3, 1)
+    assert alpha[0] == limits[5] && alpha[1] == 0.1 && alpha[2] == 1.0
+    assert low[0] == 0.0 && low[1] == 0.0 && high[0] == 0.0 && high[1] == 80.0
+}
+
+test "a low edge with no foreground falls back to the plate and a short answer is refused" {
+    let alpha: Vec<f32> = [0.02, 0.1]
+    let low: Vec<f32> = [0.0, 0.0]
+    let high: Vec<f32> = [0.0, 0.0]
+    let boxes: [u32] = [0,0,0,0,0, 0,0,0,0,0, 0,0,2,1,1]
+    let limits: [f32] = [0.0, 1023.0, 51.15, 0.02, 0.95, 0.999]
+    let src: [u16] = [0, 0]
+    let old: [u16] = [100, 900]
+    assert prepare(src, old, mut alpha, mut low, mut high, boxes, limits, 2, 1)
+    assert low[0] == 100.0 && high[1] == 900.0
+    assert !prepare(src, old, mut alpha, mut low[0..1], mut high[0..1], boxes, limits, 2, 1)
+    assert !prepare(src, old, mut alpha, mut low, mut high, boxes, limits, 1, 1)
+    assert !prepare(src, old, mut alpha, mut low, mut high, boxes, limits, 2, 0)
+}

@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 18 }
+pub fn c_abi() -> u32 { 19 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -383,4 +383,16 @@ pub fn c_trim_candidates(json: [u8], mut out: [u8], mut need: u64) -> i32 {
 pub fn c_caption_chunks(json: [u8], mut out: [u8], mut need: u64) -> i32 {
     let got = rushes_kernels.captions.chunks(json) catch { std.json.Bad { .. } | std.NotFound {} => return rushes_kernels.text.PYTHON }
     rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+/// Correct a private copy of alpha and return one foreground range per soft edge pixel.
+@export("rushes_edge_u8")
+pub fn c_edge_u8(src: [u8], old: [u8], mut alpha: [f32], mut low: [f32], mut high: [f32], boxes: [u32], limits: [f32], w: u64, k: u64) -> i32 {
+    if rushes_kernels.edge.prepare(src, old, mut alpha, mut low, mut high, boxes, limits, w, k) { 1 } else { 3 }
+}
+
+/// The same operation for stored codes wider than eight bits.
+@export("rushes_edge_u16")
+pub fn c_edge_u16(src: [u16], old: [u16], mut alpha: [f32], mut low: [f32], mut high: [f32], boxes: [u32], limits: [f32], w: u64, k: u64) -> i32 {
+    if rushes_kernels.edge.prepare(src, old, mut alpha, mut low, mut high, boxes, limits, w, k) { 1 } else { 3 }
 }

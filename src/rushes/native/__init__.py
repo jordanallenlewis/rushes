@@ -78,7 +78,7 @@ __all__ = [
     "yuv_to_rgb",
 ]
 
-ABI = 18  # rushes_abi() in blood/kernels/abi.blood
+ABI = 19  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 DONE, SMALL, PYTHON, NONE = 1, 2, 3, 4  # what a call returns (blood/kernels/text.blood); 0 is a trap
 log = logging.getLogger(__name__)
@@ -181,6 +181,9 @@ def _load(path: str) -> ctypes.CDLL | str:
         lib.rushes_range_near.restype = ctypes.c_int32
         lib.rushes_band_range_luma.argtypes = [_F32, _N] * 4 + [_U8, _N] * 3 + [_F32, _N, _I64, _N] + [ctypes.c_uint64] * 2
         lib.rushes_band_range_luma.restype = ctypes.c_int32
+        for call, kind in ((lib.rushes_edge_u8, _U8), (lib.rushes_edge_u16, _U16)):
+            call.argtypes = [kind, _N] * 2 + [_F32, _N] * 3 + [_U32, _N, _F32, _N] + [ctypes.c_uint64] * 2
+            call.restype = ctypes.c_int32
         for call, kind in ((lib.rushes_composite_yuv_u8, _U8), (lib.rushes_composite_yuv_u16, _U16)):
             call.argtypes = [kind, _N] * 3 + [_F32, _N] * 3 + [kind, _N, _U8, _N, _U32, _N, _F32, _N]
             call.restype = ctypes.c_int32

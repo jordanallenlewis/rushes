@@ -286,10 +286,20 @@ def plan(
     from ``i`` on. ``ended``: no frame follows the last one."""
     from scipy import ndimage as ndi  # noqa: PLC0415
 
-    shape = alphas[i].shape
-    stack = np.stack([np.zeros(shape, bool) if p is None else p for p in patches])
+    # Empty borders cannot join two components. Keep all time slices, including empty ones.
+    union = np.zeros(alphas[i].shape, bool)
+    for patch in patches:
+        if patch is not None:
+            union |= patch
+    rows, cols = np.flatnonzero(union.any(1)), np.flatnonzero(union.any(0))
+    if not rows.size:
+        return
+    y, x = int(rows[0]), int(cols[0])
+    box = np.s_[y : rows[-1] + 1, x : cols[-1] + 1]
+    empty = np.zeros_like(union[box])
+    stack = np.stack([empty if p is None else p[box] for p in patches])
     labels, _ = ndi.label(stack)  # a patch and the ones it touches from frame to frame are one doubt
-    taken = np.stack([p.where | p.left for p in plans])
+    taken = np.stack([p.where[box] | p.left[box] for p in plans])
     old = np.unique(labels[taken & stack])
     first, end = _shot(alphas, rgbs, i)
     for k, bounds in enumerate(ndi.find_objects(labels), 1):
@@ -297,13 +307,14 @@ def plan(
             continue  # it begins later, and is judged there
         last = bounds[0].stop - 1
         doubt = labels[: last + 1, bounds[1], bounds[2]] == k
+        place = slice(y + bounds[1].start, y + bounds[1].stop), slice(x + bounds[2].start, x + bounds[2].stop)
         answers = None
         # known to its end, within the shot, and not the rest of a doubt that was judged
         if k not in old and i + last < end and (last < len(stack) - 1 or ended):
             open_ends = first > 0, end < len(alphas) or not ended
-            answers = _decide(alphas[first:end], rgbs[first:end], i - first, doubt, bounds[1:], open_ends)
+            answers = _decide(alphas[first:end], rgbs[first:end], i - first, doubt, place, open_ends)
         for t in range(last + 1):
-            here = (plans[t].alpha[bounds[1:]], plans[t].where[bounds[1:]], plans[t].left[bounds[1:]])
+            here = (plans[t].alpha[place], plans[t].where[place], plans[t].left[place])
             if answers is None:
                 here[2][doubt[t]] = True
             else:

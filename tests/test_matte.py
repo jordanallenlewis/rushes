@@ -2256,18 +2256,18 @@ def test_long_piece_keeps_only_a_window_of_dropout_grids(ctx_factory, tmp_path, 
     main = tmp_path / "still.mp4"
     _ff("-f", "lavfi", "-i", "color=gray:s=160x90:r=30", "-t", "5", main)
     ctx, _ = _ctx(ctx_factory, main, 5.0, [(0.0, 5.0)])
-    sample = dropout.sample
+    sample = dropout.sample_alpha
     live = weakref.WeakValueDictionary()
     peaks = []
 
     def tracked(alpha, shape):
-        grid = sample(alpha, shape)
-        if alpha.ndim == 2:
-            live[id(grid)] = grid
-            peaks.append(len(live))
+        grid = sample(alpha, shape)  # what the stage keeps, whether or not the alpha had to be made smaller
+        assert grid.base is None and not np.shares_memory(grid, alpha)  # or it would hold the whole frame
+        live[id(grid)] = grid
+        peaks.append(len(live))
         return grid
 
-    monkeypatch.setattr(dropout, "sample", tracked)
+    monkeypatch.setattr(dropout, "sample_alpha", tracked)
     assert run_stage(ctx, load_stages()["matte"])
     assert len(peaks) >= 150
     assert max(peaks) <= 3 * dropout.HISTORY + 2

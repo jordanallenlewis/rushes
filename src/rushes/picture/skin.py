@@ -214,13 +214,16 @@ def skin_mask(
     prev: np.ndarray | None,
     protect_beard: bool = False,
     feather: float = FEATHER,
+    *,
+    extent: native.Box | None = None,
 ) -> np.ndarray:
     """(H, W, 2) float32 mask: [tone evening, redness pull], softly excluding facial features and the face boundary.
 
     ``landmarks``: (N >= 468, 2) pixel coordinates in the MediaPipe mesh order. ``seg``: optional (h, w, 2) map over
     the whole frame at any resolution, [face-skin, hair] probabilities 0..1 (without it the oval and the hair guard
     bound the mask). ``prev``: the previous frame's mask (same face, no cut) for a 50/50 temporal blend, or None.
-    ``protect_beard``: also keep the jaw, chin and moustache region out of tone evening (a generic full-beard prior)."""
+    ``protect_beard``: also keep the jaw, chin and moustache region out of tone evening (a generic full-beard prior).
+    ``extent``: a box known to contain both the current face and every nonzero sample of the previous mask."""
     H, W = frame.shape[:2]
     out = np.zeros((H, W, 2), np.float32)
     lm = np.asarray(landmarks, np.float32)[:, :2]
@@ -268,12 +271,15 @@ def skin_mask(
     if prev is None or prev.shape != out.shape:
         out[y0:y1, x0:x1] = m
         return out
-    out = np.multiply(prev, np.float32(0.5), dtype=np.float32)  # 50/50 with the previous frame's mask
+    left, top, right, bottom = extent or (0, 0, W, H)
+    active = out[top:bottom, left:right]
+    np.multiply(prev[top:bottom, left:right], np.float32(0.5), dtype=np.float32, out=active)
     # History must not fill a newly opened mouth. Cap the blend with the same soft feature boundary.
     region = out[y0:y1, x0:x1]
     region += 0.5 * m
     np.minimum(region, _blur(1 - cut, sigma)[..., None], out=region)
-    return _floor(out)
+    _floor(active)
+    return out
 
 
 def _floor(m: np.ndarray) -> np.ndarray:
@@ -413,12 +419,15 @@ def _retouch_layer_prepare(
     strength: float,
     redness: float,
     work_face: int | None = RETOUCH_WORK_FACE,
+    extent: native.Box | None = None,
 ) -> PreparedRetouch:
     """Compute one frame's expensive spatial correction, independently of neighbouring frames."""
     m = np.asarray(mask, np.float32)
     if m.ndim == 2:
         m = np.dstack([m, m])
-    on = np.maximum(m[..., 0], m[..., 1]) > 0
+    left, top, right, bottom = extent or (0, 0, m.shape[1], m.shape[0])
+    active = m[top:bottom, left:right]
+    on = np.maximum(active[..., 0], active[..., 1]) > 0
     full = 65535.0 if frame.dtype == np.uint16 else 255.0
     if strength == 0 or not on.any():
         return PreparedRetouch(frame, None, None, None, None, (0, 0, 0, 0), full, strength)
@@ -426,7 +435,7 @@ def _retouch_layer_prepare(
     st = max(SPLIT_MIN, TEXTURE_SPLIT * fw)
     r = max(2, int(GUIDED_R * fw))
     pad = 2 * r + int(np.ceil(4 * st)) + 2
-    rows, cols = np.flatnonzero(on.any(1)), np.flatnonzero(on.any(0))
+    rows, cols = top + np.flatnonzero(on.any(1)), left + np.flatnonzero(on.any(0))
     H, W = frame.shape[:2]
     y0, y1 = max(0, rows[0] - pad), min(H, rows[-1] + 1 + pad)
     x0, x1 = max(0, cols[0] - pad), min(W, cols[-1] + 1 + pad)
@@ -565,9 +574,11 @@ def mask_resize(mask: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     return _floor(np.clip(_resize2_fast(np.asarray(mask, np.float32), shape), 0, 1))
 
 
-def retouch_layer_prepare(frame: np.ndarray, mask: np.ndarray, face_w: float, strength: float, redness: float) -> PreparedRetouch:
+def retouch_layer_prepare(
+    frame: np.ndarray, mask: np.ndarray, face_w: float, strength: float, redness: float, *, extent: native.Box | None = None
+) -> PreparedRetouch:
     """Prepare the independent spatial part of skin/5 for an ordered frame pool."""
-    return _retouch_layer_prepare(frame, mask, face_w, strength, redness, RETOUCH_WORK_FACE)
+    return _retouch_layer_prepare(frame, mask, face_w, strength, redness, RETOUCH_WORK_FACE, extent)
 
 
 def _retouch_layer(

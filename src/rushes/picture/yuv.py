@@ -98,7 +98,7 @@ def split_planes(buf: bytes, lay: Layout, w: int, h: int) -> tuple[np.ndarray, n
 
 
 def join_planes(y: np.ndarray, u: np.ndarray, v: np.ndarray) -> bytes:
-    return b"".join(np.ascontiguousarray(p).tobytes() for p in (y, u, v))
+    return b"".join(np.ascontiguousarray(p) for p in (y, u, v))
 
 
 def _scale(lay: Layout, rng: str) -> tuple[float, float, float, float]:
