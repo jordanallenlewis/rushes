@@ -550,6 +550,8 @@ def test_windows_takes_the_rule_as_rushes_reads_it():
 
     host = worker.lan.lan_address()
     if host is not None:
+        # A fresh runner loads PowerShell's network module for the first time here, which can take longer than the limit in use.
+        run("Get-NetIPAddress | Out-Null; Get-NetConnectionProfile | Out-Null")
         assert len(fw.read_windows(host).rules) > 10
     before = fw.windows(fw.WindowsState({}, {}, ("Private",)), HOST, port, exe)
     run(fw._script((), []))
