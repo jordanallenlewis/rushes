@@ -801,12 +801,19 @@ def test_piece_concurrency_follows_the_cpu_share():
 def test_pieces_at_once_fit_the_memory_left():
     """A 4K piece is several GB (an out-of-memory took the host down when four ran at once with the GPU path): the
     pieces in flight are bounded by the memory this process may still take, not only by its cores."""
-    from rushes.stages.skin import MEMORY_SHARE, PIECE_GB_4K, memory_concurrency, piece_memory_gb
+    from rushes.stages.skin import MEMORY_SHARE, PIECE_GB_4K, PROCESS_GB, memory_concurrency, piece_memory_gb
 
     k4 = (3840, 2160)
     assert piece_memory_gb(k4) == PIECE_GB_4K["numpy"]
     assert piece_memory_gb(k4, processes=True) == PIECE_GB_4K["process"]
-    assert piece_memory_gb((1920, 1080), processes=True) == PIECE_GB_4K["process"] / 4  # scales with the pixels
+    assert piece_memory_gb((1920, 1080)) == PIECE_GB_4K["numpy"] / 4  # frames scale with the pixels
+    # a process also holds PyTorch and the models, which are as large for a small picture
+    hd = piece_memory_gb((1920, 1080), processes=True)
+    assert hd == pytest.approx(PROCESS_GB + (PIECE_GB_4K["process"] - PROCESS_GB) / 4)
+    assert hd >= 2.7  # measured at 1080p
+    assert piece_memory_gb((1280, 720), processes=True) > PROCESS_GB
+    assert memory_concurrency(4, hd, headroom_gb=12.0) == 3  # four ran out of memory under a 12 GB limit
+    assert memory_concurrency(4, hd, headroom_gb=16.0) == 4
     per = piece_memory_gb(k4, processes=True)
     assert memory_concurrency(4, per, headroom_gb=64.0) == 4  # plenty left: the cores decide
     assert memory_concurrency(4, per, headroom_gb=per * 2 / MEMORY_SHARE) == 2
