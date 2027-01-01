@@ -191,3 +191,20 @@ def test_a_change_the_recording_makes_itself_is_no_tail_fault(tmp_path: Path):
     r = qa_run()
     tail_continuity_gate(r)
     assert not r.gates["tail_continuity"]
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("start", [0, 40, 130])
+def test_a_clip_with_sound_is_measured_on_its_own_window(tmp_path, start):
+    """FFmpeg fills the time before the window with copies of its first frame when the clip has a sound track."""
+    from rushes.stages.broll import window_frames
+
+    quiet, loud = tmp_path / "quiet.mp4", tmp_path / "loud.mp4"
+    picture = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x72:rate=30:duration=6"]
+    subprocess.run([*picture, "-c:v", "libx264", "-g", "30", str(quiet)], check=True)
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(quiet), "-f", "lavfi", "-i", "sine=d=6", "-c:v", "copy", str(loud)], check=True
+    )
+    window = {"f0": 0, "f1": 19, "clip_f0": start}
+    seen = [window_frames(window | {"file": str(f)}, 180, 30.0)[0] for f in (quiet, loud)]
+    assert len(seen[1]) == 19 and np.array_equal(*seen)

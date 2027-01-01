@@ -304,10 +304,11 @@ def window_frames(sp: dict, clip_frames: int, fps: float, width: int = MEASURE_W
     v = video_stream(probe(str(sp["file"]))) or {}
     sw, sh = int(v.get("width") or 16), int(v.get("height") or 9)
     h = max(2, round(sh * width / max(1, sw) / 2) * 2)
-    vf = f"{cfr_filter(fps)},trim=start_frame={s0}:end_frame={e},scale={width}:{h}:flags=area,format=gray"
-    raw = run(
-        ["ffmpeg", "-v", "error", "-nostdin", "-i", str(sp["file"]), "-vf", vf, "-f", "rawvideo", "-"], capture_output=True
-    ).stdout
+    # Start the window's clock at zero and pass every frame on once: in a clip with sound FFmpeg otherwise repeats the
+    # first frame for the whole part before the window, and a moving picture looks still.
+    vf = f"{cfr_filter(fps)},trim=start_frame={s0}:end_frame={e},setpts=PTS-STARTPTS,scale={width}:{h}:flags=area,format=gray"
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(sp["file"]), "-vf", vf, "-fps_mode", "passthrough"]
+    raw = run([*cmd, "-f", "rawvideo", "-"], capture_output=True).stdout
     k = len(raw) // (width * h)
     return np.frombuffer(raw[: k * width * h], np.uint8).reshape(k, h, width), (sw, sh)
 
