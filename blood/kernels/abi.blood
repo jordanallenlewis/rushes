@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 26 }
+pub fn c_abi() -> u32 { 27 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -763,4 +763,16 @@ pub fn c_thumb_plate(rgb: [f32], vignette: [f32], first: [f32], second: [f32], p
 @export("rushes_thumb_glyphs")
 pub fn c_thumb_glyphs(mut canvas: [f32], width: u64, boxes: [i64], rgba: [u8]) -> i32 {
     if rushes_kernels.thumbnails.glyphs(mut canvas, width, boxes, rgba) { 1 } else { 3 }
+}
+
+/// First clear path per flight, in the original draw order.
+@export("rushes_tableau")
+pub fn c_tableau(rows: [f64], cam: [f64], times: [f64], boxes: [f64], points: [f64], draws: [u64], mut out: [i64]) -> i32 needs { rushes_kernels.layout.Math, rushes_kernels.broll.Math } {
+    if rushes_kernels.tableau.search(rows, cam, times, boxes, points, draws, mut out) { 1 } else { 3 }
+}
+
+/// Flat colours of the whole reference, in preview order.
+@export("rushes_reference_colours")
+pub fn c_reference_colours(pics: [u8], mut out: [i64]) -> i32 {
+    if rushes_kernels.reference.colours(pics, mut out) { 1 } else { 3 }
 }

@@ -1,0 +1,141 @@
+/// The first flight clear of every visible word at every half frame.
+namespace rushes_kernels.tableau
+
+@derive(Copy)
+struct Path { ax: f64, ay: f64, bx: f64, by: f64, top: f64, side: f64 }
+
+@derive(Copy)
+struct Stream { pos: u64 = 0, spare: Option<u64> = .None }
+
+fn uniform(mut s: Stream, bits: [u64], lo: f64, hi: f64) -> f64 {
+    let u = (bits[s.pos] >> 11).to_f64() / 9007199254740992.0
+    s.pos += 1
+    lo + (hi - lo) * u
+}
+
+// Generator.integers(n) takes the low half first, retaining the high half even across uniform draws.
+// Multiply and reject the short interval at the bottom, just as in NumPy's bounded uint32 draw.
+fn index(mut s: Stream, bits: [u64], n: u64) -> Option<u64> {
+    // Even a saved half still needs a following full draw for the arc height.
+    if s.pos >= bits.len() { return .None }
+    if n == 1 { return .Some(0) }
+    loop {
+        let x: u64 = 0
+        if s.spare is .Some(high) {
+            s.spare = .None
+            x = high
+        } else {
+            if s.pos + 1 >= bits.len() { return .None }
+            x = bits[s.pos] & 4294967295
+            s.spare = .Some(bits[s.pos] >> 32)
+            s.pos += 1
+        }
+        let product = x * n
+        if (product & 4294967295) >= 4294967296 % n { return .Some(product >> 32) }
+    }
+}
+
+fn retry(p: Path, r: [f64], points: [f64], bits: [u64], mut s: Stream, trial: u64) -> Option<Path> {
+    let q = p
+    let k = trial.to_f64()
+    if r[14] == 0.0 {
+        let flat = std.f64.min(p.ay, p.by)
+        q.top = flat - (flat - p.top) * std.f64.max(0.02, 1.0 - k / 40.0)
+    } else if r[14] == 2.0 {
+        q.bx = p.bx + uniform(mut s, bits, -0.3, 0.3) * r[16]
+        q.side = uniform(mut s, bits, std.f64.max(0.42, 1.0 - 0.02 * k), 1.0)
+        q.top = p.by - uniform(mut s, bits, 30.0, std.f64.max(50.0, 170.0 - 2.0 * k))
+    } else if r[18] > 0.0 {
+        let .Some(i) = index(mut s, bits, r[18].to_u64()) else { return .None }
+        let j = 2 * (r[17].to_u64() + i)
+        q.ax = points[j]
+        q.ay = points[j + 1]
+        q.top = std.f64.min(q.ay, p.by) - uniform(mut s, bits, 4.0, std.f64.max(20.0, 200.0 - 3.0 * k))
+    } else if trial < 40 {
+        q.ax = p.bx + uniform(mut s, bits, -1.0, 1.0) * (200.0 + 30.0 * k)
+        q.ay = -260.0
+        q.top = -260.0
+    } else {
+        let side = if (p.bx < r[15]) == (trial % 4 > 0) { -1.0 } else { 1.0 }
+        q.ax = r[15] + side * 1130.0
+        q.ay = uniform(mut s, bits, 600.0, 780.0)
+        q.top = std.f64.min(q.ay, p.by) - uniform(mut s, bits, 4.0, 130.0)
+    }
+    .Some(q)
+}
+
+fn clip(x: f64) -> f64 { std.f64.min(1.0, std.f64.max(0.0, x)) }
+
+fn clear(p: Path, r: [f64], cam: [f64], times: [f64], boxes: [f64], mut budget: u64) -> Option<bool> needs { rushes_kernels.layout.Math, rushes_kernels.broll.Math } {
+    let up = std.f64.sqrt(std.f64.max(1.0, p.ay - p.top))
+    let down = std.f64.sqrt(std.f64.max(1.0, p.by - p.top))
+    let rise = up / (up + down)
+    let frames = cam.len() / 3
+    let end = std.num.min(frames, r[1].to_u64())
+    for i in r[0].to_u64()..end {
+        if budget < times.len() + 1 { return .None }
+        budget -= times.len() + 1
+        let t = i.to_f64() / 2.0
+        let u = clip((t - r[2]) / r[3])
+        let v = if u > rise { (u - rise) / (1.0 - rise) } else { (rise - u) / rise }
+        let foot = p.top + ((if u > rise { p.by } else { p.ay }) - p.top) * (v * v) - (if t > r[2] + r[3] { 16.0 } else { 0.0 })
+        let side = if r[12] == 1.0 { u * u * u * (u * (6.0 * u - 15.0) + 10.0) }
+            else if p.side == 1.0 { u } else { rushes_kernels.layout.Math.power(u, p.side) }
+        let size = r[9] + (r[10] - r[9]) * (1.0 - rushes_kernels.layout.Math.power(1.0 - clip(u * r[11]), 3.0))
+        let z = 1.0 + (cam[frames + i] - 1.0)
+        let x = 960.0 + (p.ax + (p.bx - p.ax) * side - cam[i]) * z
+        let y = 594.0 + (foot - 0.40 * size - 594.0) * z - cam[2 * frames + i]
+        let radius = size * z * r[13] + 10.0
+        for w in 0..times.len() / 2 {
+            if t < times[w * 2] || t > times[w * 2 + 1] { continue }
+            let j = 4 * w * frames + i
+            let dx = x - std.f64.min(boxes[j + 2 * frames], std.f64.max(x, boxes[j]))
+            let dy = y - std.f64.min(boxes[j + 3 * frames], std.f64.max(y, boxes[j + frames]))
+            if std.f64.abs(dx) > radius + 0.0000001 || std.f64.abs(dy) > radius + 0.0000001 { continue }
+            let dist = rushes_kernels.broll.Math.hypot(dx, dy)
+            // Vector powers and the system hypot can differ by a few last bits.
+            if std.f64.abs(dist - radius) < 0.0000001 {
+                if dx != 0.0 && dy != 0.0 { return .None }
+                if p.side != 1.0 || (r[9] != r[10] && u * r[11] > 0.0 && u * r[11] < 1.0) { return .None }
+            }
+            if dist < radius { return .Some(false) }
+        }
+    }
+    .Some(true)
+}
+
+/// Each row gives frame bounds, clock, endpoints, apex, sizes, growth, glide, reach, retry kind,
+/// centre, vessel half-width, source offset and count, and sideways exponent.
+pub fn search(rows: [f64], cam: [f64], times: [f64], boxes: [f64], points: [f64], draws: [u64], mut out: [i64]) -> bool needs { rushes_kernels.layout.Math, rushes_kernels.broll.Math } {
+    let n = out.len()
+    let frames = cam.len() / 3
+    if n > 4096 || rows.len() != n * 20 || draws.len() != n * 480 || frames > 200000 || cam.len() != 3 * frames { return false }
+    if times.len() > 2048 || times.len() % 2 != 0 || boxes.len() != times.len() * 2 * frames || boxes.len() > 16000000 { return false }
+    if points.len() % 2 != 0 || points.len() > 2000000 { return false }
+    for v in rows { if !std.f64.is_finite(v) || std.f64.abs(v) > 1000000000.0 { return false } }
+    for v in cam { if !std.f64.is_finite(v) { return false } }
+    for v in points { if !std.f64.is_finite(v) { return false } }
+    for v in times { if !std.f64.is_finite(v) { return false } }
+    for v in boxes { if !std.f64.is_finite(v) { return false } }
+    let budget: u64 = 100000000
+    for i in 0..n {
+        let r = rows[20 * i..20 * i + 20]
+        if r[0] < 0.0 || r[1] < 0.0 || r[3] <= 0.0 || r[17] < 0.0 || r[18] < 0.0 || r[19] <= 0.0 { return false }
+        if r[17] + r[18] > (points.len() / 2).to_f64() || std.f64.floor(r[18]) != r[18] { return false }
+        let bits = draws[480 * i..480 * i + 480]
+        let stream = Stream {}
+        let p = Path { ax: r[4], ay: r[5], bx: r[6], by: r[7], top: r[8], side: r[19] }
+        let q = p
+        out[i] = 160
+        for k in 0..160 {
+            let .Some(ok) = clear(q, r, cam, times, boxes, mut budget) else { return false }
+            if ok {
+                out[i] = k.to_i64()
+                break
+            }
+            let .Some(next) = retry(p, r, points, bits, mut stream, k) else { return false }
+            q = next
+        }
+    }
+    true
+}

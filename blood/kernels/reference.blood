@@ -1,0 +1,85 @@
+/// Flat paper colours on all the reference previews. Each channel is one of 22 ordered bins.
+namespace rushes_kernels.reference
+
+const PIXELS: u64 = 5184
+
+@inline
+fn code(pic: [u8], i: u64) -> u64 {
+    (pic[i].to_u64() / 12 * 22 + pic[i+1].to_u64() / 12) * 22 + pic[i+2].to_u64() / 12
+}
+
+// Twice the median keeps half levels exact for the distance test.
+fn middle(hist: [u64], n: u64) -> u64 {
+    let count: u64 = 0
+    let lower: u64 = 0
+    for c in 0..hist.len() {
+        if count <= (n - 1) / 2 { lower = c }
+        count += hist[c]
+        if count > n / 2 { return lower + c }
+    }
+    0
+}
+
+@inline
+fn close(v: u8, c: u64) -> bool {
+    let x = v.to_u64() * 2
+    x <= c + 18 && c <= x + 18
+}
+
+/// Three doubled levels or three negative values for a filmed picture.
+pub fn colours(pics: [u8], mut out: [i64]) -> bool {
+    let n = pics.len() / (PIXELS * 3)
+    if n > 4096 || n * PIXELS * 3 != pics.len() || n * 3 != out.len() { return false }
+    let bins = Vec.filled(10648, 0u64)
+    for k in 0..n {
+        let pic = pics[k * PIXELS * 3..(k + 1) * PIXELS * 3]
+        let dst = k * 3
+        for c in 0..3 { out[dst+c] = -1 }
+        for i in 0..PIXELS { bins[code(pic, 3*i)] += 1 }
+        let best: u64 = 0
+        let count: u64 = 0
+        for i in 0..bins.len() {
+            if bins[i] > count {
+                best = i
+                count = bins[i]
+            }
+        }
+        // Only neighbours of the winning bin can lie within nine levels of its median.
+        // 3215 is the first count at 62 percent of a 96 by 54 preview.
+        let possible: u64 = 0
+        if count * 27 >= 3215 {
+            let red = best / 484
+            let green = best / 22 % 22
+            let blue = best % 22
+            for a in red.saturating_sub(1)..std.num.min(22, red + 2) {
+                for b in green.saturating_sub(1)..std.num.min(22, green + 2) {
+                    for c in blue.saturating_sub(1)..std.num.min(22, blue + 2) {
+                        possible += bins[a * 484 + b * 22 + c]
+                    }
+                }
+            }
+        }
+        for i in 0..bins.len() { bins[i] = 0 }
+        if possible < 3215 { continue }
+        let hist = Vec.filled(768, 0u64)
+        for i in 0..PIXELS {
+            if code(pic, 3*i) == best {
+                for c in 0..3 { hist[256*c + pic[3*i+c].to_u64()] += 1 }
+            }
+        }
+        let r = middle(hist.view_of()[0..256], count)
+        let g = middle(hist.view_of()[256..512], count)
+        let b = middle(hist.view_of()[512..768], count)
+        if r < 12 && g < 12 && b < 12 { continue }
+        let near: u64 = 0
+        for i in 0..PIXELS {
+            if close(pic[3*i], r) && close(pic[3*i+1], g) && close(pic[3*i+2], b) { near += 1 }
+        }
+        if near >= 3215 {
+            out[dst] = r.to_i64()
+            out[dst+1] = g.to_i64()
+            out[dst+2] = b.to_i64()
+        }
+    }
+    true
+}

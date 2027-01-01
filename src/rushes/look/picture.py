@@ -38,40 +38,80 @@ def soft(pic: np.ndarray) -> float | None:
     return float((4.0 / max(1e-3, (steep[0] / steep[1]) ** 2 - 1)) ** 0.5)  # a blur of 2 px flattens a sharp edge most
 
 
+def _near(pic: np.ndarray, colour: np.ndarray, reach: int) -> int:
+    """Count pixels within reach in all channels. Median colours can be half levels."""
+    return cv2.countNonZero(cv2.inRange(pic, np.ceil(colour - reach), np.floor(colour + reach)))
+
+
 def flat_colour(pic: np.ndarray) -> Rgb | None:
     """The one colour most of a drawn picture is in; None for a filmed one."""
-    few = cv2.resize(pic, (96, 54), interpolation=cv2.INTER_AREA).reshape(-1, 3)
+    return _flat(cv2.resize(pic, (96, 54), interpolation=cv2.INTER_AREA))
+
+
+def _flat(small: np.ndarray) -> Rgb | None:
+    few = small.reshape(-1, 3)
+    # 22 bins per channel in the same lexicographic order as the original decimal codes.
     keys = (few // 12).astype(np.int32)
-    code = keys[:, 0] * 10000 + keys[:, 1] * 100 + keys[:, 2]
-    colour = np.median(few[code == np.bincount(code).argmax()], axis=0)
-    near = np.abs(few.astype(np.int16) - colour).max(axis=1) <= 9
-    if near.mean() < DRAWN or colour.max() < 6:
+    code = (keys[:, 0] * 22 + keys[:, 1]) * 22 + keys[:, 2]
+    counts = np.bincount(code)
+    best = counts.argmax()
+    # A range of 19 levels intersects at most three bins on each axis.
+    if counts[best] * 27 / len(few) < DRAWN:
+        return None
+    colour = np.median(few[code == best], axis=0)
+    if colour.max() < 6 or _near(small, colour, 9) / len(few) < DRAWN:
         return None
     return float(colour[0]), float(colour[1]), float(colour[2])
+
+
+def _histogram(edge: np.ndarray) -> np.ndarray:
+    return np.array([np.bincount(c, minlength=256) for c in edge.T])
+
+
+def _median(hist: np.ndarray) -> np.ndarray:
+    counts = hist.cumsum(axis=1)
+    size = counts[0, -1]
+    return ((counts > size // 2).argmax(axis=1) + (counts > (size - 1) // 2).argmax(axis=1)) / 2
 
 
 def frame_of(pics: list[np.ndarray]) -> dict[str, Any]:
     """``{across, down, colour, told}``: the share of the height (at top and bottom) and of the width (at the sides) that a frame
     of one colour takes on each edge, and whether anybody could tell it from the picture itself."""
     h, w = pics[0].shape[:2]
-    corner = np.median(np.concatenate([p[:2].reshape(-1, 3) for p in pics] + [p[:, :2].reshape(-1, 3) for p in pics]), axis=0)
+    top = np.concatenate([p[:2].reshape(-1, 3) for p in pics])
+    side = np.concatenate([p[:, :2].reshape(-1, 3) for p in pics])
+    # The farthest colour from either median lies at a channel minimum or maximum.
+    low, high = pics[0].copy(), pics[0].copy()
+    for p in pics[1:]:
+        np.minimum(low, p, out=low)
+        np.maximum(high, p, out=high)
+    corner = None
     got: dict[str, float] = {}
-    for name, turned in (("across", False), ("down", True)):
-        best, hue = 0.0, corner
-        edge = np.concatenate([p[:, :2].reshape(-1, 3) if turned else p[:2].reshape(-1, 3) for p in pics])
-        hue = np.median(edge, axis=0)
-        off = np.max([np.abs(p.astype(np.int16) - hue).max(axis=2) for p in pics], axis=0)
-        off = off.T if turned else off
+    edges = [_histogram(edge) for edge in (top, side)]
+    for name, hist in zip(("across", "down"), edges):
+        best = 0.0
+        hue = _median(hist)
+        off = np.maximum.reduce(
+            [np.maximum(c - a, b - c) for c, a, b in zip(hue, low.transpose(2, 0, 1), high.transpose(2, 0, 1))]
+        )
+        if name == "down":
+            off = off.T
+        if not (np.percentile(off[[0, -1]], 97, axis=1) <= 16).all():
+            got[name] = 0.0
+            continue
         plain = np.percentile(off, 97, axis=1) <= 16
-        if plain[0] and plain[-1] and not plain.all() and _straight(off, plain):
+        if not plain.all() and _straight(off, plain):
             best = min(int(np.argmin(plain)), int(np.argmin(plain[::-1]))) / len(plain)
         got[name] = round(best, 3) if best >= 0.02 else 0.0
         if got[name]:
             corner = hue
+    if corner is None:
+        corner = _median(edges[0] + edges[1])
     y, x = round(got["across"] * h), round(got["down"] * w)
     inside = [p[y : h - y, x : w - x] for p in pics]
+    lo, hi = np.ceil(corner - 16), np.floor(corner + 16)
     # where most of the picture has the frame's colour too, nobody can tell where one ends
-    same = float(np.mean([(np.abs(p.astype(np.int16) - corner).max(axis=2) <= 16).mean() for p in inside]))
+    same = float(np.mean([cv2.countNonZero(cv2.inRange(p, lo, hi)) / (p.shape[0] * p.shape[1]) for p in inside]))
     told = same < 0.4
     return {**(got if told else {"across": 0.0, "down": 0.0}), "colour": tuple(float(c) for c in corner), "told": told}
 
@@ -87,23 +127,21 @@ def split_of(pics: list[np.ndarray], frame: dict[str, Any]) -> tuple[str, float]
     h, w = pics[0].shape[:2]
     y, x = round(frame["across"] * h), round(frame["down"] * w)
     best = ("", 0.0)
-    for how, turned in (("side by side", False), ("one over the other", True)):
-        lines, tips = [], []
-        for p in pics:
-            g = cv2.cvtColor(p[y : h - y, x : w - x], cv2.COLOR_RGB2GRAY).astype(np.int16)
-            g = g.T if turned else g
-            step = np.abs(g[:, 2:] - g[:, :-2]) > 12
-            lines.append(step.mean(axis=0))
-            k = max(1, len(step) // 8)
-            tips.append((step[:k].mean(axis=0), step[-k:].mean(axis=0)))
-        a = np.array(lines)
-        n = a.shape[1]
-        mid = a[:, n // 4 : n - n // 4]
-        reach = [np.array([t[q] for t in tips])[:, n // 4 : n - n // 4] for q in (0, 1)]
+    grey = np.empty((len(pics), h - 2 * y, w - 2 * x), np.uint8)
+    for p, dst in zip(pics, grey):
+        cv2.cvtColor(p[y : h - y, x : w - x], cv2.COLOR_RGB2GRAY, dst=dst)
+    for how, g in (("side by side", grey), ("one over the other", grey.swapaxes(1, 2))):
+        n = g.shape[2] - 2
+        a, b = n // 4, n - n // 4
+        step = np.abs(np.subtract(g[:, :, a + 2 : b + 2], g[:, :, a:b], dtype=np.int16)) > 12
+        k = max(1, g.shape[1] // 8)
+        mid = step.mean(axis=1)
         here = np.maximum(mid[:, :-1], mid[:, 1:])
         at = int(np.median(here, axis=0).argmax())
         around = np.concatenate([mid[:, max(0, at - 8) : max(0, at - 3)], mid[:, at + 5 : at + 10]], axis=1)
-        ends = [np.maximum(e[:, :-1], e[:, 1:])[:, at] for e in reach]  # it goes from edge to edge, as no box of words does
+        # Test only the winning pair of columns at the two ends of the line.
+        pair = step[:, :, at : at + 2]
+        ends = [tip.mean(axis=1).max(axis=1) for tip in (pair[:, :k], pair[:, -k:])]
         clear = (
             (np.minimum(*ends) >= 0.35)
             & (here[:, at] >= 0.62)

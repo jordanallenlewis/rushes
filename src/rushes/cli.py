@@ -3116,7 +3116,7 @@ def _look_match(take: Path, prof: Any, out: str | None) -> dict:
     master = _outdir(take, prof.name, out) / "out" / "master.mp4"
     if not master.is_file():
         raise RushesError("usage", "there is no finished video to compare yet", fix=f"rushes run {take.name} --taste {prof.name}")
-    return match.compare(look["reading"], read.read(master), look["kept"])
+    return match.compare(look["reading"], read.read(master, _check=True), look["kept"])
 
 
 def cmd_style_match(args: argparse.Namespace) -> int:
