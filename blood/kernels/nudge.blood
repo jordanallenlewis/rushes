@@ -1,0 +1,130 @@
+/// Approved storyboard edges. Preserve insertion order between DP layers, even on equal costs.
+namespace rushes_kernels.highlights
+
+struct Path { at: i64, cost: f64, changes: Vec<i64> }
+
+fn less(a: Path, b: Path) -> bool {
+    if a.cost != b.cost { return a.cost < b.cost }
+    for i in 0..a.changes.len() {
+        if a.changes[i] != b.changes[i] { return a.changes[i] < b.changes[i] }
+    }
+    false
+}
+
+// CPython's eight-slot set, initially {0}. A fifth key would resize the set.
+// Frame deltas are much smaller than the modulus of a Python integer hash.
+fn deltas(frames: [i64], end: i64, lo: i64, hi: i64) -> Vec<i64> fails { std.json.Bad } {
+    let slots = Vec.filled(8, std.i64.MAX)
+    slots[0] = 0
+    let size: u64 = 1
+    for f in frames {
+        let d = f - end
+        if d < lo || d > hi || d == 0 { continue }
+        let hash = if d > 0 { d.to_u64() } else { std.u64.MAX - (std.num.max(2i64, -d) - 1).to_u64() }
+        let i = hash % 8
+        while slots[i] != std.i64.MAX && slots[i] != d {
+            hash = hash >> 5
+            i = (5 * i + 1 + hash) % 8
+        }
+        if slots[i] == d { continue }
+        if size == 4 { fail rushes_kernels.words.bad() }
+        slots[i] = d
+        size += 1
+    }
+    [x for x in slots if x != std.i64.MAX]
+}
+
+fn walls(i: u64, spans: [Span], blocked: [Span], ends: [f64], fps: f64) -> (i64, i64) {
+    let x = spans[i]
+    let before: f64 = -1.0e30
+    let after: f64 = 1.0e30
+    for j in 0..spans.len() + blocked.len() {
+        if i == j { continue }
+        let wall = if j < spans.len() { spans[j] } else { blocked[j - spans.len()] }
+        if wall.a >= x.b - 0.000001 { after = std.num.min(after, wall.a) }
+        if wall.b <= x.a + 0.000001 { before = std.num.max(before, wall.b) }
+    }
+    for y in ends {
+        if y >= x.b - 0.000001 { after = std.num.min(after, y) }
+        if y <= x.a + 0.000001 { before = std.num.max(before, y) }
+    }
+    if after > 1.0e20 { after = x.b }
+    if before < -1.0e20 { before = x.a }
+    (std.f64.floor((x.a - before) * fps + 0.001).to_i64(), std.f64.floor((after - x.b) * fps + 0.001).to_i64())
+}
+
+pub fn nudge(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad } {
+    if json.len() > 16777216 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let g = grid(mut r)?
+    let reach = time(mut r)?
+    let spans = intervals(mut r)?
+    let blocked = intervals(mut r)?
+    let ends = times(mut r)?
+    if reach < 0.0 || spans.len() > 2000 || g.times.is_empty() { fail rushes_kernels.words.bad() }
+    let beat = Map.new<i64, u64>()
+    for j in 0..g.frames.len() {
+        let at = g.frames[j]
+        if beat.lookup(at) is .None { beat.insert(at, j) }
+    }
+    let best = [Path { at: 0, cost: 0.0, changes: [] }].to_vec()
+    let lengths: Vec<i64> = []
+    let space: Vec<i64> = []
+    let work: u64 = 0
+    r.array()?
+    for i in 0..spans.len() {
+        if !r.next()? { fail rushes_kernels.words.bad() }
+        let share = r.p.read_u64()?
+        let length = std.num.max(1i64, std.f64.round_ties_even((spans[i].b - spans[i].a) * g.fps).to_i64())
+        let (before, after) = walls(i, spans, blocked, ends, g.fps)
+        lengths.push(length)
+        space.push(after)
+        let limit = if share == 0 { 0i64 } else {
+            std.f64.floor(std.num.min(reach / share.to_f64(), length.to_f64() / g.fps / 4.0) * g.fps - 0.000001).to_i64()
+        }
+        let rows: Vec<Path> = []
+        let by_frame = Map.new<i64, u64>()
+        work += best.len() * (g.frames.len() + i * 4 + 1) + ends.len() + blocked.len()
+        if work > 80000000 { fail rushes_kernels.words.bad() }
+        for p in best {
+            let end = p.at + length
+            for d in deltas(g.frames, end, -limit, std.num.min(limit, before + after))? {
+                let at = end + d
+                let penalty: f64 = 1.0
+                if beat.lookup(at) is .Some(j) { penalty = if g.down[j] { 0.0 } else { 0.1 } }
+                let cost = p.cost + penalty + 0.2 * std.f64.abs(d.to_f64()) / std.num.max(1i64, limit).to_f64()
+                let k = rows.len()
+                if by_frame.lookup(at) is .Some(index) {
+                    if cost >= rows[index].cost { continue }
+                    k = index
+                } else { by_frame.insert(at, k) }
+                let changes = p.changes.clone()
+                changes.push(d)
+                let row = Path { at, cost, changes }
+                if k == rows.len() { rows.push(row) } else { rows[k] = row }
+            }
+        }
+        best = rows
+    }
+    if r.next()? { fail rushes_kernels.words.bad() }
+    r.end()?
+    if !r.p.at_end() { fail rushes_kernels.words.bad() }
+    let winner: u64 = 0
+    for k in 1..best.len() { if less(best[k], best[winner]) { winner = k } }
+    let out = std.bytes.Bytes.with_capacity(128)
+    out.push_str("[${g.frames[0]},[")
+    let pos: i64 = 0
+    for i in 0..spans.len() {
+        if i > 0 { out.push_byte(',') }
+        let d = best[winner].changes[i]
+        pos += lengths[i] + d
+        let later = std.num.min(d, space[i])
+        out.push_str("[$d,$later,${lengths[i]},$pos,")
+        if beat.lookup(pos) is .Some(j) { out.push_u64(j) } else { out.push_str("null") }
+        out.push_byte(']')
+    }
+    let last = for j in 0..g.frames.len() { if g.frames[j] >= pos { break j } } else { g.frames.len() - 1 }
+    out.push_str("],$last]")
+    out
+}

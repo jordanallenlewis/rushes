@@ -1,0 +1,85 @@
+/// Checked titles in input order. Return the ranking, reason bits, lead length and tag positions.
+namespace rushes_kernels.planning
+
+@derive(Copy)
+struct Title { i: u64, score: f64, reasons: u64 }
+
+pub fn packaging(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad } {
+    if json.len() > 16777216 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let limit = r.count()?
+    let kw = list(mut r)?
+    let titles: Vec<Title> = []
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let size = r.count()?
+        let words = rushes_kernels.words.normalized(r.string()?)?
+        let question = r.flag()?
+        let caps = r.count()?
+        let weak = r.flag()?
+        r.end()?
+        let score: f64 = 1.0
+        let reasons: u64 = 0
+        if size > limit {
+            score = 0.0
+            reasons = 32
+        } else {
+            if size < 40 || size > 70 {
+                score *= if size >= 25 && size <= 85 { 0.85 } else { 0.7 }
+                reasons |= 1
+            }
+            let hit = for word in words { if kw.contains(word) { break true } } else { false }
+            if hit {
+                score *= 1.1
+                reasons |= 2
+            }
+            if question {
+                score *= 0.85
+                reasons |= 4
+            }
+            if caps >= 2 {
+                score *= 0.7
+                reasons |= 8
+            }
+            if weak {
+                score *= 0.8
+                reasons |= 16
+            }
+        }
+        let i = titles.len()
+        titles.push(Title { i, score: rushes_kernels.python.round3(score), reasons })
+    }
+    rushes_kernels.stable.descending(mut titles, { a, b => rushes_kernels.stable.compare(a.score, b.score) })
+    let out = std.bytes.Bytes.with_capacity(256)
+    out.push_str("[[")
+    for t in titles {
+        if out.len() > 2 { out.push_byte(',') }
+        out.push_str("[${t.i},${t.reasons},")
+        rushes_kernels.text.number(mut out, t.score)
+        out.push_byte(']')
+    }
+    let lead = if r.flag()? { 0u64 } else { std.num.min(r.count()?, 300u64) }
+    out.push_str("],$lead,[")
+    let seen = Set.new<str>()
+    let length: u64 = 0
+    let i: u64 = 0
+    r.array()?
+    while r.next()? {
+        let tag = r.p.read_str()?
+        if length <= 480 && seen.len() < 15 && !seen.contains(tag) {
+            length += rushes_kernels.letters.of(tag).len() + 1
+            if length <= 480 {
+                if !seen.is_empty() { out.push_byte(',') }
+                out.push_u64(i)
+                seen.insert(tag)
+            }
+        }
+        i += 1
+    }
+    r.end()?
+    if !r.p.at_end() { fail rushes_kernels.words.bad() }
+    out.push_str("]]")
+    out
+}

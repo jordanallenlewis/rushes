@@ -1,0 +1,280 @@
+/// All attempts on the same grid, including the shot search for each revised target.
+namespace rushes_kernels.highlights
+
+struct Grid { fps: f64, fused: bool = false, times: Vec<f64> = [], down: Vec<bool> = [], frames: Vec<i64> = [], period: f64 = 0.0 }
+
+fn grid(mut r: rushes_kernels.words.Reader) -> Grid fails { std.json.Bad } {
+    let fps = time(mut r)?
+    if fps < 0.01 || fps > 1000.0 { fail rushes_kernels.words.bad() }
+    let g = Grid { fps }
+    let diffs: Vec<f64> = []
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let t = time(mut r)?
+        if t < 0.0 || g.times.len() >= 50000 { fail rushes_kernels.words.bad() }
+        if !g.times.is_empty() {
+            let d = t - g.times[g.times.len() - 1]
+            if d < 0.0 { fail rushes_kernels.words.bad() }
+            diffs.push(d)
+        }
+        g.times.push(t)
+        g.frames.push(std.f64.floor(t * fps + 0.5).to_i64())
+        g.down.push(r.flag()?)
+        r.end()?
+    }
+    if !diffs.is_empty() {
+        diffs.sort_by { a, b => rushes_kernels.stable.compare(a, b) }
+        g.period = (diffs[diffs.len() / 2] + diffs[(diffs.len() - 1) / 2]) / 2.0
+    }
+    g
+}
+
+struct Room {
+    a: f64, b: f64, low: f64, high: f64, first: i64 = -1, scene: i64 = -1
+    named: bool = false, left: f64, right: f64
+}
+@derive(Copy)
+struct Place { a: i64, score: f64 = 0.0 }
+struct Able {
+    lo: i64, hi: i64, first: i64, end: i64, want: f64, centre: f64, scene: i64, named: bool
+    memo: Map<i64, Place>
+}
+
+fn room(t: Take, p: Shot, spans: [Span], fps: f64) -> Room fails { std.json.Bad } {
+    let i = std.num.min(step(p.a), t.worth.len() - 1)
+    let j = std.num.min(t.worth.len(), std.num.max(i + 1, until(p.b)))
+    let k = i
+    for x in i + 1..j { if t.worth[x] > t.worth[k] { k = x } }
+    let peak = std.num.min(p.b, std.num.max(p.a, (k.to_f64() + 0.5) * 0.25))
+    let row = Room { a: p.a, b: p.b, low: p.a, high: p.b, left: peak, right: peak }
+    for x in t.named {
+        let a = std.num.max(x.a, p.a)
+        let b = std.num.min(x.b, p.b)
+        if b <= a { continue }
+        row.left = if row.named { std.num.min(row.left, a) } else { a }
+        row.right = if row.named { std.num.max(row.right, b) } else { b }
+        row.named = true
+    }
+    for n in 0..spans.len() {
+        if std.num.min(p.b, spans[n].b) - std.num.max(p.a, spans[n].a) <= 0.5 / fps { continue }
+        if row.first < 0 {
+            row.first = n.to_i64()
+            row.low = std.num.min(p.a, spans[n].a)
+        }
+        row.high = std.num.max(p.b, spans[n].b)
+        row.scene = n.to_i64()
+    }
+    for x in t.blocked {
+        if x.b <= p.a + 0.5 / fps { row.low = std.num.max(row.low, x.b) }
+        else if x.a >= p.b - 0.5 / fps { row.high = std.num.min(row.high, x.a) }
+    }
+    if row.high * fps > 8000000.0 || row.low * fps > 8000000.0 { fail rushes_kernels.words.bad() }
+    row
+}
+
+fn divide(a: Room, b: Room) -> Span {
+    let middle = (a.b + b.a) / 2.0
+    if a.scene >= 0 && a.scene == b.first {
+        let left = if a.named { a.right } else { a.right + 0.25 }
+        let right = if b.named { b.left } else { b.left - 0.25 }
+        if right - left > 1.0 {
+            let start = std.num.min(std.num.max(middle - 0.5, left), right - 1.0)
+            return Span { a: start, b: start + 1.0 }
+        }
+        if right > left { return Span { a: left, b: right } }
+    }
+    Span { a: middle, b: middle }
+}
+
+fn rooms(t: Take, shots: [Shot], fps: f64) -> Vec<Able> fails { std.json.Bad } {
+    let spans = scene_spans(t.duration, t.scenes, t.joins, fps)
+    let rows: Vec<Room> = []
+    for p in shots { rows.push(room(t, p, spans, fps)?) }
+    for k in 1..rows.len() {
+        let s = divide(rows[k - 1], rows[k])
+        rows[k - 1].high = std.num.min(rows[k - 1].high, s.a)
+        rows[k].low = std.num.max(rows[k].low, s.b)
+    }
+    let out: Vec<Able> = []
+    let previous: i64 = 0
+    for row in rows {
+        let lo = std.num.max(previous, std.f64.ceil(row.low * fps - 0.0001).to_i64())
+        let hi = std.num.max(lo, std.f64.floor(row.high * fps + 0.0001).to_i64())
+        previous = hi
+        let first = std.num.min(std.num.max(lo, std.f64.floor(row.left * fps).to_i64()), hi - 1)
+        let end = first + 1
+        if row.named {
+            first = std.num.max(lo, std.f64.round_ties_even(row.left * fps).to_i64())
+            end = std.num.min(hi, std.f64.round_ties_even(row.right * fps).to_i64())
+        }
+        out.push(Able { lo, hi, first, end, want: row.b - row.a, centre: (row.a + row.b) / 2.0 * fps,
+            scene: row.scene, named: row.named, memo: Map.new<i64, Place>() })
+    }
+    out
+}
+
+fn place(mut shot: Able, length: i64, total: [f64], edges: [bool], fps: f64, fused: bool, mut work: u64) -> Place fails { std.json.Bad } {
+    if shot.memo.lookup(length) is .Some(p) { return p }
+    if length <= 0 { fail rushes_kernels.words.bad() }
+    let lo = std.num.max(shot.lo, shot.end - length)
+    let hi = std.num.min(shot.hi - length, shot.first)
+    let result = Place { a: -1 }
+    let best: f64 = -1.0e30
+    let middle = shot.centre - length.to_f64() / 2.0
+    if lo <= hi {
+        work += (hi - lo + 1).to_u64()
+        if work > 100000000 { fail rushes_kernels.words.bad() }
+        for a in lo..hi + 1 {
+            if edges[a.to_u64()] || edges[(a + length).to_u64()] { continue }
+            let x = rushes_kernels.statistics.cumulative(total, (a + length).to_f64() / fps, fused)
+            let y = rushes_kernels.statistics.cumulative(total, a.to_f64() / fps, fused)
+            let mean = (x - y) * fps / length.to_f64()
+            let score = mean - 0.01 * std.f64.abs(a.to_f64() - middle) / fps
+            if score > best {
+                best = score
+                result = Place { a, score: mean }
+            }
+        }
+    }
+    shot.memo.insert(length, result)
+    result
+}
+
+@derive(Copy)
+struct Back { cost: f64 = 1.0e80, prev: u64 = 0, a: i64 = -1 }
+@derive(Copy)
+struct Used { at: u64, first: i64, scene: i64 }
+struct Fit { used: Vec<Used>, end: f64, skipped: u64 }
+
+fn fit(t: Take, g: Grid, shots: [Shot], mut work: u64) -> Option<Fit> needs { rushes_kernels.layout.Math } fails { std.json.Bad } {
+    if shots.is_empty() || g.times.len() < 2 { return .None }
+    let fps = g.fps
+    let period = g.period
+    if period < 0.000001 { fail rushes_kernels.words.bad() }
+    let bar = 4.0 * period
+    let last = for i in 0..g.times.len() { if g.times[i] > t.target + 2.0 * bar { break i } } else { g.times.len() }
+    if last < 2 || last * (shots.len() + 1) > 4000000 { fail rushes_kernels.words.bad() }
+    let rows = rooms(t, shots, fps)?
+    let end = rows[rows.len() - 1].hi + 2
+    if end > 8000002 { fail rushes_kernels.words.bad() }
+    let edges = Vec.filled(end.to_u64() + 1, false)
+    for s in t.edges {
+        let a = std.num.max(0i64, std.f64.floor(s.a * fps + 1.0).to_i64())
+        let b = std.num.max(0i64, std.num.min(end, std.f64.ceil(s.b * fps - 1.0).to_i64()))
+        for i in a..b + 1 { edges[i.to_u64()] = true }
+    }
+    let total: Vec<f64> = [0.0]
+    let acc = 0.0
+    for v in t.worth {
+        acc += v
+        total.push(acc * 0.25)
+    }
+    let back = Vec.filled(last * (rows.len() + 1), Back {})
+    back[0].cost = 0.0
+    let tol = 0.5 / fps + 0.004
+    for k in 0..rows.len() {
+        let want = rows[k].want
+        let named = rows[k].named
+        let extra = if named || want > t.hi + tol { 2.0 * period } else { 0.0 }
+        let most = std.num.max(t.hi, want + extra)
+        let penalty: f64 = if k + 1 < rows.len() && rows[k].scene != rows[k + 1].scene { 1.0 } else { 0.3 }
+        let len = std.num.min(want, (rows[k].hi - rows[k].lo).to_f64() / fps)
+        let usual = place(mut rows[k], std.num.max(1i64, std.f64.round_ties_even(len * fps).to_i64()), total, edges, fps, g.fused, mut work)?
+        let start = (k + 1) * last
+        for j in 0..last {
+            let cost = back[k * last + j].cost
+            if cost >= 1.0e80 { continue }
+            if !named && cost + 4.0 < back[start + j].cost {
+                back[start + j] = Back { cost: cost + 4.0, prev: j }
+            }
+            for i in j + 1..last {
+                work += 1
+                if work > 100000000 { fail rushes_kernels.words.bad() }
+                let secs = g.times[i] - g.times[j]
+                if secs < t.lo - tol { continue }
+                if secs > most + tol { break }
+                let p = place(mut rows[k], g.frames[i] - g.frames[j], total, edges, fps, g.fused, mut work)?
+                if p.a < 0 { continue }
+                let c = cost + 0.12 * rushes_kernels.layout.Math.power((secs - want) / period, 2.0)
+                if !g.down[i] { c += penalty }
+                if usual.a >= 0 { c += std.num.max(0.0, usual.score - p.score) }
+                if c < back[start + i].cost { back[start + i] = Back { cost: c, prev: j, a: p.a } }
+            }
+        }
+    }
+    let best: f64 = 1.0e80
+    let j: u64 = 0
+    for i in 1..last {
+        let off = std.f64.abs(g.times[i] - t.target) / bar
+        let ending: f64 = if g.down[i] { 0.0 } else { 2.0 }
+        ending += if off <= 1.0 { 0.5 * rushes_kernels.layout.Math.power(off, 2.0) } else { 50.0 + 10.0 * off }
+        let cost = back[rows.len() * last + i].cost + ending
+        if cost < best {
+            best = cost
+            j = i
+        }
+    }
+    if j == 0 { return .None }
+    let stop = g.times[j]
+    let used: Vec<Used> = []
+    let k = rows.len()
+    while k > 0 {
+        let prev = back[k * last + j]
+        k -= 1
+        if prev.a >= 0 { used.push(Used { at: j, first: prev.a, scene: rows[k].scene }) }
+        j = prev.prev
+    }
+    used.reverse()
+    let skipped = shots.len() - used.len()
+    .Some(Fit { used, end: stop, skipped })
+}
+
+pub fn edits(json: [u8], samples: [f64]) -> std.bytes.Bytes needs { rushes_kernels.layout.Math } fails { std.json.Bad } {
+    if json.len() > 16777216 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    let t = read(mut r, samples)?
+    let g = grid(mut r)?
+    let period = time(mut r)?
+    let tries = r.count()?
+    g.fused = r.flag()?
+    r.end()?
+    if !r.p.at_end() || tries > 6 || period < 0.000001 { fail rushes_kernels.words.bad() }
+    let tol = 0.5 / g.fps + 0.004
+    let low = std.f64.ceil((t.lo - tol) / period) * period
+    let high = std.f64.floor((std.num.max(t.lo, t.hi) + tol) / period) * period
+    if low <= 0.0 || high < low { fail rushes_kernels.words.bad() }
+    let ask = t.target
+    let best: Option<Fit> = .None
+    let distance: f64 = 1.0e30
+    let work: u64 = 0
+    let count: u64 = 0
+    for _ in 0..tries {
+        count += 1
+        let chosen = choose(t, ask, low, high)?
+        let .Some(got) = fit(t, g, chosen, mut work)? else {
+            ask += low
+            continue
+        }
+        let short = t.target - got.end
+        if std.f64.abs(short) < distance {
+            distance = std.f64.abs(short)
+            best = .Some(got)
+        }
+        if short <= 4.0 * period { break }
+        ask += std.num.max(short, low)
+    }
+    let out = std.bytes.Bytes.with_capacity(512)
+    out.push_str("[$count,")
+    if best is .Some(f) {
+        out.push_str("[${f.skipped},${g.frames[0]},[")
+        for k in 0..f.used.len() {
+            if k > 0 { out.push_byte(',') }
+            let u = f.used[k]
+            out.push_str("[${u.at},${g.frames[u.at]},${u.first},${u.scene}]")
+        }
+        out.push_str("]]")
+    } else { out.push_str("null") }
+    out.push_byte(']')
+    out
+}

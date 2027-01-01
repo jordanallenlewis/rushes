@@ -4,3 +4,8 @@ namespace rushes_kernels.stable
 pub fn descending<T>(mut rows: Vec<T>, compare: (T, T) -> std.Ordering) {
     rows.sort_by { a, b => compare(b, a) }
 }
+
+/// Numeric ordering for finite scores. Equal signed zeros remain in input order.
+pub fn compare(a: f64, b: f64) -> std.Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}

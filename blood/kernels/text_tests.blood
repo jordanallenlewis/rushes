@@ -9,3 +9,9 @@ test "a buffer that is too small is left alone and the length is told" {
     assert hand_over("abc", mut room, mut need) == DONE
     assert room[2] == 'c' && room[3] == 7
 }
+
+test "a negative zero is still a float" {
+    let out = std.bytes.Bytes.with_capacity(8)
+    number(mut out, -0.0)
+    assert out.to_str()? == "-0.0"
+}

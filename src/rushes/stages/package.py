@@ -73,7 +73,9 @@ def score_title(t: str, keywords: list[str], max_len: int) -> tuple[float, list[
     return round(s, 3), why
 
 
-def fallback_title(ctx: Ctx, topic: str, sentences: list[str] | None = None, topic_tier: str = "rules") -> tuple[str, str, str]:
+def fallback_title(
+    ctx: Ctx, topic: str, sentences: list[str] | None = None, topic_tier: str = "rules", *, picker: Callable = rules_title
+) -> tuple[str, str, str]:
     """(title, tier, why) without a model: ``package.title``; the plan topic when it is a phrase; the best transcript
     phrase; only then the folder name when it reads like a title; else the neutral title."""
     fixed = ctx.p("package.title") or ""
@@ -82,13 +84,20 @@ def fallback_title(ctx: Ctx, topic: str, sentences: list[str] | None = None, top
     if topic and not proposal_problems(topic, "topic"):
         tier = topic_tier if topic_tier in ("local", "hosted") else "rules"
         return sentence_case(topic), tier, f"the plan topic phrase ({tier})"
-    title, why = rules_title(sentences or [])
+    title, why = picker(sentences or [])
     if title != NEUTRAL_TITLE:
         return title, "rules", why
     named = human_title(ctx.take.name)  # only when the content gave nothing (finding 49: never a person's folder name)
     if named:
         return named, "folder", "no content phrase; the take folder name reads like a title"
     return title, "neutral", why
+
+
+def _title_phrase(lines: list[str]) -> tuple[str, str]:
+    from ..native.exact import pick  # noqa: PLC0415
+    from ..native.planning import package_phrase  # noqa: PLC0415
+
+    return pick("package_phrase", lambda: package_phrase(lines), lambda: rules_title(lines), strict=True)
 
 
 def _key_values(ctx: Ctx, values: dict) -> dict:
@@ -206,6 +215,9 @@ def package(ctx: Ctx) -> None:
         words_in(ctx.profile.section("brand_values")),
         words_in(ctx.p("lint.proper") or {}),
     )
+    det, det_tier, det_why = fallback_title(
+        ctx, plan.get("topic", ""), sents, plan.get("topic_source", "rules"), picker=_title_phrase
+    )
     copy: dict = {}
     tier: dict = {"tier": "rules", "why": "package.llm = false", "attempts": []}
     if P["llm"] and transcript:
@@ -282,7 +294,6 @@ def package(ctx: Ctx) -> None:
                 log(f"package: left out, nobody said it: {', '.join(copy['unsaid_names'])}")
         else:
             log(f"package: rules title and copy; the model tier gave nothing usable: {ans.why}")
-    det, det_tier, det_why = fallback_title(ctx, plan.get("topic", ""), sents, plan.get("topic_source", "rules"))
     asked = next(iter(pins.asks(ctx, "package")), None)
     named = asked["title"].strip() if asked else ""
     why_not = ""

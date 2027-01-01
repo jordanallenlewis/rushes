@@ -1,0 +1,139 @@
+/// Search whole spoken sentences or a named phrase. The copied pieces and their independent gate stay in Python.
+namespace rushes_kernels.trims
+
+struct Line { id: i64, at: f64, duration: f64, score: f64, tokens: Vec<str>, complete: bool, back: bool }
+
+fn standalone(a: Line, b: Line, pair: bool, groups: Map<str, u64>) -> bool {
+    if !a.complete || a.back || (pair && (!b.complete || b.back)) { return false }
+    let n = a.tokens.len() + if pair { b.tokens.len() } else { 0 }
+    if n == 0 { return false }
+    let content: u64 = 0
+    for k in 0..n {
+        let t = if k < a.tokens.len() { a.tokens[k].clone() } else { b.tokens[k - a.tokens.len()].clone() }
+        if k == 0 && ((groups.lookup(t) ?? 0) & 1) != 0 { return false }
+        let bare = subject(t)
+        let bits = groups.lookup(bare) ?? 0
+        if (bits & 2) != 0 { return false }
+        if bare == "that" {
+            if k == 0 || t.contains("'") { return false }
+            if k + 1 < n {
+                let j = k + 1
+                let next = if j < a.tokens.len() { a.tokens[j].clone() } else { b.tokens[j - a.tokens.len()].clone() }
+                if ((groups.lookup(next) ?? 0) & 4) != 0 { return false }
+            }
+        }
+        if (bits & 8) == 0 { content += 1 }
+        if content >= 2 { return true }
+    }
+    true
+}
+
+fn auto_open(mut r: rushes_kernels.words.Reader, mut out: std.bytes.Bytes) fails { std.json.Bad } {
+    let groups = r.groups(4)?
+    let after = rushes_kernels.python.larger(20.0, 0.25 * r.number()?)
+    let cap = r.number()?
+    let rows: Vec<Line> = []
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let id = rushes_kernels.fields.integer(mut r.p)?
+        let at = r.number()?
+        let duration = r.number()?
+        let score = r.number()?
+        if id > 1000000000 || std.f64.abs(score) > 1000000.0 || std.f64.abs(duration) > 1.0e9 { fail rushes_kernels.words.bad() }
+        let complete = r.flag()?
+        let back = r.flag()?
+        let tokens: Vec<str> = []
+        r.array()?
+        while r.next()? {
+            let lower = r.p.read_str()?
+            for c: u32 in lower.chars() { if rushes_kernels.letters.is_newer(c) { fail rushes_kernels.words.bad() } }
+            let w = norm(lower)
+            if !w.is_empty() { tokens.push(w) }
+        }
+        r.end()?
+        rows.push(Line { id, at, duration, score, complete, back, tokens })
+    }
+    let best = -1.0e30
+    let first: i64 = -1
+    let count: u64 = 0
+    let top: u64 = 0
+    let late = false
+    for i in 0..rows.len() {
+        if rows[i].at < after { continue }
+        late = true
+        for j in i..std.num.min(i + 2, rows.len()) {
+            if i != j && rows[j].id != rows[i].id + 1 { continue }
+            let dur = rows[i].duration + if i == j { 0.0 } else { rows[j].duration }
+            if dur < 2.0 || dur > cap || !standalone(rows[i], rows[j], i != j, groups) { continue }
+            let high = if rows[j].score > rows[i].score { j } else { i }
+            let low = i + j - high
+            if rows[high].score < 0.35 { continue }
+            let score = if i == j { rows[i].score } else { 0.7 * rows[high].score + 0.3 * rows[low].score }
+            let value = rushes_kernels.python.round6(score - 0.03 * rushes_kernels.python.larger(0.0, 5.0 - dur))
+            if value > best {
+                best = value
+                first = i.to_i64()
+                count = j - i + 1
+                top = high
+            }
+        }
+    }
+    out.push_str("[$first,$count,$top,$late]")
+}
+
+fn checked_norm(lower: str) -> str fails { std.json.Bad } {
+    for c: u32 in lower.chars() { if rushes_kernels.letters.is_newer(c) { fail rushes_kernels.words.bad() } }
+    norm(lower)
+}
+
+fn named_open(mut r: rushes_kernels.words.Reader, mut out: std.bytes.Bytes) fails { std.json.Bad } {
+    let target: Vec<str> = []
+    let said: Vec<str> = []
+    let ids: Vec<i64> = []
+    r.array()?
+    while r.next()? {
+        let t = checked_norm(r.p.read_str()?)?
+        if !t.is_empty() { target.push(t) }
+    }
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let w = checked_norm(r.string()?)?
+        let id = rushes_kernels.fields.integer(mut r.p)?
+        r.end()?
+        if w.is_empty() { continue }
+        said.push(w)
+        ids.push(id)
+    }
+    if target.len() * said.len() > 20000000 { fail rushes_kernels.words.bad() }
+    out.push_byte('[')
+    if !target.is_empty() && target.len() <= said.len() {
+        for i in 0..said.len() - target.len() + 1 {
+            let ok = for k in 0..target.len() {
+                if ids[i + k] < 0 || target[k] != said[i + k] { break false }
+            } else { true }
+            if !ok { continue }
+            let seen = Set.new<i64>()
+            for k in i..i + target.len() {
+                if seen.contains(ids[k]) { continue }
+                if !seen.is_empty() { out.push_byte(',') }
+                seen.insert(ids[k])
+                out.push_u64(ids[k].to_u64())
+            }
+            break
+        }
+    }
+    out.push_byte(']')
+}
+
+pub fn opening(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad } {
+    if json.len() > 16777216 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let out = std.bytes.Bytes.with_capacity(64)
+    if r.flag()? { auto_open(mut r, mut out)? } else { named_open(mut r, mut out)? }
+    r.end()?
+    if !r.p.at_end() { fail rushes_kernels.words.bad() }
+    out
+}

@@ -27,7 +27,7 @@ from ..copytext import Said, clean, unsaid_names, words_in
 from ..llm import TierAnswer, ask_tiers, choice_of, in_parts, local_endpoint
 from ..phrases import frequencies, is_function, pick_phrase, proposal_problems, sentence_case, stem, tokens
 from ..pipeline import TAKE_EDITS, Ctx, stage
-from ..salience import REASONS, merge_model, rules_salience
+from ..salience import REASONS, checked_picks, merge_model, rules_salience
 from ..util import log, norm_words
 
 
@@ -166,6 +166,15 @@ def _key_values(ctx: Ctx, values: dict) -> dict:
     return {**values, "llm.local_endpoint": local_endpoint(ctx.profile.section("llm"))}
 
 
+def _rules_python(kept: list[dict], every: float, gap: float, chapters: list[dict] | None) -> tuple:
+    lines = [s["text"] for s in kept]
+    topic = rules_topic(lines)
+    if chapters is None:
+        chapters = rule_chapters(kept, set(), every, gap)
+    keywords = keywords_of(lines)
+    return topic, chapters, keywords, rules_salience(kept, {c["id"] for c in chapters}, keywords)
+
+
 @stage(
     "plan",
     edits=("chapters", "redact?"),
@@ -192,24 +201,37 @@ def plan(ctx: Ctx) -> None:
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
     flags = {int(k): v for k, v in read_artifact(ctx.w("flags.json"), "flags").items()} if ctx.w("flags.json").exists() else {}
     cut = {k for k, v in flags.items() if v}
-    kept_texts = [s["text"] for s in sents if s["id"] not in cut]
-    topic, topic_why = rules_topic(kept_texts)
-    topic_src = "rules" if topic else "none"
+    from ..native.exact import pick  # noqa: PLC0415
+    from ..native.planning import proposal, rules  # noqa: PLC0415
+
+    kept = [s for s in sents if s["id"] not in cut]
     ed = ctx.edits()
+    chapters = None
+    if not ctx.p("plan.chapters", True):
+        chapters = []
+    elif ed.get("chapters"):
+        chapters = [{"id": int(c["id"]), "title": str(c["title"])} for c in ed["chapters"]]
+    every, gap = float(ctx.p("plan.chapter_every", 120)), float(ctx.p("plan.chapter_min_gap", 10))
+    states: list = []
+    (topic, topic_why), chs, keywords, sal = pick(
+        "plan_rules",
+        lambda: rules(kept, every, gap, chapters, states),
+        lambda: _rules_python(kept, every, gap, chapters),
+        strict=True,
+    )
+    topic_src = "rules" if topic else "none"
     tier: dict = {"tier": "rules", "why": "plan.llm = false", "attempts": []}
     ans_salient: list = []
     if not ctx.p("plan.llm"):
         log("plan: rules chapters and topic (plan.llm = false)")
     if not ctx.p("plan.chapters", True):
-        chs, src = [], "disabled"
+        src = "disabled"
         tier = {"tier": "disabled", "why": "plan.chapters = false", "attempts": []}
     elif ed.get("chapters"):
-        chs = [{"id": int(c["id"]), "title": str(c["title"])} for c in ed["chapters"]]
         src = "edits.json"
         tier = {"tier": "edits.json", "why": "chapters set by hand in edits.json", "attempts": []}
     else:
-        every, gap = float(ctx.p("plan.chapter_every", 120)), float(ctx.p("plan.chapter_min_gap", 10))
-        chs, src = rule_chapters(sents, cut, every, min_gap=gap), "rules"
+        src = "rules"
         if ctx.p("plan.llm") and sents:
             ids = {s["id"] for s in sents if s["id"] not in cut}
             system = (
@@ -336,13 +358,17 @@ def plan(ctx: Ctx) -> None:
                 log(f"plan: chapters and topic from {ans.where()}")
             else:
                 log(f"plan: rules chapters and topic; the model tier gave nothing usable: {ans.why}")
-    kept = [s for s in sents if s["id"] not in cut]
-    keywords = keywords_of(kept_texts)
-    sal = rules_salience(kept, {c["id"] for c in chs}, keywords)
     sal_src, sal_why, dropped = "rules", "numbers, turns, emphasis, topic ends, keyword density", []
-    if src == "llm" and ans_salient:
-        sal, dropped = merge_model(sal, ans_salient, tier["tier"])
-        if any(x["source"] != "rules" for x in sal):
+    if src == "llm":
+        starts = {c["id"] for c in chs}
+        picks, dropped = checked_picks(sal, ans_salient)
+
+        def after_proposal() -> list[dict]:
+            scores = rules_salience(kept, starts, keywords)
+            return merge_model(scores, ans_salient, tier["tier"])[0] if ans_salient else scores
+
+        sal = pick("plan_proposal", lambda: proposal(kept, starts, states, picks, tier["tier"]), after_proposal, strict=True)
+        if ans_salient and any(x["source"] != "rules" for x in sal):
             sal_src, sal_why = tier["tier"], f"model picks merged over rules ({len(dropped)} dropped)"
     write_artifact(ctx.w("salience.json"), "salience", {"source": sal_src, "why": sal_why, "dropped": dropped, "sentences": sal})
     ctx.events.decided(

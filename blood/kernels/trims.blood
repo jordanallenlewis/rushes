@@ -352,6 +352,10 @@ pub fn detect(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad } {
     }
     r.end()?
     if !r.p.at_end() { fail rushes_kernels.words.bad() }
+    write(candidates(w, v, content, rules), w.len())
+}
+
+fn candidates(w: [Word], v: Vocabulary, content: [u64], rules: Rules) -> Vec<Candidate> {
     let covered = Vec.filled(w.len(), false)
     let found: Vec<Candidate> = []
     repeats(w, content, rules, mut covered, mut found)
@@ -369,7 +373,7 @@ pub fn detect(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad } {
             add(mut found, mut covered, a, k - 1, FILLER)
         }
     }
-    write(found, w.len())
+    found
 }
 
 struct Tokens { text: Vec<str>, owner: Vec<u64>, start: Vec<bool> }

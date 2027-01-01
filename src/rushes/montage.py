@@ -320,6 +320,14 @@ def _mark_cells(
     aspect in a frame ``aspect`` wide per unit of height) clear of a protected band at the top or bottom, each free
     cell's ink share is measured, and the cells with the most ink are kept, as many as make the mask's ink area (ties:
     reading order)."""
+    share, total = _ink(alpha, side, aspect, protect)
+    order = sorted(free, key=lambda c: (-share[c[1], c[0]], c[1], c[0]))
+    keep = sorted(order[: min(max(1, round(total)), len(order))], key=lambda c: (c[1], c[0]))
+    return keep, _coverage(share, total, keep)
+
+
+def _ink(alpha: np.ndarray, side: int, aspect: float, protect: list[Box]) -> tuple[np.ndarray, float]:
+    """Measure mask coverage before choosing any cells."""
     G = 1024  # measuring raster of the normalised frame: a cell is G / side square
     y0, y1 = 0.0, 1.0
     for p in protect:
@@ -345,11 +353,41 @@ def _mark_cells(
     cell = G // side
     share = ink[: cell * side, : cell * side].reshape(side, cell, side, cell).mean(axis=(1, 3))  # [row, col]
     total = float(ink.sum()) / (cell * cell)  # the mask's ink, in cells
-    order = sorted(free, key=lambda c: (-share[c[1], c[0]], c[1], c[0]))
-    keep = sorted(order[: min(max(1, round(total)), len(order))], key=lambda c: (c[1], c[0]))
+    return share, total
+
+
+def _coverage(share: np.ndarray, total: float, keep: list[tuple[int, int]]) -> dict:
     err = abs(len(keep) - total) / total if total > 0 else 1.0
     inside = float(sum(share[r, c] for c, r in keep)) / total if total > 0 else 0.0
-    return keep, {"ink_cells": round(total, 4), "lit_cells": len(keep), "error": round(err, 6), "ink_inside": round(inside, 6)}
+    return {"ink_cells": round(total, 4), "lit_cells": len(keep), "error": round(err, 6), "ink_inside": round(inside, 6)}
+
+
+def _layout_python(
+    pool: list[tuple[str, float]],
+    rng: random.Random,
+    max_tiles: int,
+    fps: float,
+    bpm: float | None,
+    beat0: float,
+    protect: list[Box],
+    tilt_frames: int,
+    alpha: np.ndarray | None,
+    aspect: float,
+) -> tuple:
+    ss = sides(max_tiles)
+    bounds = step_frames(len(ss), fps, bpm, beat0)
+    steps = []
+    for i, side in enumerate(ss):
+        cells = _cells(side, protect)
+        tiles = [Tile(c, b, *pick) for (c, b), pick in zip(cells, _deal([c for c, _ in cells], pool, rng))]
+        steps.append(Step(side, bounds[i], bounds[i + 1] - bounds[i], tiles))
+    if tilt_frames and steps[-1].frames < tilt_frames:  # the floor tilt plays out on the last wall
+        steps[-1].frames = tilt_frames
+    mark = coverage = None
+    if alpha is not None:
+        last = steps[-1]
+        mark, coverage = _mark_cells(alpha, last.side, aspect, [t.cell for t in last.tiles], protect)
+    return steps, mark, coverage
 
 
 def plan(
@@ -391,21 +429,13 @@ def plan(
         else:
             times[s["path"]] = [0.0]
     pool = [(s["path"], t) for s in sources for t in times[s["path"]]]
-    ss = sides(max_tiles)
-    bounds = step_frames(len(ss), fps, bpm, beat0)
-    steps = []
-    for i, side in enumerate(ss):
-        cells = _cells(side, protect)
-        tiles = [Tile(c, b, *pick) for (c, b), pick in zip(cells, _deal([c for c, _ in cells], pool, rng))]
-        steps.append(Step(side, bounds[i], bounds[i + 1] - bounds[i], tiles))
     tilt_frames = TILT_FRAMES if tilt else 0
-    if tilt_frames and steps[-1].frames < tilt_frames:  # the floor tilt plays out on the last wall
-        steps[-1].frames = tilt_frames
-    mark = coverage = None
-    if mask is not None:
-        last = steps[-1]
-        alpha = mask_alpha(Path(mask), 1024, 1024)
-        mark, coverage = _mark_cells(alpha, last.side, W / H, [t.cell for t in last.tiles], protect)
+    alpha = mask_alpha(Path(mask), 1024, 1024) if mask is not None else None
+    args = (pool, rng, max_tiles, fps, bpm, beat0, protect, tilt_frames, alpha, W / H if alpha is not None else 1.0)
+    from .native.exact import pick  # noqa: PLC0415
+    from .native.highlights import layout  # noqa: PLC0415
+
+    steps, mark, coverage = pick("montage_plan", lambda: layout(*args), lambda: _layout_python(*args), strict=True)
     return Plan(
         W,
         H,

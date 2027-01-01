@@ -105,6 +105,24 @@ def merge_model(rules: list[dict], proposals: list[dict], tier: str) -> tuple[li
     """(merged, dropped): a model's ``{id, score, reason}`` picks replace the rules entry for those ids; the other
     sentences keep their rules score capped at ``UNLISTED_CAP``. Unknown ids, scores outside 0-1 and unknown reasons
     are dropped."""
+    picks, dropped = checked_picks(rules, proposals)
+    if not picks:
+        return rules, dropped
+    out = []
+    for r in rules:
+        p = picks.get(r["id"])
+        if p:
+            sc = round(float(p["score"]), 3)
+            reason = p["reason"] if sc >= NONE_BELOW else "none"
+            out.append({"id": r["id"], "score": sc, "reason": reason, "cues": ["model pick"], "source": tier})
+        else:
+            sc = min(r["score"], UNLISTED_CAP)
+            out.append({**r, "score": sc, "reason": r["reason"] if sc >= NONE_BELOW else "none"})
+    return out, dropped
+
+
+def checked_picks(rules: list[dict], proposals: list[dict]) -> tuple[dict[int, dict], list[dict]]:
+    """Validate proposals in Python before either implementation uses them."""
     by_id = {r["id"]: r for r in rules}
     picks: dict[int, dict] = {}
     dropped = []
@@ -120,16 +138,4 @@ def merge_model(rules: list[dict], proposals: list[dict], tier: str) -> tuple[li
             dropped.append(p)
             continue
         picks[p["id"]] = p
-    if not picks:
-        return rules, dropped
-    out = []
-    for r in rules:
-        p = picks.get(r["id"])
-        if p:
-            sc = round(float(p["score"]), 3)
-            reason = p["reason"] if sc >= NONE_BELOW else "none"
-            out.append({"id": r["id"], "score": sc, "reason": reason, "cues": ["model pick"], "source": tier})
-        else:
-            sc = min(r["score"], UNLISTED_CAP)
-            out.append({**r, "score": sc, "reason": r["reason"] if sc >= NONE_BELOW else "none"})
-    return out, dropped
+    return picks, dropped

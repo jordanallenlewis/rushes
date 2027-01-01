@@ -1,0 +1,25 @@
+namespace rushes_kernels.highlights
+
+test "a cut within two frames of a join leaves the two safety frames" {
+    let spans = scene_spans(10.0, [4.95], [5.0], 30.0)
+    assert spans.len() == 2
+    assert spans[0].b == 149.0 / 30.0
+    assert spans[1].a == 151.0 / 30.0
+}
+
+test "the small set visits zero first and minus one hashes as minus two" {
+    let frames: [i64; 4] = [6, 7, 8, 9]
+    let d = deltas(frames, 8, -2, 2)?
+    assert d.len() == 4
+    assert d[0] == 0
+    assert d[1] == 1
+    assert d[2] == -2
+    assert d[3] == -1
+}
+
+test "tied values share their mean rank" {
+    let r = ranks([1.0, 7.0, 1.0])
+    assert r[0] == 0.25
+    assert r[1] == 1.0
+    assert r[2] == 0.25
+}

@@ -148,6 +148,13 @@ def choose(
         source, what = "phrase", f'cut.cold_open "{setting}"'
         ids = find_phrase(setting, words, sents, kept)
         missing = "is not said in the sentences the edit keeps"
+    return manual(ids, source, what, missing, out_at, length, max_s)
+
+
+def manual(
+    ids: list[int] | None, source: str, what: str, missing: str, out_at: dict[int, float], length: dict[int, float], max_s: float
+) -> tuple[list[int] | None, str, str]:
+    """Check the requested line against the actual edit before copying it."""
     if ids is None:
         return None, f"{what} {missing}", source
     if any(i not in out_at for i in ids):

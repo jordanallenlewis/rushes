@@ -284,6 +284,17 @@ class HighlightChoice:
     def shots(
         self, target_s: float | None = None, shot_s: tuple[float, float] | None = None, include=(), blocked=()
     ) -> list[dict]:  # noqa: ANN001
+        from ..native.exact import pick  # noqa: PLC0415
+        from ..native.highlights import shots  # noqa: PLC0415
+
+        args = target_s, shot_s, include, blocked
+        if self.picture is not None and len(self.picture["view"]):
+            return self._shots_python(*args)
+        return pick("highlight_shots", lambda: shots(self, *args), lambda: self._shots_python(*args), strict=True)
+
+    def _shots_python(
+        self, target_s: float | None = None, shot_s: tuple[float, float] | None = None, include=(), blocked=()
+    ) -> list[dict]:  # noqa: ANN001
         lo, hi = shot_s or self.shot_s
         return highlights.choose(
             self.duration,
@@ -302,6 +313,16 @@ class HighlightChoice:
 
     def reasons(self, pieces: list[dict], named: list[list[float]] | None = None) -> list[str]:
         """Why each piece is in the edit (``highlights.reasons``); ``named``: moments kept by hand besides the profile's."""
+        from ..native.exact import pick  # noqa: PLC0415
+        from ..native.highlights import reasons  # noqa: PLC0415
+
+        if self.picture is not None or self.duration <= self.target_s + self.shot_s[0]:
+            return self._reasons_python(pieces, named)
+        return pick(
+            "highlight_reasons", lambda: reasons(self, pieces, named), lambda: self._reasons_python(pieces, named), strict=True
+        )
+
+    def _reasons_python(self, pieces: list[dict], named: list[list[float]] | None = None) -> list[str]:
         return highlights.reasons(
             pieces,
             self.signals,
@@ -535,6 +556,50 @@ def beat_grid(ctx: Ctx, target_s: float, out_words: list, fits) -> tuple[BeatGri
     return BeatGrid(doc, times, down, beats.period, music.asset.id, say), {}, ""
 
 
+def _beat_attempts_python(
+    choice: HighlightChoice, grid: BeatGrid, keep: list, blocked: list, out_fps: float
+) -> tuple[onbeat.Fit | None, int]:
+    """Try successively longer selections on one grid, keeping the end nearest the requested time."""
+    times, down = grid.times, grid.down
+    lo, hi = choice.shot_s
+    limits = onbeat.whole_beats(grid.period, lo, hi, out_fps)
+    named = [*choice.include, *keep]
+    spans = highlights.scene_spans(choice.duration, choice.scenes, choice.joins, out_fps)
+    best: onbeat.Fit | None = None
+    ask, bar = choice.target_s, onbeat.BAR * grid.period
+    worth = highlights.worth_showing(choice.score, choice.picture)  # a longer shot does not grow into a spoiled picture
+    for _attempt in range(1, MAX_BEAT_TRIES + 1):
+        shots = choice._shots_python(ask, limits, include=keep, blocked=blocked)
+        for s in shots:
+            for a, b in named:
+                x, y = max(a, s["src0"]), min(b, s["src1"])
+                if y > x:
+                    m = s.get("must", (x, y))
+                    s["must"] = (min(m[0], x), max(m[1], y))
+        got = onbeat.fit(
+            shots,
+            worth,
+            times,
+            down,
+            fps=out_fps,
+            target_s=choice.target_s,
+            shot_min_s=lo,
+            shot_max_s=hi,
+            spans=spans,
+            sentences=highlights.sentence_parts(choice.sentences, choice.joins),
+            blocked=[*choice.blocked, *blocked],
+        )
+        if got is not None and (
+            best is None or abs(_end(got, times) - choice.target_s) < abs(_end(best, times) - choice.target_s)
+        ):
+            best = got
+        short = choice.target_s - (_end(got, times) if got is not None else 0.0)
+        if got is not None and short <= bar:
+            break
+        ask += max(short, limits[0]) if got is not None else limits[0]
+    return best, _attempt
+
+
 def beat_cuts(
     ctx: Ctx, choice: HighlightChoice, pieces: list[dict], words: list[dict], keep: list[list[float]], out_fps: float
 ) -> tuple[list[dict] | None, str]:
@@ -574,44 +639,18 @@ def beat_cuts(
     if grid is None:
         return no(doc, why) if why else (None, "")
     doc, times, down = grid.doc, grid.times, grid.down
-    limits = onbeat.whole_beats(grid.period, lo, hi, out_fps)
     blocked = [] if heard else [(float(w["t0"]), float(w["t1"])) for w in words]  # an edit without speech stays one
     if choice.picture is not None:
         blocked += highlights.steps_between(choice.picture["fade"])
-    named = [*choice.include, *keep]
-    spans = highlights.scene_spans(choice.duration, choice.scenes, choice.joins, out_fps)
-    best: onbeat.Fit | None = None
-    ask, bar = choice.target_s, onbeat.BAR * grid.period
-    worth = highlights.worth_showing(choice.score, choice.picture)  # a longer shot does not grow into a spoiled picture
-    for _ in range(MAX_BEAT_TRIES):
-        shots = choice.shots(ask, limits, include=keep, blocked=blocked)
-        for s in shots:
-            for a, b in named:
-                x, y = max(a, s["src0"]), min(b, s["src1"])
-                if y > x:
-                    m = s.get("must", (x, y))
-                    s["must"] = (min(m[0], x), max(m[1], y))
-        got = onbeat.fit(
-            shots,
-            worth,
-            times,
-            down,
-            fps=out_fps,
-            target_s=choice.target_s,
-            shot_min_s=lo,
-            shot_max_s=hi,
-            spans=spans,
-            sentences=highlights.sentence_parts(choice.sentences, choice.joins),
-            blocked=[*choice.blocked, *blocked],
-        )
-        if got is not None and (
-            best is None or abs(_end(got, times) - choice.target_s) < abs(_end(best, times) - choice.target_s)
-        ):
-            best = got
-        short = choice.target_s - (_end(got, times) if got is not None else 0.0)
-        if got is not None and short <= bar:
-            break
-        ask += max(short, limits[0]) if got is not None else limits[0]
+    bar = onbeat.BAR * grid.period
+    from ..native.exact import pick  # noqa: PLC0415
+    from ..native.highlights import attempts  # noqa: PLC0415
+
+    args = choice, grid, keep, blocked, out_fps
+    if choice.picture is not None and len(choice.picture["view"]):
+        best, _ = _beat_attempts_python(*args)
+    else:
+        best, _ = pick("beat_edits", lambda: attempts(*args, MAX_BEAT_TRIES), lambda: _beat_attempts_python(*args), strict=True)
     if best is None:
         return no(doc, "the chosen moments leave no room for shots of whole beats. Allow a wider range of shot lengths.")
     shut = [*choice.blocked, *blocked]
@@ -677,10 +716,14 @@ def board_beats(
         return no(doc, why)[1] if why else ""
     of = board.silent_part(pieces)
     shut = sorted([*avoid, *((float(w["t0"]), float(w["t1"])) for w in words)])
-    laid = onbeat.nudge(
-        [(p["src0"], p["src1"]) for p in pieces], [None if s or p.get("reason") == BY_HAND else k for p, s, k in zip(pieces, spoken, of)], grid.times, grid.down,
-        fps=fps, reach_s=NEAR_S, blocked=shut, ends=[0.0, *ends, duration],
-    )  # fmt: skip
+    from ..native.exact import pick  # noqa: PLC0415
+    from ..native.highlights import nudge  # noqa: PLC0415
+
+    spans = [(p["src0"], p["src1"]) for p in pieces]
+    parts = [None if s or p.get("reason") == BY_HAND else k for p, s, k in zip(pieces, spoken, of)]
+    args = spans, parts, grid.times, grid.down
+    kw = {"fps": fps, "reach_s": NEAR_S, "blocked": shut, "ends": [0.0, *ends, duration]}
+    laid = pick("board_beats", lambda: nudge(*args, **kw), lambda: onbeat.nudge(*args, **kw), strict=True)
     for p, (a, b) in zip(pieces, laid.spans):
         p["src0"], p["src1"] = a, b
     fit = onbeat.Fit([], laid.at, laid.frames, 0)
@@ -1996,9 +2039,27 @@ def lift_cold_open(
     salience = jload(ctx.w("salience.json")) if ctx.w("salience.json").exists() else None
     max_s = float(ctx.p("cut.cold_open_max_s", 12.0))
     total = float(pieces[-1]["out1"])
-    ids, why, source = cold_open.choose(
-        str(ctx.p("cut.cold_open", "off")), by_id, words, sents, kept, at, total, length, salience, max_s
-    )
+    setting = str(ctx.p("cut.cold_open", "off"))
+    if by_id is None and setting != "off":
+        from ..native.exact import pick  # noqa: PLC0415
+        from ..native.planning import named, opening  # noqa: PLC0415
+
+        if setting == "auto":
+            args = (sents, kept, at, total, length, salience, max_s)
+            ids, why = pick("opening", lambda: opening(*args), lambda: cold_open.pick(*args), strict=True)
+            source = "auto"
+        else:
+            (found,) = pick(
+                "opening",
+                lambda: named(setting, words, sents, kept),
+                lambda: (cold_open.find_phrase(setting, words, sents, kept),),
+                strict=True,
+            )
+            ids, why, source = cold_open.manual(
+                found, "phrase", f'cut.cold_open "{setting}"', "is not said in the sentences the edit keeps", at, length, max_s
+            )
+    else:
+        ids, why, source = cold_open.choose(setting, by_id, words, sents, kept, at, total, length, salience, max_s)
     if ids is None:
         if source == "auto":
             ctx.events.decided("cold open", why, chosen="off", rejected=["auto"], confidence=1.0)
