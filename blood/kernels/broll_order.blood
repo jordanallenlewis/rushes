@@ -1,0 +1,207 @@
+/// Match in phrase order. Stable sorts preserve the first match for a given anchor.
+namespace rushes_kernels.broll
+
+priv fn order(a: Candidate, b: Candidate) -> std.Ordering {
+    if a.a != b.a { return a.a.cmp(b.a) }
+    if a.ins != b.ins { return a.ins.cmp(b.ins) }
+    if a.src < b.src { .Less } else if a.src > b.src { .Greater } else { .Equal }
+}
+
+priv fn across(t: Take, a: i64, b: i64) -> bool {
+    for g in t.gaps { if a <= g.0 && g.1 <= b { return true } }
+    false
+}
+
+priv fn spaced(t: Take, mut rows: Vec<Candidate>, mut out: std.bytes.Bytes) -> Vec<Candidate> fails { std.json.Bad } {
+    rows.sort_by { a, b => order(a, b) }
+    let uniq: Vec<Candidate> = []
+    let seen: Set<(u64, i64)> = Set.new()
+    for x in rows {
+        if std.f64.abs(x.src) > 100000000.0 { fail bad() }
+        let key = (x.ins, frame(x.src * 1000000.0)?)
+        if !seen.contains(key) {
+            uniq.push(x.clone())
+            seen.insert(key)
+        }
+    }
+    rushes_kernels.stable.descending(mut uniq, { a, b => if a.a != b.a { a.a.cmp(b.a) } else { a.ins.cmp(b.ins) } })
+    let kept: Vec<Candidate> = []
+    for row in uniq {
+        let x = row.clone()
+        let room = std.num.max(x.floor, x.need)
+        let next: Option<Candidate> = .None
+        for y in kept {
+            if x.ins != y.ins && x.a < y.a && y.a < x.a + room {
+                if next is .Some(prev) && prev.a == y.a { continue }
+                next = .Some(y.clone())
+            }
+        }
+        if next is .Some(y) {
+            let why = if x.need != 0 && x.need >= room { 1u64 } else if t.gap > 0.0 { 2 } else { 3 }
+            if why == 3 {
+                x.b = std.num.min(x.b, y.a)
+                x.own = std.num.min(x.own, x.b)
+                x.max = std.num.min(x.max, x.b - x.a)
+                x.floor = 0
+            }
+            out.push_str(",[$why,${x.id},${y.id},${x.b}]")
+            if why != 3 { continue }
+        }
+        kept.push(x)
+    }
+    kept.sort_by { a, b => order(a, b) }
+    let merged: Vec<Candidate> = []
+    let last = Vec.filled(t.inserts.len(), 0u64)
+    for x in kept {
+        if last[x.ins] > 0 {
+            let i = last[x.ins] - 1
+            let prev = merged[i]
+            if !across(t, prev.b, x.a) && x.a <= prev.b + t.merge {
+                let end = std.num.min(std.num.max(prev.b, x.own), prev.a + prev.max)
+                merged[i].b = end
+                out.push_str(",[4,${prev.id},${x.id},$end]")
+                continue
+            }
+        }
+        merged.push(x.clone())
+        last[x.ins] = merged.len()
+    }
+    let taken: Vec<Candidate> = []
+    let shown = Map.new<u64, u64>()
+    for x in merged {
+        if !taken.is_empty() {
+            let prev = taken[taken.len() - 1]
+            if x.a < prev.b || (x.a - prev.b).to_f64() / t.fps < t.gap - 1.0e-9 {
+                let why = if x.a < prev.b { 5u64 } else { 6 }
+                out.push_str(",[$why,${x.id},${prev.id}]")
+                continue
+            }
+        }
+        let count: u64 = 1
+        for other in taken { if (x.a - other.a).to_f64() < 60.0 * t.fps { count += 1 } }
+        if t.cap > 0.0 && count.to_f64() > t.cap {
+            out.push_str(",[7,${x.id}]")
+            continue
+        }
+        let clip = t.inserts[x.ins].clip
+        if shown.lookup(clip) is .Some(first) {
+            if !t.inserts[x.ins].repeat {
+                out.push_str(",[8,${x.id},$first]")
+                continue
+            }
+        } else { shown.insert(clip, x.id) }
+        taken.push(x.clone())
+    }
+    taken
+}
+
+priv fn review(t: Take, taken: [Candidate], mut needed: [bool], mut out: std.bytes.Bytes) -> Vec<Candidate> fails { std.json.Bad } {
+    let spans: Vec<Candidate> = []
+    for x in taken {
+        let veto = for v in t.review {
+            if !v.edit && v.id == x.ins && std.f64.abs(v.src - x.src) < 0.0015 { break true }
+        } else { false }
+        if veto { out.push_str(",[9,${x.id}]") } else { spans.push(x.clone()) }
+    }
+    for i in 0..spans.len() {
+        let x = spans[i]
+        let lo = if i > 0 { spans[i - 1].b } else { 0i64 }
+        let hi = if i + 1 < spans.len() { spans[i + 1].a } else { t.total }
+        for j in 0..t.review.len() {
+            let v = t.review[j]
+            if !v.edit || v.id != x.ins || std.f64.abs(v.src - x.src) >= 0.0015 { continue }
+            let floor = std.num.max(1i64, std.num.max(x.need, x.floor))
+            let at = if v.time && v.at >= 0 { v.at } else { x.a }
+            let n = if v.hold { v.frames } else { x.b - x.a }
+            let a = std.num.min(std.num.max(lo, at), hi - floor)
+            let b = std.num.min(hi, a + std.num.max(n, floor))
+            out.push_str(",[10,${x.id},$j,$lo,$hi,$floor,$at,$n,$a,$b]")
+            if hi - lo >= floor {
+                spans[i].a = a
+                spans[i].b = b
+                spans[i].stopped = true
+            }
+            break
+        }
+    }
+    if t.split && t.voice > 0 {
+        for i in 0..spans.len() {
+            let x = spans[i]
+            if x.stopped || t.straight.contains((x.ins, t.words[x.k].index, 1)) { continue }
+            let j: u64 = 0
+            while j < t.words.len() && t.words[j].a * t.fps < x.b.to_f64() - 1.0 { j += 1 }
+            if j == 0 || j >= t.words.len() { continue }
+            let onset = t.words[j].a + t.words[j].late
+            if onset - t.words[j - 1].b < 0.2 { continue }
+            let ic = t.inserts[x.ins]
+            let at = frame(onset * t.fps)? + t.voice
+            let b = at + frame(ic.fade * t.fps)?
+            let limit = if i + 1 < spans.len() { spans[i + 1].a } else { t.total }
+            if b <= x.b || b > x.b + frame(1.6 * t.fps)? || b > limit - frame(t.fps)? { continue }
+            if ic.frames > 0 && !ic.resume && b - x.a > ic.frames { continue }
+            let gap = for g in t.gaps { if x.b <= g.0 && g.0 < b { break true } } else { false }
+            if gap { continue }
+            spans[i].b = b
+            needed[j] = true
+            needed[j - 1] = true
+            out.push_str(",[11,${x.id},$j,$at,$b]")
+        }
+    }
+    for i in 1..spans.len() {
+        let x = spans[i - 1]
+        let y = spans[i]
+        let gap = y.a - x.b
+        if gap == 0 || (gap > 0 && gap < frame(t.fps)? && !across(t, x.b, y.a)) {
+            spans[i - 1].b = y.a
+            out.push_str(",[12,${x.id},${y.id},$gap]")
+        }
+    }
+    spans
+}
+
+pub fn plan(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad } {
+    let t = read(json)?
+    let out = std.bytes.Bytes.new()
+    out.push_str("[[")
+    let needed = Vec.filled(t.words.len(), false)
+    let rows: Vec<Candidate> = []
+    let count: u64 = 0
+    let cost: u64 = 0
+    if t.total > 0 {
+        for ins in 0..t.inserts.len() {
+            for p in 0..t.inserts[ins].phrases.len() {
+                let phrase = t.inserts[ins].phrases[p]
+                cost += t.words.len() * (phrase.len() + 1)
+                if cost > 50000000 { fail bad() }
+                for k in 0..t.words.len() {
+                    if !matches(t.words, k, phrase, false) { continue }
+                    if count >= 5000 { fail bad() }
+                    if build(t, ins, p, k, count, mut needed, mut out)? is .Some(c) { rows.push(c) }
+                    count += 1
+                }
+            }
+        }
+    }
+    out.push_str("],[[]")
+    let taken = spaced(t, mut rows, mut out)?
+    let spans = review(t, taken, mut needed, mut out)?
+    out.push_str("],[")
+    let pos = Vec.filled(t.inserts.len(), 0i64)
+    for i in 0..spans.len() {
+        if i > 0 { out.push_byte(',') }
+        window(t, spans[i], mut pos, mut needed, mut out)?
+    }
+    out.push_str("],[[]")
+    suggestions(t, spans, mut out)?
+    out.push_str("],[[]")
+    for i in 0..t.words.len() {
+        if needed[i] {
+            let w = t.words[i]
+            out.push_str(",[$i,${w.index}")
+            numbers(mut out, [w.a, w.b])
+            out.push_byte(']')
+        }
+    }
+    out.push_str("]]")
+    out
+}

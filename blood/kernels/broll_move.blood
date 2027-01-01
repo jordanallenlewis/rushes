@@ -1,0 +1,105 @@
+/// Normalised camera states. Evaluate the actual adjacent rendered crops, including clamping.
+namespace rushes_kernels.broll
+
+pub extern service Math {
+    fn cos(x: f64) -> f64 = "cos"
+    fn log(x: f64) -> f64 = "log"
+    fn exp(x: f64) -> f64 = "exp"
+    fn hypot(x: f64, y: f64) -> f64 = "hypot"
+    fn mod(x: f64, y: f64) -> f64 = "fmod"
+}
+
+@derive(Copy)
+struct View { s: f64 = 1.0, x: f64 = 0.5, y: f64 = 0.5 }
+
+@derive(Copy)
+struct Box { x: f64, y: f64, w: f64, h: f64 }
+
+@derive(Copy)
+struct Rows { top: f64, bottom: f64 }
+
+fn read_box(mut r: rushes_kernels.words.Reader) -> Box fails { std.json.Bad } {
+    Box { x: num(mut r)?, y: num(mut r)?, w: num(mut r)?, h: num(mut r)? }
+}
+
+fn still(a: View, b: View) -> bool {
+    std.f64.abs(a.s - b.s) < 0.002 && std.f64.abs(a.x - b.x) < 0.001 && std.f64.abs(a.y - b.y) < 0.001
+}
+
+fn crop(x: f64, width: f64) -> f64 {
+    std.f64.min(1.0 - width, std.f64.max(0.0, x - width / 2.0))
+}
+
+priv fn centre(want: f64, lo: f64, size: f64, w: f64) -> f64 {
+    let a = std.f64.max(0.0, lo)
+    let b = std.f64.min(1.0, lo + size)
+    let v = if b - a >= w { std.f64.min(b - w, std.f64.max(a, want)) } else { (a + b) / 2.0 - w / 2.0 }
+    let x = std.f64.min(1.0 - w, std.f64.max(0.0, v))
+    std.f64.min(1.0 - w / 2.0, std.f64.max(w / 2.0, x + w / 2.0))
+}
+
+fn clear(b: Box, v: View, rows: Rows) -> bool {
+    let y = (b.y - crop(v.y, 1.0 / v.s)) * v.s
+    y >= rows.top - 1.0e-6 && y + b.h * v.s <= rows.bottom + 1.0e-6
+}
+
+fn target(b: Box, content: Box, rows: Rows, fill: f64, limit: f64) -> (View, bool) {
+    let room = rows.bottom - rows.top
+    let s = std.f64.max(1.0, std.f64.min(limit, std.f64.min(fill / std.f64.max(b.w, 1.0e-6), fill * room / std.f64.max(b.h, 1.0e-6))))
+    loop {
+        let w = 1.0 / s
+        let x = centre((b.x + b.w / 2.0) - 0.5 * w, content.x, content.w, w)
+        let y = centre((b.y + b.h / 2.0) - (rows.top + rows.bottom) / 2.0 * w, content.y, content.h, w)
+        let view = View { s, x, y }
+        if clear(b, view, rows) { return (view, true) }
+        s *= 1.02
+        if s > limit || b.h * s > room || b.w * s > 1.0 { return (view, false) }
+    }
+}
+
+priv fn slide(a: View, b: View, s: f64, u: f64) -> View {
+    let d = 1.0 / a.s - 1.0 / b.s
+    let v = if std.f64.abs(d) < 1.0e-12 { u } else { (1.0 / a.s - 1.0 / s) / d }
+    View { s, x: a.x + (b.x - a.x) * v, y: a.y + (b.y - a.y) * v }
+}
+
+fn mix(a: View, b: View, u: f64) -> View needs { Math } {
+    slide(a, b, Math.exp(Math.log(a.s) + (Math.log(b.s) - Math.log(a.s)) * u), u)
+}
+
+fn travel(a: View, b: View, fps: f64, speed: f64, mut budget: u64) -> i64 needs { Math } fails { std.json.Bad } {
+    let n = std.num.max(2i64, std.f64.ceil(0.5 * fps).to_i64())
+    loop {
+        if n > 100000 || n.to_u64() > budget { fail bad() }
+        budget -= n.to_u64()
+        let prev = a
+        let peak = 0.0
+        for i in 0..n {
+            let u = 0.5 - 0.5 * Math.cos(3.141592653589793 * (i.to_f64() / (n - 1).to_f64()))
+            let v = slide(a, b, a.s + (b.s - a.s) * u, u)
+            let w = 1.0 / std.f64.max(1.0, v.s)
+            v.x = crop(v.x, w) + w / 2.0
+            v.y = crop(v.y, w) + w / 2.0
+            if i > 0 {
+                let pan = Math.hypot(v.x - prev.x, v.y - prev.y) * std.f64.max(v.s, prev.s)
+                let zoom = std.f64.abs(Math.log(v.s / prev.s))
+                peak = std.f64.max(peak, std.f64.max(pan, zoom))
+            }
+            prev = v
+        }
+        peak *= fps
+        // hypot may differ from Python's compensated norm. Decline an uncertain comparison or ceil.
+        if std.f64.abs(peak - speed * 1.0001) < 1.0e-12 * speed { fail bad() }
+        if peak <= speed * 1.0001 { return n }
+        let next = n.to_f64() * peak / speed
+        if next > 100000.0 || std.f64.abs(next - std.f64.round_ties_even(next)) < 1.0e-12 * next { fail bad() }
+        n = std.num.max(n + 1, std.f64.ceil(next).to_i64())
+    }
+}
+
+fn numbers(mut out: std.bytes.Bytes, xs: [f64]) {
+    for x in xs {
+        out.push_byte(',')
+        rushes_kernels.text.number(mut out, x)
+    }
+}

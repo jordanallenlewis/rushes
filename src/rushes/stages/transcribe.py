@@ -457,6 +457,21 @@ def sentences_from_words(words: list[dict], gap: float = 1.6, end_t: float | Non
     return sents
 
 
+def _transcript_python(words: list[dict], proper: dict, gap: float, duration: float | None, lang: str) -> tuple[list, list, str]:
+    """Canonical words, sentences and the plain transcript after sign recognition."""
+    words = [w.copy() for w in words]
+    for i, w in enumerate(words):
+        w.pop("_probability", None)
+        w["i"] = i
+    for w in words:
+        b = re.sub(r"[^\w]", "", w["w"]).lower()
+        if b in proper:
+            w["w"] = w["w"].replace(re.sub(r"[^\w]", "", w["w"]), proper[b])
+    sents = sentences_from_words(words, gap, duration, lang)
+    rows = "\n".join(f"[{s['id']}] {s['t0']:.1f}-{s['t1']:.1f} {s['text']}" for s in sents)
+    return words, sents, rows
+
+
 def _sidecar(take: Path) -> Path | None:
     for n in ("transcript.json", "words.json", "transcript.srt", "transcript.vtt"):
         if (take / n).exists():
@@ -868,6 +883,19 @@ class _Letters:
         return self.all.result()[first // align.HOP :][: max(1, len(samples) // align.HOP)]
 
 
+def _align_emissions(samples: np.ndarray, words: list[dict], logp: np.ndarray, check_fillers: bool) -> tuple[list[dict], int]:
+    from ..align import _align_python  # noqa: PLC0415
+    from ..native.exact import pick  # noqa: PLC0415
+    from ..native.transcript import align_words  # noqa: PLC0415
+
+    return pick(
+        "align_words",
+        lambda: align_words(samples, words, logp, check_fillers),
+        lambda: _align_python(samples, words, logp, check_fillers),
+        strict=True,
+    )
+
+
 def align_ctc(ctx: Ctx, wav16: Path, words: list[dict], letters: Callable | None = None) -> list[dict]:
     """Force-align the recogniser's words on the 16 kHz voice (``rushes.align``). ``letters``: what the aligner heard in
     it, when that is known."""
@@ -882,7 +910,11 @@ def align_ctc(ctx: Ctx, wav16: Path, words: list[dict], letters: Callable | None
     if x.ndim > 1:
         x = x.mean(axis=1)
     emit = letters or align.onnx_emitter(model_path(align.MODEL_ID))
-    out, n = align.align_words(x, words, emit, rate, check_fillers=ctx.p("cut.fillers") == "remove")
+    check = ctx.p("cut.fillers") == "remove"
+    if not words or rate != align.RATE:
+        out, n = align.align_words(x, words, emit, rate, check_fillers=check)
+    else:
+        out, n = _align_emissions(x, words, emit(x), check)
     q = align.quality(out)
     log(
         f"transcribe: aligned {n} of {len(words)} words ({align.MODEL_ID}); {q['unaligned_s']:.1f} s on recogniser "
@@ -1429,20 +1461,15 @@ def transcribe(ctx: Ctx) -> None:
     sign_record = (
         _sign_names(ctx, words) if words and languages.base(language) == "en" and eng in ("whisper.cpp", "faster-whisper") else {}
     )
-    for i, w in enumerate(words):
-        w.pop("_probability", None)
-        w["i"] = i
     proper = (ctx.p("lint.proper") or {}) if languages.base(language) == "en" else {}
-    for w in words:
-        b = re.sub(r"[^\w]", "", w["w"]).lower()
-        if b in proper:
-            w["w"] = w["w"].replace(re.sub(r"[^\w]", "", w["w"]), proper[b])
-    sents = sentences_from_words(words, float(ctx.p("transcribe.sentence_gap", 1.6)), duration, languages.base(language))
+    from ..native.exact import pick  # noqa: PLC0415
+    from ..native.transcript import transcript  # noqa: PLC0415
+
+    args = words, proper, float(ctx.p("transcribe.sentence_gap", 1.6)), duration, languages.base(language)
+    words, sents, rows = pick("transcript", lambda: transcript(*args), lambda: _transcript_python(*args), strict=True)
     write_artifact(ctx.w("words.json"), "words", words)
     write_artifact(ctx.w("sentences.json"), "sentences", sents)
-    ctx.w("transcript.txt").write_text(
-        "\n".join(f"[{s['id']}] {s['t0']:.1f}-{s['t1']:.1f} {s['text']}" for s in sents), encoding="utf-8"
-    )
+    ctx.w("transcript.txt").write_text(rows, encoding="utf-8")
     write_artifact(
         ctx.w("transcribe.json"),
         "transcribe",

@@ -206,6 +206,33 @@ def _write_plan(ctx: Ctx, doc: dict, suggestions: list[dict]) -> None:
     write_artifact(ctx.w("broll.json"), "broll", doc)
 
 
+def _plan(*args, **kwargs) -> B.Plan:
+    from ..native.broll import plan  # noqa: PLC0415
+    from ..native.exact import pick  # noqa: PLC0415
+
+    return pick("broll_plan", lambda: plan(*args, **kwargs), lambda: B.plan(*args, **kwargs), strict=True)
+
+
+def _pictures_python(jobs: list, fps: float, out: tuple, band: tuple | None, cfg: dict) -> list:
+    results = []
+    for shot, entries, sp, count, src, box, how in jobs:
+        page = pages.plan(shot, int(sp["f1"]) - int(sp["f0"]), fps, out, band) if shot else None
+        focus = None
+        if entries:
+            content = F.content_box(src, box, how, out)
+            focus = F.plan(entries, sp, count, fps, content, band, cfg, src, box, how, out)
+        results.append((page, focus))
+    return results
+
+
+def _pictures(jobs: list, fps: float, out: tuple, band: tuple | None, cfg: dict) -> list:
+    from ..native.broll_picture import pictures  # noqa: PLC0415
+    from ..native.exact import pick  # noqa: PLC0415
+
+    args = jobs, fps, out, band, cfg
+    return pick("broll_pictures", lambda: pictures(*args), lambda: _pictures_python(*args), strict=True)
+
+
 def _empty(ctx: Ctx, reason: str) -> None:
     shutil.rmtree(ctx.w(DIR), ignore_errors=True)
     suggestions = []
@@ -213,7 +240,7 @@ def _empty(ctx: Ctx, reason: str) -> None:
         edl = read_artifact(ctx.w("edl.json"), "edl")
         fps = output_fps(edl)
         words = read_artifact(ctx.w("words.json"), "words") if ctx.w("words.json").exists() else []
-        suggestions = B.plan(words, [], from_dicts(edl["pieces"], fps), [], float(edl["runtime"]), fps, {}).suggestions
+        suggestions = _plan(words, [], from_dicts(edl["pieces"], fps), [], float(edl["runtime"]), fps, {}).suggestions
     _write_plan(ctx, {"reason": reason, "spans": [], "dropped": []}, suggestions)
     log(f"broll: {reason}")
 
@@ -704,7 +731,7 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool, wrong: dict[str, str], bro
     p = (
         p
         if board
-        else B.plan(
+        else _plan(
             words,
             sents,
             pieces,
@@ -776,13 +803,17 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool, wrong: dict[str, str], bro
     placed = {sp["insert"] for sp in p.spans}  # a file the person put in may be a generated one too
     made = {k: v.get("made") or _made(v["file"], ctx) for k, v in found.items() if k in placed and not v.get("generated")}
 
-    def draw(n: int, sp: dict) -> None:
-        item = found[sp["insert"]]
+    def available(sp: dict) -> None:
         if board:
-            if not Path(item["file"]).is_file():
+            if not Path(found[sp["insert"]]["file"]).is_file():
                 raise pins.Impossible(f"{sp['insert']} is missing")
             if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
                 raise pins.Impossible(f"FFmpeg is unavailable for {sp['insert']}")
+
+    def measure(n: int, sp: dict) -> tuple:
+        item = found[sp["insert"]]
+        if board:
+            available(sp)
             if item.get("still"):
                 clip = out_dir / f"still-{n:02d}.mkv"
                 _prepare_still(Path(item["file"]), clip, fps, bool(item["page"]))
@@ -805,9 +836,12 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool, wrong: dict[str, str], bro
         box = pic["box"]
         shot = found[sp["insert"]].get("page")
         if shot:  # a page moves to the part somebody chose (rushes.pages)
-            pic |= {"fit": None, "box": None, "push": None} | pages.plan(
-                shot, int(sp["f1"]) - int(sp["f0"]), fps, (W, H), band_box
-            )
+            # Keep invalid selections in the approved picture's error and retry path.
+            rows = F.usable_rows(band_box)
+            if (rows[1] - rows[0]) * H < 1:
+                raise pages.PageError("The captions leave no room for the page.", "")
+            pages.crop_box(shot["area"], shot["width"], shot["height"])
+            pic |= {"fit": None, "box": None, "push": None}
             box = None
         sw, sh = src_size
         if box:
@@ -827,19 +861,27 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool, wrong: dict[str, str], bro
                     fills[key] = B.side_fill(samples, axis, cropped=bool(box))
                     fills[key]["share"] = round((1 - min(ratio, 1 / ratio)) / 2, 4)
                 pic["fill"] = fills[key]
-        entries, source = tracks[sp["id"] if board else sp["insert"]]
-        if entries:
-            how = {"cover": "crop", "blur": "blur"}.get(pic.get("fit") or "", fit)
-            content = F.content_box(src_size, pic.get("box"), how, (W, H))
-            foc = F.plan(
-                entries, sp, clip_frames[sp["insert"]], fps, content, band_box, focus_cfg, src_size, pic.get("box"), how, (W, H)
-            )
-            if foc is not None:
-                pic["focus"] = foc | {"source": source}
-                if foc["moves"]:
-                    pic["push"] = None  # the focus moves the picture: no still push-in on top
-                for row in foc["left_out"]:
-                    log(f"broll: {sp['id']} focus box at clip {row['t']} s left out: {row['reason']}")
+        entries, _ = tracks[sp["id"] if board else sp["insert"]]
+        how = {"cover": "crop", "blur": "blur"}.get(pic.get("fit") or "", fit)
+        return shot, entries, sp, clip_frames[sp["insert"]], src_size, box, how
+
+    def draw(n: int, sp: dict, job: tuple | None, planned: tuple) -> None:
+        if job is None:
+            job = measure(n, sp)
+        else:
+            available(sp)
+        shot, entries, _, _, src_size, _, _ = job
+        pic = sp["picture"]
+        page, foc = planned
+        if page:
+            pic |= page
+        if foc is not None:
+            source = tracks[sp["id"] if board else sp["insert"]][1]
+            pic["focus"] = foc | {"source": source}
+            if foc["moves"]:
+                pic["push"] = None
+            for row in foc["left_out"]:
+                log(f"broll: {sp['id']} focus box at clip {row['t']} s left out: {row['reason']}")
         mode = str(looks[sp["id"]].get("screen") or screen_default)
         if mode != "flat" and not shot:
             pic["screen"] = {
@@ -933,9 +975,32 @@ def _broll(ctx: Ctx, wanted: list[dict], board: bool, wrong: dict[str, str], bro
             f"{sp['clip_f0']}{', ' + sp['overrun'] + ' ' + str(sp['overrun_frames']) + ' frames' if sp['overrun_frames'] else ''}): {sp['reason']}"
         )
 
-    for n, sp in enumerate(p.spans):
+    # Keep only measurements between phases. A failure still leaves the already possible prefix,
+    # and preparation and drawing still share a single retry for each approved item.
+    batch = any(found[sp["insert"]].get("page") or tracks[sp["id"] if board else sp["insert"]][0] for sp in p.spans)
+    jobs: list[tuple | None] = []
+    if batch:
+        for n, sp in enumerate(p.spans):
+            try:
+                jobs.append(
+                    making(
+                        sp.get("ask"), partial(measure, n, sp), f"FFmpeg could not make a clip from {sp['insert']}", sp["out0"]
+                    )
+                )
+            except pins.Impossible as exc:
+                wrong[sp["ask"]] = str(exc)
+                broken.add(sp["ask"])
+                break
+        plans = _pictures(jobs, fps, (W, H), band_box, focus_cfg) if jobs else []
+    else:
+        jobs = [None] * len(p.spans)
+        plans = [(None, None)] * len(jobs)
+    for n, (job, planned) in enumerate(zip(jobs, plans, strict=True)):
+        sp = p.spans[n]
         try:
-            making(sp.get("ask"), partial(draw, n, sp), f"FFmpeg could not make a clip from {sp['insert']}", sp["out0"])
+            making(
+                sp.get("ask"), partial(draw, n, sp, job, planned), f"FFmpeg could not make a clip from {sp['insert']}", sp["out0"]
+            )
         except pins.Impossible as exc:
             wrong[sp["ask"]] = str(exc)
             broken.add(sp["ask"])

@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 21 }
+pub fn c_abi() -> u32 { 22 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -533,5 +533,56 @@ pub fn c_montage_plan(json: [u8], mut out: [u8], mut need: u64, samples: [f64]) 
 @export("rushes_highlight_reasons")
 pub fn c_highlight_reasons(json: [u8], mut out: [u8], mut need: u64, samples: [f64]) -> i32 {
     let got = rushes_kernels.highlights.reasons(json, samples) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+/// One recognised document, after spelling names from signs.
+@export("rushes_transcript")
+pub fn c_transcript(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.transcript.plan(json) catch {
+        std.json.Bad { .. } | rushes_kernels.sentences.Left {} => return rushes_kernels.text.PYTHON
+    }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+/// All CTC chunks, including retries. Log probabilities never cross as text.
+@export("rushes_align_words")
+pub fn c_align_words(lp: [f64], times: [f64], meta: [u32], labels: [u8], evidence: [u8], mut out: [u32]) -> i32 {
+    rushes_kernels.ctc.search(lp, times, meta, labels, evidence, mut out) catch {
+        rushes_kernels.ctc.Unsupported {} => return rushes_kernels.text.PYTHON
+    }
+    rushes_kernels.text.DONE
+}
+
+/// All insert matches, spacing, review edits and clip windows.
+@export("rushes_broll_plan")
+pub fn c_broll_plan(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.broll.plan(json) catch {
+        std.json.Bad { .. } => return rushes_kernels.text.PYTHON
+    }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_broll_pictures")
+pub fn c_broll_pictures(json: [u8], mut out: [u8], mut need: u64) -> i32 needs { rushes_kernels.broll.Math } {
+    let got = rushes_kernels.broll.pictures(json) catch {
+        std.json.Bad { .. } => return rushes_kernels.text.PYTHON
+    }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_broll_styles")
+pub fn c_broll_styles(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.broll.choices(json, false) catch {
+        std.json.Bad { .. } => return rushes_kernels.text.PYTHON
+    }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_broll_seams")
+pub fn c_broll_seams(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.broll.choices(json, true) catch {
+        std.json.Bad { .. } => return rushes_kernels.text.PYTHON
+    }
     rushes_kernels.text.hand_over(got, mut out, mut need)
 }

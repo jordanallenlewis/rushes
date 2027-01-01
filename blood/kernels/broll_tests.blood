@@ -1,0 +1,27 @@
+namespace rushes_kernels.broll
+
+test "a phrase may end on a prefix but a place needs its whole name" {
+    let w = [Word { index: 0, source: 0, lex: 0, src: 0.0, a: 0.0, b: 0.3, tok: "antarctica",
+        sentence: 1, late: 0.0, clause: false, time: Fact {} }]
+    assert matches(w, 0, ["antarctic"], false)
+    assert !matches(w, 0, ["antarctic"], true)
+    assert matches(w, 0, ["antarctica"], true)
+}
+
+test "a whole century gives the first three decades to early" {
+    let t = Vec.filled(FIRST, Fact {})
+    t.push(Fact { s: "early" })
+    assert qualifies(t, FIRST + 1, 1901, 2000, 0) == (1901i64, 1930i64)
+}
+
+test "seams keep a given focus up to a fourfold change" {
+    let got = choices(r#"[[true,4,4,1,1,0,0,0,true,1],[true,4,4.1,1,1,1,1,1,true,0]]"#, true)?
+    assert got.to_str()? == "[0,1.0,0.0]"
+}
+
+test "the focus stays inside the frame" {
+    let b = Box { x: 0.0, y: 0.0, w: 0.1, h: 0.1 }
+    let content = Box { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }
+    let (v, ok) = target(b, content, Rows { top: 0.0, bottom: 0.8 }, 0.7, 2.0)
+    assert ok && v.s == 2.0 && v.x == 0.25 && v.y == 0.25
+}

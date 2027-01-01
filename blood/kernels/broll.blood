@@ -1,0 +1,344 @@
+/// One plan for all inserts. Positions refer to the original words, sorted insert names and phrase lists.
+/// Events name the reason for a change, leaving identifiers, wording and artifact dictionaries to Python.
+namespace rushes_kernels.broll
+
+struct Word {
+    index: u64, source: i64, lex: u64, src: f64, a: f64, b: f64, tok: str, sentence: u64, late: f64
+    clause: bool, last: u64 = 0, time: Fact
+}
+struct Insert {
+    phrases: Vec<Vec<str>>, shows: Vec<Vec<str>>, clip: u64, repeat: bool, resume: bool
+    floor: f64, read: f64, need: f64, max: f64, useful: f64, fade: f64
+    frames: i64, hint: f64, window: u64, year0: i64, year1: i64, overrun: u64
+}
+@derive(Copy)
+struct Review { id: u64, src: f64, edit: bool, time: bool, at: i64, hold: bool, frames: i64 }
+
+struct Take {
+    fps: f64, runtime: f64, total: i64, guard: f64, lead: f64, merge: i64, gap: f64, cap: f64, voice: i64, split: bool
+    lex: Vec<Lexeme> = [], carry: bool = false
+    joins: Vec<f64> = [], gaps: Vec<(i64, i64)> = [], chapters: Vec<f64> = []
+    words: Vec<Word> = [], names: Vec<Vec<str>> = [], inserts: Vec<Insert> = [], review: Vec<Review> = []
+    straight: Set<(u64, u64, u64)>, marks: Vec<Mark> = []
+}
+
+fn bad() -> std.json.Bad { rushes_kernels.words.bad() }
+
+fn num(mut r: rushes_kernels.words.Reader) -> f64 fails { std.json.Bad } {
+    let v = r.number()?
+    if std.f64.abs(v) > 1000000000.0 { fail bad() }
+    v
+}
+
+fn integer(mut r: rushes_kernels.words.Reader) -> i64 fails { std.json.Bad } {
+    let i = rushes_kernels.fields.integer(mut r.p)?
+    if i < -10000000000000 || i > 10000000000000 { fail bad() }
+    i
+}
+
+fn frame(x: f64) -> i64 fails { std.json.Bad } {
+    let .Some(y) = rushes_kernels.python.round_whole(x) else { fail bad() }
+    y
+}
+
+priv fn phrases(mut r: rushes_kernels.words.Reader) -> Vec<Vec<str>> fails { std.json.Bad } {
+    r.array()?
+    let out: Vec<Vec<str>> = []
+    while r.next()? {
+        r.p.enter_array()?
+        let row: Vec<str> = []
+        while r.next()? { row.push(r.p.read_str()?) }
+        out.push(row)
+    }
+    out
+}
+
+struct Run { pieces: Vec<rushes_kernels.timeline.Piece> = [], ends: Vec<rushes_kernels.timeline.End> = [] }
+
+priv fn read_words(mut r: rushes_kernels.words.Reader, mut t: Take) fails { std.json.Bad } {
+    let carry = r.flag()?
+    t.carry = carry
+    t.lex = vocabulary(mut r)?
+    let sets = r.groups(1)?
+    let runs: Vec<Run> = []
+    let cost: u64 = 1
+    r.array()?
+    while r.next()? {
+        let run = Run {}
+        r.p.enter_array()?
+        while r.next()? {
+            r.p.enter_array()?
+            let p = rushes_kernels.timeline.Piece { src0: num(mut r)?, src1: num(mut r)?, out0: num(mut r)?, out1: num(mut r)?,
+                sound0: 0.0, sound1: 0.0, copy: r.flag()? }
+            run.pieces.push(p)
+            cost += 1
+            r.array()?
+            while r.next()? {
+                r.p.enter_array()?
+                run.ends.push(rushes_kernels.timeline.End { t0: num(mut r)?, t1: num(mut r)?, end: num(mut r)? })
+                r.end()?
+                cost += 1
+            }
+            r.end()?
+        }
+        runs.push(run)
+    }
+    let index: u64 = 0
+    let dated = r.flag()?
+    let vocab = r.groups(if dated { GROUPS } else { 0 })?
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let src = num(mut r)?
+        let end = num(mut r)?
+        let folded = r.string()?
+        for c: u32 in folded.chars() { if rushes_kernels.letters.is_newer(c) { fail bad() } }
+        let tok = rushes_kernels.trims.norm(folded)
+        let sentence = r.count()?
+        let late = num(mut r)?
+        let source = integer(mut r)?
+        let lex = r.count()?
+        let time = if dated { fact(mut r, vocab)? } else { Fact {} }
+        r.end()?
+        if (index + 1) * cost > 50000000 || index >= 100000 { fail bad() }
+        let hit: Option<(f64, f64)> = .None
+        for run in runs {
+            let b = end
+            for e in run.ends { if src == e.t0 && end == e.t1 { b = e.end } }
+            if rushes_kernels.timeline.land(src, b, run.pieces, 0.5, carry) is .Some(pair) { hit = .Some(pair) }
+        }
+        if hit is .Some(pair) {
+            let clause = sets.lookup(tok).is_some()
+            t.words.push(Word { index, source, lex, src, a: pair.0, b: pair.1, tok, sentence, late, clause, time })
+        }
+        index += 1
+    }
+    for i in 0..t.words.len() {
+        let k = t.words.len() - i - 1
+        let s = t.words[k].sentence
+        let last = if k + 1 < t.words.len() && s != 0 && t.words[k + 1].sentence == s { t.words[k + 1].last } else { k }
+        t.words[k].last = last
+    }
+    if dated {
+        let has_sentences = r.flag()?
+        let before: Vec<Vec<str>> = []
+        r.array()?
+        while r.next()? {
+            let phrase = r.p.read_str()?
+            let parts: Vec<str> = []
+            for part in phrase.split(" ") { parts.push(part.clone()) }
+            if parts.len() > FIRST { fail bad() }
+            before.push(parts)
+        }
+        t.marks = times(t.words, has_sentences, before)?
+    }
+}
+
+fn read(json: [u8]) -> Take fails { std.json.Bad } {
+    if json.len() > 16777216 { fail bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let fps = num(mut r)?
+    if fps < 1.0 || fps > 1000.0 { fail bad() }
+    let runtime = num(mut r)?
+    let t = Take { fps, runtime, total: frame(runtime * fps)?, guard: num(mut r)?, lead: num(mut r)?,
+        merge: frame(num(mut r)? * fps)?, gap: num(mut r)?, cap: num(mut r)?, voice: integer(mut r)?, split: r.flag()?, straight: Set.new() }
+    r.array()?
+    while r.next()? {
+        let v = r.p.read_f64()?
+        if !std.f64.is_finite(v) || std.f64.abs(v) > 1000000000.0 { fail bad() }
+        t.joins.push(v)
+    }
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        t.gaps.push((integer(mut r)?, integer(mut r)?))
+        r.end()?
+    }
+    r.array()?
+    while r.next()? {
+        let v = r.p.read_f64()?
+        if !std.f64.is_finite(v) || std.f64.abs(v) > 1000000000.0 { fail bad() }
+        t.chapters.push(v)
+    }
+    t.names = phrases(mut r)?
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        if t.inserts.len() >= 1024 { fail bad() }
+        t.inserts.push(Insert { phrases: phrases(mut r)?, shows: phrases(mut r)?, clip: r.count()?, repeat: r.flag()?, resume: r.flag()?,
+            floor: num(mut r)?, read: num(mut r)?, need: num(mut r)?, max: num(mut r)?, useful: num(mut r)?, fade: num(mut r)?,
+            frames: integer(mut r)?, hint: num(mut r)?, window: r.count()?, year0: integer(mut r)?, year1: integer(mut r)?, overrun: r.count()? })
+        r.end()?
+    }
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        t.review.push(Review { id: r.count()?, src: num(mut r)?, edit: r.flag()?, time: r.flag()?, at: integer(mut r)?, hold: r.flag()?, frames: integer(mut r)? })
+        r.end()?
+    }
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        t.straight.insert((r.count()?, r.count()?, r.count()?))
+        r.end()?
+    }
+    read_words(mut r, mut t)?
+    r.end()?
+    if !r.p.at_end() { fail bad() }
+    t
+}
+
+fn matches(w: [Word], start: u64, p: [str], name: bool) -> bool {
+    if p.is_empty() || start + p.len() > w.len() { return false }
+    for j in 0..p.len() - 1 { if w[start + j].tok != p[j] { return false } }
+    let x = w[start + p.len() - 1].tok
+    let y = p[p.len() - 1]
+    if name { x == y || x == "${y}s" || x == "${y}'s" } else { x.starts_with(y) }
+}
+
+priv fn same(a: [str], b: [str]) -> bool {
+    if a.is_empty() || a.len() != b.len() { return false }
+    let k = a.len() - 1
+    for j in 0..k { if a[j] != b[j] { return false } }
+    a[k].starts_with(b[k]) || b[k].starts_with(a[k])
+}
+
+priv fn conflicts(t: Take, ic: Insert, a: u64, b: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if ic.shows.is_empty() { return out }
+    for j in 0..t.names.len() {
+        for k in a..b + 1 {
+            if matches(t.words, k, t.names[j], true) {
+                for s in ic.shows { if same(s, t.names[j]) { return [] } }
+                out.push(j)
+                break
+            }
+        }
+    }
+    out
+}
+
+priv fn guard(t: Take, first: i64) -> i64 fails { std.json.Bad } {
+    let f = first
+    for j in t.joins {
+        if std.f64.abs(f.to_f64() / t.fps - j) < t.guard - 1.0e-9 {
+            let x = std.f64.ceil((j + t.guard) * t.fps - 1.0e-9)
+            if x <= f.to_f64() || x > 1.0e14 { fail bad() }
+            f = x.to_i64()
+        }
+    }
+    f
+}
+
+struct Candidate {
+    id: u64, ins: u64, k: u64, src: f64, a: i64, b: i64, max: i64, own: i64, floor: i64, need: i64, stopped: bool
+}
+
+fn list(mut out: std.bytes.Bytes, v: [u64]) {
+    out.push_byte('[')
+    for i in 0..v.len() {
+        if i > 0 { out.push_byte(',') }
+        out.push_u64(v[i])
+    }
+    out.push_byte(']')
+}
+
+fn build(t: Take, ins: u64, phrase: u64, k: u64, id: u64, mut needed: [bool], mut out: std.bytes.Bytes) -> Option<Candidate> fails { std.json.Bad } {
+    let w = t.words.view_of()
+    let ic = t.inserts[ins]
+    let j = k
+    while j > 0 && k - j < 3 && w[j - 1].clause && w[j - 1].sentence == w[k].sentence && w[j].a - w[j - 1].b <= 0.8 { j -= 1 }
+    let onset = w[j].a + w[j].late
+    let before = j > 0
+    if before {
+        for g in t.gaps {
+            if w[j - 1].b <= g.0.to_f64() / t.fps + 1.0e-6 && g.1.to_f64() / t.fps <= onset + 1.0e-6 { before = false }
+        }
+    }
+    let voice = (t.voice > 0 || (t.voice < 0 && before)) && !t.straight.contains((ins, w[k].index, 0))
+    let a = if voice {
+        std.num.max(0i64, frame((if t.voice > 0 { onset } else { w[j - 1].b }) * t.fps)? + t.voice)
+    } else { guard(t, std.num.max(0i64, frame((w[j].a - t.lead) * t.fps)?))? }
+    if voice && t.voice > 0 && onset < 0.0 { fail bad() }
+    let start = a.to_f64() / t.fps
+    let at = k + ic.phrases[phrase].len() - 1
+    let last = w[at].last
+    let own = w[last].b
+    let end = own
+    let mx = std.f64.max(ic.max, std.f64.max(ic.need, ic.floor))
+    let against = conflicts(t, ic, j, last)
+    let stop = std.f64.INFINITY
+    let names: Vec<u64> = []
+    let q = last + 1
+    while !ic.shows.is_empty() && q < w.len() && w[q].a <= start + mx + 1.0e-9 {
+        names = conflicts(t, ic, q, w[q].last)
+        if !names.is_empty() {
+            stop = w[q].a
+            break
+        }
+        q = w[q].last + 1
+    }
+    let limit = std.f64.min(start + mx, std.f64.min(t.runtime, stop))
+    for ch in t.chapters { if ch > start + 1.0e-9 { limit = std.f64.min(limit, ch) } }
+    let more: u64 = 0
+    let topic: u64 = 0
+    let pad = false
+    if ic.read > 0.0 {
+        let z = last + 1
+        while end - start < ic.need - 1.0e-9 && z < w.len() && w[w[z].last].b <= limit + 1.0e-9 {
+            end = w[w[z].last].b
+            z = w[z].last + 1
+            more += 1
+        }
+        while z < w.len() && w[w[z].last].b <= std.f64.min(limit, start + std.f64.max(ic.need, ic.useful)) + 1.0e-9 {
+            let said = false
+            for p in ic.phrases { for i in z..w[z].last + 1 { if matches(w, i, p, false) { said = true } } }
+            if !said { break }
+            end = w[w[z].last].b
+            z = w[z].last + 1
+            topic += 1
+        }
+        if end - start < ic.need - 1.0e-9 && end < limit - 1.0e-9 {
+            end = start + ic.need
+            pad = true
+        }
+    }
+    let snap: u64 = 0
+    if end < start + ic.floor - 1.0e-9 {
+        snap = 2
+        end = start + ic.floor
+        for i in at..w.len() {
+            if w[i].b < start + ic.floor - 1.0e-9 { continue }
+            if i + 1 == w.len() || w[i + 1].a - w[i].b >= 0.25 - 1.0e-9 || (w[i].sentence != 0 && i == w[i].last) {
+                if w[i].b <= limit + 1.0e-9 {
+                    snap = 1
+                    end = w[i].b
+                }
+                break
+            }
+        }
+    }
+    let ends = end >= stop - 1.0e-9
+    end = std.f64.min(end, limit)
+    let stopped = end >= stop - 1.0e-9
+    let b = std.num.min(t.total, frame(end * t.fps)?)
+    for g in t.gaps { if a < g.0 && g.0 < b { b = g.0 } }
+    let floor = frame(ic.floor * t.fps)?
+    let need = frame(ic.need * t.fps)?
+    let drop = if !against.is_empty() { 1u64 } else if b - a < floor { 2 } else if b - a < need { 3 } else { 0 }
+    let max = if ic.read > 0.0 { std.f64.min(mx, std.f64.max(ic.need, ic.useful)) } else { ic.max }
+    needed[k] = true
+    needed[j] = true
+    if before { needed[j - 1] = true }
+    if ends || stopped { needed[q] = true }
+    if id > 0 { out.push_byte(',') }
+    out.push_str("[$ins,$phrase,$k,$j,$before,$voice,$a,$b,$more,$topic,$pad,$snap,$ends,$stopped,$q,$drop,")
+    list(mut out, against)
+    out.push_byte(',')
+    list(mut out, names)
+    out.push_byte(']')
+    if drop != 0 { return .None }
+    .Some(Candidate { id, ins, k, src: rushes_kernels.python.round6(w[k].src), a, b, floor, need, stopped,
+        max: frame(std.f64.max(max, ic.floor) * t.fps)?, own: if ic.read > 0.0 { std.num.min(b, frame(own * t.fps)?) } else { b } })
+}

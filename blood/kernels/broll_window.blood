@@ -1,0 +1,186 @@
+/// How dates relate to one another and which clip frames they request.
+namespace rushes_kernels.broll
+
+priv fn beside(t: [Fact], m: Mark) -> u64 {
+    let k = m.i - 1
+    let ago = NOW - 1000 < m.b && m.b < NOW
+    while k >= FIRST && (t[k].has(7) || (ago && t[k].number >= 0) || t[k].unit > 0) { k -= 1 }
+    k
+}
+
+priv fn versus(t: [Fact], m: Mark) -> bool {
+    let k = beside(t, m)
+    let s = t[k].s
+    let a = t[m.i + 1].s
+    if (s == "above" || s == "below" || s == "over" || s == "under")
+        && (a == "level" || a == "levels" || a == "average" || a == "values") { return true }
+    s == "unlike" || s == "than" || s == "compared" || (s == "like" && t[k - 1].s == "nothing")
+}
+
+priv fn until(t: [Fact], m: Mark) -> i64 {
+    let k = m.i - 1
+    while t[k].has(19) { k -= 1 }
+    let a = t[m.i + 1].s
+    let b = t[m.i + 2].s
+    if a == "onward" || a == "onwards" || b == "onward" || b == "onwards"
+        || (t[k].s == "from" && a == "on" && b != "average") || t[beside(t, m)].s == "since" { return NOW }
+    if t[k].s == "after" && !t[k - 1].is(1024) && t[k - 2].number < 0 { return m.b + 30 }
+    0
+}
+
+priv fn joined(t: [Fact], years: [Mark], now: Mark) -> bool {
+    let k = now.i
+    for y in years {
+        if k <= y.i { continue }
+        if t[k].is(2048) && (t[k - 1].is(4096) || t[k - 1].is(2)) { return true }
+        let up = false
+        let ranged = true
+        for j in y.i + 1..k {
+            if t[j].is(8192) { continue }
+            if t[j].has(8) { up = true } else if !t[j].is(16384) { ranged = false }
+        }
+        if up && ranged { return true }
+    }
+    false
+}
+
+fn compared(t: [Fact], found: [Mark]) -> Vec<Mark> {
+    if found.is_empty() { return [] }
+    let years: Vec<Mark> = []
+    let now: Vec<Mark> = []
+    let since: Vec<Mark> = []
+    let backs: Vec<Mark> = []
+    let plain: Vec<Mark> = []
+    let fine: Vec<Mark> = []
+    for m in found {
+        if m.b <= NOW - 1000 { years.push(m) }
+        if versus(t, m) { continue }
+        if m.b == NOW { now.push(m) }
+        else if m.b > NOW - 1000 { backs.push(m) }
+        else if until(t, m) == NOW { since.push(Mark { i: m.i, a: m.a, b: NOW }) }
+        else {
+            plain.push(m)
+            if m.b - m.a < 90 { fine.push(m) }
+        }
+    }
+    if !fine.is_empty() { plain = fine }
+    if !plain.is_empty() {
+        if plain.len() == 1 {
+            let last = until(t, plain[0])
+            if last > 0 { plain[0].b = last }
+        }
+        let keep: Vec<Mark> = []
+        for m in now { if joined(t, plain, m) { keep.push(m) } }
+        for m in keep { plain.push(m) }
+        plain.sort_by { a, b => a.i.cmp(b.i) }
+        return plain
+    }
+    if !now.is_empty() && !backs.is_empty() && backs[0].i < now[0].i && t[beside(t, backs[0])].s != "since" {
+        let keep: Vec<Mark> = []
+        for m in now { if joined(t, backs, m) { keep.push(m) } }
+        now = keep
+    }
+    if !now.is_empty() { return now }
+    if !since.is_empty() { return since }
+    if !backs.is_empty() {
+        for i in 0..backs.len() { if t[beside(t, backs[i])].s == "since" { backs[i].b = NOW } }
+        return backs
+    }
+    let present = false
+    for x in t {
+        if x.s == "than" { break }
+        if x.has(9) { return years }
+        if x.has(10) { present = true }
+    }
+    if present { [Mark { i: found[0].i, a: NOW, b: NOW }] } else { years }
+}
+
+priv fn clamp_year(y: i64, ic: Insert) -> i64 {
+    std.num.min(ic.year1, std.num.max(ic.year0, y))
+}
+
+priv fn dated(y: i64, ic: Insert) -> i64 { if y > NOW - 1000 { ic.year1 - (NOW - y) } else { y } }
+
+priv fn at(y: i64, ic: Insert) -> i64 fails { std.json.Bad } {
+    frame((y - ic.year0).to_f64() / (ic.year1 - ic.year0).to_f64() * ic.frames.to_f64())?
+}
+
+fn window(t: Take, x: Candidate, mut pos: [i64], mut needed: [bool], mut out: std.bytes.Bytes) fails { std.json.Bad } {
+    let ic = t.inserts[x.ins]
+    let n = ic.frames
+    let need = x.b - x.a
+    let p = if ic.resume && (n == 0 || pos[x.ins] < n) { pos[x.ins] } else { 0i64 }
+    let stop = n
+    let mode: u64 = 0
+    let first = ic.year1
+    let last = ic.year0
+    let several = false
+    let now = true
+    let said: Vec<u64> = []
+    if ic.hint >= 0.0 {
+        p = frame(ic.hint * t.fps)?
+        if n > 0 { p = std.num.min(p, n - 1) }
+        mode = 1
+    } else if n > 0 && ic.window != 1 {
+        let a = rushes_kernels.python.round6(x.a.to_f64() / t.fps)
+        let b = rushes_kernels.python.round6(x.b.to_f64() / t.fps)
+        if ic.year1 > ic.year0 {
+            let during: Vec<Mark> = []
+            let near: Vec<Mark> = []
+            let earliest = std.f64.INFINITY
+            for m in t.marks {
+                let f = t.words[m.i].a
+                if f >= a - 0.5 && f < b {
+                    during.push(m)
+                    if m.b < NOW - 1000 { earliest = std.f64.min(earliest, m.lo) }
+                }
+                if m.lo - 0.5 <= a && a <= m.hi + 0.05 && std.f64.abs(f - a) <= 10.0 { near.push(m) }
+            }
+            let named: Vec<Mark> = []
+            for m in during { if m.b < NOW - 1000 || m.lo <= earliest { named.push(m) } }
+            if named.is_empty() { named = near }
+            let count_now = !named.is_empty() && named[named.len() - 1].b == NOW
+            let set: Set<(i64, i64)> = Set.new()
+            for m in named {
+                if m.b == NOW && !count_now { continue }
+                if m.b != NOW { now = false }
+                set.insert((m.a, m.b))
+                if dated(m.b, ic) < ic.year0 - 30 { continue }
+                first = std.num.min(first, clamp_year(dated(m.a, ic), ic))
+                last = std.num.max(last, clamp_year(dated(m.b, ic), ic))
+                mode = 2
+            }
+            if mode == 2 {
+                several = set.len() > 1
+                stop = std.num.max(1i64, at(last, ic)?)
+                p = std.num.min(stop - 1, std.num.max(stop - need, if several { at(first, ic)? } else { 0i64 }))
+                let heard: Set<u64> = Set.new()
+                for m in t.marks {
+                    if set.contains((m.a, m.b)) && std.f64.abs(t.words[m.i].a - a) <= 10.0 + b - a { heard.insert(std.f64.to_bits(t.words[m.i].a + 0.0)) }
+                }
+                for j in 0..t.words.len() {
+                    if heard.contains(std.f64.to_bits(t.words[j].a + 0.0)) {
+                        needed[j] = true
+                        said.push(j)
+                    }
+                }
+            }
+        }
+        if mode == 0 && ic.window >= 2 {
+            mode = ic.window + 1
+            p = std.num.max(0i64, n - need)
+        }
+    }
+    pos[x.ins] = p + need
+    out.push_str("[${x.id},$mode,$p,$stop,$first,$last,$several,$now,")
+    let short = n > 0 && stop - p < need
+    let hold = short && ic.overrun != 2
+    let speed = if short && ic.overrun == 1 {
+        rushes_kernels.python.round6(std.f64.max(0.5, (stop - p).to_f64() / need.to_f64()))
+    } else { 0.0 }
+    out.push_str("$hold,")
+    rushes_kernels.text.number(mut out, speed)
+    out.push_byte(',')
+    list(mut out, said)
+    out.push_byte(']')
+}

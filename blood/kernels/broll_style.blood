@@ -1,0 +1,98 @@
+/// Cheap decisions kept separate from camera paths and the later observation of seam regions.
+namespace rushes_kernels.broll
+
+priv fn style(mut r: rushes_kernels.words.Reader, mut out: std.bytes.Bytes) fails { std.json.Bad } {
+    let fps = num(mut r)?
+    let n = integer(mut r)?
+    let src = num(mut r)?
+    let height = num(mut r)?
+    let width = num(mut r)?
+    let dest = num(mut r)?
+    let b = read_box(mut r)?
+    let bars = r.flag()?
+    let mode = r.count()?
+    let crop = r.flag()?
+    let motion = num(mut r)?
+    let threshold = num(mut r)?
+    let target = num(mut r)?
+    let enter = r.count()?
+    let fade_in = num(mut r)?
+    let fade_out = num(mut r)?
+    let cut_in = r.flag()?
+    let cut_out = r.flag()?
+    let joined_in = r.flag()?
+    let joined_out = r.flag()?
+    if fps < 1.0 || fps > 1000.0 || n < 1 || n > 1000000 || src < 1.0 || height < 1.0 || width < 1.0 || dest < 1.0 || mode > 3 { fail bad() }
+    let duration = n.to_f64() / fps
+    let still = motion < threshold
+    let push = if still && target > 1.0 { rushes_kernels.python.rounded(std.f64.min(target, 1.0 + 0.02 * duration), 4) } else { 0.0 }
+    let fit: u64 = 0
+    let use_box = bars && mode != 3
+    let w = src
+    let h = height
+    if use_box {
+        let a = (b.w * src) / std.f64.max(1.0e-6, b.h * height)
+        let t = width / dest
+        if a <= 0.0 { fail bad() }
+        let loss = 1.0 - std.f64.min(a / t, t / a)
+        fit = if mode > 0 { mode } else if loss <= 0.12 { 1 } else { 2 }
+        w = std.f64.floor(src * rushes_kernels.python.rounded(b.w, 4) / 2.0) * 2.0
+        h = std.f64.floor(height * rushes_kernels.python.rounded(b.h, 4) / 2.0) * 2.0
+    }
+    if w <= 0.0 || h <= 0.0 { fail bad() }
+    let ratio = (w * dest) / (h * width)
+    let axis: u64 = 0
+    if std.f64.abs(ratio - 1.0) > 0.002 && mode != 3 {
+        if fit == 0 { fit = if mode == 1 || (mode == 0 && crop) { 1u64 } else { 2 } }
+        if fit == 2 { axis = if ratio < 1.0 { 1u64 } else { 2 } }
+    }
+    let entry = if enter == 1 { frame(0.6 * fps)? }
+        else if enter == 2 { std.num.min(20i64, std.num.max(12i64, frame(0.55 * fps)?)) } else { 0i64 }
+    let count = std.num.min(entry, n / 3)
+    let fi = if cut_in { 0.0 } else { rushes_kernels.python.smaller(fade_in, duration / 3.0) }
+    let fo = if cut_out { 0.0 } else { rushes_kernels.python.smaller(fade_out, duration / 3.0) }
+    out.push_str(",[$still,$fit,$use_box,$axis,$count")
+    numbers(mut out, [push, (1.0 - std.f64.min(ratio, 1.0 / ratio)) / 2.0, rushes_kernels.python.larger(fi, fo),
+        if joined_in { 0.0 } else { fi }, if joined_out { 0.0 } else { fo }])
+    out.push_byte(']')
+}
+
+priv fn seam(mut r: rushes_kernels.words.Reader) -> f64 fails { std.json.Bad } {
+    if !r.flag()? { return 0.0 }
+    let aw = num(mut r)?
+    let ah = num(mut r)?
+    let bw = num(mut r)?
+    let bh = num(mut r)?
+    let ca = num(mut r)?
+    let cb = num(mut r)?
+    let colour = num(mut r)?
+    let author = r.flag()?
+    let minimum = num(mut r)?
+    if aw <= 0.0 || ah <= 0.0 || bw <= 0.0 || bh <= 0.0 { fail bad() }
+    let s = std.f64.sqrt((aw * ah) / std.f64.max(1.0e-9, bw * bh))
+    if s < 0.25 || s > 4.0 { return 0.0 }
+    if author { return 1.0 }
+    let a = aw / std.f64.max(1.0e-9, ah)
+    let b = bw / std.f64.max(1.0e-9, bh)
+    let shape = std.f64.min(a, b) / std.f64.max(a, b)
+    let size = std.f64.sqrt(std.f64.min(s, 1.0 / s))
+    let clarity = std.f64.sqrt(std.f64.max(0.0, ca) * std.f64.max(0.0, cb))
+    let score = rushes_kernels.python.rounded(clarity * (0.5 * shape + 0.25 * size + 0.25 * colour), 4)
+    if score > 0.0 && score >= minimum { score } else { 0.0 }
+}
+
+pub fn choices(json: [u8], regions: bool) -> std.bytes.Bytes fails { std.json.Bad } {
+    if json.len() > 16777216 { fail bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    let out = std.bytes.Bytes.new()
+    r.p.enter_array()?
+    out.push_str("[0")
+    while r.next()? {
+        r.p.enter_array()?
+        if regions { numbers(mut out, [seam(mut r)?]) } else { style(mut r, mut out)? }
+        r.end()?
+    }
+    if !r.p.at_end() { fail bad() }
+    out.push_byte(']')
+    out
+}

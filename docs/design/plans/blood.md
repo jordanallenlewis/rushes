@@ -95,6 +95,11 @@ does not change together with what it checks.
       Scoring a few title variants and assembling tags cost less in Python.
 - [x] Highlights without picture signatures, reasons for the finished shots, one search per beat grid,
       storyboard edges and montage cells. Preparing all view comparisons cost more than choosing in Python.
+
+- [x] Transcript construction after sign recognition and one array search over the CTC emissions in
+      `stages/transcribe.py`. Python supplies the acoustic measurements and checks the resulting words.
+- [x] B-roll placement and named clip windows, then page and focus moves together in `stages/broll.py`.
+      Fit, fades and material matches stay in Python because the library took longer.
 - [ ] Cut and retake planning
 - [ ] Schemas and profiles
 

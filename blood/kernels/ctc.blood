@@ -1,0 +1,240 @@
+/// Search the log probabilities produced by the English CTC emitter. Frames are absolute, ends exclusive.
+/// Keep one row of doubles and one byte per reachable cell for the walk back.
+namespace rushes_kernels.ctc
+
+@derive(Copy)
+pub struct Unsupported {}
+
+const WIDTH: u64 = 32
+const STEP: f64 = 0.02
+const SURE: f64 = -0.6931471805599453
+
+@derive(Copy)
+struct Word { a: f64, b: f64, start: u64, end: u64, filler: bool, fragment: bool }
+
+@derive(Copy)
+struct Span { first: u64 = 0, end: u64 = 0, sure: u64 = 0, ok: bool = false }
+
+struct Path {
+    spans: Vec<Span>, frames: Vec<u64>, owners: Vec<u64>, scores: Vec<f64>, valid: bool = false
+}
+
+struct Window {
+    start: u64, end: u64, words: Vec<Word>, labels: Vec<u8>, skip: Vec<bool>
+}
+
+priv fn spikes(lp: [f64], tokens: [u8], mut budget: u64) -> Vec<u64> fails { Unsupported } {
+    let n = tokens.len()
+    let count = lp.len() / WIDTH
+    if n == 0 || n > count { return [] }
+    if n > 8192 || count * n > 32000000 || count * n > budget { fail Unsupported {} }
+    budget -= count * n
+    let adv = Vec.filled(count * n, false)
+    let row = Vec.filled(n + 1, -std.f64.INFINITY)
+    row[0] = 0.0
+    for f in 0..count {
+        let at = f * WIDTH
+        let rest = std.f64.max(lp[at], lp[at + 4])
+        let prev = row[0]
+        row[0] += rest
+        for j in 0..std.num.min(f + 1, n) {
+            let stay = row[j + 1] + rest
+            let next = prev + lp[at + tokens[j].to_u64()]
+            prev = row[j + 1]
+            adv[f * n + j] = next > stay
+            row[j + 1] = if next > stay { next } else { stay }
+        }
+    }
+    if !std.f64.is_finite(row[n]) { return [] }
+    let frames = Vec.filled(n, 0u64)
+    let j = n
+    let f = count
+    while j > 0 && f > 0 {
+        f -= 1
+        if adv[f * n + j - 1] {
+            j -= 1
+            frames[j] = f
+        }
+    }
+    frames
+}
+
+/// NumPy's pairwise addition of a contiguous float64 vector within one reduction buffer.
+/// Eight lanes through 128 elements, splitting on multiples of eight above that.
+fn total(v: [f64]) -> f64 {
+    let n = v.len()
+    if n > 128 {
+        let half = n / 16 * 8
+        return total(v[0..half]) + total(v[half..n])
+    }
+    let s = 0.0
+    let i: u64 = 0
+    if n >= 8 {
+        let x: [f64; 8] = [0.0; 8]
+        for j in 0..8 { x[j] = v[j] }
+        i = 8
+        while i + 8 <= n {
+            for j in 0..8 { x[j] += v[i + j] }
+            i += 8
+        }
+        s = ((x[0] + x[1]) + (x[2] + x[3])) + ((x[4] + x[5]) + (x[6] + x[7]))
+    }
+    while i < n {
+        s += v[i]
+        i += 1
+    }
+    s
+}
+
+priv fn passes(v: [f64], limit: f64) -> bool fails { Unsupported } {
+    if v.is_empty() { return true }
+    let mean = total(v) / v.len().to_f64()
+    // A different NumPy reduction order cannot cross the threshold outside this bound.
+    // At most 8192 additions of magnitudes <= 10000, plus division. Exact small integers are safe too.
+    if std.f64.abs(mean - limit) < 0.0000001 {
+        for x in v { if std.f64.floor(x) != x { fail Unsupported {} } }
+    }
+    mean >= limit
+}
+
+fn force(w: Window, lp: [f64], mut budget: u64) -> Path fails { Unsupported } {
+    let n = w.words.len()
+    let tokens: Vec<u8> = []
+    let path = Path { spans: Vec.filled(n, Span {}), frames: [], owners: [], scores: [] }
+    for k in 0..n {
+        if w.skip[k] { continue }
+        for j in w.words[k].start..w.words[k].end {
+            path.owners.push(k)
+            tokens.push(w.labels[j])
+        }
+    }
+    path.frames = spikes(lp, tokens, mut budget)?
+    if path.frames.is_empty() { return path }
+    let spoken: Vec<f64> = []
+    let offsets: Vec<u64> = [0]
+    let pos = Vec.filled(n, 0u64)
+    let own = Vec.filled(n + 1, 0u64)
+    let sure: u64 = 0
+    let all: u64 = 0
+    for k in 0..n {
+        let start = path.scores.len()
+        let filler = w.words[k].filler
+        pos[k] = offsets.len() - 1
+        while path.scores.len() < tokens.len() && path.owners[path.scores.len()] == k {
+            let j = path.scores.len()
+            let f = path.frames[j]
+            let v = lp[f * WIDTH + tokens[j].to_u64()]
+            if v >= SURE {
+                path.spans[k].sure += 1
+                all += 1
+                if !filler { sure += 1 }
+            }
+            if j == start { path.spans[k].first = f }
+            path.spans[k].end = f + 1
+            path.scores.push(v)
+            if !filler { spoken.push(v) }
+        }
+        own[k + 1] = path.scores.len()
+        if !filler && own[k + 1] > start { offsets.push(spoken.len()) }
+    }
+    if spoken.is_empty() {
+        if all * 4 < tokens.len() * 3 || !passes(path.scores, -2.0)? { return path }
+    } else if sure * 4 < spoken.len() * 3 || !passes(spoken, -2.0)? { return path }
+    path.valid = true
+    for k in 0..n {
+        if own[k] == own[k + 1] { continue }
+        let filler = w.words[k].filler
+        let a = offsets[pos[k].saturating_sub(2)]
+        let b = offsets[std.num.min(offsets.len() - 1, pos[k] + (if filler { 2u64 } else { 3 }))]
+        path.spans[k].ok = passes(spoken.view_of()[a..b], -1.7)? && (filler || passes(path.scores.view_of()[own[k]..own[k + 1]], -6.0)?)
+    }
+    path
+}
+
+priv fn loose(w: Window, p: Path, evidence: [u8], a: u64, b: u64) -> u64 {
+    let count: u64 = 0
+    for f in a..b { if evidence[f] & 1 != 0 { count += 1 } }
+    for i in 0..p.frames.len() {
+        let f = p.frames[i]
+        if a <= f && f < b && !w.words[p.owners[i]].filler && evidence[f] & 1 != 0 { count -= 1 }
+    }
+    count
+}
+
+priv fn quiet(w: Window, evidence: [u8], a: u64, b: u64) -> bool {
+    for k in a..b {
+        if w.skip[k] { continue }
+        let word = w.words[k]
+        if word.filler { return false }
+        let lo = std.f64.max(0.0, std.f64.floor(word.a / STEP)).to_u64().saturating_sub(w.start)
+        let hi = std.f64.max(0.0, std.f64.ceil(word.b / STEP)).to_u64().saturating_sub(w.start)
+        if lo >= hi { continue }
+        if lo < evidence.len() {
+            for f in lo..std.num.min(hi, evidence.len()) { if evidence[f] & 2 != 0 { return false } }
+        }
+    }
+    true
+}
+
+priv fn plausible(w: Window, old: Path, p: Path, a: u64, b: u64, gone: u64, evidence: [u8], base: u64) -> bool {
+    if !p.valid { return false }
+    let lo: u64 = 0
+    let hi = evidence.len()
+    for k in 0..w.words.len() {
+        if w.skip[k] { continue }
+        let run = a <= k && k < b
+        let s = p.spans[k]
+        if (run || old.spans[k].ok || old.spans[k].end == 0) && !s.ok { return false }
+        if w.words[k].filler || s.end == 0 { continue }
+        if run && s.sure * 4 < (w.words[k].end - w.words[k].start) * 3 { return false }
+        if k < gone { lo = s.first } else if hi == evidence.len() { hi = s.end }
+    }
+    loose(w, p, evidence, 0, evidence.len()) <= base && loose(w, p, evidence, lo, hi) == 0
+}
+
+/// Try the fewest words first, latest first within a tie. The best path is also the next iteration's input.
+fn unheard(mut w: Window, mut path: Path, lp: [f64], evidence: [u8], commit: u64, mut budget: u64) fails { Unsupported } {
+    let cursor: u64 = 0
+    while cursor < w.words.len() {
+        let run: Vec<u64> = []
+        while cursor < w.words.len() {
+            let k = cursor
+            cursor += 1
+            if w.skip[k] { continue }
+            if path.spans[k].end == 0 || path.spans[k].ok { break }
+            run.push(k)
+        }
+        if run.is_empty() { continue }
+        let base = loose(w, path, evidence, 0, evidence.len())
+        for count in 1..std.num.min(3, run.len()) + 1 {
+            let best = -std.f64.INFINITY
+            let at: u64 = 0
+            let winner: Option<Path> = .None
+            for step in 0..run.len() - count + 1 {
+                let j = run.len() - count - step
+                if !quiet(w, evidence, run[j], run[j + count - 1] + 1) { continue }
+                for k in j..j + count { w.skip[run[k]] = true }
+                let p = force(w, lp, mut budget)?
+                if plausible(w, path, p, run[0], run[run.len() - 1] + 1, run[j], evidence, base) {
+                    let score = total(p.scores) / p.scores.len().to_f64()
+                    if std.f64.abs(score - best) < 0.0000001 {
+                        if winner is .Some(old) && p.scores != old.scores { fail Unsupported {} }
+                    }
+                    if score > best {
+                        best = score
+                        at = j
+                        winner = .Some(p)
+                    }
+                }
+                for k in j..j + count { w.skip[run[k]] = false }
+            }
+            if winner is .Some(p) {
+                if run[at + count - 1] >= commit { return }
+                for k in at..at + count { w.skip[run[k]] = true }
+                path = p
+                cursor = 0
+                break
+            }
+        }
+    }
+}

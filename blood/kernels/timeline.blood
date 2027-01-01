@@ -101,7 +101,7 @@ pub struct Word { t0: f64, t1: f64, w: str }
 pub struct Ask { pieces: Vec<Piece>, ends: Vec<Vec<End>>, words: Vec<Word>, share: f64, carry: bool }
 
 /// Where one word lands on the output, or None when too little of it is kept.
-priv fn land(a: f64, b: f64, pieces: [Piece], share: f64, carry: bool) -> Option<(f64, f64)> {
+pub fn land(a: f64, b: f64, pieces: [Piece], share: f64, carry: bool) -> Option<(f64, f64)> {
     if b <= a {
         let .Some(o) = placed(pieces, a) else { return .None }
         let at = rushes_kernels.python.round6(o)
