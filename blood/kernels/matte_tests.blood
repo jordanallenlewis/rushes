@@ -10,8 +10,8 @@ test "white is one and black is zero" {
 test "sizes that do not fit are refused" {
     let out: Vec<f32> = Vec.filled(2, 0.5)
     assert !luma([1, 2, 3], mut out)
-    assert !temporal([], [], [0.0, 0.0], [0.0, 0.0], mut out, 1, 2, 1.0)
-    assert !temporal([], [], [0.0, 0.0], [0.0, 0.0], mut out, 0, 2, 1.0)
+    assert temporal([], [], [0.0, 0.0], [0.0, 0.0], mut out, 1, 2, 1.0) == 0
+    assert temporal([], [], [0.0, 0.0], [0.0, 0.0], mut out, 0, 2, 1.0) == 0
     assert out[0] == 0.5
 }
 
@@ -28,6 +28,6 @@ test "the result stays between the last matte and the new one" (seed: u64, mut r
     let out: Vec<f32> = Vec.filled(1, 0.0)
     let before: Vec<f32> = Vec.filled(81, 0.5)
     let now: Vec<f32> = Vec.filled(81, grey)
-    assert temporal(now, before, [a], [b], mut out, 1, 1, 1.0)
+    assert temporal(now, before, [a], [b], mut out, 1, 1, 1.0) == 1
     assert out[0] >= std.f32.min(a, b) - 0.000001 && out[0] <= std.f32.max(a, b) + 0.000001
 }

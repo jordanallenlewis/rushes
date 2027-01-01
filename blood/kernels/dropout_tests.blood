@@ -1,0 +1,11 @@
+namespace rushes_kernels.dropout
+
+test "the margin is a diamond, and an alpha equal to the limit stays background" {
+    let a: Vec<f32> = Vec.filled(9, 0.05)
+    a[0] = 1.0
+    let mask: Vec<u8> = Vec.filled(9, 9)
+    assert hide(a, mut mask, 3, 0.05)
+    assert mask[2] == 1 && mask[4] == 1 && mask[6] == 1
+    assert mask[5] == 0 && mask[7] == 0 && mask[8] == 0
+    assert !hide(a, mut mask, 2, 0.05)
+}

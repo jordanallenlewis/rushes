@@ -1,0 +1,35 @@
+namespace rushes_kernels.guide
+
+/// Non-integer resize for MattePost's guided filter. The same corner-aligned bilinear taps as
+/// _resize, interpolating columns before rows. Integer ratios stay in Python for block means.
+pub fn down(src: [f32], mut out: [f32], w: u64, width: u64) -> bool {
+    if w == 0 || width == 0 || w > 65536 || width > 65536 || src.len() % w != 0 || out.len() % width != 0 { return false }
+    let h = src.len() / w
+    let height = out.len() / width
+    if h == 0 || h > 65536 || height == 0 || height > 65536 { return false }
+    let sx = (w - 1).to_f64() / std.num.max(width - 1, 1).to_f64()
+    let sy = (h - 1).to_f64() / std.num.max(height - 1, 1).to_f64()
+    let dx = std.num.min(w - 1, 1)
+    let dy = std.num.min(h - 1, 1)
+    let cols: Vec<u64> = Vec.filled(width, 0)
+    let parts: Vec<f32> = Vec.filled(width, 0.0)
+    for x in 0..width {
+        let pos = x.to_f64() * sx
+        cols[x] = std.num.min(pos.to_u64(), w - 1 - dx)
+        parts[x] = (pos - cols[x].to_f64()).to_f32()
+    }
+    for y in 0..height {
+        let pos = y.to_f64() * sy
+        let row = std.num.min(pos.to_u64(), h - 1 - dy)
+        let part = (pos - row.to_f64()).to_f32()
+        let a = src[row * w..row * w + w]
+        let b = src[(row + dy) * w..(row + dy) * w + w]
+        for x in 0..width {
+            let i = cols[x]
+            let top = a[i] + (a[i + dx] - a[i]) * parts[x]
+            let bot = b[i] + (b[i + dx] - b[i]) * parts[x]
+            out[y * width + x] = top + (bot - top) * part
+        }
+    }
+    true
+}

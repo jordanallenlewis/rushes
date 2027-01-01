@@ -40,12 +40,15 @@ to another Clang.
 | File | What it holds |
 | --- | --- |
 | `kernels/matte.blood` | Brightness, and the matte's smoothing over time |
+| `kernels/guide.blood` | Bilinear resizing of the guide for non-integer ratios |
 | `kernels/guided.blood` | The guided filter's box averages and maps |
+| `kernels/tiles.blood` | Matte tile bounds, constant fills, brightness and full-size guided maps |
 | `kernels/finish.blood` | The matte at full size, its soft edge and the 16-bit step |
+| `kernels/dropout.blood` | The subject and its two-pixel margin to exclude from the background |
 | `kernels/median.blood` | The median over time, for the background without the subject |
 | `kernels/grow.blood` | A mask grown by a round distance |
 | `kernels/warp.blood` | A layer moved with the face |
-| `kernels/strands.blood` | Which thin strands of the matte the picture supports |
+| `kernels/strands.blood` | Which thin strands the picture supports and the box holding the rest |
 | `kernels/timeline.blood` | Clips on the output, take time to output time, and the words on them |
 | `kernels/sentences.blood` | Words to sentences: full stops, long pauses, hesitations and the space between two words |
 | `kernels/letters.blood` | Which characters are letters, spaces and marks, and their small form, as Python has them |
@@ -118,6 +121,10 @@ Times, words, captions, layout, cuts and profiles have to come out the same as P
    other import would put the loader in every step's key.
 
 ## Move another array function
+
+For `MattePost`, the largest accepted difference in a 16-bit matte is 2 levels of 65,535.
+Tile decisions, masks, counts and boxes must match byte for byte. The dropout background and strand
+keep factors must match Python exactly, including the positions of any missing values.
 
 1. Measure first. Move a function only when its Python and NumPy time matters in a real run.
 2. Write down the largest difference you accept before you port it. For a matte that is 2 levels of 65,535.

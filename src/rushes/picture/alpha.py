@@ -360,6 +360,7 @@ class MattePost:
             self.lo_cols = [(x, min(x + T, W) - 1) for x in self.xs]
         self._rwin = np.array(self.lo_rows, np.intp)
         self._cwin = np.array(self.lo_cols, np.intp)
+        self._boxes = np.array([(a, b + 1, c, d + 1) for a, b in self.lo_rows for c, d in self.lo_cols], np.uint32)
         self.prev_l: np.ndarray | None = None
         self.prev_a: np.ndarray | None = None
         self.prev_c: dict[tuple[int, int], float] = {}
@@ -385,15 +386,24 @@ class MattePost:
 
     def g_lo(self, luma: np.ndarray) -> np.ndarray:
         """The luma at the low resolution, as `guided_upsample` takes it (`_block_mean`). Thread-safe."""
-        return _block_mean(np.asarray(luma, np.float32), self.lo)
+        src = np.asarray(luma, np.float32)
+        return native.pick("guide", lambda: native.guide(src, self.lo), lambda: _block_mean(src, self.lo))
 
-    def _flat(self, mn: np.ndarray, mx: np.ndarray) -> dict[tuple[int, int], float | None]:
+    def _flat(self, mn: np.ndarray, mx: np.ndarray, maps: np.ndarray | None = None) -> dict[tuple[int, int], float | None]:
         """Per tile, the constant ``c`` its guided result is clamped to (min3 == max3 == c over its taps), else None."""
-        lo_min = _window_reduce(np.minimum, mn, self._rwin, self._cwin, np.inf)
-        hi_max = _window_reduce(np.maximum, mx, self._rwin, self._cwin, -np.inf)
-        same = self._within(lo_min, hi_max)
-        c = self._mid(lo_min, hi_max)
-        return {(i, j): (float(c[i, j]) if same[i, j] else None) for i in range(len(self.ys)) for j in range(len(self.xs))}
+
+        def python() -> np.ndarray:
+            lo = _window_reduce(np.minimum, mn, self._rwin, self._cwin, np.inf)
+            hi = _window_reduce(np.maximum, mx, self._rwin, self._cwin, -np.inf)
+            return np.where(self._within(lo, hi), self._mid(lo, hi), np.nan).ravel()
+
+        def compiled() -> np.ndarray | None:
+            if maps is None and mn is not mx:
+                return None
+            return native.constants(mn if maps is None else maps, self._boxes, self._near_lv)
+
+        values = native.pick("flat", compiled, python)
+        return {divmod(k, len(self.xs)): (c if c == c else None) for k, c in enumerate(values.tolist())}
 
     def _within(self, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
         """Whether a span is filled: one value (exact mode), or at most ``near`` 16-bit levels, compared in levels with
@@ -413,6 +423,11 @@ class MattePost:
 
     def _idx(self, keys: list[tuple[int, int]], halo: int) -> tuple[np.ndarray, np.ndarray]:
         """Row and column indices (n, T + 2 halo) of each tile and its halo, clamped to the frame (``nearest``)."""
+        return native.pick(
+            "indices", lambda: native.indices(keys, self.hi, self.tile, halo), lambda: self._idx_python(keys, halo)
+        )
+
+    def _idx_python(self, keys: list[tuple[int, int]], halo: int) -> tuple[np.ndarray, np.ndarray]:
         T, (H, W) = self.tile, self.hi
         off = np.arange(-halo, T + halo)
         ry = np.clip(np.array([self.ys[i] for i, _ in keys])[:, None] + off, 0, H - 1)
@@ -434,15 +449,20 @@ class MattePost:
 
     def _lum(self, img: np.ndarray, ry: np.ndarray, cx: np.ndarray) -> np.ndarray:
         """`_gather` of the luma, from a luma frame or (computed for the tiles only) an RGB one."""
-        g = self._gather(img, ry, cx)
-        return g if img.ndim == 2 else _luma_rgb(g)
+        if img.ndim == 2:
+            return self._gather(img, ry, cx)
+        return native.pick("tile_light", lambda: native.tiles(img, ry, cx), lambda: _luma_rgb(self._gather(img, ry, cx)))
 
     def _guided_tiles(
         self, maps: np.ndarray, keys: list[tuple[int, int]], iy: np.ndarray, ix: np.ndarray, light: np.ndarray
     ) -> np.ndarray:
         """The full-resolution half of `guided_upsample` for a stack of tiles, from the low-resolution maps and the luma."""
         if not self.interp:
-            return self._apply(maps[iy[:, :, None], ix[:, None, :]], light)
+            return native.pick(
+                "apply",
+                lambda: native.tiles(maps, iy, ix, light),
+                lambda: self._apply(maps[iy[:, :, None], ix[:, None, :]], light),
+            )
         rows, cols = (self.r0[iy], self.r1[iy], self.rw[iy]), (self.c0[ix], self.c1[ix], self.cw[ix])
         return native.pick(
             "enlarge",
@@ -487,6 +507,30 @@ class MattePost:
         cx = np.array([self.xs[j] for _, j in keys])[:, None] + off
         return (ry < H)[:, :, None] & (cx < W)[:, None, :]
 
+    def _tile_values(self, keys: list[tuple[int, int]], ot: np.ndarray) -> list[float | None]:
+        """Constant tiles after smoothing, ignoring their padding."""
+
+        def compiled() -> np.ndarray | None:
+            t, (h, w) = self.tile, self.hi
+            boxes = np.array(
+                [(k * t, k * t + min(t, h - self.ys[i]), 0, min(t, w - self.xs[j])) for k, (i, j) in enumerate(keys)], np.uint32
+            )
+            return native.constants(ot.reshape(-1, t), boxes, self._near_lv)
+
+        def python() -> np.ndarray:
+            v = np.where(self._mask(keys), ot, ot[:, :1, :1])
+            lo, hi = v.min(axis=(1, 2)), v.max(axis=(1, 2))
+            return np.where(self._within(lo, hi), self._mid(lo, hi), np.nan)
+
+        return [c if c == c else None for c in native.pick("tile_values", compiled, python).tolist()]
+
+    @staticmethod
+    def _fills_python(cv: np.ndarray) -> np.ndarray:
+        known = ~np.isnan(cv)
+        lo_n = ndi.minimum_filter(np.where(known, cv, -1.0), size=3, mode="nearest")
+        hi_n = ndi.maximum_filter(np.where(known, cv, 2.0), size=3, mode="nearest")
+        return known & (lo_n == hi_n)
+
     def _put(self, dst: np.ndarray, keys: list[tuple[int, int]], vals: np.ndarray) -> None:
         """Write each tile's pixels inside the frame into ``dst`` (a slice per tile; the padding left out)."""
         T, (H, W) = self.tile, self.hi
@@ -500,7 +544,7 @@ class MattePost:
         frames and thread-safe, so a pipeline runs it ahead on a pool; `push` takes the result."""
         a = np.clip(np.asarray(alpha_lo, dtype=np.float32), 0.0, 1.0)
         maps = _guided_maps(a, g_lo, self.r, self.eps)
-        return maps, self._flat(maps[..., 2], maps[..., 3])  # (lo_h, lo_w, 4): one gather per tap
+        return maps, self._flat(maps[..., 2], maps[..., 3], maps)  # (lo_h, lo_w, 4): one gather per tap
 
     def push_guided(self, alpha: np.ndarray, rgb: np.ndarray, *, reset: bool = False) -> np.ndarray:
         """An already guided full-resolution matte still gets the same temporal history, feather and quantisation."""
@@ -554,7 +598,7 @@ class MattePost:
             ry, cx = self._idx(chunk, h)
             iy, ix = (ry[:, h : h + self.tile], cx[:, h : h + self.tile]) if h else (ry, cx)
             if maps.ndim == 2:
-                at = maps[iy[:, :, None], ix[:, None, :]]  # push_guided supplies alpha directly
+                at = native.pick("gather", lambda: native.tiles(maps, iy, ix), lambda: maps[iy[:, :, None], ix[:, None, :]])
             else:
                 at = self._guided_tiles(maps, chunk, iy, ix, self._lum(l, iy, ix))
             s1, k1_ = time.perf_counter(), time.thread_time()
@@ -566,12 +610,7 @@ class MattePost:
                 pa = self._gather(prev_a, iy, ix)
                 ot = _temporal_tiles(self._lum(l, ry, cx), self._lum(prev_l, ry, cx), at, pa, self.s)
             self._put(out, chunk, ot)
-            mask = self._mask(chunk)
-            v = np.where(mask, ot, ot[:, :1, :1])  # the padding takes the tile's first pixel, always inside
-            v0, v1 = v.min(axis=(1, 2)), v.max(axis=(1, 2))
-            mid = self._mid(v0, v1)
-            ok = self._within(v0, v1).tolist()
-            res = [float(m) if k else None for k, m in zip(ok, mid.tolist())]
+            res = self._tile_values(chunk, ot)
             return res, (s1 - s0, k1_ - k0_), (time.perf_counter() - s1, time.thread_time() - k1_)
 
         for chunk_res in self._chunked(lambda c: (c, stage1(c)), todo):
@@ -588,10 +627,7 @@ class MattePost:
         cv = np.full((ni, nj), np.nan)
         for (i, j), c in consts.items():
             cv[i, j] = c
-        known = ~np.isnan(cv)
-        lo_n = ndi.minimum_filter(np.where(known, cv, -1.0), size=3, mode="nearest")
-        hi_n = ndi.maximum_filter(np.where(known, cv, 2.0), size=3, mode="nearest")
-        same = known & (lo_n == hi_n)
+        same = native.pick("fills", lambda: native.fills(cv), lambda: self._fills_python(cv))
         fill = [((int(i), int(j)), consts[(int(i), int(j))]) for i, j in zip(*np.nonzero(same))]
         todo2 = [(int(i), int(j)) for i, j in zip(*np.nonzero(~same))]
         for ij, c in fill:

@@ -1,0 +1,9 @@
+namespace rushes_kernels.guide
+
+test "corner alignment with a single row" {
+    let out: Vec<f32> = Vec.filled(3, 9.0)
+    assert down([0.0, 1.0], mut out, 2, 3)
+    assert out[0] == 0.0 && out[1] == 0.5 && out[2] == 1.0
+    assert !down([1.0], mut out, 2, 3)
+    assert !down([1.0], mut out, 1, 0)
+}

@@ -1,0 +1,192 @@
+namespace rushes_kernels.tiles
+
+/// A fully solid row is common inside the subject and in the background.
+fn solid(row: [f32], value: f32) -> bool {
+    let different: u32 = 0
+    for x in row { different = different | (if x == value { 0 } else { 1 }) }
+    different == 0
+}
+
+/// Per rectangle [top, bottom, left, right), the constant to fill or NaN when the tile needs work.
+/// The source is either plain alpha or the guided filter's four maps, with the bounds in the last two.
+pub fn constants(src: [f32], boxes: [u32], mut out: [f32], w: u64, step: u64, near: f64) -> bool {
+    if w == 0 || w > 65536 || (step != 1 && step != 4) || src.len() % (w * step) != 0 { return false }
+    if boxes.len() != 4 * out.len() { return false }
+    let h = src.len() / (w * step)
+    for k in 0..out.len() {
+        let y0 = boxes[4 * k].to_u64()
+        let y1 = boxes[4 * k + 1].to_u64()
+        let x0 = boxes[4 * k + 2].to_u64()
+        let x1 = boxes[4 * k + 3].to_u64()
+        if y0 >= y1 || y1 > h || x0 >= x1 || x1 > w { return false }
+        let lo = src[(y0 * w + x0) * step + (if step == 4 { 2 } else { 0 })]
+        let hi = src[(y0 * w + x0 + 1) * step - 1]
+        out[k] = std.f32.NAN
+        for y in y0..y1 {
+            let row = src[(y * w + x0) * step..(y * w + x1) * step]
+            if step == 1 && lo == hi && solid(row, lo) {
+                if y + 1 == y1 { out[k] = lo }
+                continue
+            }
+            for x in 0..x1 - x0 {
+                let a = row[x * step + (if step == 4 { 2 } else { 0 })]
+                let b = row[x * step + step - 1]
+                if std.f32.is_nan(a) || std.f32.is_nan(b) {
+                    lo = std.f32.NAN
+                    break
+                }
+                lo = std.f32.min(lo, a)
+                hi = std.f32.max(hi, b)
+            }
+            if std.f32.is_nan(lo) || (hi.to_f64() - lo.to_f64()) * 65535.0 > near { break }
+            if y + 1 == y1 {
+                out[k] = if lo == hi { lo } else {
+                    (std.f64.round_ties_even((lo.to_f64() + hi.to_f64()) * 32767.5) / 65535.0).to_f32()
+                }
+            }
+        }
+    }
+    true
+}
+
+/// A stack of square tiles. Each tile has one index per row and column, including repeated edges.
+fn fit(n: u64, rows: [u32], cols: [u32], size: u64, w: u64, side: u64) -> bool {
+    if w == 0 || w > 65536 || n % w != 0 || side == 0 || side > 65536 { return false }
+    if size % (side * side) != 0 || rows.len() != size / side || cols.len() != rows.len() { return false }
+    for i in rows { if i.to_u64() >= n / w { return false } }
+    // Each row is copied as one run. Repeated indices are valid only at the two edges.
+    for t in 0..cols.len() / side {
+        let start = t * side
+        let prev = cols[start].to_u64()
+        if prev >= w { return false }
+        for x in start + 1..start + side {
+            let j = cols[x].to_u64()
+            if j >= w || (j != prev + 1 && !(j == prev && (j == 0 || j + 1 == w))) { return false }
+            prev = j
+        }
+    }
+    true
+}
+
+/// The run of consecutive columns between clamped edges.
+fn run(cols: [u32], w: u64) -> (u64, u64, u64) {
+    let start = cols[0].to_u64()
+    let left: u64 = 0
+    while left + 1 < cols.len() && cols[left + 1] == cols[0] { left += 1 }
+    let count = std.num.min(cols.len() - left, w - start)
+    (start, left, count)
+}
+
+/// Copy alpha or light tiles. The indices come from MattePost._idx.
+pub fn gather(src: [f32], rows: [u32], cols: [u32], mut out: [f32], w: u64, side: u64) -> bool {
+    if !fit(src.len(), rows, cols, out.len(), w, side) { return false }
+    for t in 0..rows.len() / side {
+        let s = t * side
+        let (x, left, count) = run(cols[s..s + side], w)
+        for i in s..s + side {
+            let at = rows[i].to_u64() * w + x
+            let p = i * side
+            let _ = std.slice.copy_from(mut out[p + left..p + left + count], src[at..at + count])
+            if left > 0 { std.slice.fill(mut out[p..p + left], src[at]) }
+            if left + count < side { std.slice.fill(mut out[p + left + count..p + side], src[at + count - 1]) }
+        }
+    }
+    true
+}
+
+/// Gather RGB tiles directly into their brightness, without a second stack.
+pub fn light(rgb: [u8], rows: [u32], cols: [u32], mut out: [f32], w: u64, side: u64) -> bool {
+    if rgb.len() % 3 != 0 || !fit(rgb.len() / 3, rows, cols, out.len(), w, side) { return false }
+    for t in 0..rows.len() / side {
+        let s = t * side
+        let (x, left, count) = run(cols[s..s + side], w)
+        for i in s..s + side {
+            let at = (rows[i].to_u64() * w + x) * 3
+            let p = i * side
+            if !rushes_kernels.matte.luma(rgb[at..at + count * 3], mut out[p + left..p + left + count]) { return false }
+            let a = out[p + left]
+            let b = out[p + left + count - 1]
+            if left > 0 { std.slice.fill(mut out[p..p + left], a) }
+            if left + count < side { std.slice.fill(mut out[p + left + count..p + side], b) }
+        }
+    }
+    true
+}
+
+fn apply_row(maps: [f32], light: [f32], mut out: [f32], stride: u64) {
+    for x in 0..out.len() {
+        let j = x * stride
+        let q = maps[j] * light[x] + maps[j + 1]
+        let lo = maps[j + 2]
+        let hi = maps[j + 3]
+        let lower = if q < lo { lo } else { q }
+        let clipped = if lower > hi { hi } else { lower }
+        out[x] = if std.f32.is_nan(lo + hi) { std.f32.NAN } else { clipped }
+    }
+}
+
+/// Apply the guided maps at their original size, without interpolating or copying four maps per tile.
+pub fn apply(maps: [f32], light: [f32], rows: [u32], cols: [u32], mut out: [f32], w: u64, side: u64) -> bool {
+    if maps.len() % 4 != 0 || light.len() != out.len() || !fit(maps.len() / 4, rows, cols, out.len(), w, side) { return false }
+    for t in 0..rows.len() / side {
+        let s = t * side
+        let (x, left, count) = run(cols[s..s + side], w)
+        for i in s..s + side {
+            let at = (rows[i].to_u64() * w + x) * 4
+            let p = i * side
+            let a = p + left
+            let b = a + count
+            let end = at + count * 4
+            if left > 0 { apply_row(maps[at..at + 4], light[p..a], mut out[p..a], 0) }
+            apply_row(maps[at..end], light[a..b], mut out[a..b], 4)
+            if b < p + side { apply_row(maps[end - 4..end], light[b..p + side], mut out[b..p + side], 0) }
+        }
+    }
+    true
+}
+
+/// A constant tile may skip feathering only if all its neighbours have the same value.
+/// An unknown tile is NaN, which compares unequal even to itself.
+pub fn fills(values: [f64], mut out: [u8], w: u64) -> bool {
+    if w == 0 || w > 65536 || values.len() % w != 0 || out.len() != values.len() { return false }
+    let h = values.len() / w
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x
+            let same = true
+            for j in y - std.num.min(y, 1)..std.num.min(y + 2, h) {
+                for k in x - std.num.min(x, 1)..std.num.min(x + 2, w) {
+                    if values[j * w + k] != values[i] { same = false }
+                }
+                if !same { break }
+            }
+            out[i] = if same { 1 } else { 0 }
+        }
+    }
+    true
+}
+
+/// One row or column of a tile, with a halo that repeats the nearest edge.
+@overflow(wrap)
+fn axis(first: u64, size: u64, halo: u64, mut out: [i64]) {
+    for i in 0..out.len() {
+        let at = first + i
+        out[i] = std.num.min(std.num.max(at, halo) - halo, size - 1).to_i64()
+    }
+}
+
+/// Tile indices for a chunk, matching MattePost._idx.
+pub fn indices(keys: [u32], mut rows: [i64], mut cols: [i64], h: u64, w: u64, tile: u64, halo: u64) -> bool {
+    if h == 0 || w == 0 || h > 65536 || w > 65536 || tile == 0 || tile > 65536 || halo > tile { return false }
+    let side = tile + 2 * halo
+    if rows.len() != cols.len() || rows.len() % side != 0 || keys.len() != 2 * (rows.len() / side) { return false }
+    for k in 0..rows.len() / side {
+        let y = keys[k * 2].to_u64() * tile
+        let x = keys[k * 2 + 1].to_u64() * tile
+        if y >= h || x >= w { return false }
+        let p = k * side
+        axis(y, h, halo, mut rows[p..p + side])
+        axis(x, w, halo, mut cols[p..p + side])
+    }
+    true
+}
