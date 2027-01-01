@@ -4,10 +4,10 @@
 # `watch` names what the example shows: when those files or the version change, look again, then run `--seen ID`.
 
 [example.readme_hero]
-what = "The README banner: loose clips drift in, one finished edit comes out"
-rev = 7
+what = "The README banner: film clips circle a black hole, then the name and what it is"
+rev = 8
 file = "docs/assets/readme/banner.webp"
-spokes = { "README.md" = 7 }
+spokes = { "README.md" = 8 }
 
 [example.readme_before_after]
 what = "The same sentence before and after the cuts, side by side"

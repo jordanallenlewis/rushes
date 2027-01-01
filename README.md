@@ -1,12 +1,12 @@
 <p align="center">
   <a href="https://rushes.cloud"><img src="docs/assets/readme/banner.webp" width="100%"
-    alt="Loose video clips drift in from the left towards the Rushes logo above the Earth. One finished video with captions and charts comes out on the right."></a>
+    alt="Film clips circle a black hole. Meet Rushes, free and open source, an AI video editor."></a>
 </p>
 
 <h1 align="center">Rushes</h1>
 
-<p align="center">The free and open source AI video editor that runs on your own computer.<br>
-Raw recording in, finished video out. No account, no AI plan needed.</p>
+<p align="center">Harness the power of open source AI tools to automate your video editing work.<br>
+Free, forever. It runs on your own computer, with no account.</p>
 
 <p align="center">
   <a href="https://pypi.org/project/rushes/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/pypi/rushes.svg?variant=outline&amp;size=xs&amp;mode=dark"><img alt="PyPI version" src="https://shieldcn.dev/pypi/rushes.svg?variant=outline&amp;size=xs&amp;mode=light"></picture></a>
@@ -29,7 +29,7 @@ Raw recording in, finished video out. No account, no AI plan needed.</p>
 
 <p align="center">
   <img src="docs/assets/readme/made.webp" width="100%"
-    alt="First the plain interview with the words “This is what you filmed”. Then the edit Rushes made of it: captions that light up word by word, a temperature chart, a rainfall map and the speaker beside them.">
+    alt="First the plain interview with the words “What you filmed”. Then “What you get back”, the edit Rushes made of it: the speaker in front of the night side of the Earth, captions that light up word by word and a temperature chart.">
 </p>
 
 Give Rushes an interview, a talk to camera, a screen recording, a vlog or a podcast. It detects the language
@@ -40,16 +40,10 @@ video with Shorts and thumbnails. For English speech it can also cut silences, r
   Play the finished edit offline, then drop in your own recording. You can skip setup and return from Help.
 - **You steer, or it runs by itself.** Every cut has a reason you can read. Change any decision and only what changed is
   made again.
-- **Choose a plugin for a scene.** Setup selects compatible plugins for new projects. [Compare examples](docs/how-to/plugins.md)
-  of Cinetic title waves, HyperFrames words timed to speech over a moonlit landscape and a Bloodshot orbit in 3D.
-  Bloodshot draws the orbit and three layers on the processor. It is ready for Linux x64 and
-  Windows x64. Macs with Apple silicon still need a [test on a hosted Mac](docs/reference/bloodshot.md).
-  You can untick any plugin you don’t want.
-  The storyboard asks before using one on a scene. Built-in tools work offline.
-  Review shows which version drew it. [Settings → Updates](docs/how-to/plugins.md#check-for-updates)
-  keeps approved videos on the versions you chose.
-- **Your footage stays with you.** Rushes works on your own computer, with or without a graphics card. No account, no API
-  key.
+- **Your footage stays with you.** Rushes works on your own computer, with or without a graphics card. Download the
+  models once, then edit offline.
+- **Bring the AI you like, or none.** Use local models, an API, or a program you already sign in to, such as Claude Code
+  or Codex. The edit also works without one.
 - **Checked before it is called done:** sound level, sync, leftover pauses, captions, and passwords or keys that show on
   screen.
 
@@ -86,30 +80,40 @@ If Rushes saved you an edit, a star helps others find it.
 
 ## What it does
 
-**It plans first.** You see every scene before anything is rendered. Move one, change one, then say go.
+**It makes a plan first.** Say what you want. You see every scene before anything is rendered. Move one, change one, then say go.
 
 <p align="center"><img src="docs/assets/readme/plan.webp" width="100%"
-  alt="Five scenes hang on a line above the Earth: opening, question, proof, stakes and ending. “Want a different start?” The proof moves to the front. “Happy with the plan? Say go.”"></p>
+  alt="“Tell it what you want.” Five loose clips hang on a tangled line above the Earth. The line pulls straight and becomes a plan: opening, question, proof, stakes and ending. “Change whatever you like.” The proof moves to the front."></p>
 
-**It cuts the filler.** For English speech, “um”, “uh”, long pauses and retakes go. Every cut has a reason you can read and undo.
+**It cuts the filler.** For English speech, “um”, “uh”, false starts and long pauses go. Every cut has a reason you can read and undo.
 
 <p align="center"><img src="docs/assets/readme/um.webp" width="100%"
-  alt="The sentence “Today um we uh fly to like the Moon” loses its filler words one by one until “Today we fly to the Moon” is left."></p>
+  alt="The sentence “Today um we uh fly to like the Moon” loses its filler words until “Today we fly to the Moon” is left. Then one word: “Gone”."></p>
 
-**It adds captions.** Each word lights up as it is spoken.
+**It adds captions, charts and B-roll.** Each word lights up as it is spoken, and pictures arrive on the words they belong to.
 
 <p align="center"><img src="docs/assets/readme/captions.webp" width="100%"
-  alt="“It adds captions, word by word” in front of Jupiter. Each word turns blue in turn."></p>
+  alt="Three moments of one edit slide past: captions under the speaker, a temperature chart from 1880 to 2023, and a picture from the space station."></p>
 
-**It takes you out of the room.** Blur the background or cut yourself out. No green screen needed.
+**It cuts out the background.** Blur the room or leave it behind. No green screen needed.
 
 <p align="center"><img src="docs/assets/readme/background.webp" width="100%"
-  alt="A man talks in his office. The room disappears and he goes on talking in front of the stars."></p>
+  alt="A man talks in his office. The room disappears and he goes on talking in front of Mars. “No green screen.”"></p>
+
+**You are in the pilot’s seat.** Let it do as much or as little as you like. Switch parts on and off, choose the tools, and give it your taste.
+
+<p align="center"><img src="docs/assets/readme/seat.webp" width="100%"
+  alt="A gloved hand works the controls of a spacecraft: switches for captions, charts, B-roll and music, buttons with the logos of open source tools and a dial marked Taste. Then the sun rises over the Earth."></p>
 
 **It runs on your computers.** One is enough. Pair a few and they share the heavy work. Nothing has to be uploaded.
 
 <p align="center"><img src="docs/assets/readme/computers.webp" width="100%"
-  alt="A laptop, a desktop and an old gaming PC on the night side of the Earth send pieces of a picture up until the video is complete."></p>
+  alt="A laptop, a desktop and an old gaming PC on the night side of the Earth send pieces of a picture up until the video is complete. “Pair up, split the work.”"></p>
+
+**It is built on the work of others.** Rushes brings more than a dozen [open source tools](docs/components/README.md) together and picks the one that fits.
+
+<p align="center"><img src="docs/assets/readme/tools.webp" width="100%"
+  alt="Logos of FFmpeg, Hugging Face, Ollama, HyperFrames, Cinetic, PyTorch, Bloodshot, OpenCV, llama.cpp and MediaPipe circle the words “Brilliant tools from the open source community”."></p>
 
 ### Everything it does
 
@@ -122,11 +126,13 @@ If Rushes saved you an edit, a star helps others find it.
 | **Picture** | Background blur, [Best edge](docs/stages/matte.md#best-edge) for speaker cut-outs, gentle skin evening, camera moves that follow what is said |
 | **B-roll and graphics** | Pictures and cards that arrive on the words they belong to |
 | **Your numbers** | [Charts and maps from a table](docs/stages/data-pictures.md), drawn on the words that talk about them |
+| **Plugins for a scene** | [Cinetic, HyperFrames and Bloodshot](docs/how-to/plugins.md) draw titles, moving words and 3D scenes. The storyboard asks before it uses one, and approved videos keep the versions you chose |
 | **Shorts and packaging** | Upright clips, thumbnails, a title, a description and chapters |
 | **[Taste Library](docs/profiles.md)** | Choose a taste for talking head, tutorial, vlog, podcast, gameplay and more, or [make your own](docs/how-to/house-style.md). [Sign in](docs/how-to/account.md) to find website saves and published tastes. Type `#` in [Agent](docs/how-to/agent-panel.md#ask-or-request-a-change) to choose a taste for one request |
 | **Your editor** | Export from the studio or command line to [DaVinci Resolve, Premiere Pro, Final Cut Pro or Kdenlive](docs/how-to/nle-export.md) |
 | **Your devices** | [Pair your computers](docs/how-to/two-computers.md) and they share the heavy work |
 | **Local models** | [Compare suggestions](docs/models.md#local-models) or [search Hugging Face](docs/models.md#find-more-on-hugging-face). Install and test models here or on a paired computer, then choose which ones edit your video. |
+| **Undo** | Every change is in the history. Take back an older one and keep the later ones |
 | **Your AI agent** | [Let an agent drive it](docs/agents.md), or connect one [over MCP](docs/how-to/mcp.md) |
 
 Want the details? [How it works](docs/architecture.md) · [every stage and its tools](docs/stages/README.md) ·
