@@ -6,12 +6,12 @@ Rushes launch film, drawn again in the shape each place on the page needs.
 | File | Pixels | Length | Size | Shows |
 |---|---|---:|---:|---|
 | `banner.webp` | 1280 × 360 | 9.00 s | 4,510,096 bytes | Loose clips drift in, one finished edit comes out. Top of the page. |
-| `made.webp` | 1280 × 694 | 5.40 s | 4,387,656 bytes | The plain interview, then the edit Rushes made of it. |
-| `plan.webp` | 1200 × 556 | 6.80 s | 4,518,320 bytes | A storyboard: move a scene, then say go. |
-| `um.webp` | 1200 × 556 | 2.32 s | 1,512,930 bytes | Filler words leave a sentence. |
-| `captions.webp` | 1200 × 556 | 2.12 s | 992,300 bytes | Captions that light up word by word. |
-| `background.webp` | 1200 × 556 | 2.92 s | 1,995,154 bytes | The speaker is cut out of the room. |
-| `computers.webp` | 1200 × 556 | 5.80 s | 3,841,540 bytes | Three paired computers share the work. |
+| `made.webp` | 1280 × 694 | 6.00 s | 4,335,380 bytes | The plain interview, then the edit Rushes made of it. |
+| `plan.webp` | 1200 × 556 | 7.72 s | 4,700,924 bytes | A storyboard: move a scene, then say go. |
+| `um.webp` | 1200 × 556 | 3.60 s | 1,722,476 bytes | Filler words leave a sentence. |
+| `captions.webp` | 1200 × 556 | 3.00 s | 1,098,070 bytes | Captions that light up word by word. |
+| `background.webp` | 1200 × 556 | 3.60 s | 2,216,718 bytes | The speaker is cut out of the room. |
+| `computers.webp` | 1200 × 556 | 6.60 s | 4,015,350 bytes | Three paired computers share the work. |
 | `community.webp` | 1280 × 282 | 6.00 s | 2,531,212 bytes | The way to Discord. |
 
 ## What is real and what is drawn
@@ -40,11 +40,11 @@ speaker out of link previews and social cards.
 
 ```text
 96cdeb6909984822bdb5ec856de7c87f855381958e7f24225e77b073db2c793e  banner.webp
-455f7b37186e503b33274894441d6552f0bac5a7b3fdf4e3f45d94bf01798af7  made.webp
-3706a5fb2bfd99c77984a0e35f879c3e8164bb40eb6f5aefd40b31a845eb4f80  plan.webp
-9e99871aa2569e05fcbf5c59191b025048a598b3b505a20d750b618f12f0e44c  um.webp
-65df2494715d85e558e6fcca8b5844edf9b2c42957663a2cd189b3a24f3ef9c8  captions.webp
-f1474d666056a2ea4a7fe72a44e403f50ae52a0f6d71b5982326f52cd62df866  background.webp
-4d5ec04bd7f02aa61a1de556a1ef974ffc330c4360e6e87ef6bfc3d906956eef  computers.webp
+b75c4cde1d3a32eee2b4fe939182706945a1563881078bf1a525e8fa2c435ca1  made.webp
+62257d22f72153dc953decf29d9da5d661165c10a64c750e1ef4c6af50270801  plan.webp
+e4366e27612224a03c123b49175467ce165f0903345a028354499f5dfbed2f23  um.webp
+521a32eedcb4b7e8c633e104cdb8093697afcd82c69eafb11fa7a8ecaa2c3c9d  captions.webp
+85f2dbf4e7a8da06c012e19d404c0fac65e5a77e0373f98dbfe910d5744b4ad0  background.webp
+e82d9ec8226d12721cd4d9f93b64e1564e5db574ee0ccc6364f910ca9765626b  computers.webp
 41791751c825d57485d9cc23f4a347ac30f39fbece6ead6fbf923ba25a5f0865  community.webp
 ```
