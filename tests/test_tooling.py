@@ -161,7 +161,7 @@ def test_two_tiers_install_and_run_the_intended_tests():
     assert shard["needs"] == "lint" and "affected.py tests" in jobs["lint"]["steps"][-1]["run"]
     assert shard["env"]["TEST_FILES"] == "${{ needs.lint.outputs.files }}"
     assert "needs.lint.outputs.slices" in shard["env"]["RUSHES_TEST_SHARD"]
-    assert "'[1]' || '[1,2,3]'" in shard["strategy"]["matrix"]["shard"]
+    assert "'[1]' || '[1,2,3,4]'" in shard["strategy"]["matrix"]["shard"]
     steps = shard["steps"]
     script = next(s["run"] for s in steps if s.get("name", "").startswith("Which tests"))
     assert re.findall(r'm="([^"]+)"', script) == ["not budget", "not budget and not e2e and not smoke"]

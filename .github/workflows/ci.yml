@@ -74,7 +74,7 @@ jobs:
       fail-fast: false
       matrix:
         python: ${{ fromJSON(github.event_name == 'pull_request' && github.event.action != 'labeled' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && '["3.13"]' || '["3.11","3.13"]') }}
-        shard: ${{ fromJSON(needs.lint.outputs.slices == '1' && '[1]' || '[1,2,3]') }}
+        shard: ${{ fromJSON(needs.lint.outputs.slices == '1' && '[1]' || '[1,2,3,4]') }}
         include:
           # The cheap model/extra tests run here, with coverage. Coverage is collected on 3.13, never 3.11: CPython 3.11
           # guards sys.settrace with one process-wide flag, so under coverage's per-thread trace hook a thread that starts
@@ -227,7 +227,7 @@ jobs:
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env: {SLICES: "${{ needs.lint.outputs.slices }}"}
         run: |
-          [[ "$SLICES" == 1 || "$SLICES" == 3 ]]
+          [[ "$SLICES" == 1 || "$SLICES" == 4 ]]
           for n in $(seq "$SLICES"); do test -s ".coverage.shard$n"; done
           uvx --from 'coverage==7.18.0' coverage combine .coverage.*
           uvx --from 'coverage==7.18.0' coverage xml -o coverage.xml

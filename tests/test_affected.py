@@ -245,7 +245,7 @@ def test_affected_units_follow_imports_and_changed_tests(tmp_path):
     assert not plan(one)
 
 
-@pytest.mark.parametrize(("change", "slices"), [("README.md", 1), ("uv.lock", 3)])
+@pytest.mark.parametrize(("change", "slices"), [("README.md", 1), ("uv.lock", 4)])
 def test_the_plan_reports_the_choice_and_sizes_the_matrix(tmp_path, monkeypatch, capsys, change, slices):
     out, summary = tmp_path / "out", tmp_path / "summary"
     monkeypatch.setattr(affected, "changed", lambda: [change])

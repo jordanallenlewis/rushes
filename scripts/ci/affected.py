@@ -287,7 +287,7 @@ def main(argv: list[str]) -> int:
     if argv[0] == "tests":
         # A single runner fits the outside readers. Larger closures keep the time-balanced split.
         chosen = line.removeprefix("files=").split() if line.startswith("files=") else []
-        slices = 1 if chosen and len(chosen) <= 120 else 3
+        slices = 1 if chosen and len(chosen) <= 120 else 4
         line += f"\nslices={slices}"
     why = why.encode("ascii", "backslashreplace").decode()  # a file name can hold what this computer cannot print
     print(f"{line}: {why}")
