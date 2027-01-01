@@ -200,7 +200,12 @@ def lighting_steady(
     def level(sample: tuple[np.ndarray, np.ndarray]) -> float | None:
         f, a = (np.asarray(v, np.float32) for v in sample)
         out = ~hole_mask(a, grow_for(f.shape[1]) if grow_px is None else int(grow_px))
-        return float((f[out].mean(-1) if f.ndim == 3 else f[out]).mean()) if out.any() else None
+        if not out.any():
+            return None
+        if f.ndim == 3:
+            # Gather whole pixels in the same order as f[out], keeping both means separate.
+            return float(np.compress(out.ravel(), f.reshape(out.size, -1), axis=0).mean(-1).mean())
+        return float(f[out].mean())
 
     with ThreadPoolExecutor(thread_count(), thread_name_prefix="rushes-plate") as pool:
         levels = [v for v in pool.map(level, zip(frames, alphas, strict=True)) if v is not None]

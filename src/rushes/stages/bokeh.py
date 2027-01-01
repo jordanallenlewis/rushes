@@ -327,11 +327,14 @@ def _nearest_box(track: dict | None, t: float) -> list | None:
 def _alpha_float(raw: np.ndarray) -> np.ndarray:
     """`read_alpha`'s float frame from its raw uint16 one (the same expression), done on a pool worker instead of the
     thread that reads the pipe."""
-    return raw.astype(np.float32) / np.float32(65535)
+    return np.divide(raw, np.float32(65535), dtype=np.float32)
 
 
 def _pair_difference(img: np.ndarray, prev: np.ndarray, bg: np.ndarray) -> float:
-    return float(np.abs(img - prev)[bg].mean())
+    # Select whole RGB triples in the same row order. Keep NumPy's contiguous float32 mean.
+    diff = img - prev
+    np.abs(diff, out=diff)
+    return float(np.compress(bg.ravel(), diff.reshape(bg.size, -1), axis=0).mean())
 
 
 class _Flicker:
@@ -426,7 +429,7 @@ def _qa_luma_planes(
     def luma_proxy(y: np.ndarray) -> np.ndarray:
         return np.clip((_resize(y, work, area=True) - off) / span, 0.0, 1.0)
 
-    qa_alpha = resize(alpha, work)
+    qa_alpha = np.asarray(alpha, np.float32) if alpha.shape == work[::-1] else resize(alpha, work)
     qa_clipped = np.zeros(qa_alpha.shape, bool)
     if clipped is not None:
         qa_clipped = _resize(np.asarray(clipped, np.float32), work, area=True) > 0.0
@@ -643,7 +646,7 @@ def _bokeh_piece(
                     planes = (Y, planes[1], planes[2])
                     noisy = _grain_on_proxy(grain_clipped, work, a, Y, pl[0], backgrounds[0][0], colour.src_range, lay)
                 qa_out, qa_src, qa_blur, a_s, qa_clipped = _qa_luma_planes(
-                    planes[0], pl[0], backgrounds[0][0], a, clipped, work, colour.src_range, lay
+                    planes[0], pl[0], backgrounds[0][0], a_s, clipped, work, colour.src_range, lay
                 )
                 bad = band_range_luma(qa_out, a_s, qa_blur, qa_src, quantum=1.0 / span, clipped=qa_clipped | noisy)
                 return i, planes, seen, bad, halos_of(i, a, a_s, planes[0], pl[0], qa_out, qa_src), blurred
@@ -719,7 +722,7 @@ def _bokeh_piece(
                 bg_luma = out_bg @ rec709
                 qa_blur = _resize(bg_luma, work, area=True)
                 qa_src = _resize(rgb @ rec709, work, area=True)
-                qa_a = resize(a, work)  # the original matte: the correction must not define its own range
+                qa_a = a_s  # the original matte: the correction must not define its own range
                 spliced = False
                 preview = out
             else:
@@ -762,7 +765,7 @@ def _bokeh_piece(
                 quantum = 0.0
             else:
                 qa_out, qa_src, qa_blur, qa_a, qa_clipped = _qa_luma_planes(
-                    planes[0], pl[0], background_planes[0], a, clipped_full, work, colour.src_range, lay
+                    planes[0], pl[0], background_planes[0], a_s, clipped_full, work, colour.src_range, lay
                 )
                 quantum = 1.0 / span
             bad, nb, clipped = band_range_luma(qa_out, qa_a, qa_blur, qa_src, quantum=quantum, clipped=qa_clipped | noisy)
@@ -991,14 +994,16 @@ def _subject_changed(
                 keep &= m <= 0
         if not keep.any():
             return 0
-        n = int(np.count_nonzero(po[0][keep] != pb[0][keep]))
+        n = int(np.count_nonzero((po[0] != pb[0]) & keep))
         by, bx = 1 << lay.sy, 1 << lay.sx
-        H, W = keep.shape
-        ph, pw = -(-H // by) * by, -(-W // bx) * bx
-        block = np.pad(keep, ((0, ph - H), (0, pw - W)), mode="edge") if (ph, pw) != (H, W) else keep
-        block = block.reshape(ph // by, by, pw // bx, bx).any((1, 3))
-        n += int(np.count_nonzero(po[1][block] != pb[1][block]))
-        return n + int(np.count_nonzero(po[2][block] != pb[2][block]))
+        # OR each position in the chroma cell. Repeating an odd last row or column adds no marks.
+        block = np.zeros(po[1].shape, bool)
+        for dy in range(by):
+            for dx in range(bx):
+                part = keep[dy::by, dx::bx]
+                block[: part.shape[0], : part.shape[1]] |= part
+        n += int(np.count_nonzero((po[1] != pb[1]) & block))
+        return n + int(np.count_nonzero((po[2] != pb[2]) & block))
 
     source = enumerate(zip(out, src, read_alpha(alpha, raw=True, threads_=alpha_io)))
     workers = max(1, min(CHECK_WORKERS, int(threads_)))  # three decodes feed it; the comparison itself is cheap

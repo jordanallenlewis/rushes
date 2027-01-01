@@ -726,25 +726,32 @@ class _Meter:
             return
         x0, y0, x1, y1 = box
         m = mask[y0:y1, x0:x1]
-        skin = m.max(-1) >= 0.5
+        skin = (np.maximum(m[..., 0], m[..., 1]) if m.shape[-1] == 2 else m.max(-1)) >= 0.5
         a, b = src[y0:y1, x0:x1], out[y0:y1, x0:x1]
-        if not skin.any():
+        at = np.flatnonzero(skin)
+        if not at.size:
             self._boundary(0.0)
             self.prev = None
             return
-        ns = int(skin.sum())
+
+        def difference(delta: np.ndarray) -> float:
+            # All three sums select the same RGB triples in row order. Keep NumPy's original sum.
+            np.abs(delta, out=delta)
+            return float(delta.reshape(-1, 3).take(at, axis=0).sum()) / (3 * self.full)
+
+        ns = at.size
         self.n_skin += ns
-        change = float(np.abs(b.astype(np.float32) - a)[skin].sum()) / (3 * self.full)
+        change = difference(b.astype(np.float32) - a)
         self.change += change
         self._boundary(change / ns)
-        la, lb = ndi.laplace(luma(a)), ndi.laplace(luma(b))
+        ya, yb = luma(a), luma(b)
+        la, lb = ndi.laplace(ya), ndi.laplace(yb)
         self.var_in += float(la[skin].var()) * ns
         self.var_out += float(lb[skin].var()) * ns
         if self.quality_samples < 12:
             fw = face_width(pts) if pts is not None else max(x1 - x0, 1)
             self.softness = min(self.softness, mask_edge_width(m) / max(fw, 1.0))
             sigma = max(1.5, 0.0045 * fw)
-            ya, yb = luma(a), luma(b)
             ha = ya - ndi.gaussian_filter(ya, sigma, mode="reflect")
             hb = yb - ndi.gaussian_filter(yb, sigma, mode="reflect")
             self.hf_in += float(np.square(ha[skin]).sum())
@@ -773,9 +780,9 @@ class _Meter:
             here = np.zeros_like(layer)  # the previous layer placed in this frame's box (0 where it had none)
             if ix1 > ix0 and iy1 > iy0:
                 here[iy0 - y0 : iy1 - y0, ix0 - x0 : ix1 - x0] = pl[iy0 - py0 : iy1 - py0, ix0 - px0 : ix1 - px0]
-            static = float(np.abs(layer - here)[skin].sum()) / (3 * self.full)
+            static = difference(layer - here)
             moved = warp_prev(pl, pbox, ppts, box, pts) if pts is not None and ppts is not None else here
-            self.shim += float(np.abs(layer - moved)[skin].sum()) / (3 * self.full)
+            self.shim += difference(layer - moved)
             self.shim_static += static
             self.n_shim += ns
         self.prev = (layer, box, None if pts is None else np.asarray(pts, np.float32))
@@ -850,6 +857,15 @@ def _smooth_landmarks(pts: np.ndarray, prev: np.ndarray) -> np.ndarray:
     return smoothed
 
 
+def _mask_extent(pts: np.ndarray, shape: tuple[int, ...], feather: float, previous: native.Box | None) -> native.Box:
+    """The mask is zero outside the union of face boxes since tracking last reset."""
+    x, y, r, b = face_box(pts, shape, max(picture_skin.FEATHER, feather))
+    if previous is None:
+        return x, y, r, b
+    left, top, right, bottom = previous
+    return min(x, left), min(y, top), max(r, right), max(b, bottom)
+
+
 def _retouch_piece(
     rush: Path,
     s0: int,
@@ -900,6 +916,7 @@ def _retouch_piece(
 
             def inputs():  # noqa: ANN202
                 nonlocal mask_prev, seg, track_prev
+                extent = None
                 for i, ((frame, yuv), subject) in enumerate(frames_in):
                     work = frame if small is None else _downscale(frame, small)
                     pts = landmarker.detect(work if pix == "rgb24" else (work >> 8).astype(np.uint8), round(i * 1000 / fps))
@@ -920,22 +937,32 @@ def _retouch_piece(
                                 reset = True
                         if segmenter is not None and (seg is None or i % SEG_EVERY == 0):
                             seg = _segment(segmenter, work, pts, seg)
+                        extent = _mask_extent(pts, work.shape, params["feather"], None if mask_prev is None else extent)
                         mask = skin_mask(
-                            work, pts, seg, mask_prev, protect_beard=params["protect_beard"], feather=params["feather"]
+                            work,
+                            pts,
+                            seg,
+                            mask_prev,
+                            protect_beard=params["protect_beard"],
+                            feather=params["feather"],
+                            extent=extent,
                         )
                         if subject is not None:
                             sub = np.asarray(subject, np.float32)
                             if small is not None:
                                 sub = mask_resize(sub[..., None], small)[..., 0]
-                            mask *= sub[..., None]
+                            x, y, r, b = extent
+                            mask[y:b, x:r] *= sub[y:b, x:r, None]
                         mask_prev = mask
                         track_prev = pts
-                    yield i, frame, work, yuv, pts, mask, fw, reset
+                    yield i, frame, work, yuv, pts, mask, fw, reset, extent
 
             def prepare(item):  # noqa: ANN001, ANN202
-                i, frame, work, yuv, pts, mask, fw, reset = item
+                i, frame, work, yuv, pts, mask, fw, reset, extent = item
                 prepared = (
-                    retouch_layer_prepare(work, mask, fw, params["strength"], params["redness"]) if mask is not None else None
+                    retouch_layer_prepare(work, mask, fw, params["strength"], params["redness"], extent=extent)
+                    if mask is not None
+                    else None
                 )
                 return i, frame, yuv, pts, mask, prepared, reset
 
@@ -978,7 +1005,7 @@ def _retouch_piece(
                 keeps.append(keep)
                 try:
                     for pl in planes:
-                        proc.stdin.write(np.ascontiguousarray(pl).tobytes())
+                        proc.stdin.write(memoryview(np.ascontiguousarray(pl)).cast("B"))
                 except BrokenPipeError:
                     break
                 n += 1

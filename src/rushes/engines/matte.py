@@ -890,17 +890,14 @@ def _flow_reconstruct(
 def _pocket_share(alpha: np.ndarray) -> float:
     """Half see-through pixels enclosed by the subject, as a share of the subject. An enclosed region with a clear core
     (the room seen through a bent arm) is a real opening and does not count."""
-    from scipy import ndimage as ndi  # noqa: PLC0415
-
-    from ..picture.alpha_health import CLEAR_ALPHA, soft_components  # noqa: PLC0415
+    from ..picture.alpha_health import CLEAR_ALPHA, _shallow, soft_components  # noqa: PLC0415
 
     labels, opening = soft_components(alpha, max(1.0, 0.015 * min(alpha.shape)))
     if len(opening) < 2:
         return 0.0
-    index = np.arange(1, len(opening))
-    pocket = ~opening[1:] & (ndi.minimum(alpha, labels, index) >= CLEAR_ALPHA)
-    sizes = np.bincount(labels.ravel(), minlength=len(opening))[1:]
-    return float(sizes[pocket].sum()) / max(1, np.count_nonzero(alpha >= 0.5))
+    pocket = ~opening & _shallow(alpha, labels, len(opening) - 1, CLEAR_ALPHA)
+    pixels = np.count_nonzero(pocket[labels]) if pocket.any() else 0
+    return float(pixels) / max(1, np.count_nonzero(alpha >= 0.5))
 
 
 def _dis_flow() -> object:

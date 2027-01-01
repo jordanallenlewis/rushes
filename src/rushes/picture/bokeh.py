@@ -102,7 +102,7 @@ def _blur(img: np.ndarray, r: float) -> np.ndarray:
     k = disc_kernel(r)
     p = k.shape[0] // 2
     pad = np.pad(img, ((p, p), (p, p), (0, 0)), mode="reflect" if min(img.shape[:2]) > p else "edge")
-    return signal.fftconvolve(pad, k[..., None], mode="valid", axes=(0, 1)).astype(np.float32)
+    return signal.fftconvolve(pad, k[..., None], mode="valid", axes=(0, 1)).astype(np.float32, copy=False)
 
 
 def layered_blur(plate: np.ndarray, depth: np.ndarray | None, max_coc_px: float, layers: int = 3) -> np.ndarray:
@@ -114,10 +114,10 @@ def layered_blur(plate: np.ndarray, depth: np.ndarray | None, max_coc_px: float,
     if max_coc_px <= 0.25:
         return plate.copy()
     lin = np.clip(plate, 0.0, 1.0) ** GAMMA
-    frac = np.ones(plate.shape[:2], np.float32) if depth is None else np.clip(np.asarray(depth, np.float32), 0.0, 1.0)
     if depth is None:
         acc = _blur(lin, max_coc_px)
     else:
+        frac = np.clip(np.asarray(depth, np.float32), 0.0, 1.0)
         n = max(1, int(layers))
         levels = np.linspace(0.0, 1.0, n + 1)  # 0 = the sharp level
         pos = frac * n  # fractional index into levels
@@ -127,7 +127,7 @@ def layered_blur(plate: np.ndarray, depth: np.ndarray | None, max_coc_px: float,
             if not (w > 0).any():
                 continue
             acc += _blur(lin, float(lv) * max_coc_px) * w[..., None]
-    return (np.clip(acc, 0.0, 1.0) ** (1.0 / GAMMA)).astype(np.float32)
+    return (np.clip(acc, 0.0, 1.0) ** (1.0 / GAMMA)).astype(np.float32, copy=False)
 
 
 def defocus(
@@ -223,33 +223,29 @@ def composite_yuv(
     new, old = backgrounds or composite_yuv_backgrounds(blurred, plate_fill, size, matrix, rng, lay)
     a = np.asarray(alpha, np.float32)
     y_lo, y_hi = plane_bounds(lay, rng, 0)
-    if a.shape == base[0].shape:
-        a = consistent_alpha_yuv(base[0], a, old[0], float(y_lo), float(y_hi))
+
+    def python() -> tuple[np.ndarray, ...]:
+        used = a
+        if a.shape == base[0].shape:
+            used = consistent_alpha_yuv(base[0], a, old[0], float(y_lo), float(y_hi))
+        return (*_composite_yuv_python(base, new, old, used, rng, lay, keep), used)
 
     def compiled() -> tuple[np.ndarray, ...] | None:
+        from ..native.v2 import edge_ranges  # noqa: PLC0415
+
         if native.library() is None or a.shape != base[0].shape or base[0].dtype != lay.dtype:
             return None
-        band = (a >= EDGE_LO) & (a < 1.0)
-        foreground = (np.empty(0, np.float32), np.empty(0, np.float32))
-        if band.any():
-            foreground = subject_luma_range(
-                base[0],
-                a,
-                band,
-                float(y_lo),
-                float(y_hi),
-                fallback=old[0][band].astype(np.float32),
-                fallback_mask=a[band] < 0.5,
-                background=old[0],
-            )
-        chroma = _resize(a, base[1].shape[::-1], area=True)
+        prepared = edge_ranges(base[0], a, old[0], float(y_lo), float(y_hi))
+        if prepared is None:
+            return None
+        used, low, high = prepared
+        chroma = _resize(used, base[1].shape[::-1], area=True)
         edge = EDGE_LO, EDGE_HI - EDGE_LO
         limits = (y_lo, y_hi, *edge), (*plane_bounds(lay, rng, 1), *edge)
-        return native.composite_yuv(base, new, old, a, chroma, foreground, keep, (1 << lay.sx, 1 << lay.sy), limits)
+        got = native.composite_yuv(base, new, old, used, chroma, (low, high), keep, (1 << lay.sx, 1 << lay.sy), limits)
+        return None if got is None else (*got, used)
 
-    y, u, v, clipped_full = native.pick(
-        "composite_yuv", compiled, lambda: _composite_yuv_python(base, new, old, a, rng, lay, keep), strict=True
-    )
+    y, u, v, clipped_full, a = native.pick("composite_yuv", compiled, python, strict=True)
     planes = (y, u, v)
     result: tuple = (planes,)
     if return_background:

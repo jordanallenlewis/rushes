@@ -21,7 +21,6 @@ from scipy.ndimage import (
     distance_transform_edt,
     find_objects,
     label,
-    minimum,
     uniform_filter,
 )
 
@@ -63,6 +62,14 @@ def _largest(mask: np.ndarray) -> int:
     return int(np.bincount(labels.ravel())[1:].max(initial=0))
 
 
+def _shallow(alpha: np.ndarray, labels: np.ndarray, count: int, core: float) -> np.ndarray:
+    """Labels whose minimum is at least core. Both callers label by a strict upper bound, excluding NaN."""
+    keep = np.ones(count + 1, bool)
+    keep[0] = False
+    keep[labels[~(alpha >= core)]] = False  # one counterexample suffices, without sorting the pixels
+    return keep
+
+
 def solidify_shallow_interior(alpha: np.ndarray, solid: float = 0.99, core: float = 0.6) -> np.ndarray:
     """Lift enclosed shallow uncertainty to solid subject without closing a real opening.
 
@@ -79,9 +86,7 @@ def solidify_shallow_interior(alpha: np.ndarray, solid: float = 0.99, core: floa
     labels, count = label(a < solid)
     if not count:
         return a.copy()
-    minima = minimum(a, labels, np.arange(1, count + 1))
-    repair = np.zeros(count + 1, bool)
-    repair[1:] = minima >= core
+    repair = _shallow(a, labels, count, core)
     out = a.copy()
     out[repair[labels]] = 1.0
     return out

@@ -1,0 +1,1 @@
+- CPU picture processing skips empty parts of matte and skin masks and copies fewer frames. The optional Blood library now corrects soft edges for background blur. Rebuild the library after updating.

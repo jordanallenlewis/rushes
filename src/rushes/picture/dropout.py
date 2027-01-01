@@ -80,6 +80,13 @@ def grid(height: int, width: int) -> tuple[int, int]:
 def sample(a: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     """``a`` (H, W[, C]) picked at the centres of a ``shape`` grid: cheap, and on the same points in every frame."""
     (H, W), (h, w) = a.shape[:2], shape
+    if 0 < h <= H and 0 < w <= W and H % h == W % w == 0:
+        dy, dx = H // h, W // w
+        part = a[dy // 2 :: dy, dx // 2 :: dx]
+        if a.ndim == 3 and a.shape[2] == 3 and dx > 1:
+            # NumPy copies strided single channels much faster than strided three-byte records.
+            return np.stack([part[..., c] for c in range(3)], axis=-1)
+        return part.copy()  # the history must not keep the full camera frame alive
     rows = ((np.arange(h) + 0.5) * H / h).astype(np.intp)
     cols = ((np.arange(w) + 0.5) * W / w).astype(np.intp)
     return a[rows[:, None], cols]
@@ -87,7 +94,8 @@ def sample(a: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
 
 def sample_alpha(alpha: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     """Sample a stored uint16 alpha before expanding just the grid to float32."""
-    return sample(alpha, shape).astype(np.float32) / np.float32(65535)
+    small = alpha if alpha.shape == shape else sample(alpha, shape)
+    return np.divide(small, np.float32(65535), dtype=np.float32)
 
 
 def _area(alpha: np.ndarray) -> float:

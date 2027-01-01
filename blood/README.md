@@ -20,7 +20,7 @@ Every change is built and compared with Python on all three.
 blood/build.sh        # checks, tests, builds the library and prints its path
 export RUSHES_NATIVE_LIB="$PWD/blood/dist/librushes_kernels.so"
 export RUSHES_NATIVE=auto
-uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py
+uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py
 ```
 
 On Windows, run the script in Git Bash, with the Visual Studio Build Tools and the Windows SDK installed. The library is
@@ -72,13 +72,16 @@ to another Clang.
 | `kernels/trims.blood`, `kernels/broken_words.blood` | Fillers, repeats, broken words and restarts for the cut |
 | `kernels/caption_words.blood`, `kernels/captions.blood`, `kernels/caption_reading.blood` | Caption boundaries and reading time |
 | `kernels/text.blood` | How text is handed back, and what a call returns |
+| `kernels/edge.blood` | Correct the matte at a soft edge and find the foreground luma bounds |
 | `kernels/*_tests.blood` | Blood's own tests |
 | `kernels/abi.blood` | The functions Python calls |
 | `engines/screen-blood/` | The program `rushes-engine-screen-blood`: which frames of a matte cannot fail the check for holes |
 | `../src/rushes/native/__init__.py` | The loader, the switch and the fallback |
 | `../src/rushes/native/exact.py` | The functions whose answers are the same as Python's |
+| `../src/rushes/native/v2.py` | The typed planes and crops for the soft edge |
 | `../tests/test_native.py` | Python and Blood compared, within a limit |
 | `../tests/test_native_exact.py` | Python and Blood compared, to the last bit |
+| `../tests/test_native_v2.py` | CPU picture decisions, masks, counts and pixel bits |
 | `../tests/test_blood_engine.py` | The program and the Python engine compared |
 
 ## The engine `qa_alpha/screen-blood`
@@ -152,6 +155,18 @@ For speech trims and English captions, Python sends the word lists with each req
 Python’s lower-case spelling and character properties. The library returns positions and decisions. Python uses the
 original words to build trim records and caption chunks. With `only`, an eligible stage call that returns no answer
 raises an error. QA, international captions and the helpers called directly still use Python.
+
+### CPU picture reconstruction
+
+With interface 19, `picture.bokeh.composite_yuv` sends the camera and background luma planes and a private
+float32 matte to `rushes_edge_u8` or `rushes_edge_u16` in one call. The first pass can raise alpha from 0.5
+upwards. The second uses the corrected matte to bound foreground luma, including at lower alpha. It returns
+the bounds in row order for soft pixels only. Python keeps the original matte for checks and resizes the
+corrected matte with the usual chroma filter before the existing composite.
+
+The adapter checks plane types, sizes and code limits. The limit is 65,536 per side and 67,108,864 samples.
+Invalid block sizes, crops or output lengths return 3. A refusal discards the private buffers. In `only`
+it fails the composite. In `shadow` Python returns its own planes, clipping mask and matte.
 
 ## Move a decision
 

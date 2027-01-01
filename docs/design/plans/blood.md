@@ -44,6 +44,9 @@ newer, and FFmpeg, the model libraries, HyperFrames and Node as separate tools. 
       - [x] Convert between RGB and YUV in Blood, including quarter-size luma and rounding the resized planes.
       - [x] Find the colour range and soften the repair only around the pixels that need them in Python.
       - [x] Unmix only the samples the luma filter reads, on the original block grid.
+- [x] CPU picture reconstruction (V2, interface 19). Correct alpha and find both foreground bounds in one call.
+      Sample the dropout grid directly, label only the occupied part of a pocket window and keep track of the
+      area reached by the skin mask. Compare the delivered planes, masks, counts and repair decisions exactly.
 - [x] One whole `rushes-engine-<id>` in Blood that passes `rushes.engines.testing.engine_contract`:
       `qa_alpha/screen-blood`, which says which frames of a matte cannot fail the check for holes. No accepted difference
 - [ ] The check for holes can use it: Rushes hands it the matte as PGM frames when a taste chooses it
@@ -186,6 +189,80 @@ The ported functions ran about four times as fast, and the edit took 16% less ti
 every sound sample were the same. So was every frame after skin retouching. Mattes differed by at most 1 level of 65,535.
 In the blur that moved a few samples per frame across a threshold, by up to 16 of 255. The finished video is compressed
 again, which spreads such a change: 700 frames were identical, the worst of the others has a PSNR of 53 dB, and half of them are above 60 dB.
+
+### CPU picture reconstruction (V2)
+
+The first 178 frames of the interview, 1920×1080 at 30000/1001, with `RUSHES_NATIVE=only`. This measures the
+three CPU stage functions, including the dropout scan, face tracking and checks on the delivered pictures.
+The multiclass matte ran at stride two with the standard edge. No optional edge search or refinement ran.
+The profiler used process time, with one frame in flight and frame work run inline so it could see the workers.
+FFmpeg ran separately. These seconds describe this piece only. The earlier 47 second edit used a different library.
+The sample does not measure how its remaining 1,103 seconds were divided up.
+
+| Process seconds | Before | Interface 19 |
+| --- | ---: | ---: |
+| Matte including scan | 30.48 | 36.05 |
+| Skin | 18.95 | 20.20 |
+| Blur | 28.05 | 31.37 |
+| Total | 77.48 | 87.62 |
+
+These runs give no evidence of an overall speedup. MediaPipe alone took 17.52 then 21.54 seconds.
+Even the unchanged SciPy FFT calls rose from 2.23 to 3.36 seconds. Elapsed times were 107.68 and 122.27
+seconds. Waiting on pipes or scheduling adds elapsed time without necessarily consuming processor time.
+
+Adding self time in Rushes outside the native adapters to NumPy and explicit copies gives 28.83 then 24.94
+seconds. The functions addressed here accounted for about 15.4 of the original 28.8 seconds,
+attributing shared NumPy calls in proportion to time charged to their callers. This estimates coverage.
+It includes the Python checks and leaves out models, external filters and native adapters. The adapters
+took 9.87 then 15.30 seconds including the calls into Blood.
+
+| Selected functions, seconds including callees | Before | Interface 19 |
+| --- | ---: | ---: |
+| Dropout windows `scan` | 0.57 | 0.46 |
+| Dropout grid `sample` | 0.93 | 0.33 |
+| Stride reconstruction `_pocket_share` | 0.57 | 0.14 |
+| Pocket window `plan` including shot and colour decisions | 1.96 | 2.10 |
+| Pocket window excluding `_shot` and `_decide` | 0.67 | 0.13 |
+| Skin mask `_floor` | 0.35 | 0.05 |
+| Skin preparation excluding `_retouch_deltas` | 0.82 | 0.13 |
+| `composite_yuv` including edge correction, chroma resize and splice | 5.35 | 6.41 |
+| Flicker `_pair_difference` | 2.82 | 1.50 |
+| Delivered subject `_subject_changed` | 2.50 | 0.91 |
+
+The component labels keep their time slices and only lose empty spatial borders. A label passes a minimum
+threshold if none of its pixels fall below it. This removes a sort. Skin keeps the union of face boxes until tracking
+resets, so the old mask can fade where the face used to be. The blur checks still use the original matte.
+Python keeps the random draws, checks, colour and movement decisions, and the installed filters.
+
+The next table alternates implementations on the same inputs. It gives median CPU milliseconds per frame
+over five repeats, including packing and reading the output. The old native path already ran the range filters
+and final composite in Blood. The new call also reads the camera and background luma codes directly and uses
+the corrected alpha for the last range. The ten interview frames include the actual plate and blurred background.
+The other frames have a synthetic soft circular edge on 8-bit 4:2:0 planes.
+
+| Work | Python | Previous native path | Interface 19 |
+| --- | ---: | ---: | ---: |
+| Composite, interview at 1080p | 150.44 | 35.18 | 31.63 |
+| Edge ranges, 320×180 | 2.60 | 1.02 | 0.69 |
+| Edge ranges, 1080p | 89.00 | 22.03 | 18.13 |
+| Edge ranges, 4K | 223.71 | 84.56 | 59.29 |
+| Composite, 320×180 | 3.09 | 1.39 | 1.01 |
+| Composite, 1080p | 120.20 | 33.58 | 29.14 |
+| Composite, 4K | 359.95 | 115.71 | 89.65 |
+
+Two Python changes on the same synthetic frames, with the existing kernels enabled in both versions.
+The dropout grid is at most 640 pixels wide. The skin test uses a fixed 120 pixel face and the previous
+mask, including subject multiplication and preparation of the retouch. A larger or moving face saves less.
+
+| Work | 320×180 before / after | 1080p before / after | 4K before / after |
+| --- | ---: | ---: | ---: |
+| RGB grid, ms | 0.554 / 0.007 | 2.14 / 1.24 | 2.00 / 0.48 |
+| Skin preparation, ms | 9.16 / 8.99 | 24.99 / 10.80 | 82.57 / 14.74 |
+
+Every decoded alpha, skin and blur frame matched the previous native path byte for byte. The same two dropouts
+were restored at frames 8 and 162 and the same patch settled at frame 20. Of 3,953,565 band pixels, 269 clipped.
+No hard subject sample changed. The new call returned no refusals in 178 frames or in the 400 seeded edge cases.
+The existing temporal matte kernel left 211 of 354 tile batches to Python in both runs.
 
 ## First results
 One thread on a busy Core i9-11900K with Windows 11 and OpenCV installed. Made-up 1080p frames whose matte is full size,
