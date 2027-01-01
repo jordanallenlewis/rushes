@@ -132,10 +132,14 @@ def listed(pieces: Sequence[dict], sids: Callable[[int], int | None], words: Seq
     by_hand = {k: h for h in hand for k in range(h["w0"], h["w1"] + 1)}
     by_trim = {k: t for t in trims if t.get("action") == "cut" and "w0" in t for k in range(t["w0"], t["w1"] + 1)}
     out: list[list[dict]] = [[] for _ in pieces]
-    own = [k for k, p in enumerate(pieces) if p.get("sids") and not p.get("cold_open") and p.get("rush", rush) == rush]
+    by_sentence: dict[int | None, list[int]] = {}
+    for k, p in enumerate(pieces):
+        if not p.get("cold_open") and p.get("rush", rush) == rush:
+            for sid in p.get("sids") or []:
+                by_sentence.setdefault(sid, []).append(k)  # first matching piece wins, even after reordering
     for i, w in enumerate(words):
         sid = sids(i)
-        mine = [k for k in own if sid in pieces[k]["sids"]]
+        mine = by_sentence.get(sid)
         if not mine or w.get("unheard"):
             continue
         mid = _mid(w)

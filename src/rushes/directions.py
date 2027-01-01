@@ -756,6 +756,7 @@ def parse_to_run(
     messages: list[dict] | None = None,
     structure_only: bool = False,
     meant: list[int] | None = None,
+    review: fb.TurnReview | None = None,
 ) -> dict:
     """``rushes feedback parse``: the current review pack of the run, then ``parse``; with ``llm`` and a language model
     set up in the profile (``[llm]``; never from edits.json), what the parser does not understand goes to the model
@@ -763,11 +764,10 @@ def parse_to_run(
     decided and the ``messages`` of the thread so far (``rushes.standing``). Refuses a text over ``MAX_TEXT``
     characters and an ``at`` that is not a finite number of seconds. Writes no feedback and no edits; building the pack
     rewrites ``work/draft/review.json`` and ``review.md``, as ``rushes review-pack`` and GET review-pack do."""
-    from . import disclosure, job_report, keep_style, review_pack  # noqa: PLC0415
+    from . import disclosure, job_report, keep_style  # noqa: PLC0415
     from .artifacts import read_artifact  # noqa: PLC0415
     from .contract import RushesError  # noqa: PLC0415
     from .llm import LLMError, NoRoom, Provider  # noqa: PLC0415
-    from .overlays import live  # noqa: PLC0415
     from .profiles import take_locks, with_take_values  # noqa: PLC0415
     from .standing import standing  # noqa: PLC0415
 
@@ -779,13 +779,7 @@ def parse_to_run(
         msg = f"{NOT_APPLIED}: this is a note about the whole video. {KEPT}"
         return {"understood": False, "changes": [], "message": msg, "via": None, "text": text}
     take, run = Path(ctx.take), Path(ctx.outdir)
-    pack = review_pack.build(
-        run,
-        take=take,
-        max_chars=int(ctx.p("captions.max_chars", 32)),
-        lines=int(ctx.p("captions.lines", 1)),
-        live=lambda owner: live(ctx, owner),
-    )
+    pack = review.read(ctx) if review is not None else fb.current_review(ctx)
     sp = run / "work" / "sentences.json"
     r = parse(
         text,

@@ -290,6 +290,7 @@ def scene_of(doc: dict, words: Sequence[Y.Word], i0: int, i1: int, why: str) -> 
     return Scene(first, max(words[i1].t1 + 0.1, last + HOLD_S), i0, i1, doc, 0.0, why)
 
 
+@Y.word_cache()
 def choose(
     words: Sequence[Y.Word], most: int = 3, apart: float = 8.0, enough: float = ENOUGH, busy: Sequence[tuple[float, float]] = ()
 ) -> list[Scene]:

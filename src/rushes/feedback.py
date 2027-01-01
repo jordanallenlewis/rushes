@@ -67,7 +67,8 @@ import os
 import re
 import threading
 import time
-from contextlib import nullcontext
+from collections.abc import Generator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
@@ -1483,6 +1484,69 @@ def graphics_anchors(run: Path) -> dict[str, dict | None]:
     return {str(c.get("id", "")): c.get("anchor") for c in cues}
 
 
+@contextmanager
+def _edit_locks(take: Path, run: Path) -> Generator[None, None, None]:
+    from . import edit_log  # noqa: PLC0415
+    from .cache import EditsLock, RunLock  # noqa: PLC0415
+
+    edit_log.settle(take)  # an edit made while a run was reading the file comes first
+    with RunLock(run), EditsLock(take, shared=False):
+        yield
+
+
+class TurnReview:
+    """One Studio change can read the same decisions for parsing, preview and apply."""
+
+    def __init__(self) -> None:
+        self._key: tuple | None = None
+        self._live: dict[str, bool] = {}
+        self._pack: dict | None = None
+
+    def read(self, ctx: Any, *, held: bool = False) -> dict:
+        from . import review_pack  # noqa: PLC0415
+        from .overlays import live  # noqa: PLC0415
+
+        take, run = Path(ctx.take), Path(ctx.outdir)
+        with nullcontext() if held else _edit_locks(take, run):
+            inputs, views = review_pack.revision(run, take)
+            key = (
+                take,
+                run,
+                ctx.profile.name,
+                ctx.profile.values,
+                ctx.p("captions.max_chars", 32),
+                ctx.p("captions.lines", 1),
+                inputs,
+            )
+            if self._pack is not None and self._key == (key, views) and all(live(ctx, k) == v for k, v in self._live.items()):
+                return self._pack
+
+            def enabled(owner: str) -> bool:
+                self._live[owner] = live(ctx, owner)
+                return self._live[owner]
+
+            self._pack = None
+            self._live.clear()
+            key = copy.deepcopy(key)
+            pack = current_review(ctx, enabled)
+            after, views = review_pack.revision(run, take)
+            if inputs == after:  # a file edited by hand during the build makes this a one-time read
+                self._key, self._pack = (key, views), pack
+            return pack
+
+
+def current_review(ctx: Any, enabled: Callable[[str], bool] | None = None) -> dict:
+    from . import overlays, review_pack  # noqa: PLC0415
+
+    return review_pack.build(
+        Path(ctx.outdir),
+        take=Path(ctx.take),
+        max_chars=int(ctx.p("captions.max_chars", 32)),
+        lines=int(ctx.p("captions.lines", 1)),
+        live=enabled or (lambda owner: overlays.live(ctx, owner)),
+    )
+
+
 def apply_to_run(
     ctx: Any,
     base_profile: Any,
@@ -1496,16 +1560,16 @@ def apply_to_run(
     prior_notes: tuple | list = (),
     take_choice: tuple[int, int] | None = None,
     peek: bool = False,
+    review: TurnReview | None = None,
 ) -> dict:
     """``rushes feedback apply``: read ``<take>/feedback.json``, build the current review pack of the run, apply,
     check the per-take profile values, then write ``<take>/edits.json`` (only when it changed) and append the
     applied-log ``<run>/feedback_log.json`` (nothing is written with ``dry_run``). ``base_profile`` is the profile
     without the take's own values (they are checked again on top of it). ``peek`` (with ``dry_run``): look while a run
     holds the folder, without its locks. Returns the command's data."""
-    from . import edit_history, edit_log, origin, review_pack  # noqa: PLC0415
+    from . import edit_history, edit_log, origin  # noqa: PLC0415
     from .artifacts import _check, schema_id, write_artifact  # noqa: PLC0415
-    from .cache import EditsLock, RunLock, file_lock  # noqa: PLC0415
-    from .overlays import live  # noqa: PLC0415
+    from .cache import file_lock  # noqa: PLC0415
     from .profiles import with_take_values  # noqa: PLC0415
     from .signoff import where  # noqa: PLC0415
     from .util import now  # noqa: PLC0415
@@ -1530,26 +1594,13 @@ def apply_to_run(
         raise RushesError("usage", 'agent sessions cannot apply "always" notes', fix="apply them yourself in a terminal")
     if peek and not dry_run:
         raise RushesError("internal", "a look without the locks writes nothing: peek needs dry_run")
-    if not peek:
-        edit_log.settle(take)  # an edit made while a run was reading the file comes first
-    held = nullcontext() if peek else RunLock(run)
-    with held, nullcontext() if peek else EditsLock(take, shared=False):  # edits.json is the take's: every profile shares it
-
-        def build() -> dict:
-            return review_pack.build(
-                run,
-                take=take,
-                max_chars=int(ctx.p("captions.max_chars", 32)),
-                lines=int(ctx.p("captions.lines", 1)),
-                live=lambda owner: live(ctx, owner),
-            )
-
+    with nullcontext() if peek else _edit_locks(take, run):
         if copilot_action:
             qa = run / "out/qa.json"
             report = read_artifact(qa, "qa").get("copilot") if qa.exists() else None
             if not report or not decisions or decisions[0] not in [r["decision"] for r in copilot_items(report)]:
                 raise _usage("Unknown co-pilot suggestion.", "Open the latest review.")
-        pack = build()
+        pack = review.read(ctx, held=True) if review is not None and not peek else current_review(ctx)
         anchors = graphics_anchors(run / "work" / "draft" if "work/draft/work/graphics.json" in pack["inputs"] else run)
         lp = run / LOG_FILE
         log = read_artifact(lp, "feedback_log") if lp.exists() else {"applied": []}
@@ -1696,7 +1747,7 @@ def apply_to_run(
                     if new_log and any(n.get("key") and n.get("changes") for n in res["notes"]):
                         write_artifact(pending, "feedback_log", new_log)
                     edit_log.write(take, steps, held=True)  # the history first, then edits.json from it
-                    build()  # the run's review.json follows the edits just written, so a second apply changes nothing
+                    current_review(ctx)  # always publish a fresh view of the edits just written
                 if new_log:
                     write_artifact(lp, "feedback_log", new_log)
                     pending.unlink(missing_ok=True)

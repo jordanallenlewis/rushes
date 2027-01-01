@@ -83,6 +83,67 @@ def test_imported_helper_change_changes_key(tmp_path, monkeypatch):
     assert code_fingerprint("fakepkg.stage") != before
 
 
+def test_stage_code_is_read_once_per_run_even_on_a_reused_context(ctx_factory, tmp_path, monkeypatch):
+    import os
+
+    from rushes import pipeline
+
+    pkg = tmp_path / "runpkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "stage.py").write_text("from . import helper, optional\n")
+    helper = pkg / "helper.py"
+    helper.write_text("X = 1\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    ctx = ctx_factory()
+    stage = pipeline.Stage("cut", lambda c: None, [], [], [], "", module="runpkg.stage")
+    calls, keys = [], []
+
+    def read(module):
+        calls.append(module)
+        return code_fingerprint(module)
+
+    def run(ctx, *args):
+        key = pipeline.cache_key(ctx, stage)
+        assert pipeline.cache_key(ctx.for_stage("cut"), stage, asked=True) == key
+        assert pipeline.cache_key(ctx, stage, drawn=True) == key
+        keys.append(key)
+        return False  # even a failed run must release its memo
+
+    monkeypatch.setattr(cache, "code_fingerprint", read)
+    monkeypatch.setattr(pipeline, "_run", run)
+    pipeline.run(ctx)
+    old = helper.stat()
+    replacement = pkg / "new.py"
+    replacement.write_text("X = 2\n")
+    os.utime(replacement, ns=(old.st_atime_ns, old.st_mtime_ns))
+    replacement.replace(helper)
+    pipeline.run(ctx)
+    (pkg / "optional.py").write_text("X = 3\n")
+    pipeline.run(ctx)
+    assert len(set(keys)) == 3
+    assert calls == [stage.module] * 3
+
+
+def test_only_code_is_reused_for_a_stages_final_key(ctx_factory, monkeypatch):
+    from rushes import pipeline
+
+    ctx = ctx_factory(**{"x.v": 1})
+    stage = pipeline.Stage("cut", lambda c: None, ["x.v"], ["work/source"], [], "", module="rushes.cache")
+    monkeypatch.setattr(pipeline, "tool_fingerprint", lambda tool: tool)
+    with pipeline._stage_code(ctx):
+        keys = [pipeline.cache_key(ctx, stage)]
+        ctx.w("source").write_bytes(b"new")
+        keys.append(pipeline.cache_key(ctx, stage))
+        ctx.profile.values["x.v"] = 2
+        keys.append(pipeline.cache_key(ctx, stage))
+        stage.tool = "new tool"
+        keys.append(pipeline.cache_key(ctx, stage))
+        keys.append(pipeline.cache_key(ctx, stage, engine_fp="fallback"))
+        keys.append(pipeline.cache_key(ctx, stage, engine_fp="fallback", frames_on="cpu"))
+    assert len(set(keys)) == len(keys)
+
+
 def test_same_size_midfile_change_detected(tmp_path):
     f = tmp_path / "r.mp4"
     n = 5 << 20

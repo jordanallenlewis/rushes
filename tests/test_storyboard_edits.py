@@ -1,6 +1,7 @@
 """The storyboard as it is shown: proposal + edits, the same here and in the page (ui/tests/unit/storyboard.test.ts)."""
 
 import json
+import random
 from pathlib import Path
 
 import pytest
@@ -43,6 +44,29 @@ def test_a_start_the_final_check_would_refuse_is_named(case):
     words = {k: v | case["unclean"].get(k, {}) for k, v in WORDS.items()}
     got = edits.resolve(DOC, words, case["entries"]).get("edges", [])
     assert [{"note": n, "text": edits.edge_text(n, words)} for n in got] == case["expected"]
+
+
+def test_words_of_matches_a_scan_in_source_order():
+    rng = random.Random(14)
+    for i in range(1000):
+        # Ties and points just inside and outside the 20 ms allowance, before rounding.
+        grid = [edge + offset for edge in (1.0, 2.0) for offset in (-0.0201, -0.02, 0, 0.02, 0.0201)]
+        pairs = [sorted(rng.choices(grid, k=2)) for _ in range(rng.randrange(13))]
+        starts, ends = [a for a, b in pairs], [b for a, b in pairs]
+        if i % 2:
+            starts.sort()
+        if i % 4 >= 2:
+            ends.sort()
+        rows = [{"w": rng.choice(["ah", "हाँ", "南", "هنا"]), "t0": a, "t1": b} for a, b in zip(starts, ends)]
+        bad = {str(k): str(k) for k in range(0, len(rows), 2)}
+        part = {"id": "p", "at": {"file": "f", "t0": 1.0, "t1": 2.0}, "heard": {"trims": []}}
+        doc = {"beats": [part], "left_out": []} if i % 2 else {"beats": [], "left_out": [part]}
+        got = edits.words_of(doc, {"f": rows}, {"f": {"starts": bad}})["p"]
+        mine = [k for k, w in enumerate(rows) if w["t0"] >= 0.98 and w["t1"] <= 2.02]
+        assert got["words"] == [[rows[k]["w"], edits.r3(starts[k]), edits.r3(ends[k])] for k in mine]
+        assert got["before"] == max((edits.r3(t) for t in ends if t <= 1.02), default=None)
+        assert got["after"] == min((edits.r3(t) for t in starts if t >= 1.98), default=None)
+        assert got.get("no_start", []) == [[edits.r3(starts[k]), str(k)] for k in mine if str(k) in bad]
 
 
 def test_no_edits_is_the_proposal():

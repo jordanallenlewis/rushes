@@ -311,6 +311,7 @@ def turn(
             reply.update(status="unchanged", text=f"The project already matches the available settings in #{style.name}.")
         else:
             guidance = style.for_request(profile) if style else profile
+            review = feedback.TurnReview()
             pick = re.fullmatch(r"Script line ([1-9]\d{0,5}): use take ([1-9]\d{0,5})", text, re.I)
             if style and style.whole:
                 if prompt := style.confirmation(confirm_style):
@@ -318,7 +319,7 @@ def turn(
                 change = {"profile": style.settings, "say": "Apply the taste to the whole project"}
                 parsed, note, unknown = {"understood": True, "changes": [change]}, None, False
             else:
-                parsed, note, unknown = thread.read_change(ctx, guidance, text, at, selected, msgs, meant=meant)
+                parsed, note, unknown = thread.read_change(ctx, guidance, text, at, selected, msgs, meant=meant, review=review)
             # "Tighter in #vlog" counts from the taste's value. Saved as that value, so a later apply agrees.
             if style and note and notes.intent(note["text"]) in notes.STYLE:
                 setting = notes.resolve(note, {}, None, guidance.get, feedback._bounds)
@@ -334,13 +335,14 @@ def turn(
             elif not pick and unknown:
                 try:
                     parsed = directions.parse_to_run(
-                        ctx, guidance, text, at=at, selected=selected, llm=True, structure_only=True, messages=msgs
+                        ctx, guidance, text, at=at, selected=selected, llm=True, structure_only=True, messages=msgs, review=review
                     )
                     if parsed["understood"]:
                         note = None
                 except NoRoom:
                     reply.update(status="noted", text=directions.NO_ROOM)
             files = _files(ctx)
+            since = feedback.rev(take)
             before = {k: _read(p, k) for k, p in files.items()}
             scoped = thread._merge({}, parsed, note)
             # what a language model read into the message is the model's choice, not the person's
@@ -350,7 +352,7 @@ def turn(
                 stays = directions.lasting(parsed)
                 with origin.acting(author):
                     pending = thread._merge(before["feedback"], stays, note)
-                    feedback.save(take, ctx.outdir, pending, profile)
+                    feedback.save(take, ctx.outdir, pending, profile, since=since)
                     saved = feedback.rev(take)
             if "status" not in reply:
                 with origin.acting(author):
@@ -358,6 +360,7 @@ def turn(
                         ctx,
                         profile,
                         direction=scoped,
+                        review=review,
                         prior_notes=before["feedback"].get("notes", []),
                         take_choice=(int(pick[1]), int(pick[2])) if pick else None,
                     )

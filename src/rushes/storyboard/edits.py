@@ -28,7 +28,9 @@ from __future__ import annotations
 
 import math
 import re
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable
+from itertools import pairwise
 from typing import Any
 
 from .. import languages
@@ -348,21 +350,37 @@ def words_of(doc: dict, files: dict[str, list[dict]], unclean: dict[str, dict] |
     a clean start or end (``read.edge_words``)."""
     out: dict[str, dict] = {}
     named: dict[str, list] = {}  # file -> the times that are named in it, and whether that word plays
+    ordered: dict[str, tuple[list[float], list[float]]] = {}
     for n in {b["at"]["file"] for b in [*doc["beats"], *doc["left_out"]]}:
         parts = [(b["at"], b["heard"]["trims"]) for b in doc["beats"] if b["at"]["file"] == n]
-        marks = times([(w["w"], w["t0"]) for w in files.get(n) or []])
+        rows = files.get(n) or []
+        starts, ends = [w["t0"] for w in rows], [w["t1"] for w in rows]
+        if all(a <= b for a, b in pairwise(starts)) and all(a <= b for a, b in pairwise(ends)):
+            ordered[n] = starts, ends
+        marks = times([(w["w"], w["t0"]) for w in rows])
         named[n] = [(m, any(_plays(m[0], at, trims) for at, trims in parts)) for m in marks]
     for b in [*doc["beats"], *doc["left_out"]]:
         at, rows = b["at"], files.get(b["at"]["file"]) or []
-        mine = [k for k, w in enumerate(rows) if w["t0"] >= at["t0"] - 0.02 and w["t1"] <= at["t1"] + 0.02]
+        t0, t1 = at["t0"], at["t1"]
+        mine: range | list[int]
+        if at["file"] in ordered:
+            starts, ends = ordered[at["file"]]
+            mine = range(bisect_left(starts, t0 - SAME_EDGE_S), bisect_right(ends, t1 + SAME_EDGE_S))
+            left, right = bisect_right(ends, t0 + SAME_EDGE_S), bisect_left(starts, t1 - SAME_EDGE_S)
+            before = r3(ends[left - 1]) if left else None
+            after = r3(starts[right]) if right < len(rows) else None
+        else:  # Keep source indices for overlapping or out-of-order words.
+            mine = [k for k, w in enumerate(rows) if w["t0"] >= t0 - SAME_EDGE_S and w["t1"] <= t1 + SAME_EDGE_S]
+            before = max((r3(w["t1"]) for w in rows if w["t1"] <= t0 + SAME_EDGE_S), default=None)
+            after = min((r3(w["t0"]) for w in rows if w["t0"] >= t1 - SAME_EDGE_S), default=None)
         inside = [rows[k] for k in mine]
         bad = (unclean or {}).get(b["at"]["file"]) or {}
         no = {f"no_{side}": [[r3(rows[k][t]), bad[f"{side}s"][str(k)]] for k in mine if str(k) in bad.get(f"{side}s", {})]
               for side, t in (("start", "t0"), ("end", "t1"))}  # fmt: skip
         out[b["id"]] = {
             "words": [[w["w"], r3(w["t0"]), r3(w["t1"])] for w in inside],
-            "before": max((r3(w["t1"]) for w in rows if w["t1"] <= at["t0"] + 0.02), default=None),
-            "after": min((r3(w["t0"]) for w in rows if w["t0"] >= at["t1"] - 0.02), default=None),
+            "before": before,
+            "after": after,
             **{key: spots for key, spots in no.items() if spots},
         }
         if any("sep" in w or w.get("cue") or w.get("placed") == "spread" for w in inside):
