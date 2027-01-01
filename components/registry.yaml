@@ -278,7 +278,7 @@ components:
   - weights-separate
   - attribution
   licence_fit_for_core: core
-  pinned_version: "0.13.0"
+  pinned_version: "0.14.0"
   update_source:
     type: pypi
     id: onnx-asr
