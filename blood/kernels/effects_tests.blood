@@ -1,0 +1,15 @@
+namespace rushes_kernels.effects
+
+test "keep the endpoint of two touching pauses" {
+    let taken = [Span { a: 2.0, b: 3.0 }, Span { a: 1.0, b: 2.0 }, Span { a: 0.0, b: 1.5 }].to_vec()
+    merged(mut taken)
+    assert taken.len() == 2 && room(taken, 1.0, 5.0, .None).is_none()
+    assert room(taken, 2.0, 5.0, .None).is_some()
+}
+
+test "word power ignores a partial frame" {
+    let out = Vec.filled(2, 0.0f64)
+    assert tops([1.0, 2.0, 4.0], [0, 3, 2, 3], 2, mut out)
+    assert out[0] == 2.5 && out[1] == -1.0
+    assert !tops([1.0], [0, 2, 0, 1], 1, mut out)
+}

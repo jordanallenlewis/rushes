@@ -78,7 +78,7 @@ __all__ = [
     "yuv_to_rgb",
 ]
 
-ABI = 25  # rushes_abi() in blood/kernels/abi.blood
+ABI = 26  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 DONE, SMALL, PYTHON, NONE = 1, 2, 3, 4  # what a call returns (blood/kernels/text.blood); 0 is a trap
 log = logging.getLogger(__name__)
@@ -98,6 +98,7 @@ _SAMPLED = (
     "presenter_corners",
     "analysis_role",
     "sync_lags",
+    "sfx_arrange",
     "script_attempts",
     "highlight_shots",
     "beat_edits",
@@ -258,6 +259,32 @@ def _load(path: str) -> ctypes.CDLL | str:
         lib.rushes_damage_scan.restype = ctypes.c_int32
         lib.rushes_proxy_light.argtypes = [_U8, _N, _I64, _N, _U8, _N, _F32, _N, _F64, _N] + [ctypes.c_uint64] * 2
         lib.rushes_proxy_light.restype = ctypes.c_int32
+        lib.rushes_thumb_glyphs.argtypes = [_F32, _N, ctypes.c_uint64, _I64, _N, _U8, _N]
+        lib.rushes_thumb_glyphs.restype = ctypes.c_int32
+        lib.rushes_thumb_pool.argtypes = [_F64, _N, _F64, _N, ctypes.c_uint64, ctypes.c_double, _I64, _N]
+        lib.rushes_thumb_pool.restype = ctypes.c_int32
+        lib.rushes_thumb_estimates.argtypes = [_F32, _N, ctypes.c_uint64, _I64, _N, _F64, _N, _F32, _N]
+        lib.rushes_thumb_estimates.restype = ctypes.c_int32
+        for call, count in (
+            (lib.rushes_thumb_plate, 6),
+            (lib.rushes_thumb_grade, 5),
+            (lib.rushes_thumb_light, 10),
+            (lib.rushes_thumb_over, 4),
+        ):
+            call.argtypes = [_F32, _N] * count
+            call.restype = ctypes.c_int32
+        lib.rushes_thumb_measure.argtypes = [_F32, _N, ctypes.c_uint64, ctypes.c_uint64, _F64, _N]
+        lib.rushes_thumb_measure.restype = ctypes.c_int32
+        lib.rushes_sfx_tops.argtypes = [_F32, _N, _I64, _N, ctypes.c_uint64, _F64, _N]
+        lib.rushes_sfx_tops.restype = ctypes.c_int32
+        lib.rushes_bed_duck.argtypes = (
+            [_U8, _N] + [_F64, _N] * 2 + [ctypes.c_uint64] * 3 + [ctypes.c_double] * 3 + [ctypes.c_uint32]
+        )
+        lib.rushes_bed_power.argtypes = [_F32, _N, _F64, _N, ctypes.c_uint64]
+        lib.rushes_bed_grains.argtypes = [_F32, _N, _I64, _N] + [_F32, _N] * 2
+        lib.rushes_bed_mix.argtypes = [_F32, _N] * 3 + [_I64, _N, _F64, _N, _F32, _N]
+        for call in (lib.rushes_bed_duck, lib.rushes_bed_power, lib.rushes_bed_grains, lib.rushes_bed_mix):
+            call.restype = ctypes.c_int32
         lib.rushes_frame_pieces.argtypes = [_F64, _N, ctypes.c_double, _F64, _N, _I64, _N]
         lib.rushes_frame_pieces.restype = ctypes.c_int32
         for call in (lib.rushes_to_output, lib.rushes_to_take):

@@ -1,0 +1,102 @@
+/// One bounded pass over the measured previews, in increasing take time.
+namespace rushes_kernels.thumbnail_pool
+
+@derive(Copy)
+struct Frame { index: u64, t: f64, shot: u64, sentence: u64, score: f64, sharp: f64, motion: f64 }
+
+fn cap(groups: [u64], limit: u64) -> u64 {
+    let count: u64 = 0
+    for g in groups { if g > 0 { count += 1 } }
+    std.num.max(3, (limit + count - 1) / count)
+}
+
+/// The first output slot separates the initial choices from the remaining candidates. Each group is in rank order.
+pub fn pool(metrics: [f64], rows: [f64], limit: u64, gap: f64, mut out: [i64]) -> bool {
+    let n = rows.len() / 5
+    if n == 0 || n > 200000 || rows.len() != n * 5 || metrics.len() != n * 4 || out.len() != n + 1 { return false }
+    if limit == 0 || limit > 4096 || limit * n > 50000000 || !std.f64.is_finite(gap) { return false }
+    let ranked: Vec<Frame> = []
+    let max_shot: u64 = 0
+    let max_sentence: u64 = 0
+    for i in 0..n {
+        let j = i * 5
+        let t = rows[j]
+        if !std.f64.is_finite(t) || std.f64.abs(t) > 1000000000.0 || (i > 0 && t <= rows[j - 5]) { return false }
+        for x in rows[j + 1..j + 3] {
+            if !(x >= 0.0 && x <= 200000.0) || std.f64.floor(x) != x { return false }
+        }
+        let shot = rows[j + 1].to_u64()
+        let sentence = rows[j + 2].to_u64()
+        max_shot = std.num.max(max_shot, shot)
+        max_sentence = std.num.max(max_sentence, sentence)
+        let k = i * 4
+        for x in metrics[k..k + 4] { if !std.f64.is_finite(x) { return false } }
+        let exposure = std.f64.max(0.05, 1.0 - std.f64.abs(metrics[k] - 120.0) / 120.0) * std.f64.max(0.05, 1.0 - metrics[k + 1])
+        let motion = metrics[k + 2]
+        if motion < 0.0 { return false }
+        let score = rows[j + 3] * exposure / (1.0 + motion / 32.0) * rows[j + 4]
+        if !std.f64.is_finite(score) { return false }
+        ranked.push(Frame { index: i, t: t, shot: shot, sentence: sentence, score: score, sharp: metrics[k + 3], motion: motion })
+    }
+    ranked.sort_by { a, b =>
+        if a.score != b.score { rushes_kernels.stable.compare(b.score, a.score) }
+        else if a.sharp != b.sharp { rushes_kernels.stable.compare(b.sharp, a.sharp) }
+        else if a.motion != b.motion { rushes_kernels.stable.compare(a.motion, b.motion) }
+        else { rushes_kernels.stable.compare(a.t, b.t) }
+    }
+    let shots = Vec.filled(max_shot + 1, 0u64)
+    let sentences = Vec.filled(max_sentence + 1, 0u64)
+    for f in ranked {
+        shots[f.shot] = 1
+        sentences[f.sentence] = 1
+    }
+    let shot_cap = cap(shots, limit)
+    let sentence_cap = cap(sentences, limit)
+    // Counts start at one for every group in use.
+    let best = Vec.filled(limit, false)
+    let chosen = Vec.filled(n, false)
+    let times: Vec<f64> = []
+    let width = (rows[5 * (n - 1)] - rows[0]) / limit.to_f64()
+    if limit > 1 && n > 1 && width <= 0.0 { return false }
+    for pass in 0..3 {
+        for f in ranked {
+            if times.len() == limit { break }
+            if chosen[f.index] { continue }
+            if pass == 0 {
+                if limit == 1 || n == 1 { break }
+                let slot = std.num.min(limit - 1, ((f.t - rows[0]) / width).to_u64())
+                if best[slot] { continue }
+                best[slot] = true
+            } else {
+                if shots[f.shot] > shot_cap || sentences[f.sentence] > sentence_cap { continue }
+                let near = false
+                if pass == 1 {
+                    for t in times {
+                        if std.f64.abs(f.t - t) < gap {
+                            near = true
+                            break
+                        }
+                    }
+                }
+                if near { continue }
+            }
+            chosen[f.index] = true
+            times.push(f.t)
+            shots[f.shot] += 1
+            sentences[f.sentence] += 1
+        }
+    }
+    out[0] = times.len().to_i64()
+    let first: u64 = 1
+    let rest = times.len() + 1
+    for f in ranked {
+        if chosen[f.index] {
+            out[first] = f.index.to_i64()
+            first += 1
+        } else {
+            out[rest] = f.index.to_i64()
+            rest += 1
+        }
+    }
+    true
+}

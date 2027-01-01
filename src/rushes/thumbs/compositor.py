@@ -376,7 +376,20 @@ def _guided_filter(guide: np.ndarray, src: np.ndarray, radius: int, epsilon: flo
     return np.clip(box(aa) * guide + box(bb), 0, 1)
 
 
-def _plate(spec: dict[str, Any], size: tuple[int, int], base: Path) -> np.ndarray:
+def _plate_python(rgb: np.ndarray, masks: list[np.ndarray], params: np.ndarray) -> np.ndarray:
+    contrast, brightness, tone = params
+    out = rgb - 0.5
+    out *= contrast
+    out += 0.5
+    out += brightness
+    np.clip(out, 0, 1, out=out)
+    out *= tone
+    for mask in masks:
+        out *= mask[..., None]
+    return out
+
+
+def _plate(spec: dict[str, Any], size: tuple[int, int], base: Path, *, compiled: bool = False) -> np.ndarray:
     width, height = size
     image = Image.open(_path(base, spec["file"])).convert("RGB")
     if spec["flip"]:
@@ -400,15 +413,26 @@ def _plate(spec: dict[str, Any], size: tuple[int, int], base: Path) -> np.ndarra
     hsv = cv2.cvtColor(out, cv2.COLOR_RGB2HSV)
     hsv[..., 1] = np.clip(hsv[..., 1] * spec["saturation"], 0, 1)
     out = cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)
-    out = np.clip((out - 0.5) * spec["contrast"] + 0.5 + spec.get("brightness", 0), 0, 1) * spec["tone"]
-    yy, xx = np.mgrid[:height, :width].astype(np.float32)
+    params = np.array([spec["contrast"], spec.get("brightness", 0), spec["tone"]], np.float32)
+    yy, xx = np.arange(height, dtype=np.float32)[:, None], np.arange(width, dtype=np.float32)[None, :]
     vignette = 1 - spec["vignette"] * np.clip(
         ((xx / width - 0.5) ** 2 + (yy / height - 0.5) ** 2) * spec.get("vignette_scale", 2.2), 0, 1
     )
-    out *= vignette[..., None]
-    for pool in spec["darken_pools"]:
+
+    def shade(pool: dict) -> np.ndarray:
         distance = np.sqrt(((xx - pool["cx"]) / pool["rx"]) ** 2 + ((yy - pool["cy"]) / pool["ry"]) ** 2)
-        out *= (1 - pool["k"] * np.clip(1 - distance, 0, 1) ** 1.2)[..., None]
+        return 1 - pool["k"] * np.clip(1 - distance, 0, 1) ** 1.2
+
+    pools = spec["darken_pools"]
+    if compiled and len(pools) <= 2:
+        from ..native.exact import pick_arrays
+        from ..native.thumbnails import plate
+
+        masks = [vignette, *(shade(p) for p in pools)]
+        return pick_arrays("thumb_plate", lambda: plate(out, masks, params), lambda: _plate_python(out, masks, params))
+    out = _plate_python(out, [vignette], params)
+    for pool in pools:
+        out *= shade(pool)[..., None]
     return out
 
 
@@ -638,7 +662,7 @@ def _bottom_gap(alpha: np.ndarray) -> tuple[int, float]:
 
 def _skin_clipped_fraction(rgb: np.ndarray, alpha: np.ndarray, face: np.ndarray) -> float:
     skin = (face > 0.5) & (alpha > 0.95)
-    return float(np.any(rgb >= 252 / 255, axis=2)[skin].mean()) if skin.any() else 0.0
+    return float(np.any(rgb[skin] >= 252 / 255, axis=1).mean()) if skin.any() else 0.0
 
 
 def _face_chroma_metrics(before: np.ndarray, after: np.ndarray, pixels: np.ndarray) -> tuple[float, float]:
@@ -657,12 +681,31 @@ def _face_chroma_metrics(before: np.ndarray, after: np.ndarray, pixels: np.ndarr
     return after_c - before_c, hue_delta
 
 
+def _grade_python(subject_lab: np.ndarray, face_soft: np.ndarray, cast_weight: np.ndarray, params: np.ndarray) -> np.ndarray:
+    """Lift Lab lightness without scaling skin chroma. The feather controls both the face lift and the plate cast."""
+    delta, a, b, knee, boost = params
+    lab = subject_lab.copy()
+    source = subject_lab[..., 0] / 100
+    light = np.clip(source, 0, 1)
+    lab[..., 0] = np.clip(light + delta * light * (1 - light), 0, 1) * 100
+    if knee >= 0:
+        curve = source / np.maximum(source + knee * (1 - source), 1e-4)
+        lab[..., 0] = lab[..., 0] * (1 - face_soft) + curve * 100 * face_soft
+    # Restore colour only in proportion to a face lift.
+    for c, cast in enumerate((a, b), 1):
+        lab[..., c] += cast * cast_weight
+        lab[..., c] = (lab[..., c] * (1 - face_soft) + subject_lab[..., c] * face_soft) * (1 + boost * face_soft)
+    return lab
+
+
 def _match_plate_grade(
     rgb: np.ndarray,
     background: np.ndarray,
     alpha: np.ndarray,
     face: np.ndarray,
     strength: float,
+    *,
+    compiled: bool = False,
 ) -> tuple[np.ndarray, float, list[float], float, float, float]:
     """Apply a bounded, spatially smooth exposure/cast delta relative to the local plate."""
     face_pixels = (face > 0.5) & (alpha > 0.95)
@@ -693,41 +736,35 @@ def _match_plate_grade(
     # Plate colour belongs on clothes, not on skin. The broad feather avoids a colour seam at ears and hair.
     cast_weight = alpha * (1 - face_soft)
 
+    # A negative knee means the face already has enough light. Keep the installed NumPy tanh below.
+    knee = -1.0
+    if face_pixels.any() and face_level < 0.543:
+        target = face_level + min(1.0, strength * 1.6) * (0.543 - face_level)
+        knee = face_level * (1 - target) / max(target * (1 - face_level), 1e-4)
+    lift_share = float(np.clip((0.543 - face_level) / 0.2, 0, 1))
+
     def apply(gain: float) -> np.ndarray:
-        # One monotonic curve covers the whole subject. It lifts midtones but converges smoothly to unchanged black
-        # and white, so neither a protected-highlight extension nor a face-shaped gain field can become visible.
-        delta = gain - 1.0
-        # The curve acts on Lab L* only: scaling RGB by a luma ratio also scales chroma, which made skin pinker and the
-        # irises bluer than the unmatched frame (measured a* +8 on cheeks, eye saturation +55% against the hand grade).
-        lab = subject_lab.copy()
-        light = np.clip(lab[..., 0] / 100, 0, 1)
-        lab[..., 0] = np.clip(light + 2.0 * delta * light * (1 - light), 0, 1) * 100
-        lab[..., 1] += cast[0] * cast_weight
-        lab[..., 2] += cast[1] * cast_weight
-        if face_pixels.any() and face_level < 0.543:
-            # Bring an under-exposed face toward a normal skin midtone with one smooth rational curve in Lab L*. The
-            # broad feather changes only curve strength; unlike an ellipse gain, it has no constant-level disc edge.
-            curve_strength = min(1.0, strength * 1.6)
-            target = face_level + curve_strength * (0.543 - face_level)
-            knee = face_level * (1 - target) / max(target * (1 - face_level), 1e-4)
-            face_curve = subject_light / np.maximum(subject_light + knee * (1 - subject_light), 1e-4)
-            # No contrast step after the lift: it burned out the highlights of a normally lit face and crushed its shadows.
-            lab[..., 0] = lab[..., 0] * (1 - face_soft) + face_curve * 100 * face_soft
-        lab[..., 1:3] = lab[..., 1:3] * (1 - face_soft[..., None]) + subject_lab[..., 1:3] * face_soft[..., None]
-        # Lifting an under-exposed face washes out its colour, so chroma is restored in proportion to the lift. A
-        # properly exposed face is not lifted and gets no boost (the boost alone made such skin pink).
-        lift_share = float(np.clip((0.543 - face_level) / 0.2, 0, 1))
-        lab[..., 1:3] *= 1 + 0.55 * lift_share * face_soft[..., None]
+        params = np.array([2 * (gain - 1), *cast, knee, 0.55 * lift_share], np.float32)
+        args = (subject_lab, face_soft, cast_weight, params)
+        if compiled:
+            from ..native.exact import pick_arrays
+            from ..native.thumbnails import grade
+
+            lab = pick_arrays("thumb_grade", lambda: grade(*args), lambda: _grade_python(*args))
+        else:
+            lab = _grade_python(*args)
         shoulder = np.maximum(lab[..., 0] - 85, 0)
         lab[..., 0] = np.where(shoulder > 0, 85 + 10 * np.tanh(shoulder / 10), lab[..., 0])
         result = np.clip(cv2.cvtColor(lab, cv2.COLOR_LAB2RGB), 0, 1)
         # Compress only out-of-gamut highlights, continuously and along the same hue ray. Unlike a face-region
         # desaturation this leaves ordinary skin chroma alone and cannot draw an ellipse at the head boundary.
         for _ in range(4):
-            risk = np.clip((result.max(axis=2) - 0.985) / 0.015, 0, 1)
+            peak = np.maximum(np.maximum(result[..., 0], result[..., 1]), result[..., 2])
+            risk = np.clip((peak - 0.985) / 0.015, 0, 1)
             if float(risk.max()) <= 0:
                 break
-            lab[..., 1:3] *= 1 - 0.35 * risk[..., None]
+            lab[..., 1] *= 1 - 0.35 * risk
+            lab[..., 2] *= 1 - 0.35 * risk
             result = np.clip(cv2.cvtColor(lab, cv2.COLOR_LAB2RGB), 0, 1)
         return result
 
@@ -799,8 +836,36 @@ def edge_halo(canvas: np.ndarray, plate: np.ndarray, alpha: np.ndarray, ring_px:
     return round(float(np.clip(lift, 0, None).mean()), 3)
 
 
+def _light_python(
+    rgb: np.ndarray,
+    head: np.ndarray,
+    hot: np.ndarray,
+    cool: np.ndarray,
+    bounce: np.ndarray,
+    wrap: np.ndarray,
+    background: np.ndarray,
+    band: np.ndarray,
+    p: np.ndarray,
+) -> np.ndarray:
+    """The cool rim sees the result of the hot one. Above the chin both are neutral."""
+    f = rgb.copy()
+    h = head[..., None]
+    for offset, mask, opacity in ((0, hot, p[8]), (4, cool, p[9])):
+        colour = p[offset : offset + 3] * (1 - h) + p[offset + 3] * h
+        f += colour * mask[..., None] * opacity * (1 - 0.5 * f)
+    if bounce.size:
+        f += p[:3] * p[10] * bounce[..., None]
+    f = np.clip(f, 0, 1)
+    if wrap.size:
+        w = wrap[..., None]
+        f = np.clip(f * (1 - w * 0.6) + background * 1.6 * w * 0.6, 0, 1)
+    if band.size:
+        f *= 1 - p[11] * band[..., None]
+    return f
+
+
 def _subject(
-    spec: dict[str, Any], size: tuple[int, int], base: Path, background: np.ndarray
+    spec: dict[str, Any], size: tuple[int, int], base: Path, background: np.ndarray, *, compiled: bool = False
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool, float, float, list[float], float, float, tuple[int, int, int, int]]:
     width, height = size
     full_rgb = _load_rgb(_path(base, spec["rgb"]))
@@ -955,18 +1020,16 @@ def _subject(
     gradient = cv2.GaussianBlur(canvas_alpha, (0, 0), 16)
     gx = cv2.Sobel(gradient, cv2.CV_32F, 1, 0, ksize=3)
     gy = cv2.Sobel(gradient, cv2.CV_32F, 0, 1, ksize=3)
-    normals = -np.dstack([gx, gy])
-    normals /= np.maximum(np.linalg.norm(normals, axis=2, keepdims=True), 1e-6)
+    length = np.maximum(np.sqrt(gx * gx + gy * gy), 1e-6)
+    nx, ny = -gx / length, -gy / length
     distance = cv2.distanceTransform((canvas_alpha > 0.5).astype(np.uint8), cv2.DIST_L2, 5)
+
+    falloff = np.exp(-distance / rim.get("width", 6))
 
     def rim_mask(direction: tuple[float, float]) -> np.ndarray:
         vector = np.asarray(direction, np.float32)
         vector /= np.linalg.norm(vector)
-        return (
-            np.clip((normals * vector).sum(2), 0, 1) ** rim.get("power", 3)
-            * np.exp(-distance / rim.get("width", 6))
-            * (canvas_alpha > 0.5)
-        )
+        return np.clip(nx * vector[0] + ny * vector[1], 0, 1) ** rim.get("power", 3) * falloff * (canvas_alpha > 0.5)
 
     opacity = rim["opacity"] if isinstance(rim["opacity"], list) else [rim["opacity"], rim["opacity"]]
     # Coloured edge light is useful on clothes, but on a head it reads as purple/blue skin contamination, and on dark
@@ -974,39 +1037,39 @@ def _subject(
     chin_y = face_spec["cy"] + face_spec["ry"]
     head_rows = np.clip((chin_y + face_radius * 0.5 - np.arange(height, dtype=np.float32)) / max(face_radius * 0.5, 1), 0, 1)
     face_edge_guard = 1 - 0.92 * face_soft_2d
-    head = (head_rows[:, None] * (canvas_alpha > 0.02))[..., None]
-
-    def rim_colour(colour: list[float]) -> np.ndarray:
-        # on the head the rim keeps its brightness but loses its hue: a neutral light, never a purple or blue tint
-        value = np.asarray(colour, np.float32)
-        neutral = np.full(3, float(value @ np.asarray([0.2126, 0.7152, 0.0722], np.float32)), np.float32)
-        return value * (1 - head) + neutral * head
-
+    head = head_rows[:, None] * (canvas_alpha > 0.02)
     hot_mask = rim_mask((rim["side"], -0.2)) * face_edge_guard
     cool_mask = rim_mask((-rim["side"], -0.5)) * face_edge_guard
-    f += rim_colour(rim["hot"]) * hot_mask[..., None] * opacity[0] * (1 - 0.5 * f)
-    f += rim_colour(rim["cool"]) * cool_mask[..., None] * opacity[1] * (1 - 0.5 * f)
+    edge = spec["edge_cleanup"]
+    bounce_mask = wrap = blurred_background = band = np.empty(0, np.float32)
     if bounce := rim.get("bounce", 0):
         axis = np.linspace(0, 1, width, dtype=np.float32)
         if rim.get("bounce_direction", "right") == "left":
             axis = axis[::-1]
         bounce_mask = (axis**2)[None, :] * canvas_alpha * (1 - 0.85 * face_soft_2d)
-        f += np.asarray(rim["hot"], np.float32) * bounce * bounce_mask[..., None]
-    f = np.clip(f, 0, 1)
-    edge = spec["edge_cleanup"]
-    distance_inside = cv2.distanceTransform((canvas_alpha > 0.5).astype(np.uint8), cv2.DIST_L2, 5)
     if wrap_amount := edge.get("light_wrap", 0):
-        wrap_mask = np.exp(-distance_inside / 7) * (canvas_alpha > 0.02) * (1 - 0.9 * face_soft_2d)
-        wrap = wrap_mask[..., None] * wrap_amount
+        wrap = np.exp(-distance / 7) * (canvas_alpha > 0.02) * (1 - 0.9 * face_soft_2d) * wrap_amount
         blurred_background = cv2.GaussianBlur(background, (0, 0), 30)
-        f = np.clip(f * (1 - wrap * 0.6) + blurred_background * 1.6 * wrap * 0.6, 0, 1)
     if edge["band_darken"]:
-        band = np.exp(-distance_inside / edge.get("band_width", 5))[..., None] * (canvas_alpha > 0.02)[..., None]
-        f *= 1 - edge["band_darken"] * band
+        band = np.exp(-distance / edge.get("band_width", 5)) * (canvas_alpha > 0.02)
+    colours = []
+    for name in ("hot", "cool"):
+        value = np.asarray(rim[name], np.float32)
+        neutral = value @ np.asarray([0.2126, 0.7152, 0.0722], np.float32)
+        colours.extend((*value, neutral))
+    params = np.asarray([*colours, *opacity, bounce, edge["band_darken"]], np.float32)
+    args = (f, head, hot_mask, cool_mask, bounce_mask, wrap, blurred_background, band, params)
+    if compiled:
+        from ..native.exact import pick_arrays
+        from ..native.thumbnails import light as edge_light
+
+        f = pick_arrays("thumb_light", lambda: edge_light(*args), lambda: _light_python(*args))
+    else:
+        f = _light_python(*args)
     match = grade.get("match_plate")
     if match:
         f, match_gain, match_cast, clipped, face_chroma_shift, face_hue_shift = _match_plate_grade(
-            np.clip(f, 0, 1), background, canvas_alpha, face, match["strength"]
+            np.clip(f, 0, 1), background, canvas_alpha, face, match["strength"], compiled=compiled
         )
     else:
         match_gain, match_cast = 1.0, [0.0, 0.0]
@@ -1090,10 +1153,10 @@ def _text_layer(size: tuple[int, int], spec: dict[str, Any]) -> tuple[Image.Imag
     bbox = font.getbbox(spec["text"])
     glyph_height = max(bbox[3] - bbox[1], 1)
     ratio = np.clip((np.arange(height)[:, None] - (y + bbox[1])) / glyph_height, 0, 1)
-    gradient = np.empty((height, width, 3), np.float32)
+    gradient = np.empty((height, 1, 3), np.float32)
     for channel in range(3):
         gradient[..., channel] = top[channel] * (1 - ratio) + bottom[channel] * ratio
-    layer.paste(Image.fromarray(np.uint8(gradient)), (0, 0), mask_image)
+    layer.paste(Image.fromarray(np.uint8(gradient)).resize(size, Image.Resampling.NEAREST), (0, 0), mask_image)
     clipped = (
         x + bbox[0] - spec["stroke"] < 0
         or y + bbox[1] - spec["stroke"] < 0
@@ -1103,9 +1166,27 @@ def _text_layer(size: tuple[int, int], spec: dict[str, Any]) -> tuple[Image.Imag
     return layer, mask, {"font_size": font_size, "glyph_height": glyph_height, "clipped": clipped}
 
 
-def _blend(canvas: np.ndarray, layer: Image.Image) -> None:
-    rgba = np.asarray(layer, np.float32) / 255
-    canvas[:] = canvas * (1 - rgba[..., 3:4]) + rgba[..., :3] * rgba[..., 3:4]
+def _over_python(plate: np.ndarray, subject: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    return plate * (1 - alpha[..., None]) + subject * alpha[..., None]
+
+
+def _glyphs_python(canvas: np.ndarray, layers: list[tuple[tuple[int, int, int, int], np.ndarray]]) -> np.ndarray:
+    for (x, y, right, bottom), pixels in layers:
+        rgba = pixels.astype(np.float32) / 255
+        target = canvas[y:bottom, x:right]
+        target[:] = target * (1 - rgba[..., 3:4]) + rgba[..., :3] * rgba[..., 3:4]
+    return canvas
+
+
+def _blend(canvas: np.ndarray, layers: list[Image.Image], compiled: bool) -> np.ndarray:
+    """Send every nonempty text rectangle together in drawing order."""
+    cropped = [(box, np.asarray(layer.crop(box))) for layer in layers if (box := layer.getbbox())]
+    if compiled and 0 < len(cropped) <= 64 and canvas.shape[1] <= 65536:
+        from ..native.exact import pick_arrays
+        from ..native.thumbnails import glyphs
+
+        return pick_arrays("thumb_glyphs", lambda: glyphs(canvas, cropped), lambda: _glyphs_python(canvas, cropped))
+    return _glyphs_python(canvas, cropped)
 
 
 def _plate_for_type(
@@ -1228,12 +1309,12 @@ def _put_panel(canvas: np.ndarray, rgba: np.ndarray, spec: dict[str, Any]) -> np
     return alpha
 
 
-def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = False) -> RenderResult:
+def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = False, compiled: bool = False) -> RenderResult:
     """Validate and render a thumbnail brief, returning its RGB image and quality metrics."""
     _validate(brief)
     base = Path.cwd() if base_dir is None else Path(base_dir)
     size = (brief["canvas"]["width"], brief["canvas"]["height"])
-    canvas = _plate(brief["plate"], size, base)
+    canvas = _plate(brief["plate"], size, base, compiled=compiled)
     panel_alpha = None
     if panel := brief.get("panel"):
         panel_alpha = _put_panel(canvas, _panel(panel, base), panel)
@@ -1252,10 +1333,9 @@ def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = Fa
                 },
             )
     if brief["headline"]["order"] == "behind":
-        for layer, _, _ in layers:
-            _blend(canvas, layer)
+        canvas = _blend(canvas, [layer for layer, _, _ in layers], compiled)
     subject, alpha, face, bleeds, skin_clipped, match_gain, match_cast, face_chroma_shift, face_hue_shift, source_edges = (
-        _subject(brief["subject"], size, base, canvas)
+        _subject(brief["subject"], size, base, canvas, compiled=compiled)
     )
     edge = brief["subject"]["edge_cleanup"]
     if edge["contact_shadow"]:
@@ -1268,12 +1348,19 @@ def render_brief(brief: dict, *, base_dir: Path | None = None, strict: bool = Fa
             if dx > 0:
                 shadow[:, :dx] = 0
         canvas *= 1 - edge["contact_shadow"] * shadow[..., None]
-    plate_only = canvas.copy()
-    canvas[:] = canvas * (1 - alpha[..., None]) + subject * alpha[..., None]
+    plate_only = canvas
+    if compiled:
+        from ..native.exact import pick_arrays
+        from ..native.thumbnails import over
+
+        canvas = pick_arrays(
+            "thumb_over", lambda: over(plate_only, subject, alpha), lambda: _over_python(plate_only, subject, alpha)
+        )
+    else:
+        canvas = _over_python(plate_only, subject, alpha)
     halo = edge_halo(canvas, plate_only, alpha)
     if brief["headline"]["order"] == "front":
-        for layer, _, _ in layers:
-            _blend(canvas, layer)
+        canvas = _blend(canvas, [layer for layer, _, _ in layers], compiled)
     visible: list[float] = []
     for _, mask, _ in layers:
         visible.append(1 - float((mask * alpha).sum() / mask.sum())) if brief["headline"][

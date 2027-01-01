@@ -54,7 +54,7 @@ def pause_mask(nfr: int, n: int, sr: int, words: list[tuple[float, float]], gap:
     c = (np.arange(nfr) + 0.5) * n / sr
     ok = np.ones(nfr, bool)
     for a, b in words:
-        ok &= ~((c > a - gap) & (c < b + gap))
+        ok[c.searchsorted(a - gap, side="right") : c.searchsorted(b + gap)] = False
     return ok
 
 

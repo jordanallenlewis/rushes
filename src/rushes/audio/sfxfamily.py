@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import math
 import zlib
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 import numpy as np
@@ -178,13 +180,22 @@ def zoomed(move: dict, fps: float) -> int:
 def stressed(words: Sequence[Sequence[Any]], sound: Any, sr: int) -> list[bool]:
     """Which words are stressed: long enough to carry it, and at their loudest at least as loud as most words around them.
     ``sound``: the voice, by samples."""
+    return _stress(words, _tops_python(words, sound, sr))
+
+
+def _tops_python(words: Sequence[Sequence[Any]], sound: Any, sr: int) -> np.ndarray:
     w = max(1, round(0.02 * sr))
-    tops = []
-    for a, b, *_ in words:
+    tops = np.empty(len(words))
+    for i, (a, b, *_) in enumerate(words):
         y = _mono(sound[max(0, round(a * sr)) : max(0, round(b * sr))])
         k = len(y) // w
-        tops.append(float(db(np.sqrt((y[: k * w].reshape(k, w) ** 2).mean(1).max()))) if k else -120.0)
-    loud = [t > -119 and t >= float(np.median(tops[max(0, i - NEAR) : i + NEAR + 1])) for i, t in enumerate(tops)]
+        tops[i] = (y[: k * w].reshape(k, w) ** 2).mean(1).max() if k else -1.0
+    return tops
+
+
+def _stress(words: Sequence[Sequence[Any]], power: np.ndarray) -> list[bool]:
+    tops = [float(db(np.sqrt(x))) if x != -1.0 else -120.0 for x in power]
+    loud = [t > -119 and t >= median(tops[max(0, i - NEAR) : i + NEAR + 1]) for i, t in enumerate(tops)]
     return [on and float(b) - float(a) >= STRESS_LONG_S - 1e-6 for on, (a, b, *_) in zip(loud, words, strict=True)]
 
 
@@ -245,6 +256,16 @@ def _touch(a: dict, b: dict) -> bool:
     return abs(a["frame"] - b["frame"]) < MERGE or (a["span"][0] < b["span"][1] and b["span"][0] < a["span"][1])
 
 
+def _prepare(events: list[dict], fps: float, main: tuple[float, float] | None) -> list[dict]:
+    ready = [{**e, "at": round(e.get("lands", e["t"]) * fps) / fps} for e in events]  # the picture has whole frames
+    for e in ready:
+        e.pop("lands", None)
+    if main and (near := [e for e in ready if main[0] - 0.5 <= e["at"] <= main[1] + 0.2]):  # one sound marks it
+        top = min(near, key=lambda e: (-e["weight"], e["at"]))
+        top["weight"], top["main"] = 1.0, True
+    return ready
+
+
 def arrange(
     events: list[dict],
     words: Sequence[Sequence[Any]],
@@ -266,12 +287,7 @@ def arrange(
     def together(e: dict, kept: dict) -> None:
         leave(e, f"one sound with {kept['ref'] or kept['kind']}, less than {MERGE} frames away")
 
-    ready = [{**e, "at": round(e.get("lands", e["t"]) * fps) / fps} for e in events]  # the picture has whole frames
-    for e in ready:
-        e.pop("lands", None)
-    if main and (near := [e for e in ready if main[0] - 0.5 <= e["at"] <= main[1] + 0.2]):  # one sound marks it
-        top = min(near, key=lambda e: (-e["weight"], e["at"]))
-        top["weight"], top["main"] = 1.0, True
+    ready = _prepare(events, fps, main)
     # changes that come together are one sound: the one that matters most
     groups: list[list[dict]] = []
     for e in sorted(ready, key=lambda e: e["at"]):
@@ -279,6 +295,13 @@ def arrange(
             groups[-1].append(e)
         else:
             groups.append([e])
+    # On an ordered transcript only nearby words can affect a placement or its quiet.
+    # Keep every word for out-of-order starts or nested spans.
+    starts = [w[0] for w in words]
+    ends = [w[1] for w in words]
+    ordered = starts == sorted(starts) and ends == sorted(ends) and all(a <= b for a, b, *_ in words)
+    stressed_words = [i for i, w in enumerate(words) if len(w) == 2 or w[2]]
+    reach = 1 + max(TAIL_S.values()) + GUARD_S + (SWEEP_OFF + LEAD[1] + QUIET + 1) / fps
     fit = []
     for group in groups:
         best = max(group, key=lambda e: (e["weight"], e["role"] not in HITS))
@@ -286,35 +309,55 @@ def arrange(
             if e is not best:
                 together(e, best)
         quiet = AFTER_MAIN_S[0] if best["weight"] >= IMPORTANT else AFTER_MAIN_S[1]
-        p = place(best, words, fps, end)
+        near_words = words
+        if ordered:
+            at = best["at"]
+            lo, hi = bisect_left(ends, at - reach), bisect_right(starts, at + reach)
+            # Keep a neighbour on either side for _room's default at each edge of the edit.
+            i, j = bisect_left(stressed_words, lo), bisect_left(stressed_words, hi)
+            lo = stressed_words[i - 1] if i else max(0, lo - 1)
+            hi = stressed_words[j] + 1 if j < len(stressed_words) else hi + 1
+            near_words = words[lo:hi]
+        p = place(best, near_words, fps, end)
         if p and main and not best.get("main") and p["t"] > main[1]:
-            p = place(best, words, fps, end, (main[1] - 0.1, main[1] + quiet))
+            p = place(best, near_words, fps, end, (main[1] - 0.1, main[1] + quiet))
             if p is None:
                 leave(best, f"kept quiet for {quiet:g} s after the main message")
         elif p is None:
             leave(best, "no pause after it" if best["kind"] in PAUSE_ONLY else "no room off the beginning of the stressed words")
         if p:
             fit.append(p)
+    times: list[float] = []
     for e in sorted(fit, key=lambda e: (-e["weight"], e["t"])):
         listed = [k for k in out if "step" in e and k.get("list") == e.get("list")]  # the steps of one list are one event
         others = [k for k in out if k not in listed]
-        once = [k["t"] for k in others if not k.get("more")] + [e["t"]]
+        t = e["t"]
         if any(abs(k["t"] - e["t"]) < gap for k in others):
             leave(e, f"within {gap:g} s of a sound that matters more")
         elif close := next((k for k in out if _touch(k, e)), None):
             leave(e, f"it would run into {close['ref'] or close['kind']}")
         elif listed:
             out.append({**e, "more": True})
-        elif any(sum(1 for t in once if s <= t < s + 60) > cap for s in once if s <= e["t"] < s + 60):
-            leave(e, f"over the cap of {cap} per 60 s")
         else:
-            out.append(e)
+            i = bisect_left(times, t)
+            times.insert(i, t)
+            first = bisect_right(times, t, key=lambda s: s + 60)
+            if any(bisect_left(times, s + 60) - bisect_left(times, s) > cap for s in times[first : i + 1]):
+                times.pop(i)
+                leave(e, f"over the cap of {cap} per 60 s")
+            else:
+                out.append(e)
     if mute:  # Reserve the place, but count only audible steps and repeats.
         for e in out:
             if e["id"] in mute:
                 leave(e, "muted in review")
         out = [e for e in out if e["id"] not in mute]
     out.sort(key=lambda e: e["t"])
+    return _variations(out, fps), sorted(left, key=lambda e: e["t"])
+
+
+def _variations(out: list[dict], fps: float) -> list[dict]:
+    """Apply the repeat pattern and list steps only to sounds that will be heard."""
     n: Counter[str] = Counter()
     heard: Counter[Any] = Counter()
     for k, e in enumerate(out):
@@ -334,7 +377,7 @@ def arrange(
                 e["weight"], e["softer"] = IMPORTANT - 0.1, "no quiet before it: played as a small one"
         e.pop("room")
         e.pop("more", None)
-    return _level_lists(out), sorted(left, key=lambda e: e["t"])
+    return _level_lists(out)
 
 
 # ------------------------------------------------------------------------------------------------ the sounds
@@ -451,6 +494,8 @@ def hushed(x: np.ndarray, sr: int, hushes: list[list[float]], at: float = 0.0, k
 
 
 def _mono(y: np.ndarray) -> np.ndarray:
+    if isinstance(y, np.ndarray) and y.ndim == 2 and y.shape[1] == 2:
+        return np.add(y[:, 0], y[:, 1], dtype=np.float64) * 0.5
     return np.asarray(y, np.float64).mean(1) if np.ndim(y) > 1 else np.asarray(y, np.float64)
 
 
@@ -562,13 +607,18 @@ def mix(
     """``(the mix with the sounds, their records, where the music goes down, left out with the reason)``. ``ref_m``: the
     voice's loudness; ``keep``: the voice's part of ``base`` on each side, which does not go down with the music."""
     made, left = [], []
+    rendered = {}
     for e in sounds:
         met = [at for word in e.get("under", []) if (at := _meets(e["span"], word, sr, len(base))) is not None]
         if met and (keep is None or any(at.stop > len(keep) for at in met)):
             left.append({**e, "reason": "The voice alone could not be measured here, so the sound was left out."})
             continue
-        y, peak = sound(family, e["role"], sr, e["lead_s"], e["tail_s"], e["semis"])
-        loud = float(momentary(np.pad(y, (0, max(0, round(0.4 * sr) - len(y)))), sr).max())
+        key = e["role"], e["lead_s"], e["tail_s"], e["semis"]
+        if key not in rendered:
+            y, peak = sound(family, e["role"], sr, e["lead_s"], e["tail_s"], e["semis"])
+            loud = float(momentary(np.pad(y, (0, max(0, round(0.4 * sr) - len(y)))), sr).max())
+            rendered[key] = y, peak, loud
+        y, peak, loud = rendered[key]
         i = round(e["t"] * sr) - peak
         lo, hi = max(0, i), min(len(base), i + len(y))
         one = (y[lo - i : hi - i] * np.sqrt(0.5)).astype(np.float32)
@@ -599,7 +649,9 @@ def mix(
     levels = [m[4] + g - ease for m, g, ease in zip(made, plan, eases, strict=True)]
     missed = _outside_range(played, levels)
     hushes = [[*(round(v, 4) for v in e["quiet"]), round(down, 1)] for e, down in zip(played, downs, strict=True) if down]
-    out = hushed(base, sr, hushes, keep=keep).copy()
+    out = hushed(base, sr, hushes, keep=keep)
+    if out is base:
+        out = base.copy()
     recs = []
     for i, (e, m, g, ease) in enumerate(zip(played, made, plan, eases, strict=True)):
         if i in missed:
@@ -626,13 +678,25 @@ def compose(
     under_db: float,
     keep: np.ndarray | None = None,
     mute: set[str] | None = None,
+    *,
+    compiled: bool = False,
 ) -> tuple[np.ndarray, list[dict], list, list[dict]]:
     """`arrange` and `mix`: where a sound has to be left out because the words over it are too quiet, the others are arranged
     again, so its place goes to the next moment and a list climbs without a gap."""
     quiet: list[dict] = []
     while True:
         gone = {e["id"] for e in quiet}
-        sounds, left = arrange([e for e in events if e["id"] not in gone], words, fps, len(base) / sr, cap, gap, main, mute)
+        live = [e for e in events if e["id"] not in gone]
+        args = live, words, fps, len(base) / sr, cap, gap, main, mute
+        if compiled and len(live) >= 8:
+            from ..native.exact import pick
+            from ..native.music import sfx_arrange
+
+            sounds, left = pick(
+                "sfx_arrange", lambda args=args: sfx_arrange(*args), lambda args=args: arrange(*args), strict=True
+            )
+        else:
+            sounds, left = arrange(*args)
         out, recs, hushes, more = mix(base, sr, sounds, family, ref_m, under_db, keep)
         if not more:
             return out, recs, hushes, sorted([*left, *quiet], key=lambda e: e["t"])

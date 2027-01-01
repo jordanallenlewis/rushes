@@ -338,7 +338,8 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
         out: list[np.ndarray] = []
         info: dict = {}
         if any(p["chosen"] for p in picks):
-            loaded = {p["chosen"]: chain._load_stereo(by_id[p["chosen"]].path, sr) for p in picks if p["chosen"]}
+            tracks = dict.fromkeys(p["chosen"] for p in picks if p["chosen"])
+            loaded = {key: chain._load_stereo(by_id[key].path, sr) for key in tracks}
             act = chain.speech_activity(vbus, sr, w)
             bed, info["music"] = ss.music_bed(
                 picks,
@@ -354,6 +355,7 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
                 release=float(A.get("duck_release", 0.5)),
                 hold=float(A.get("duck_hold", 1.2)),
                 beat_align=bool(S.get("beat_align", False)),
+                compiled=True,
                 start_s=music_start(ctx),
                 head_s=ON_BEAT_HEAD_S if planned else None,
                 ref=float(A["target_lufs"]) if w == [] else None,  # confirmed no speech: no voice to sit under
@@ -370,7 +372,7 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
                 b, info["ambience"], rep["place"] = _louder_place(vbus, sr, w, level, exclude)
                 rep["ambience"] = "roomtone" if b is not None else amb
             if b is None and amb != "none":
-                b, info["ambience"] = ss.ambience_bed(amb, vbus, sr, w, level, pa, exclude=exclude)
+                b, info["ambience"] = ss.ambience_bed(amb, vbus, sr, w, level, pa, exclude=exclude, compiled=True)
             if b is not None:
                 out.append(b)
         return out, info
@@ -382,7 +384,7 @@ def plan_beds(ctx: Ctx, A: dict, words: list[tuple[float, float]], edl: dict) ->
 def _louder_place(vbus: np.ndarray, sr: int, words: Any, level: float, exclude: list) -> tuple[Any, dict, str]:
     """The take's own room tone, clearly louder between the words than the profile has it: ``(bed or None, info, why not)``."""
     want = min(PLACE_MOST_DB, max(level + PLACE_UP_DB, PLACE_LEAST_DB))
-    b, info = ss.ambience_bed("roomtone", vbus, sr, words, want, None, exclude=exclude)
+    b, info = ss.ambience_bed("roomtone", vbus, sr, words, want, None, exclude=exclude, compiled=True)
     if b is None or info.get("roomtone_pool_s", 0.0) < ss.ROOMTONE_MIN_POOL:
         return None, info, "the recording has too little of the place without a voice to raise it"
     if info["measured_db"] < level + PLACE_HEARD_DB:

@@ -1,0 +1,47 @@
+namespace rushes_kernels.thumbnails
+
+test "a flat frame, a cut, and the inclusive clipping threshold" {
+    let values = Vec.filled(8, 0.0f64)
+    assert measure([8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0], 3, 3, mut values)
+    assert values[1] == 1.0 && values[3] == 0.0 && values[6] == 32.0
+    assert !measure([1.0, 2.0], 3, 3, mut values)
+}
+
+test "straight alpha and inconsistent layers" {
+    let out = Vec.filled(3, 0.0f32)
+    assert over([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.25], mut out)
+    assert out[0] == 0.25 && out[1] == 0.75
+    assert !grade([0.0, 1.0, 0.0], [0.5], [], [1.0, 2.0, 3.0, 4.0, 5.0], mut out)
+    assert !light([1.0, 0.0, 0.0], [0.0], [0.0], [1.0], [], [], [], [], [], mut out)
+}
+
+test "one pixel reflects into itself on both axes" {
+    let out = Vec.filled(12, 0.0f32)
+    let weights = Vec.filled(151, 0.0f64)
+    weights[0] = 0.5
+    assert rushes_kernels.foreground.estimates([1.0, 2.0, 3.0, 4.0], 1, [0], weights, mut out)
+    assert out[3] == 4.0
+    assert !rushes_kernels.foreground.estimates([1.0, 2.0, 3.0, 4.0], 1, [1], weights, mut out)
+}
+
+test "equal scores take the earlier frame from each slice" {
+    let rows = [0.0f64, 1.0, 2.0, 0.0, 1.0, 1.0, 1.0, 2.0, 0.0, 1.0, 4.0, 1.0, 3.0, 0.0, 1.0]
+    let out = Vec.filled(4, 0i64)
+    assert rushes_kernels.thumbnail_pool.pool([0.0; 12], rows, 2, 2.0, mut out)
+    assert out[0] == 2 && out[1] == 0 && out[2] == 2 && out[3] == 1
+    assert !rushes_kernels.thumbnail_pool.pool([0.0; 11], rows, 2, 2.0, mut out)
+}
+
+test "clip before darkening a plate" {
+    let out = Vec.filled(3, 0.0f32)
+    assert plate([0.0, 0.5, 1.0], [0.5], [0.5], [0.5], [2.0, 0.0, 1.0], mut out)
+    assert out[0] == 0.0 && out[1] == 0.0625 && out[2] == 0.125
+    assert !plate([0.0, 0.5, 1.0], [0.5], [0.5, 0.2], [], [2.0, 0.0, 1.0], mut out)
+}
+
+test "overlapping glyphs and missing source pixels" {
+    let out = Vec.filled(3, 0.0f32)
+    assert glyphs(mut out, 1, [0, 0, 1, 1, 0, 0, 1, 1], [255, 0, 0, 255, 0, 255, 0, 255])
+    assert out[1] == 1.0 && out[0] == 0.0
+    assert !glyphs(mut out, 1, [0, 0, 1, 1], [255, 255, 255])
+}

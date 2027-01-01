@@ -1,0 +1,146 @@
+/// Pixel operations for a complete pass of thumbnail candidates or a single full canvas.
+namespace rushes_kernels.thumbnails
+
+pub fn measure(frames: [f32], width: u64, height: u64, mut out: [f64]) -> bool {
+    if width < 3 || height < 3 || width > 4096 || height > 4096 { return false }
+    let n = width * height
+    if frames.len() % n != 0 || out.len() != frames.len() / n * 4 { return false }
+    let inside = (width - 2) * (height - 2)
+    let lap = Vec.filled(inside, 0.0f32)
+    let diff = Vec.filled(n, 0.0f32)
+    for k in 0..frames.len() / n {
+        let g = frames[k * n..(k + 1) * n]
+        let clipped: u64 = 0
+        for v in g {
+            if !(v >= 0.0 && v <= 256.0) { return false }
+            if v <= 8.0 || v >= 247.0 { clipped += 1 }
+        }
+        if k > 0 {
+            let prev = frames[(k - 1) * n..k * n]
+            for i in 0..n { diff[i] = std.f32.abs(g[i] - prev[i]) }
+            out[k * 4 + 2] = (rushes_kernels.statistics.total32(diff) / n.to_f32()).to_f64()
+        } else { out[2] = 0.0 }
+        for y in 1..height - 1 {
+            for x in 1..width - 1 {
+                let i = y * width + x
+                lap[(y - 1) * (width - 2) + x - 1] = g[i] * 4.0 - g[i - width] - g[i + width] - g[i - 1] - g[i + 1]
+            }
+        }
+        let mean = rushes_kernels.statistics.total32(lap) / inside.to_f32()
+        for i in 0..inside {
+            let delta = lap[i] - mean
+            lap[i] = delta * delta
+        }
+        out[k * 4] = (rushes_kernels.statistics.total32(g) / n.to_f32()).to_f64()
+        out[k * 4 + 1] = clipped.to_f64() / n.to_f64()
+        out[k * 4 + 3] = (rushes_kernels.statistics.total32(lap) / inside.to_f32()).to_f64()
+    }
+    true
+}
+
+@inline
+fn unit(x: f32) -> f32 {
+    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+
+/// Ordered edge lights, then reflected background and band attenuation. Python computes masks with NumPy and OpenCV.
+pub fn light(rgb: [f32], head: [f32], hot: [f32], cool: [f32], bounce: [f32], wrap: [f32], background: [f32], band: [f32], p: [f32], mut out: [f32]) -> bool {
+    let n = head.len()
+    if n > 67108864 || rgb.len() != 3 * n || out.len() != rgb.len() || p.len() != 12 { return false }
+    if hot.len() != n || cool.len() != n || (bounce.len() != 0 && bounce.len() != n) { return false }
+    if (wrap.len() != 0 && wrap.len() != n) || background.len() != 3 * wrap.len() || (band.len() != 0 && band.len() != n) { return false }
+    for i in 0..n {
+        for c in 0..3 {
+            let j = 3 * i + c
+            let a = p[c] * (1.0 - head[i]) + p[3] * head[i]
+            let b = p[4 + c] * (1.0 - head[i]) + p[7] * head[i]
+            let v = rgb[j]
+            v += a * hot[i] * p[8] * (1.0 - 0.5 * v)
+            v += b * cool[i] * p[9] * (1.0 - 0.5 * v)
+            if bounce.len() != 0 { v += p[c] * p[10] * bounce[i] }
+            v = unit(v)
+            if wrap.len() != 0 { v = unit(v * (1.0 - wrap[i] * 0.6) + background[j] * 1.6 * wrap[i] * 0.6) }
+            if band.len() != 0 { v *= 1.0 - p[11] * band[i] }
+            out[j] = v
+        }
+    }
+    true
+}
+
+/// Midtone lift, face curve and cast in Lab. The highlight shoulder and colour conversion stay with the caller.
+pub fn grade(lab: [f32], face: [f32], weight: [f32], p: [f32], mut out: [f32]) -> bool {
+    let n = face.len()
+    if n > 67108864 || lab.len() != n * 3 || weight.len() != n || p.len() != 5 || out.len() != lab.len() { return false }
+    for i in 0..n {
+        let j = 3 * i
+        let source = lab[j] / 100.0
+        let v = unit(source)
+        let l = unit(v + p[0] * v * (1.0 - v)) * 100.0
+        if p[3] >= 0.0 {
+            let curve = source / std.f32.max(source + p[3] * (1.0 - source), 0.0001)
+            l = l * (1.0 - face[i]) + curve * 100.0 * face[i]
+        }
+        out[j] = l
+        for c in 1..3 {
+            let chroma = lab[j + c] + p[c] * weight[i]
+            out[j + c] = (chroma * (1.0 - face[i]) + lab[j + c] * face[i]) * (1.0 + p[4] * face[i])
+        }
+    }
+    true
+}
+
+pub fn over(plate: [f32], rgb: [f32], alpha: [f32], mut out: [f32]) -> bool {
+    if alpha.len() > 67108864 || plate.len() != alpha.len() * 3 || rgb.len() != plate.len() || out.len() != plate.len() { return false }
+    for i in 0..alpha.len() {
+        for c in 0..3 {
+            let j = 3 * i + c
+            out[j] = plate[j] * (1.0 - alpha[i]) + rgb[j] * alpha[i]
+        }
+    }
+    true
+}
+
+/// The plate after OpenCV's saturation change. Preserve one float32 rounding at every factor.
+pub fn plate(rgb: [f32], vignette: [f32], first: [f32], second: [f32], p: [f32], mut out: [f32]) -> bool {
+    let n = vignette.len()
+    if n > 67108864 || rgb.len() != 3 * n || out.len() != rgb.len() || p.len() != 3 { return false }
+    if (first.len() != 0 && first.len() != n) || (second.len() != 0 && second.len() != n) { return false }
+    for i in 0..n {
+        for c in 0..3 {
+            let j = i * 3 + c
+            let v = unit((rgb[j] - 0.5) * p[0] + 0.5 + p[1]) * p[2] * vignette[i]
+            if first.len() != 0 { v *= first[i] }
+            if second.len() != 0 { v *= second[i] }
+            out[j] = v
+        }
+    }
+    true
+}
+
+/// Source-over all cropped RGBA text layers in drawing order. The caller supplies a private copy of the canvas.
+pub fn glyphs(mut canvas: [f32], width: u64, boxes: [i64], rgba: [u8]) -> bool {
+    if width == 0 || width > 65536 || canvas.len() % (3 * width) != 0 || canvas.len() > 201326592 { return false }
+    let height = canvas.len() / (3 * width)
+    if boxes.len() % 4 != 0 || boxes.len() > 256 { return false }
+    let at: u64 = 0
+    for i in 0..boxes.len() / 4 {
+        let j = i * 4
+        let x = boxes[j]
+        let y = boxes[j + 1]
+        let r = boxes[j + 2]
+        let b = boxes[j + 3]
+        if x < 0 || y < 0 || r <= x || b <= y || r > width.to_i64() || b > height.to_i64() { return false }
+        if at + 4 * (b - y).to_u64() * (r - x).to_u64() > rgba.len() { return false }
+        for row in y.to_u64()..b.to_u64() {
+            for col in x.to_u64()..r.to_u64() {
+                let pos = 3 * (row * width + col)
+                let a = rgba[at + 3].to_f32() / 255.0
+                for c in 0..3 {
+                    canvas[pos + c] = canvas[pos + c] * (1.0 - a) + (rgba[at + c].to_f32() / 255.0) * a
+                }
+                at += 4
+            }
+        }
+    }
+    at == rgba.len()
+}

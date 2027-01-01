@@ -1,0 +1,62 @@
+/// Interior colour and weight at translucent pixels. The caller supplies SciPy's three symmetric kernels.
+namespace rushes_kernels.foreground
+
+fn reflect(i: i64, n: u64) -> u64 {
+    let x = if i < 0 { (-1 - i).to_u64() } else { i.to_u64() }
+    if x < n { return x }
+    let j = x % (2 * n)
+    if j < n { j } else { 2 * n - 1 - j }
+}
+
+/// As in ndimage, add the centre, then the outer pair first. Round to float32 between axes.
+fn blur(src: [f32], centre: u64, step: u64, n: u64, taps: [f64], mut dest: [f32]) {
+    let r = taps.len() - 1
+    let sums: [f64; 4] = [0.0; 4]
+    for c in 0..4 { sums[c] = src[centre * step + c].to_f64() * taps[r] }
+    for i in 0..r {
+        let offset = (r - i).to_i64()
+        let left = reflect(centre.to_i64() - offset, n) * step
+        let right = reflect(centre.to_i64() + offset, n) * step
+        for c in 0..4 { sums[c] += (src[left + c].to_f64() + src[right + c].to_f64()) * taps[i] }
+    }
+    for c in 0..4 { dest[c] = sums[c].to_f32() }
+}
+
+/// Edge indices are in row order. Each vertical result is needed at most once for the whole row.
+pub fn estimates(src: [f32], width: u64, edge: [i64], taps: [f64], mut out: [f32]) -> bool {
+    if width == 0 || width > 65536 || src.len() % (4 * width) != 0 || src.len() > 3600000 { return false }
+    let h = src.len() / (4 * width)
+    if h == 0 || edge.len() > h * width || taps.len() != 151 || out.len() != edge.len() * 12 { return false }
+    let last: i64 = -1
+    for p in edge {
+        if p <= last || p >= (h * width).to_i64() { return false }
+        last = p
+    }
+    let row = Vec.filled(width * 4, 0.0f32)
+    let start: u64 = 0
+    for scale in 0..3 {
+        let r: u64 = if scale == 0 { 96 } else if scale == 1 { 40 } else { 12 }
+        let weights = taps[start..start + r + 1]
+        start += r + 1
+        let at: u64 = 0
+        let prev = h
+        for i in 0..edge.len() {
+            let p = edge[i].to_u64()
+            let y = p / width
+            let x = p % width
+            if y != prev {
+                at = 0
+                prev = y
+            }
+            at = std.num.max(at, x.saturating_sub(r))
+            let end = std.num.min(width, x + r + 1)
+            while at < end {
+                blur(src[4 * at..src.len()], y, 4 * width, h, weights, mut row[4 * at..4 * at + 4])
+                at += 1
+            }
+            let pos = 4 * (scale * edge.len() + i)
+            blur(row, x, 4, width, weights, mut out[pos..pos + 4])
+        }
+    }
+    true
+}

@@ -448,34 +448,60 @@ def distinct(
         lost = {row["shot"] for row in rows} - {row["shot"] for row in usable}
         by_shot = [max((row for row in rows if row["shot"] == shot), key=lambda row: row["total"]) for shot in lost]
         unusable += sorted(by_shot, key=lambda row: (-row["total"], row["t"]))
-    looks = [(small, {t: views_hash(rgb) for t, rgb in small.items()}) for small in (previews, whole) if small]
+    # Many rows lose on their shot alone. Hash a view only once it reaches a comparison.
+    looks: list[tuple[dict, dict]] = [(small, {}) for small in (previews, whole) if small]
+
+    def hashes(small: dict, cache: dict, t: float) -> tuple[int, int]:
+        if t not in cache:
+            cache[t] = views_hash(small[t])
+        return cache[t]
 
     def same(one: float, other: float) -> bool:
         return any(
-            max((a ^ b).bit_count() for a, b in zip(hashes[one], hashes[other], strict=True)) < minimum
+            max((a ^ b).bit_count() for a, b in zip(hashes(small, cache, one), hashes(small, cache, other), strict=True))
+            < minimum
             or np.mean(np.abs(small[one] - small[other])) < SAME_LIGHT
-            for small, hashes in looks
+            for small, cache in looks
         )
 
     def is_portrait(row: dict) -> bool:
         return (row.get("portrait") or 0) >= 0.3
 
+    # Until the next choice, the minimum distance and the portrait penalty stay fixed.
+    # A different framing invalidates that row alone.
+    nearest: dict[float, float] = {}
+    portrait_seen = False
+    times = [r["t"] for r in usable]
+    if not times:
+        return []
+    stack = np.stack([previews[t] for t in times])
+    indices = {t: i for i, t in enumerate(times)}
+    scratch = np.empty_like(stack)
+
     def handicap(row: dict) -> float:
         weak = is_portrait(row) and row["portrait"] < STRONG_PORTRAIT
-        factor = ANOTHER_PORTRAIT if weak and any(is_portrait(old) for old in selected) else 1.0
-        away = min((float(np.mean(np.abs(previews[row["t"]] - previews[old["t"]]))) for old in selected), default=OTHER_LOOK)
+        factor = ANOTHER_PORTRAIT if weak and portrait_seen else 1.0
+        away = nearest.get(row["t"], OTHER_LOOK)
         return factor * (0.3 + 0.7 * min(1.0, away / OTHER_LOOK))
 
     selected: list[dict] = []
     reads = 0
     for level in ("camera", "shot", ""):
-        pool = [row for row in usable if row not in selected]
+        # A camera or shot which is already represented cannot become eligible again at this level.
+        seen_ids = {old.get(level, old["shot"]) for old in selected}
+        pool = [row for row in usable if row not in selected and not (level and row.get(level, row["shot"]) in seen_ids)]
         while pool:
             row = max(pool, key=lambda r: r["total"] * handicap(r))
             seen = level and any(old.get(level, old["shot"]) == row.get(level, row["shot"]) for old in selected)
             weak = level and selected and row["total"] < OTHER_SHOT * selected[0]["total"]
             if not (seen or weak):
+                prior = previews[row["t"]]
                 _reframe(row, previews, looks[0][1], selected)
+                if previews[row["t"]] is not prior:
+                    stack[indices[row["t"]]] = previews[row["t"]]
+                    nearest[row["t"]] = min(
+                        (float(np.mean(np.abs(previews[row["t"]] - previews[old["t"]]))) for old in selected), default=OTHER_LOOK
+                    )
             if seen or weak or any(same(row["t"], old["t"]) for old in selected):
                 pool.remove(row)
                 continue
@@ -491,4 +517,13 @@ def distinct(
             selected.append(row)
             if len(selected) == n:
                 return selected
+            portrait_seen |= is_portrait(row)
+            if level:
+                group = row.get(level, row["shot"])
+                pool = [r for r in pool if r.get(level, r["shot"]) != group and r["total"] >= OTHER_SHOT * selected[0]["total"]]
+            np.subtract(stack, previews[row["t"]], out=scratch)
+            np.abs(scratch, out=scratch)
+            distances = scratch.reshape(len(times), -1).mean(axis=1)
+            for t, d in zip(times, distances):
+                nearest[t] = min(nearest.get(t, OTHER_LOOK), float(d))
     return selected

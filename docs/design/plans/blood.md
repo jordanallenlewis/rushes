@@ -117,6 +117,11 @@ does not change together with what it checks.
       batches repetitions, grouping, emphasis and measured line breaks. The chapter strip stays in Python.
 - [x] Render windows, visible camera curves and camera keys on the layered cut. Resource checks and
       filter and export text stay in Python.
+
+- [x] Sound effects in one placement pass per mix attempt. Music and ambience can use the library for
+      crossfades, ducking, voice power and room tone. Python keeps the choice of tracks and the seeded draws.
+- [x] Thumbnail preview measurements and candidate order, foreground edge colours, edge lighting,
+      plate matching and blending the subject and text. Python keeps the layout, the judge and the rendered scores.
 - [ ] Cut and retake planning
 - [ ] Schemas and profiles
 
