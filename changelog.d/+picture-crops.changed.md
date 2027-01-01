@@ -1,0 +1,1 @@
+- Background blur on the CPU spends less time growing the subject mask and comparing the frame with the clean plate. Colour conversion also makes fewer full-size copies.

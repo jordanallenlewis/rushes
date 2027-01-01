@@ -1,0 +1,1 @@
+- The optional Blood library speeds up conversion between YUV and RGB, including the background proxies used for blur. Rebuild the library for interface 14.

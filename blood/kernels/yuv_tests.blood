@@ -1,0 +1,49 @@
+namespace rushes_kernels.yuv
+
+test "a last odd pixel has its own chroma sample" {
+    let out: Vec<f32> = Vec.filled(9, 0.0)
+    let m: [f32] = [0.25, 0.5, 0.25, 1.5, 1.5, 16.0, 219.0, 128.0, 224.0]
+    assert rgb([16u8, 235, 16], [128u8, 128], [128u8, 240], mut out, m, 3, 1, 1)
+    assert out[0] == 0.0 && out[4] == 1.0 && out[6] == 0.75 && out[7] == 0.0
+    assert !rgb([16u8, 235, 16], [128u8], [128u8], mut out, m, 3, 1, 1)
+    assert !rgb([16u8, 235, 16], [128u8, 128], [128u8, 240], mut out, m, 3, 0, 1)
+}
+
+test "a neutral pixel has zero colour before the resize" {
+    let y: Vec<f32> = [9.0]
+    let u: Vec<f32> = [9.0]
+    let v: Vec<f32> = [9.0]
+    let m: [f32] = [0.25, 0.5, 0.25, 1.5, 1.5]
+    assert planes([0.5, 0.5, 0.5], mut y, mut u, mut v, m)
+    assert y[0] == 0.5 && u[0] == 0.0 && v[0] == 0.0
+    assert !planes([0.5, 0.5], mut y, mut u, mut v, m)
+}
+
+test "the area mean keeps fractional codes at the top of the range" {
+    let from: Vec<u16> = Vec.filled(16, 65535)
+    from[15] = 65534
+    let out: Vec<f32> = [0.0]
+    assert quarter(from, mut out, 1)
+    assert out[0] == 65535.0 - 0.0625
+    assert !quarter(from[0..15], mut out, 1)
+    assert !quarter(from, mut out, 0)
+}
+
+test "stored codes round ties to even and clip at both ends" {
+    let small: Vec<u8> = [0, 0, 0, 0]
+    let big: Vec<u16> = [0, 0, 0, 0]
+    assert codes_u8([-1.0, 0.5, 1.5, 256.0], mut small, 0.0, 1.0, 255.0)
+    assert small[0] == 0 && small[1] == 0 && small[2] == 2 && small[3] == 255
+    assert codes_u16([0.0, 65533.5, 65534.5, 65536.0], mut big, 0.0, 1.0, 65535.0)
+    assert big[0] == 0 && big[1] == 65534 && big[2] == 65534 && big[3] == 65535
+    assert !codes_u8([std.f32.NAN, 0.0, 0.0, 0.0], mut small, 0.0, 1.0, 255.0)
+    assert !codes_u16([1.0], mut big, 0.0, 1.0, 65535.0)
+}
+
+test "the proxy retains fractional luma and checks every plane" {
+    let m: [f32] = [0.25, 0.5, 0.25, 1.5, 1.5, 16.0, 219.0, 128.0, 224.0]
+    let out: Vec<f32> = [0.0, 0.0, 0.0]
+    assert proxy([125.5], [128.0], [128.0], mut out, m)
+    assert out[0] == 0.5 && out[1] == 0.5 && out[2] == 0.5
+    assert !proxy([125.5], [128.0, 16.0], [128.0], mut out, m)
+}

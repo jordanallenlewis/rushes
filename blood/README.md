@@ -48,6 +48,7 @@ to another Clang.
 | `kernels/median.blood` | The median over time, for the background without the subject |
 | `kernels/grow.blood` | A mask grown by a round distance |
 | `kernels/skin.blood` | Colour matrices, beard mask, dither, retouch layer and splice into the original YUV planes |
+| `kernels/yuv.blood` | Stored YUV to RGB, quarter-size luma and the conversion and rounding around a background resize |
 | `kernels/bokeh.blood` | Masked luma ranges, the soft edge of the YUV composite and counts of bad and clipped pixels |
 | `kernels/warp.blood` | A layer moved with the face |
 | `kernels/strands.blood` | Which thin strands the picture supports and the box holding the rest |

@@ -861,6 +861,39 @@ def test_a_chair_arm_that_shifts_keeps_the_shared_plate():
     assert not plate_agrees(shoulder, alphas, clean_plate(shoulder, alphas))
 
 
+@pytest.mark.parametrize("shape", [(1, 1), (1, 39), (47, 1), (73, 95)])
+def test_growing_only_around_the_subject_matches_full_frame_distances(shape):
+    from scipy import ndimage as ndi
+
+    from rushes.picture.plate import HOLE_ALPHA, hole_mask
+
+    rng = np.random.default_rng(47)
+    alpha = np.zeros(shape, np.float32)[:, ::-1]
+    for centre in (None, (0, 0), tuple(n // 2 for n in shape), (-1, -1)):
+        if centre is not None:
+            alpha[centre] = 1.0
+        on = alpha > HOLE_ALPHA
+        for radius in (0, 1, 2**0.5, 5, 100):
+            want = ndi.distance_transform_edt(~on) <= radius if on.any() else on
+            np.testing.assert_array_equal(hole_mask(alpha, radius), want)
+    alpha[:] = rng.random(shape) + HOLE_ALPHA
+    assert hole_mask(alpha, 4).all()
+
+
+def test_frame_agreement_checks_every_channel_at_the_threshold():
+    from rushes.picture.plate import GHOST_DIFF, frame_agrees
+
+    alpha = np.zeros((19, 31), np.float32)
+    plate = np.zeros((*alpha.shape, 3), np.float32)
+    for channel in range(3):
+        frame = plate.copy()
+        frame[..., channel] = -GHOST_DIFF
+        assert frame_agrees(frame, alpha, plate, 2)
+        frame[..., channel] = np.nextafter(np.float32(-GHOST_DIFF), np.float32(-1.0))
+        assert not frame_agrees(frame, alpha, plate, 2)
+        assert frame_agrees(frame, np.ones_like(alpha), plate, 2)
+
+
 def test_the_patch_filter_is_a_binary_opening():
     """One axis at a time gives scipy's opening with a square to the pixel, also at the frame's borders."""
     from scipy import ndimage as ndi
@@ -876,8 +909,12 @@ def test_the_patch_filter_is_a_binary_opening():
 
 
 @pytest.mark.parametrize("place", [(40, 60, 50, 90), (0, 9, 0, 30), (100, 120, 170, 200)])  # inside, two corners
-def test_recovering_a_plate_reads_only_the_candidates_surroundings(place):
+@pytest.mark.parametrize("grow", [2, 9])  # the Gaussian reaches less far and farther than the colour test
+@pytest.mark.parametrize("scipy_only", [False, True])
+def test_recovering_a_plate_reads_only_the_candidates_surroundings(monkeypatch, place, grow, scipy_only):
     """The colour test over the box around the candidates is the one over the whole frame, also at its borders."""
+    import sys
+
     from scipy import ndimage as ndi
 
     from rushes.picture.plate import HOLE_ALPHA, recover_unseen_background
@@ -890,19 +927,37 @@ def test_recovering_a_plate_reads_only_the_candidates_surroundings(place):
     alpha[y0:y1, x0:x1] = 0.3
     unseen = np.zeros((H, W), bool)
     unseen[y0:y1, x0:x1] = True
-    plate = np.zeros_like(frame)
-    got, used = recover_unseen_background(frame, alpha, plate, unseen, grow_px=2)
+    if scipy_only:
+        monkeypatch.setitem(sys.modules, "cv2", None)
+    plate = rng.random(frame.shape, np.float32)
+    plate[::3, ::3] = -0.0
+    frame, alpha, plate, unseen = (a[:, ::-1] for a in (frame, alpha, plate, unseen))
+    for a in (frame, alpha, plate, unseen):
+        a.setflags(write=False)
+    got, used = recover_unseen_background(frame, alpha, plate, unseen, grow_px=grow)
 
     seen = (alpha < HOLE_ALPHA)[..., None]
     size = (13, 13, 1)  # reach 6 at this width
     lo, hi = ndi.minimum_filter(np.where(seen, frame, np.inf), size), ndi.maximum_filter(np.where(seen, frame, -np.inf), size)
     safe = unseen & np.all((frame >= lo - 0.05) & (frame <= hi + 0.05), axis=-1)
     assert used and 0 < safe.sum() < unseen.sum()
-    weight, support = (ndi.gaussian_filter(m.astype(np.float32), 1.0, mode="nearest") for m in (safe, unseen))
+    weight, support = (ndi.gaussian_filter(m.astype(np.float32), grow / 2.0, mode="nearest") for m in (safe, unseen))
     weight = np.clip(np.divide(weight, support, out=np.zeros_like(weight), where=support > 1e-4), 0.0, 1.0)[..., None]
     weight = np.where(safe[..., None], weight, 0.0)
     assert np.array_equal(got[~safe], plate[~safe])
-    assert np.array_equal(got, (weight * frame + (1.0 - weight) * plate).astype(np.float32))
+    assert got.tobytes() == (weight * frame + (1.0 - weight) * plate).astype(np.float32).tobytes()
+
+
+@pytest.mark.parametrize("shape", [(1, 1), (1, 51), (19, 1), (71, 87)])
+def test_repair_without_visible_background_returns_the_plate(shape):
+    from rushes.picture.plate import recover_unseen_background
+
+    alpha = np.full(shape, 0.2, np.float32)
+    frame = np.ones((*shape, 3), np.float32)
+    plate = np.zeros_like(frame)
+    for unseen in (np.zeros(shape, bool), np.ones(shape, bool)):
+        got, used = recover_unseen_background(frame, alpha, plate, unseen)
+        assert got is plate and not used
 
 
 @pytest.mark.parametrize("dy, dx", [(0, 6), (0, -6), (6, 0), (-6, 0), (6, 6), (-6, -6)])
@@ -1747,3 +1802,37 @@ def test_recovered_gap_never_blurs_subject_colour_into_plate(level):
         assert used
         diff = np.abs(layered_blur(recovered, None, 4) - layered_blur(plate, None, 4))
         assert (diff * alpha[..., None]).max() < 1e-6, x
+
+
+@pytest.mark.parametrize("shape", [(1, 1), (1, 21), (33, 1), (27, 35), (21, 1921), (31, 3847)])
+@pytest.mark.parametrize("bits", [8, 10])
+@pytest.mark.parametrize("levels", ["tv", "pc"])
+def test_unmixing_the_band_matches_unmixing_the_whole_frame(shape, bits, levels):
+    from rushes.picture import bokeh, yuv
+
+    lay = yuv.layout("yuv420p" if bits == 8 else "yuv420p10le")
+    black, white = yuv.plane_bounds(lay, levels, 0)
+    h, w = shape
+    rng = np.random.default_rng(389)
+    y, bg = rng.integers(0, 2**bits, (2, h, w * 2), lay.dtype)[:, ::-1, ::2]
+    a = rng.choice(np.array([0.0, 0.3, 0.949, 0.95, 0.999, 1.0], np.float32), (h, 2 * w))[:, ::-2]
+    band = np.zeros_like(a, bool)
+    # The crop must keep the full frame's block size, with a partial block at the right edge.
+    band[h // 2, w // 2 : w // 2 + 13] = True
+    for x in (a, bg, y):
+        x.setflags(write=False)
+    assert bokeh.unmixed_foreground(y, a, bg, np.zeros(shape, bool), black, white) is y
+    for alpha in (a, np.full(shape, 0.95, np.float32), np.ones(shape, np.float32)):
+        mask = alpha >= bokeh.SUBJECT_ALPHA
+        mixed = mask & (alpha < 1.0)
+        want = y
+        if mixed.any():
+            want = y.astype(np.float32)
+            av, old = alpha[mixed], bg.astype(np.float32)[mixed]
+            want[mixed] = np.clip(black + ((want[mixed] - black) - (1.0 - av) * (old - black)) / av, black, white)
+        got = bokeh.unmixed_foreground(y, alpha, bg, mask, black, white)
+        assert got.dtype == want.dtype and got.tobytes() == want.tobytes()
+        expected = bokeh.subject_luma_range(want, alpha, band, black, white)
+        actual = bokeh.subject_luma_range(y, alpha, band, black, white, background=bg)
+        for low_or_high, ref in zip(actual, expected, strict=True):
+            assert low_or_high.tobytes() == ref.tobytes()

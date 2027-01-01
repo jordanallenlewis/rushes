@@ -37,6 +37,13 @@ newer, and FFmpeg, the model libraries, HyperFrames and Node as separate tools. 
       (identical pixels and keep masks)
 - [x] Background blur on the CPU in `picture/bokeh.py`. `_masked_range`, `composite_yuv` and `band_range_luma`
       match Python exactly, including the clipping mask and all three counts
+- [x] Colour conversion, resizing, background repair and foreground unmixing. The largest accepted difference is
+      **none**. Pixels (including float32 bits), masks and counts must be identical to Python's on the same
+      computer, with its own resize backend. `frame_agrees`, `plate_agrees` and `lighting_steady` stay in Python.
+      - [x] Crop the existing round grow and take the RGB maximum in two NumPy operations.
+      - [x] Convert between RGB and YUV in Blood, including quarter-size luma and rounding the resized planes.
+      - [x] Find the colour range and soften the repair only around the pixels that need them in Python.
+      - [x] Unmix only the samples the luma filter reads, on the original block grid.
 - [x] One whole `rushes-engine-<id>` in Blood that passes `rushes.engines.testing.engine_contract`:
       `qa_alpha/screen-blood`, which says which frames of a matte cannot fail the check for holes. No accepted difference
 - [ ] The check for holes can use it: Rushes hands it the matte as PGM frames when a taste chooses it
@@ -112,6 +119,60 @@ compare `off` with `only`. Pixels, masks and counts matched exactly.
 | Masked luma range | 51.09 | 5.69 | 114.44 | 14.20 |
 | YUV composite including ranges | 201.93 | 36.56 | 535.35 | 128.35 |
 | Count bad and clipped edge pixels | 129.47 | 14.82 | 329.90 | 62.59 |
+
+### Colour conversion and background repair
+
+Median CPU milliseconds per frame over five repeats on one thread on a busy Linux computer, including the Python
+call and copies. Before is the Python on main. The other columns are the new Python and the optional library.
+The frames are synthetic 8-bit 4:2:0, limited-range BT.709. Both proxy conversions use 960 × 540. The subject
+is a soft-edged disc with radius one fifth of the width. The background agrees outside it and the soft band
+needs repair. Pixels, masks, counts and decisions matched exactly.
+
+| Work | Before 1080p | Off 1080p | Only 1080p | Before 4K | Off 4K | Only 4K |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Grow the hole | 50.80 | 14.70 | 1.50 | 278.83 | 75.89 | 7.62 |
+| Check the frame, including the hole | 113.78 | 23.58 | 12.86 | 536.25 | 120.15 | 56.43 |
+| RGB proxy to stored planes | 15.33 | 12.33 | 6.17 | 41.29 | 23.32 | 9.73 |
+| Stored planes to RGB proxy | 14.34 | 9.98 | 6.15 | 15.75 | 14.20 | 5.27 |
+| Luma area resize alone | 1.66 | 1.44 | 1.05 | 7.40 | 8.10 | 1.60 |
+| Stored planes to full RGB | 37.25 | 36.35 | 5.65 | 211.16 | 148.45 | 32.93 |
+| Repair unseen background | 129.28 | 43.73 | Same Python | 883.54 | 338.98 | Same Python |
+| Unmix foreground alone | 2.79 | 0.95 | Same Python | 15.50 | 4.41 | Same Python |
+| Subject luma range including unmixing | 27.69 | 25.35 | 4.22 | 70.13 | 54.78 | 10.53 |
+
+The stage actually grows, checks and repairs at 960 × 540 for both inputs. At that size Python went from 12.41
+to 3.76 ms for the hole, 22.93 to 4.62 ms for the check and 25.96 to 8.81 ms for repair. With the existing Blood
+grow, the crop took the hole from 0.99 to 0.40 ms and the check including it from 15.96 to 1.90 ms.
+
+OpenCV 5.1 used float32 `INTER_AREA` for luma and `INTER_LINEAR` for colour and expansion. Pillow uses mode F
+with BOX and BILINEAR. Both give the exact mean of sixteen stored codes, even at 16 bits, so Blood handles
+that case. A 2 × 2 trial took 0.57 ms against 0.62 ms in Python. It and all other ratios stay with the installed
+backend. Rounding to an integer happens only at the destination, with ties to even.
+
+For repair, using Blood's existing range filter per channel took 63.01 ms against 100.02 ms at 1080p and
+384.96 against 514.34 ms at 4K after cropping. Python with OpenCV extrema for finite RGB and SciPy's Gaussian
+on the verified region was faster. SciPy also handles the extrema without OpenCV or for non-finite data.
+For unmixing, indexing the edge once avoided a full background conversion and a second copy of the luma.
+
+### One whole edit
+
+A 47 second interview at 1080p (1,403 frames) edited twice from nothing on the same Linux computer, with the small
+`mediapipe` matte model and all the picture work on the CPU, one step at a time. With the large model on a graphics card
+less of this work is left, so the gain is smaller. One run each, with other work going on, so read the times as
+about right. The library was interface 13, before the colour conversion above.
+
+| | Python | Blood |
+| --- | ---: | ---: |
+| Whole edit | 792 s | 663 s |
+| Processor time of Rushes itself | 1,825 s | 1,317 s |
+| Processor time of FFmpeg and other programs | 1,794 s | 1,813 s |
+| The ported functions alone | 866 s | 214 s |
+| Most memory in the main process | 3.1 GB | 2.8 GB |
+
+The ported functions ran about four times as fast, and the edit took 16% less time. Words, captions, the edit list and
+every sound sample were the same. So was every frame after skin retouching. Mattes differed by at most 1 level of 65,535.
+In the blur that moved a few samples per frame across a threshold, by up to 16 of 255. The finished video is compressed
+again, which spreads such a change: 700 frames were identical, the worst of the others has a PSNR of 53 dB, and half of them are above 60 dB.
 
 ## First results
 One thread on a busy Core i9-11900K with Windows 11 and OpenCV installed. Made-up 1080p frames whose matte is full size,

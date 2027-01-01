@@ -1,0 +1,1 @@
+- Repairing a soft gap in the background takes less CPU time. The blur now computes the transition only around verified background pixels.

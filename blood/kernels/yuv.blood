@@ -1,0 +1,170 @@
+namespace rushes_kernels.yuv
+
+/// Matrix coefficients come from Python. In particular the two chroma factors are rounded to f32
+/// after subtracting in double precision.
+@derive(Copy)
+struct Colour {
+    r: f32, g: f32, b: f32, blue: f32, red: f32,
+    yo: f32, yr: f32, co: f32, cr: f32,
+}
+
+fn colour(numbers: [f32]) -> Colour {
+    Colour {
+        r: numbers[0], g: numbers[1], b: numbers[2], blue: numbers[3], red: numbers[4],
+        yo: numbers[5], yr: numbers[6], co: numbers[7], cr: numbers[8],
+    }
+}
+
+/// One row of colour differences with the horizontal repeats. The last repeat may be outside the picture.
+@overflow(wrap)
+fn chroma<T: rushes_kernels.skin.Code + std.Copy>(from: [T], mut to: [f32], factor: f32, m: Colour, repeat: bool) {
+    if repeat {
+        for i in 0..from.len() {
+            let delta = factor * ((rushes_kernels.skin.Code.value<T>(from[i]) - m.co) / m.cr)
+            to[i * 2] = delta
+            to[i * 2 + 1] = delta
+        }
+    } else {
+        for i in 0..from.len() {
+            to[i] = factor * ((rushes_kernels.skin.Code.value<T>(from[i]) - m.co) / m.cr)
+        }
+    }
+}
+
+@inline
+fn clip(x: f32, top: f32) -> f32 {
+    let v = if x < 0.0 { 0.0 } else { x }
+    if v > top { top } else { v }
+}
+
+@overflow(wrap)
+fn row<T: rushes_kernels.skin.Code + std.Copy>(y: [T], blue: [f32], red: [f32], mut rgb: [f32], m: Colour) {
+    for x in 0..y.len() {
+        let light = (rushes_kernels.skin.Code.value<T>(y[x]) - m.yo) / m.yr
+        let r = light + red[x]
+        let b = light + blue[x]
+        let g = (light - m.r * r - m.b * b) / m.g
+        rgb[3 * x] = clip(r, 1.0)
+        rgb[3 * x + 1] = clip(g, 1.0)
+        rgb[3 * x + 2] = clip(b, 1.0)
+    }
+}
+
+/// Resizing has already put all three planes on the same grid.
+@overflow(wrap)
+pub fn proxy(y: [f32], u: [f32], v: [f32], mut out: [f32], numbers: [f32]) -> bool {
+    let n = out.len() / 3
+    if out.len() != n * 3 || y.len() != n || u.len() != n || v.len() != n || numbers.len() != 9 { return false }
+    let m = colour(numbers)
+    for i in 0..n {
+        let light = (y[i] - m.yo) / m.yr
+        let r = light + m.red * ((v[i] - m.co) / m.cr)
+        let b = light + m.blue * ((u[i] - m.co) / m.cr)
+        let g = (light - m.r * r - m.b * b) / m.g
+        out[i * 3] = clip(r, 1.0)
+        out[i * 3 + 1] = clip(g, 1.0)
+        out[i * 3 + 2] = clip(b, 1.0)
+    }
+    true
+}
+
+/// Read each chroma sample where Python would repeat it. A final odd row or column uses the last sample.
+pub fn rgb<T: rushes_kernels.skin.Code + std.Copy>(
+    y: [T], u: [T], v: [T], mut out: [f32], numbers: [f32], w: u64, sx: u64, sy: u64,
+) -> bool {
+    if w == 0 || w > 65536 || sx > 1 || sy > sx || numbers.len() != 9 { return false }
+    let h = y.len() / w
+    if h == 0 || h > 65536 || y.len() != h * w || out.len() != h * w * 3 { return false }
+    let cw = (w + sx) >> sx
+    let ch = (h + sy) >> sy
+    if u.len() != cw * ch || v.len() != cw * ch { return false }
+    let m = colour(numbers)
+    let blue: Vec<f32> = Vec.filled(w + 1, 0.0)
+    let red: Vec<f32> = Vec.filled(w + 1, 0.0)
+    for i in 0..h {
+        let at = i * w
+        if sy == 0 || i % 2 == 0 {
+            let c = (i >> sy) * cw
+            chroma(u[c..c + cw], mut blue, m.blue, m, sx == 1)
+            chroma(v[c..c + cw], mut red, m.red, m, sx == 1)
+        }
+        row(y[at..at + w], blue, red, mut out[3 * at..3 * (at + w)], m)
+    }
+    true
+}
+
+/// A 4 by 4 block of stored codes. Even at 16 bits the sum fits in the 24 significant bits
+/// of a float32. Both OpenCV's area filter and Pillow's box filter give this exact mean.
+@overflow(wrap)
+fn add_four<T: rushes_kernels.skin.Code + std.Copy>(from: [T], mut to: [f32]) {
+    for x in 0..to.len() {
+        let i = 4 * x
+        let a = rushes_kernels.skin.Code.value<T>(from[i]) + rushes_kernels.skin.Code.value<T>(from[i + 1])
+        let b = rushes_kernels.skin.Code.value<T>(from[i + 2]) + rushes_kernels.skin.Code.value<T>(from[i + 3])
+        to[x] += (a + b) * 0.0625
+    }
+}
+
+pub fn quarter<T: rushes_kernels.skin.Code + std.Copy>(from: [T], mut to: [f32], w: u64) -> bool {
+    if w == 0 || w > 16384 || to.len() % w != 0 || to.len() / w > 16384 || from.len() != 16 * to.len() { return false }
+    for y in 0..to.len() / w {
+        let q = y * w
+        std.slice.fill(mut to[q..q + w], 0.0)
+        for j in 0..4u64 {
+            let p = (4 * y + j) * 4 * w
+            add_four(from[p..p + 4 * w], mut to[q..q + w])
+        }
+    }
+    true
+}
+
+/// The same matrix as the skin change. RGB is already in units of 1.
+@overflow(wrap)
+pub fn planes(from: [f32], mut y: [f32], mut u: [f32], mut v: [f32], m: [f32]) -> bool {
+    let n = from.len() / 3
+    if m.len() != 5 || from.len() != n * 3 || y.len() != n || u.len() != n || v.len() != n { return false }
+    let kr = m[0]
+    let kg = m[1]
+    let kb = m[2]
+    let blue = m[3]
+    let red = m[4]
+    for x in 0..n {
+        let r = from[x * 3]
+        let g = from[x * 3 + 1]
+        let b = from[x * 3 + 2]
+        let light = kr * r + kg * g + kb * b
+        y[x] = light
+        u[x] = (b - light) / blue
+        v[x] = (r - light) / red
+    }
+    true
+}
+
+/// Above 2^23 a float32 has a step of one. Adding this even number rounds to the nearest
+/// integer (ties to even), leaving the code in the low bits for every depth through 16.
+@inline
+fn rounded(v: f32, full: f32) -> u32 {
+    std.f32.to_bits(8388608.0 + clip(v, full)) & 65535
+}
+
+pub fn codes_u8(from: [f32], mut to: [u8], off: f32, span: f32, full: f32) -> bool {
+    if from.len() != to.len() || !(full >= 0.0 && full <= 255.0) { return false }
+    let bad: u32 = 0
+    for i in 0..from.len() {
+        let v = off + span * from[i]
+        bad = bad | (if v == v { 0 } else { 1 })
+        to[i] = rounded(v, full).to_u8()
+    }
+    bad == 0
+}
+
+pub fn codes_u16(from: [f32], mut to: [u16], off: f32, span: f32, full: f32) -> bool {
+    if from.len() != to.len() || !(full >= 0.0 && full <= 65535.0) { return false }
+    let bad: u32 = 0
+    for i in 0..from.len() {
+        let v = off + span * from[i]
+        bad = bad | (if v == v { 0 } else { 1 })
+        to[i] = rounded(v, full).to_u16()
+    }
+    bad == 0
+}
