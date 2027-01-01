@@ -7,6 +7,7 @@ lossless FFV1 parts joined with explicit durations, one delivery encode. Both ar
 ``sum(f1 - f0) = round(runtime * fps)`` frames, checked here (a mismatch fails the stage with ``gate_failed``).
 
 Invariants:
+- Recount any mezzanine without a current writer verification. Test: tests/test_mezzanine.py::test_render_only_reuses_unchanged_writer_counts
 - A 9:16 crop follows a detected speaker across cuts on both render paths. Test: tests/test_render_windows.py::test_portrait_master_follows_the_face_across_cuts
 - Record the mix and overlays carried by the master. Test: tests/test_toolreport.py::test_master_must_carry_the_result
 - Record the overlays that play over the held last picture too. Test: tests/test_render_timing.py::test_an_end_card_after_the_edit_is_in_the_master_record
@@ -493,7 +494,9 @@ def window_path(
             continue
         m = mezz.get(k)
         if m is not None:
-            got = count_frames(m)
+            got = mezzanine.verified_count(ctx, m)
+            if got is None:
+                got = count_frames(m)
             if got != p.frames:
                 raise StageFailed(
                     f"mezzanine {m.name} has {got} frames; piece {k} needs exactly {p.frames}",

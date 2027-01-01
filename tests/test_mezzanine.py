@@ -4,6 +4,7 @@ behind qa's cleanup, and a render that never falls back silently (ADR 0006, DESI
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -104,6 +105,50 @@ def test_25fps_rush_rendered_at_30_through_the_mezzanine(tmp_path):
     assert master["path"] == "windows" and master["mezzanine_pieces"] == 3
     assert count_frames(ctx.o("master.mp4")) == sum(want) == round(edl["runtime"] * 30)
     assert video_stream(probe(ctx.o("master.mp4")))["avg_frame_rate"] == "30/1"
+
+
+def test_render_only_reuses_unchanged_writer_counts(tmp_path, monkeypatch):
+    from rushes.stages import render
+
+    ctx, edl = _ctx(tmp_path, **{"skin.enabled": True})
+    _writer(ctx.for_stage("skin"), edl)
+    first, second, third = (mezzanine.piece_path(ctx, k) for k in range(3))
+    checked = []
+
+    def count(path):
+        checked.append(Path(path))
+        return count_frames(path)
+
+    monkeypatch.setattr(render, "count_frames", count)
+    # Same contents, size and mtime, but a different inode.
+    replacement = tmp_path / "copy.mkv"
+    shutil.copy2(second, replacement)
+    replacement.replace(second)
+    third.unlink()  # resolve restores this one from the range cache
+    _render(ctx.for_stage("render"))
+    assert checked == [second, third, ctx.o("master.mp4")]
+    # No verification crosses a resume, even if the manifest and files survived.
+    fresh = Ctx(take=ctx.take, outdir=ctx.outdir, profile=ctx.profile)
+    assert mezzanine.verified_count(fresh, first) is None
+    assert mezzanine.verified_count(ctx, first) == count_frames(first)
+    stamp = first.stat()
+    with first.open("r+b") as f:
+        f.write(b"bad")
+    os.utime(first, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert mezzanine.verified_count(ctx, first) is None
+
+
+def test_change_during_writer_count_is_not_verified(tmp_path, monkeypatch):
+    ctx, edl = _ctx(tmp_path)
+
+    def count(path):
+        got = count_frames(path)
+        path.touch()
+        return got
+
+    monkeypatch.setattr(mezzanine, "count_frames", count)
+    _writer(ctx, edl)
+    assert mezzanine.verified_count(ctx, mezzanine.piece_path(ctx, 0)) is None
 
 
 def test_render_checks_mezzanine_frames(tmp_path):
