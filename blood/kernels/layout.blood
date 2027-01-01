@@ -1,0 +1,299 @@
+/// The automatic branch of rushes.layout.solve, from framed, scored units to segments and surviving pins.
+namespace rushes_kernels.layout
+
+/// NumPy scalar ** in _gap_cost and the hold cost uses the system pow. Even x ** 2 can differ from x * x.
+pub extern service Math {
+    fn power(x: f64, exponent: f64) -> f64 = "pow"
+}
+
+@derive(Copy)
+pub struct Unsupported {}
+
+const BUDGET: u64 = 600000
+const SWITCH: f64 = 0.000001
+const PULL: f64 = 0.25
+const EPS: f64 = 0.000000001
+
+struct Ask {
+    fps: f64, total: u64, buckets: u64, single: bool,
+    min_face: u64, max_face: u64, min_screen: u64, max_screen: u64,
+    max_s: f64, gap: f64, spread: f64, share: f64, band: f64,
+    fr: Vec<u64>, seconds: Vec<f64>, gain: Vec<i64>, bad: Vec<bool>, pins: Vec<bool>,
+}
+
+priv fn limit(seconds: f64, fps: f64) -> u64 fails { Unsupported } {
+    let .Some(n) = rushes_kernels.python.round_whole(seconds * fps) else { fail Unsupported {} }
+    n.to_u64()
+}
+
+/// [fps, total, bucket limit, single-precision face arithmetic, [min_s, max_s, min_screen_s, max_screen_s, target_gap_s, spread, share, share_band],
+///  [[f0, f1, cue_int, forbidden, pinned], ...]]. Bound products before computing a prefix or allocating a table.
+priv fn read(json: [u8]) -> Ask fails { std.json.Bad, Unsupported } {
+    let p = std.json.Pull.new(json)
+    p.enter_array()?
+    let fps = rushes_kernels.fields.number(mut p)?
+    let total = rushes_kernels.fields.count(mut p)?
+    let buckets = rushes_kernels.fields.count(mut p)?
+    let single = rushes_kernels.fields.flag(mut p)?
+    if buckets < 1 || buckets > 1000 { fail Unsupported {} }
+    if !(fps >= 0.001 && fps <= 100000.0) || total == 0 || total > 4000000 { fail Unsupported {} }
+    rushes_kernels.fields.array(mut p)?
+    let c: [f64; 8] = [0.0; 8]
+    for i in 0..8 {
+        c[i] = rushes_kernels.fields.number(mut p)?
+        if !(c[i] >= 0.0 && c[i] <= 1000000000.0) { fail Unsupported {} }
+    }
+    rushes_kernels.fields.end(mut p)?
+    if c[0] > c[1] || c[6] > 1.0 || c[7] > 1.0 { fail Unsupported {} }
+    let a = Ask {
+        fps, total, buckets, single, min_face: limit(c[0], fps)?, max_face: limit(c[1], fps)?,
+        min_screen: limit(c[2], fps)?, max_screen: limit(c[3], fps)?,
+        max_s: c[1], gap: std.f64.max(1.0, c[4]), spread: c[5], share: c[6], band: c[7],
+        fr: [0], seconds: [0.0], gain: [0], bad: [], pins: [],
+    }
+    rushes_kernels.fields.array(mut p)?
+    while p.next_elem_kind()?.is_some() {
+        let i = a.pins.len()
+        if i >= 4096 || (i + 2) * (total / 64 + 1) > 16000000 { fail Unsupported {} }
+        p.enter_array()?
+        let start = rushes_kernels.fields.count(mut p)?
+        let end = rushes_kernels.fields.count(mut p)?
+        let cue = rushes_kernels.fields.integer(mut p)?
+        if start != a.fr[i] || end < start || end > total || cue < -1000000000 || cue > 1000000000 { fail Unsupported {} }
+        a.fr.push(end)
+        a.seconds.push(end.to_f64() / fps)
+        a.gain.push(a.gain[i] + cue * (end - start).to_i64())
+        a.bad.push(rushes_kernels.fields.flag(mut p)?)
+        a.pins.push(rushes_kernels.fields.flag(mut p)?)
+        rushes_kernels.fields.end(mut p)?
+    }
+    rushes_kernels.fields.end(mut p)?
+    if !p.at_end() || a.fr[a.pins.len()] != total { fail Unsupported {} }
+    a
+}
+
+@derive(Copy, Eq, Ord)
+struct Score { cue: i64 = 0, spacing: f64 = 0.0 }
+
+/// Legal scores have absolute cue at most 4e15. Never add the unreachable sentinel.
+const DEAD: Score = Score { cue: -9000000000000000000 }
+
+priv fn add(s: Score, t: Score) -> Score {
+    Score { cue: s.cue + t.cue, spacing: s.spacing + t.spacing }
+}
+
+priv fn better(s: Score, t: Score) -> bool {
+    s.cue > t.cue || (s.cue == t.cue && s.spacing > t.spacing + 1.0e-12)
+}
+
+/// Vertex 2*i starts a face at boundary i, 2*i+1 a screen. Both terminal vertices accept a plan.
+@derive(Copy)
+struct Edge { to: u64, frames: u64, excess: u64, score: Score }
+
+priv fn edge(a: Ask, i: u64, j: u64, face: bool) -> Edge needs { Math } {
+    let duration = a.seconds[j] - a.seconds[i]
+    let frames = a.fr[j] - a.fr[i]
+    if face {
+        let cost = 2.0 * Math.power(duration / a.max_s, 2.0)
+        let score = Score { cue: a.gain[j] - a.gain[i], spacing: -cost - SWITCH }
+        return Edge { to: 2 * j + 1, frames, excess: 0, score }
+    }
+    let cost = 0.0
+    if i > 0 && j < a.pins.len() {
+        let x = duration / a.gap
+        cost = a.spread * Math.power(x, 2.0) + Math.power(x, 4.0) / 4.0
+    }
+    Edge { to: 2 * j, frames: 0, excess: frames.saturating_sub(a.max_screen), score: Score { spacing: -(cost + SWITCH) } }
+}
+
+struct Graph {
+    edges: Vec<Vec<Edge>>, reach: Vec<Vec<u64>>, minimum: u64, wanted: Vec<u64>,
+}
+
+struct Plans { graph: Graph, coarse: bool, hints: Vec<Vec<u64>> }
+
+/// Each legal outgoing edge contributes fr[i]+1 possible prefix states. Count before pruning any screens.
+priv fn over_budget(a: Ask, edges: [Vec<Edge>], ends: [bool]) -> bool {
+    let n = a.pins.len()
+    let work: u64 = 0
+    for i in 0..n {
+        let count = edges[2 * i].len()
+        if ends[i] {
+            for j in i + 1..=n {
+                if a.pins[j - 1] { break }
+                if j == n || (!edges[2 * j].is_empty() && (i == 0 || a.fr[j] - a.fr[i] >= a.min_screen)) {
+                    count += 1
+                }
+            }
+        }
+        work += (a.fr[i] + 1) * count
+        if work > BUDGET { return true }
+    }
+    false
+}
+
+/// Earliest screen start (in frames). The shortest legal face ends are already in stable order: advancing
+/// the start can only advance the first boundary that clears the minimum. Keep the latest qualifying start.
+priv fn window(a: Ask, edges: [Vec<Edge>], j: u64) -> u64 {
+    if a.min_face == 0 || a.min_screen == 0 { return 0 }
+    let i = j
+    while i > 0 {
+        i -= 1
+        if edges[2 * i].is_empty() { continue }
+        let end = edges[2 * i][0].to / 2
+        if a.fr[end] + a.min_screen <= a.fr[j] {
+            return std.num.min(a.fr[j].saturating_sub(a.max_screen), a.fr[i].saturating_sub(a.min_screen))
+        }
+    }
+    0
+}
+
+priv fn plans(a: Ask) -> Plans needs { Math } fails { Unsupported } {
+    let n = a.pins.len()
+    let edges: Vec<Vec<Edge>> = Vec.filled(2 * (n + 1), [])
+    let ends: Vec<bool> = Vec.filled(n + 1, false)
+    ends[0] = true
+    let count: u64 = 0
+    for i in 0..n {
+        for j in i + 1..=n {
+            let d = a.fr[j] - a.fr[i]
+            if a.bad[j - 1] || d > a.max_face { break }
+            if d >= a.min_face {
+                count += 1
+                if count > 2000000 || a.max_s == 0.0 { fail Unsupported {} }
+                edges[2 * i].push(edge(a, i, j, true))
+                ends[j] = true
+            }
+        }
+    }
+    let coarse = over_budget(a, edges, ends)
+    let first: u64 = 0
+    for j in 1..=n {
+        if a.pins[j - 1] { first = j }
+        if j < n && edges[2 * j].is_empty() { continue }
+        let lo = if coarse { window(a, edges, j) } else { 0 }
+        for i in first..j {
+            if !ends[i] || a.fr[i] < lo || (i > 0 && j < n && a.fr[j] - a.fr[i] < a.min_screen) { continue }
+            count += 1
+            if count > 2000000 { fail Unsupported {} }
+            edges[2 * i + 1].push(edge(a, i, j, false))
+        }
+    }
+    let hints = if coarse { coarse_plans(a, edges)? } else { [] }
+    Plans { graph: minimum_graph(move edges, a)?, coarse, hints }
+}
+
+/// Keep just the edges that attain the minimum screen overrun, in original order. Compute the reachable face
+/// totals on those edges backwards. No later rank can trade a frame of overrun for a better score.
+priv fn minimum_graph(move edges: Vec<Vec<Edge>>, a: Ask) -> Graph fails { Unsupported } {
+    let end = edges.len() - 2
+    let costs = Vec.filled(edges.len(), a.total + 1)
+    costs[end] = 0
+    costs[end + 1] = 0
+    let reach: Vec<Vec<u64>> = Vec.filled(edges.len(), [])
+    reach[end].push(1)
+    reach[end + 1].push(1)
+    for k in 0..end {
+        let v = end - 1 - k
+        for e in edges[v] { costs[v] = std.num.min(costs[v], e.excess + costs[e.to]) }
+        if costs[v] > a.total { continue }
+        let bits: Vec<u64> = Vec.filled((a.total - a.fr[v / 2]) / 64 + 1, 0)
+        let keep: Vec<Edge> = []
+        for e in edges[v] {
+            if costs[v] == e.excess + costs[e.to] {
+                if !rushes_kernels.masks.include(mut bits, reach[e.to], e.frames) { fail Unsupported {} }
+                keep.push(e)
+            }
+        }
+        reach[v] = bits
+        edges[v] = keep
+    }
+    let minimum = std.num.min(costs[0], costs[1])
+    let start: Vec<u64> = Vec.filled(a.total / 64 + 1, 0)
+    for v in 0..2 {
+        if costs[v] != minimum { reach[v].clear() }
+        if !rushes_kernels.masks.include(mut start, reach[v], 0) { fail Unsupported {} }
+    }
+    Graph { edges, reach, minimum, wanted: totals(start, a) }
+}
+
+/// All in-band totals, otherwise the closest on either side, including ties at Python's tolerance.
+priv fn totals(start: [u64], a: Ask) -> Vec<u64> {
+    let lo = (a.share - a.band) * a.total.to_f64()
+    let hi = (a.share + a.band) * a.total.to_f64()
+    let out: Vec<u64> = Vec.filled(start.len(), 0)
+    let inside = false
+    let below = std.f64.INFINITY
+    let above = std.f64.INFINITY
+    let left: u64 = 0
+    let right: u64 = 0
+    for f in 0..=a.total {
+        if !rushes_kernels.masks.has(start, f) { continue }
+        if f.to_f64() < lo - EPS {
+            below = lo - f.to_f64()
+            left = f
+        } else if f.to_f64() > hi + EPS {
+            above = f.to_f64() - hi
+            right = f
+            break
+        } else {
+            rushes_kernels.masks.put(mut out, f)
+            inside = true
+        }
+    }
+    if !inside {
+        let dist = std.f64.min(below, above)
+        if std.f64.abs(below - dist) <= EPS { rushes_kernels.masks.put(mut out, left) }
+        if std.f64.abs(above - dist) <= EPS { rushes_kernels.masks.put(mut out, right) }
+    }
+    out
+}
+
+priv fn search(a: Ask) -> Vec<u64> needs { Math } fails { Unsupported } {
+    let p = plans(a)?
+    if p.graph.minimum > a.total { return [] }
+    if p.coarse { choose_hint(a, p.graph, p.hints)? } else { exact(p.graph, a)? }
+}
+
+/// Segment rows are [first unit, past last unit, 0 face or 1 screen].
+priv fn write(path: [u64], pins: [bool], ignored: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(32 + pins.len() * 6 + path.len() * 12)
+    out.push_str("[[")
+    for i in 1..path.len() {
+        if i > 1 { out.push_byte(',') }
+        out.push_byte('[')
+        out.push_u64(path[i - 1] / 2)
+        out.push_byte(',')
+        out.push_u64(path[i] / 2)
+        out.push_byte(',')
+        out.push_u64(path[i - 1] % 2)
+        out.push_byte(']')
+    }
+    out.push_str("],[")
+    for i in 0..pins.len() {
+        if i > 0 { out.push_byte(',') }
+        out.push_str(if pins[i] { "true" } else { "false" })
+    }
+    out.push_str(if ignored { "],true]" } else { "],false]" })
+    out
+}
+
+/// Try all pins, then only the opening pin, then no pins. Each attempt has its own work estimate.
+pub fn solve(json: [u8]) -> std.bytes.Bytes needs { Math } fails { std.json.Bad, Unsupported } {
+    let a = read(json)?
+    let path = search(a)?
+    let ignored = false
+    if path.is_empty() {
+        for pin in a.pins { if pin { ignored = true } }
+        if ignored {
+            for i in 1..a.pins.len() { a.pins[i] = false }
+            if a.pins[0] {
+                path = search(a)?
+                if path.is_empty() { a.pins[0] = false }
+            }
+            if path.is_empty() { path = search(a)? }
+        }
+    }
+    if path.is_empty() { fail Unsupported {} }
+    write(path, a.pins, ignored)
+}

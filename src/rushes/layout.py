@@ -57,7 +57,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable, Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from heapq import heappop, heappush
 
@@ -453,27 +453,43 @@ def solve(
     ):  # wherever the first sentence starts
         # the face opens the video: the first kept sentence is a hard beat (alone when the next one would pass max_s)
         hook.pinned = True
-    auto_plan = None
-    if c["mode"] == "auto" and any(u.pinned for u in units):
-        auto_plan = _search(units, fps, c, total)
-        if auto_plan is None:
-            for u in units[1:]:  # pins no plan can hold (a pinned run longer than max_s, or too close together): dropped,
-                u.pinned = False  # the hook last
-            if hook.pinned:
-                auto_plan = _search(units, fps, c, total)
-                if auto_plan is None:
-                    hook.pinned = False
-            res.notes.append("the pinned beats cannot all be held within layout.min_s / max_s / min_screen_s: pins ignored")
     if c["mode"] == "screen":
         segs = [(0, len(units), "screen")]
     elif c["mode"] == "face":
         segs = _runs(units, lambda u: u.forbidden is None)
     else:
-        segs = auto_plan or _search(units, fps, c, total) or [(0, len(units), "screen")]
+        from .native.exact import layout_auto, pick  # noqa: PLC0415
+
+        segs, kept, ignored = pick(
+            "layout_auto",
+            lambda: layout_auto(units, fps, c, total, min(BUCKETS, FAST_BUCKETS)),
+            lambda: _layout_auto_python(units, fps, c, total),
+        )
+        for u, pinned in zip(units, kept, strict=True):
+            u.pinned = pinned
+        if ignored:
+            res.notes.append("the pinned beats cannot all be held within layout.min_s / max_s / min_screen_s: pins ignored")
     _emit(res, units, segs, fps, c, total, vetoes, voice_lead, fade_out_f, split, straight, late)
     if c["mode"] == "auto" and c["share"] > 0 and not res.appearances:
         res.warnings.append({"what": _why_none(units, c), "ids": []})
     return res
+
+
+def _layout_auto_python(
+    units: list[Unit], fps: float, c: dict, total: int
+) -> tuple[list[tuple[int, int, str]], list[bool], bool]:
+    """Try all pins, keep the opening pin longest. Leave the prepared units untouched for shadow comparison."""
+    plan = _search(units, fps, c, total)
+    ignored = plan is None and any(u.pinned for u in units)
+    if ignored:
+        units = [replace(u, pinned=i == 0 and u.pinned) for i, u in enumerate(units)]
+        if units[0].pinned:
+            plan = _search(units, fps, c, total)
+            if plan is None:
+                units[0].pinned = False
+        if plan is None:
+            plan = _search(units, fps, c, total)
+    return plan or [(0, len(units), "screen")], [u.pinned for u in units], ignored
 
 
 def _why_none(units: list[Unit], c: dict) -> str:

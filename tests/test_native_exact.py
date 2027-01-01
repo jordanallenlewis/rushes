@@ -604,3 +604,274 @@ def test_no_key_names_the_exact_functions():
     names = fingerprint_modules("rushes.stages.cut")
     assert "rushes.timeline" in names and not [n for n in names if n.startswith("rushes.native")]
     assert "rushes.native.exact" not in fingerprint_modules("rushes.stages.transcribe")
+    assert not [n for n in fingerprint_modules("rushes.layout") if n.startswith("rushes.native")]
+
+
+def _layout_case(lengths, fps, config, cues=None, bad=(), pins=()):
+    from rushes import layout as L
+
+    units, start = [], 0
+    for i, length in enumerate(lengths):
+        end = start + length
+        u = L.Unit(i, start / fps, end / fps, start / fps, end / fps, "日本", [], start, end)
+        u.cue_int = cues[i] if cues else 0
+        u.forbidden = "画面" if i in bad else None
+        u.pinned = i in pins
+        units.append(u)
+        start = end
+    return units, fps, L.config(config), start
+
+
+def _compare_layout(case, *, enumerate_plans=False):
+    from rushes import layout as L
+
+    got = exact.layout_auto(*case)
+    same(got, L._layout_auto_python(*case))
+    plan, pins, ignored = got
+    assert type(ignored) is bool and all(type(x) is bool for x in pins)
+    assert all(type(i) is type(j) is int and type(kind) is str for i, j, kind in plan)
+    if enumerate_plans:
+        from .test_layout import _assert_four_ranks, exhaustive_plans
+
+        units, fps, c, total = case
+        units = [replace(u, pinned=p) for u, p in zip(units, pins, strict=True)]
+        _assert_four_ranks(plan, exhaustive_plans(units, fps, c, total), units)
+
+
+@built
+def test_layout_auto_small(monkeypatch):
+    """Exhaust all short plans, including impossible pins, no separating frame, equal scores and share-band edges."""
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    cfg = dict(min_s=1, max_s=2, min_screen_s=0, max_screen_s=2, share=0.5, share_band=0.1)
+    for states in itertools.product(range(3), repeat=4):
+        bad = [k for k, x in enumerate(states) if x == 1]
+        pins = [k for k, x in enumerate(states) if x == 2]
+        case = _layout_case([1, 1, 2, 1], 1, cfg, bad=bad, pins=pins)
+        _compare_layout(case, enumerate_plans=True)
+
+    rng = random.Random(1602)
+    for _ in range(1000):
+        n = rng.randint(1, 10)
+        fps = rng.choice(FPS[:-1])
+        lengths = [rng.choice([0, 1, 63, 64, 65, rng.randint(2, 256)]) for _ in range(n)]
+        lengths[0] = max(1, lengths[0])
+        cfg = dict(
+            min_s=rng.choice([0, 0.5, 1.5, 63.5, 64, 64.5]) / fps,
+            max_s=rng.choice([1, 64, 128, 200, sum(lengths)]) / fps,
+            min_screen_s=rng.choice([0, 0.49, 0.51, 60, 200]) / fps,
+            max_screen_s=rng.choice([0, 127, 500, sum(lengths)]) / fps,
+            share=rng.choice([0.0, 1 / 3, 0.5, 1.0, rng.random()]),
+            share_band=rng.choice([0.0, 0.03, 0.5, 0.5 / sum(lengths)]),
+            spread=rng.choice([0.0, 1.0, 10.0]),
+            target_gap_s=rng.choice([0, 1, 30]),
+        )
+        cues = rng.choices([-1600, 100, 200, 500], k=n) if rng.randrange(2) else None
+        bad = [k for k in range(n) if rng.random() < 0.15]
+        pins = [k for k in range(n) if rng.random() < 0.2]
+        case = _layout_case(lengths, fps, cfg, cues, bad, pins)
+        _compare_layout(case, enumerate_plans=n <= 7)
+
+
+@built
+def test_layout_auto_budget(monkeypatch):
+    """Move one boundary by one frame. The last pin leaves that boundary just one outgoing edge."""
+    import numpy as np
+
+    from rushes import layout as L
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    monkeypatch.setattr(L, "BUCKETS", 1)
+    cfg = dict(min_s=0, max_s=10000, min_screen_s=0, max_screen_s=10000, share=0.3, share_band=0.1)
+    for delta in (-1, 0, 1):
+        lengths = [1558] * 9 + [1607 + delta, 1509 - delta]
+        case = _layout_case(lengths, 30000 / 1001, cfg, pins=[10])
+        units, fps, c, _ = case
+        assert L._exact_work_estimate(units, np.array([0, *np.cumsum(lengths)]), c, fps) == L.EXACT_WORK_BUDGET + delta
+        want = L._layout_auto_python(*case)
+        assert len(want[0]) == (2 if delta <= 0 else 4)
+        same(exact.layout_auto(*case, 1), want)
+
+
+@built
+def test_layout_auto_powers():
+    """Check the assumptions behind layout.edge and the screen_row interval on the running NumPy build."""
+    import numpy as np
+
+    x = np.random.default_rng(1616).uniform(0, 4_000_000, 20_000)
+    x = np.concatenate((x, np.geomspace(1e-14, 4e9, 20_000)))
+    for power in (2, 4):
+        scalar = np.array([math.pow(v, power) for v in x])
+        assert np.array_equal([v**power for v in x], scalar)
+        if power == 2:
+            assert np.array_equal(x**2, x * x)
+        else:
+            margin = 16 * np.finfo(np.float64).eps * scalar
+            assert (np.abs(x**4 - scalar) <= margin).all()
+
+
+@built
+def test_layout_auto_large(monkeypatch):
+    """Compare the bucket order, float32 stores and exact-total rescue against NumPy."""
+    import numpy as np
+
+    from rushes import layout as L
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    rng = random.Random(1603)
+    for k in range(120):
+        n = rng.randint(45, 150)
+        fps = rng.choice([24000 / 1001, 30000 / 1001, 60000 / 1001, 30, 50, 60])
+        lengths = [rng.randint(10, 210) for _ in range(n)] if k % 5 else [rng.randint(65, 140)] * n
+        cfg = dict(
+            min_s=rng.choice([0, 1, 2]),
+            max_s=rng.uniform(5, 20),
+            min_screen_s=rng.choice([0.0, 1.0, 4.0]),
+            max_screen_s=rng.uniform(10, 110),
+            target_gap_s=rng.uniform(1, 30),
+            share=rng.choice([0.11, 0.5, 1 / 3, rng.random()]),
+            share_band=rng.choice([0, 0.03, 0.1, 0.5, 1.0]),
+            spread=rng.choice([0.0, 1.0, 10.0]),
+        )
+        cues = rng.choices([-1000, 0, 1000], k=n) if k % 3 else None
+        bad = [i for i in range(n) if rng.random() < 0.06]
+        pins = [0, n - 1] if k % 4 == 0 else []
+        case = _layout_case(lengths, fps, cfg, cues, bad, pins)
+        monkeypatch.setattr(L, "BUCKETS", rng.choice([30, 200, 4000, 4000]))
+        units, fps, c, _ = case
+        assert L._exact_work_estimate(units, np.array([0, *np.cumsum(lengths)]), c, fps) > L.EXACT_WORK_BUDGET
+        same(exact.layout_auto(*case, min(L.BUCKETS, L.FAST_BUCKETS)), L._layout_auto_python(*case))
+
+
+def _automatic(mode="auto"):
+    from rushes import layout as L
+
+    from .test_layout import take
+
+    words, sentences, _, runtime = take([("日本語で。", 4), ("سلام", 4), ("धन्यवाद", 4), ("עוד", 4)], pause=0)
+    fps = 30000 / 1001
+    cfg = dict(mode=mode, first_beat_s=0, min_s=3, max_s=5, min_screen_s=6, share=0.5)
+    return L.solve(words, sentences, T.frame_pieces([(0.0, runtime)], fps), [], runtime, fps, cfg, pins=[{"t0": 0, "t1": 12}])
+
+
+@built
+def test_layout_auto_switch_and_retries(monkeypatch):
+    from rushes import layout as L
+
+    want = _automatic()
+    assert any("pins ignored" in note for note in want.notes)
+    assert [u.pinned for u in want.units] == [True, False, False, False]
+    assert sum(s["f1"] - s["f0"] for s in want.timeline) == round(16 * 30000 / 1001)
+    calls = []
+    send = exact.text
+
+    def counted(name, data):
+        assert name == "layout_auto" and "日本".encode() not in data
+        calls.append(data)
+        return send(name, data)
+
+    monkeypatch.setattr(exact, "text", counted)
+    monkeypatch.setenv("RUSHES_NATIVE", "shadow")
+    same(_automatic(), want)
+    assert native.differences == {"layout_auto": 0.0}
+    monkeypatch.setattr(L, "_layout_auto_python", lambda *_: pytest.fail("fell back to Python"))
+    for mode in ("auto", "only"):
+        monkeypatch.setenv("RUSHES_NATIVE", mode)
+        same(_automatic(), want)
+        _automatic("face")
+        _automatic("screen")
+    assert len(calls) == 3 and len(set(calls)) == 1
+    assert send("layout_auto", calls[0], room=1) == send("layout_auto", calls[0])
+
+
+def test_layout_auto_failures(monkeypatch):
+    want = _automatic()
+    with monkeypatch.context() as mp:
+        mp.setattr(native, "_load", lambda _: pytest.fail("loaded while off"))
+        same(_automatic(), want)
+
+    class Foreign:
+        @staticmethod
+        def rushes_abi():
+            return native.ABI + 1
+
+    monkeypatch.setattr(native.ctypes, "CDLL", lambda _: Foreign())
+    for path, why in (("", "not set"), ("wrong-abi", "interface")):
+        monkeypatch.setenv("RUSHES_NATIVE_LIB", path)
+        monkeypatch.setenv("RUSHES_NATIVE", "auto")
+        same(_automatic(), want)
+        monkeypatch.setenv("RUSHES_NATIVE", "only")
+        with pytest.raises(native.RushesError, match=why):
+            _automatic()
+
+    with monkeypatch.context() as mp:
+        mp.setattr(native, "_load", lambda _: _Refuses())
+        mp.setenv("RUSHES_NATIVE", "auto")
+        same(_automatic(), want)
+        mp.setenv("RUSHES_NATIVE", "only")
+        with pytest.raises(native.RushesError, match="code 7"):
+            _automatic()
+
+
+def test_layout_oracle_and_qa_stay_in_python(monkeypatch):
+    from rushes import layout as L
+    from rushes.stages import qa
+
+    from .test_layout import _assert_four_ranks, exhaustive_plans
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    monkeypatch.setattr(native, "_load", lambda _: pytest.fail("oracle loaded the library"))
+    monkeypatch.setattr(exact, "layout_auto", lambda *_: pytest.fail("oracle used the replacement"))
+    case = _layout_case([180, 180, 180], 30, dict(share=1 / 3), pins=[0])
+    plan, _, _ = L._layout_auto_python(*case)
+    _assert_four_ranks(plan, exhaustive_plans(*case), case[0])
+    assert plan[0] == (0, 1, "face")
+    layout = {"appearances": [{"body": [0, 180]}]}
+    edl = {"pieces": [{"src0": 0.0, "src1": 18.0, "out0": 0.0, "out1": 18.0, "f0": 0, "f1": 540}]}
+    assert qa.lip_sync_windows(layout, edl, 30, 0.0) == [(0.0, 6.0, 0.0)]
+
+
+@built
+def test_layout_auto_leaves_unsupported_input_to_python(monkeypatch):
+    from rushes import layout as L
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    # Bad documents, noncontiguous frames, out-of-range frame or cue counts and extra fields.
+    ask = b"[30,30,1000,false,[1,1,1,1,1,1,0,0],[[0,30,0,false,false]]]"
+    for data in (
+        b"[]",
+        b"\xff",
+        ask + b"[]",
+        ask.replace(b"0,30,0", b"1,30,0"),
+        ask.replace(b"0,30,0", b"0,30,1000000001"),
+        ask.replace(b"30,30,", b"30,4000001,"),
+        ask.replace(b"false]]", b"false,true]]"),
+    ):
+        assert native.text("layout_auto", data) is None
+    case = _layout_case([30] * 4097, 30, {})
+    assert exact.layout_auto(*case) is None
+    assert exact.layout_auto(*_layout_case([30], 30, {"share": math.nan})) is None
+    # At this gap the screen score straddles a float32 midpoint across possible vector fourth powers.
+    cfg = dict(min_s=100, max_s=100, min_screen_s=100, max_screen_s=200, spread=0, target_gap_s=70.71071054775845)
+    case = _layout_case([100] * 50, 1, cfg)
+    assert exact.layout_auto(*case) is None
+    same(
+        exact.pick("layout_auto", lambda: exact.layout_auto(*case), lambda: L._layout_auto_python(*case)),
+        L._layout_auto_python(*case),
+    )
+
+
+@built
+def test_layout_auto_artifact_bytes(ctx_factory, tmp_path, monkeypatch):
+    from .test_layout_stage import _ctx, _run_layout, has_ffmpeg
+
+    if not has_ffmpeg():
+        pytest.skip("needs ffmpeg")
+    ctx, _ = _ctx(ctx_factory, tmp_path, sents=[("سلام، 日本語。", 4)] * 11)
+    monkeypatch.setattr("rushes.stages.layout.render_face", lambda *_: None)
+    want = _run_layout(ctx)
+    data = ctx.w("layout.json").read_bytes()
+    assert want["appearances"]
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    monkeypatch.setattr("rushes.layout._layout_auto_python", lambda *_: pytest.fail("fell back to Python"))
+    same(_run_layout(ctx), want)
+    assert ctx.w("layout.json").read_bytes() == data

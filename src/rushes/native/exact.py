@@ -1,9 +1,9 @@
-"""Compiled functions whose answers are Python's own, to the last bit: times, clips and the words on them.
+"""Compiled functions whose answers are Python's own, to the last bit: layout, times, clips and words.
 
 Every function here returns None when Python has to do the work: without the library, after a failed call, and for input
 the library does not take (a number that is not a float, half a surrogate pair, whatever Python answers with an error).
-No step calls them yet: an edit asks for one word or one instant at a time, and then a call into the library takes longer
-than the whole answer in Python. They wait for the code that calls them to move (``blood/README.md``).
+Automatic layout crosses once for the whole search. The standalone word and time functions wait for the code that
+calls them to move (``blood/README.md``).
 
 Invariants:
 - No answer differs from Python's, in value or in type. Test: tests/test_native_exact.py::test_words_are_pythons
@@ -25,6 +25,7 @@ import numpy as np
 from . import _F64, _I64, NONE, _done, _lock, _view, differences, library, mode, text
 
 if TYPE_CHECKING:
+    from ..layout import Unit
     from ..timeline import Piece
 
 T = TypeVar("T")
@@ -127,6 +128,33 @@ def sentences(words: Sequence[dict], gap: float, end_t: float | None, language: 
         ]
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
         return None  # Python names the fault
+
+
+_LAYOUT_KEYS = ("min_s", "max_s", "min_screen_s", "max_screen_s", "target_gap_s", "spread", "share", "share_band")
+
+
+def layout_auto(
+    units: Sequence[Unit], fps: float, c: dict, total: int, buckets: int = 1000
+) -> tuple[list[tuple[int, int, str]], list[bool], bool] | None:
+    """One automatic layout, surviving pins and whether any pins had to be ignored."""
+    if library() is None or not _listed(units) or type(total) is not int:
+        return None
+    try:
+        rows = []
+        for u in units:
+            if type(u.f0) is not int or type(u.f1) is not int or type(u.cue_int) is not int or type(u.pinned) is not bool:
+                return None
+            rows.append((u.f0, u.f1, u.cue_int, u.forbidden is not None, u.pinned))
+        settings = [_seconds(c[k]) for k in _LAYOUT_KEYS]
+        # NumPy 1.x can narrow the scalar hold cost before subtracting it from the float32 column.
+        single = np.result_type(np.empty(0, np.float32), np.float64(1.0)) == np.float32
+        ask = json.dumps([_seconds(fps), total, buckets, single, settings, rows], allow_nan=False, separators=(",", ":")).encode()
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return None
+    if (got := text("layout_auto", ask)) is None:
+        return None
+    segments, pins, ignored = json.loads(got)
+    return [(i, j, ("face", "screen")[kind]) for i, j, kind in segments], pins, ignored
 
 
 def pick(name: str, compiled: Callable[[], T | None], python: Callable[[], T]) -> T:

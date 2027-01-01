@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 14 }
+pub fn c_abi() -> u32 { 16 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -342,4 +342,13 @@ pub fn c_quarter_u8(from: [u8], mut to: [f32], w: u64) -> i32 {
 @export("rushes_quarter_u16")
 pub fn c_quarter_u16(from: [u16], mut to: [f32], w: u64) -> i32 {
     if rushes_kernels.yuv.quarter(from, mut to, w) { 1 } else { 0 }
+}
+
+/// Automatic layout, including the retries for pins the edit cannot hold.
+@export("rushes_layout_auto")
+pub fn c_layout_auto(json: [u8], mut out: [u8], mut need: u64) -> i32 needs { rushes_kernels.layout.Math } {
+    let got = rushes_kernels.layout.solve(json) catch {
+        std.json.Bad { .. } | rushes_kernels.layout.Unsupported {} => return rushes_kernels.text.PYTHON
+    }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
 }
