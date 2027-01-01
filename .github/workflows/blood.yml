@@ -45,10 +45,10 @@ jobs:
       fail-fast: false  # each system says for itself whether it works
       matrix:
         include:
-          - {system: Linux, runner: ubuntu-latest, download: linux-x86_64.tar.gz, library: librushes_kernels.so}
-          - {system: Mac, runner: macos-26, download: macos-arm64.tar.gz, library: librushes_kernels.dylib}
-          - {system: Windows, runner: windows-latest, download: windows-x86_64.zip, library: librushes_kernels.dll}
-    runs-on: ${{ matrix.runner }}
+          - {system: Linux, os: ubuntu-latest, download: linux-x86_64.tar.gz, library: librushes_kernels.so}
+          - {system: Mac, os: macos-26, download: macos-arm64.tar.gz, library: librushes_kernels.dylib}
+          - {system: Windows, os: windows-latest, download: windows-x86_64.zip, library: librushes_kernels.dll}
+    runs-on: ${{ matrix.os }}
     permissions: {contents: read}
     timeout-minutes: 20
     defaults: {run: {shell: bash}}
@@ -66,7 +66,8 @@ jobs:
           sums=$(grep " $file\$" blood/BLOOD_SHA256)
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o "$file" "https://github.com/anomalyco/blood/releases/download/v$version/$file"
-          echo "$sums" | shasum -a 256 -c -
+          if command -v sha256sum > /dev/null; then sum=sha256sum; else sum="shasum -a 256"; fi  # a Mac has the second only
+          echo "$sums" | $sum -c -
           mkdir blood
           case "$file" in *.zip) unzip -q "$file" -d blood ;; *) tar -xzf "$file" -C blood ;; esac
           at=$(dirname "$(find "$PWD/blood" -type f \( -name blood -o -name blood.exe \) | head -1)")

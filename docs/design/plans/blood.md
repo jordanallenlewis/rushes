@@ -15,11 +15,10 @@ newer, and FFmpeg, the model libraries, HyperFrames and Node as separate tools. 
 - [x] Loader, switch, trap check and fallback (`src/rushes/native`)
 - [x] Brightness of RGB pixels and the matte's smoothing over time (`picture/alpha.py`)
 - [x] The guided filter's low-resolution half (`guided_lo`)
-- [x] Builds and passes on Linux x86-64 and Windows x86-64
-- [ ] A build on a Mac
+- [x] Builds and passes on Linux x86-64, Windows x86-64 and a Mac with Apple silicon
 - [x] Profile a 4K take, a 10-minute 1080p take and a 4K take with a matte, with and without a graphics card
       ([what it showed](#what-the-profile-showed))
-- [x] A CI job that builds the library on Linux and runs `tests/test_native.py` (`.github/workflows/blood.yml`)
+- [x] A CI job that builds the library on Linux, a Mac and Windows and runs `tests/test_native.py` (`.github/workflows/blood.yml`)
 - [x] The version that made a matte in its cache key: the library's content, on this computer or on the worker that
       made it. With `off` and `shadow` the keys are the ones from before
 - [ ] Full takes in `shadow`, with the largest difference written down
