@@ -13,6 +13,7 @@ from typing import TypeVar
 
 import numpy as np
 
+from .. import native
 from . import _F32, _F64, _I64, _U8, _done, _view, library
 from . import pick as _pick
 
@@ -132,7 +133,7 @@ def curve(
     g = np.empty(-(-len(level) // step), np.float64)
     out = np.empty(len(level), np.float64)
     status = lib.rushes_audio_curve(
-        *_double(level), *_double(broad), step, _CURVES[kind], *_view(p, _F64), *_view(g, _F64), *_view(out, _F64)
+        *_double(level), *_double(broad), step, _CURVES[kind], *_view(p, _F64), native.FUSED, *_view(g, _F64), *_view(out, _F64)
     )
     return (g, out) if _done(lib, "audio_curve", status) else None
 
@@ -143,7 +144,9 @@ def smooth(req: np.ndarray, dt: float, attack: float, release: float, n: int = 0
     if lib is None or not _pcm(req) or not _step(step) or (n and -(-n // step) != req.size) or not 0 <= n <= 2**32:
         return None
     g, out = np.empty(len(req)), np.empty(n)
-    status = lib.rushes_audio_smooth(*_double(req), *_coefficients(dt, attack, release), step, *_view(g, _F64), *_view(out, _F64))
+    status = lib.rushes_audio_smooth(
+        *_double(req), *_coefficients(dt, attack, release), step, native.FUSED, *_view(g, _F64), *_view(out, _F64)
+    )
     return (out if n else g) if _done(lib, "audio_smooth", status) else None
 
 
@@ -152,7 +155,7 @@ def interpolate(g: np.ndarray, n: int, step: int) -> np.ndarray | None:
     if lib is None or not _pcm(g) or not _step(step) or not 0 < n <= 2**32 or -(-n // step) != len(g):
         return None
     out = np.empty(n)
-    status = lib.rushes_audio_interpolate(*_double(g), step, *_view(out, _F64))
+    status = lib.rushes_audio_interpolate(*_double(g), step, native.FUSED, *_view(out, _F64))
     return out if _done(lib, "audio_interpolate", status) else None
 
 
@@ -165,7 +168,7 @@ def breath_curve(events: list[tuple], cuts: list[float], fade: int, n: int, step
     bounds = np.asarray(events, np.int64)
     g, out = np.empty(-(-n // step)), np.empty(n)
     status = lib.rushes_audio_breaths(
-        *_view(bounds, _I64), *_double(np.asarray(cuts)), fade, step, *_view(g, _F64), *_view(out, _F64)
+        *_view(bounds, _I64), *_double(np.asarray(cuts)), fade, step, native.FUSED, *_view(g, _F64), *_view(out, _F64)
     )
     return (g, out) if _done(lib, "audio_breaths", status) else None
 
@@ -187,7 +190,13 @@ def ride(
     p = np.array([*_coefficients(dt, attack, release), slope * dt, slope, cap], np.float64)
     out = np.empty(len(active))
     status = lib.rushes_audio_ride(
-        *_double(target), *_double(times), *_view(np.ascontiguousarray(active), _U8), sr, *_view(p, _F64), *_view(out, _F64)
+        *_double(target),
+        *_double(times),
+        *_view(np.ascontiguousarray(active), _U8),
+        sr,
+        *_view(p, _F64),
+        native.FUSED,
+        *_view(out, _F64),
     )
     return out if _done(lib, "audio_ride", status) else None
 

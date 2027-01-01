@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from fractions import Fraction
 from types import SimpleNamespace
 
 import numpy as np
@@ -93,6 +94,28 @@ def test_pcm_blocks_and_knot_bits(monkeypatch, dtype):
 
 
 @built
+@built
+def test_interpolation_rounds_as_this_numpy_does(monkeypatch):
+    """NumPy's builds for ARM round once per multiply and add. Both ways are compared here, whichever this computer has."""
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    rng = np.random.default_rng(91)
+    g, n, step = -rng.random(60) * 9, 60 * 7, 7
+    _same(pcm.interpolate(g, n, step), dsp.to_samples(g, n, step))
+    centres, want = [(k + 0.5) * step for k in range(len(g))], []
+    for i in range(n):
+        k = int(np.searchsorted(centres, i, side="right")) - 1
+        if k < 0 or k == len(g) - 1 or i == centres[k]:
+            want.append(g[max(k, 0)])
+        else:
+            slope = (g[k + 1] - g[k]) / (centres[k + 1] - centres[k])
+            want.append(float(Fraction(float(slope)) * Fraction(i - centres[k]) + Fraction(float(g[k]))))
+    monkeypatch.setattr(native, "FUSED", True)
+    fused = pcm.interpolate(g, n, step)
+    _same(fused, np.array(want))
+    monkeypatch.setattr(native, "FUSED", False)
+    assert np.any(pcm.interpolate(g, n, step) != fused)
+
+
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 def test_pcm_voice_passes(compare, dtype):
     rng = np.random.default_rng(68402)

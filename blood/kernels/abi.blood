@@ -433,30 +433,30 @@ pub fn c_audio_blocks(level: [f64], step: u64, mut out: [f64]) -> i32 {
 }
 
 @export("rushes_audio_curve")
-pub fn c_audio_curve(level: [f64], broad: [f64], step: u64, kind: u32, p: [f64], mut g: [f64], mut out: [f64]) -> i32 {
-    audio_status(rushes_kernels.envelopes.curve(level, broad, step, kind, p, mut g, mut out))
+pub fn c_audio_curve(level: [f64], broad: [f64], step: u64, kind: u32, p: [f64], fused: u32, mut g: [f64], mut out: [f64]) -> i32 {
+    audio_status(rushes_kernels.envelopes.curve(level, broad, step, kind, p, fused != 0, mut g, mut out))
 }
 
 /// With no sample output the next step is a SciPy minimum or box filter.
 @export("rushes_audio_smooth")
-pub fn c_audio_smooth(req: [f64], attack: f64, release: f64, step: u64, mut g: [f64], mut out: [f64]) -> i32 {
+pub fn c_audio_smooth(req: [f64], attack: f64, release: f64, step: u64, fused: u32, mut g: [f64], mut out: [f64]) -> i32 {
     if !rushes_kernels.envelopes.smooth(req, attack, release, out.is_empty(), mut g) { return rushes_kernels.text.PYTHON }
-    audio_status(out.is_empty() || rushes_kernels.envelopes.interpolate(g, step, mut out))
+    audio_status(out.is_empty() || rushes_kernels.envelopes.interpolate(g, step, fused != 0, mut out))
 }
 
 @export("rushes_audio_interpolate")
-pub fn c_audio_interpolate(g: [f64], step: u64, mut out: [f64]) -> i32 {
-    audio_status(rushes_kernels.envelopes.interpolate(g, step, mut out))
+pub fn c_audio_interpolate(g: [f64], step: u64, fused: u32, mut out: [f64]) -> i32 {
+    audio_status(rushes_kernels.envelopes.interpolate(g, step, fused != 0, mut out))
 }
 
 @export("rushes_audio_breaths")
-pub fn c_audio_breaths(events: [i64], cuts: [f64], fade: u64, step: u64, mut g: [f64], mut out: [f64]) -> i32 {
-    audio_status(rushes_kernels.envelopes.breaths(events, cuts, fade, step, mut g, mut out))
+pub fn c_audio_breaths(events: [i64], cuts: [f64], fade: u64, step: u64, fused: u32, mut g: [f64], mut out: [f64]) -> i32 {
+    audio_status(rushes_kernels.envelopes.breaths(events, cuts, fade, step, fused != 0, mut g, mut out))
 }
 
 @export("rushes_audio_ride")
-pub fn c_audio_ride(target: [f64], times: [f64], active: [u8], sr: u64, p: [f64], mut out: [f64]) -> i32 {
-    audio_status(rushes_kernels.envelopes.ride(target, times, active, sr, p, mut out))
+pub fn c_audio_ride(target: [f64], times: [f64], active: [u8], sr: u64, p: [f64], fused: u32, mut out: [f64]) -> i32 {
+    audio_status(rushes_kernels.envelopes.ride(target, times, active, sr, p, fused != 0, mut out))
 }
 
 @export("rushes_audio_splice")

@@ -84,6 +84,8 @@ DONE, SMALL, PYTHON, NONE = 1, 2, 3, 4  # what a call returns (blood/kernels/tex
 log = logging.getLogger(__name__)
 differences: dict[str, float] = {}  # shadow: the largest difference seen, by function
 _lock = threading.Lock()
+# Whether this NumPy multiplies and adds in one rounding in np.interp, as its builds for ARM do. Asked of NumPy, not of the processor.
+FUSED = bool(np.interp(1 - 2**-30, [0.0, 1.0], [-1.0, 2**-30]) != 0)
 
 _U8 = ctypes.POINTER(ctypes.c_uint8)
 _U16 = ctypes.POINTER(ctypes.c_uint16)
@@ -200,7 +202,7 @@ def _load(path: str) -> ctypes.CDLL | str:
         for call, kind in ((lib.rushes_yuv_codes_u8, _U8), (lib.rushes_yuv_codes_u16, _U16)):
             call.argtypes = [_F32, _N, kind, _N] + [ctypes.c_float] * 3
             call.restype = ctypes.c_int32
-        f32, f64, i64, size = [_F32, _N], [_F64, _N], [_I64, _N], [ctypes.c_uint64]
+        f32, f64, i64, size, one = [_F32, _N], [_F64, _N], [_I64, _N], [ctypes.c_uint64], [ctypes.c_uint32]
         audio = {
             "peaks": f64 + size + f32,
             "power": f64 + size + f64,
@@ -208,11 +210,11 @@ def _load(path: str) -> ctypes.CDLL | str:
             "scale": f32 + f64 + size + [ctypes.c_float] + f32,
             "split": f64 * 3 + f32,
             "blocks": f64 + size + f64,
-            "curve": f64 * 2 + size + [ctypes.c_uint32] + f64 * 3,
-            "smooth": f64 + [ctypes.c_double] * 2 + size + f64 * 2,
-            "interpolate": f64 + size + f64,
-            "breaths": i64 + f64 + size * 2 + f64 * 2,
-            "ride": f64 * 2 + [_U8, _N] + size + f64 * 2,
+            "curve": f64 * 2 + size + [ctypes.c_uint32] + f64 + one + f64 * 2,
+            "smooth": f64 + [ctypes.c_double] * 2 + size + one + f64 * 2,
+            "interpolate": f64 + size + one + f64,
+            "breaths": i64 + f64 + size * 2 + one + f64 * 2,
+            "ride": f64 * 2 + [_U8, _N] + size + f64 + one + f64,
             "splice": f32 + i64 * 3 + f32 + i64 + f64 + f32,
         }
         for name, args in audio.items():

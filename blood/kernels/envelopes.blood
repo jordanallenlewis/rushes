@@ -5,9 +5,15 @@ priv fn fits(n: u64, blocks: u64, step: u64) -> bool {
     step > 0 && step <= 1000000 && n > 0 && n <= 4294967296 && blocks == (n + step - 1) / step
 }
 
+/// np.interp between two points. NumPy's builds for ARM multiply and add in one rounding, those for x86 in two.
+/// Python asks the installed NumPy and passes `fused` (FUSED in native/__init__.py).
+pub fn line(slope: f64, distance: f64, base: f64, fused: bool) -> f64 {
+    if fused { std.f64.fma(slope, distance, base) } else { slope * distance + base }
+}
+
 /// np.interp at (k + 0.5) * step. At an exact knot return the value itself, including the sign of zero.
 @overflow(wrap)
-pub fn interpolate(g: [f64], step: u64, mut out: [f64]) -> bool {
+pub fn interpolate(g: [f64], step: u64, fused: bool, mut out: [f64]) -> bool {
     if !fits(out.len(), g.len(), step) { return false }
     let at: u64 = 0
     for k in 0..g.len() {
@@ -21,7 +27,11 @@ pub fn interpolate(g: [f64], step: u64, mut out: [f64]) -> bool {
             if !std.f64.is_finite(slope) { return false }
             let knot = step % 2 == 0 && stop == k * step + step / 2 + 1
             let end = if knot { stop - 1 } else { stop }
-            for i in at..end { out[i] = slope * (i.to_f64() - left) + g[k - 1] }
+            if fused {
+                for i in at..end { out[i] = line(slope, i.to_f64() - left, g[k - 1], true) }
+            } else {
+                for i in at..end { out[i] = line(slope, i.to_f64() - left, g[k - 1], false) }
+            }
             if knot { out[end] = g[k] }
         }
         at = stop
@@ -100,7 +110,7 @@ priv fn compress(mut g: [f64], p: [f64]) -> bool {
 /// A whole detector, dynamics and interpolation pass. Parameters after attack and release:
 /// expansion [threshold, slope, range, look, hold], compressor [threshold, slope, knee],
 /// split band [slope, cap, absolute threshold, optional relative threshold and noise floor].
-pub fn curve(level: [f64], broad: [f64], step: u64, kind: u32, p: [f64], mut g: [f64], mut out: [f64]) -> bool {
+pub fn curve(level: [f64], broad: [f64], step: u64, kind: u32, p: [f64], fused: bool, mut g: [f64], mut out: [f64]) -> bool {
     if p.len() < 2 || out.len() != level.len() || !fits(level.len(), g.len(), step) { return false }
     for v in p { if !std.f64.is_finite(v) { return false } }
     let req: Vec<f64> = Vec.filled(g.len(), 0.0)
@@ -115,12 +125,12 @@ pub fn curve(level: [f64], broad: [f64], step: u64, kind: u32, p: [f64], mut g: 
     }
     if !smooth(req, p[0], p[1], false, mut g) { return false }
     if kind == 1 { for i in 0..g.len() { if g[i] >= 0.0 { g[i] = 0.0 } } }
-    interpolate(g, step, mut out)
+    interpolate(g, step, fused, mut out)
 }
 
 /// The word gaps and event bounds are already decided, including the Welch test for tonal sounds.
 /// A fade stops at the gap's own edge. Overlaps take the deeper cut.
-pub fn breaths(events: [i64], cuts: [f64], fade: u64, step: u64, mut g: [f64], mut out: [f64]) -> bool {
+pub fn breaths(events: [i64], cuts: [f64], fade: u64, step: u64, fused: bool, mut g: [f64], mut out: [f64]) -> bool {
     if !fits(out.len(), g.len(), step) || fade == 0 || fade > 1000000 || events.len() != 4 * cuts.len() { return false }
     for i in 0..g.len() { g[i] = 0.0 }
     for j in 0..cuts.len() {
@@ -139,12 +149,12 @@ pub fn breaths(events: [i64], cuts: [f64], fade: u64, step: u64, mut g: [f64], m
             if v <= g[i] { g[i] = v }
         }
     }
-    interpolate(g, step, mut out)
+    interpolate(g, step, fused, mut out)
 }
 
 /// Speech gain at each sample. Knots are in seconds, including the anchors at zero and duration.
 /// Unlike the millisecond controls, sample indices here are divided by the rate before interpolation.
-pub fn ride(target: [f64], times: [f64], active: [u8], sr: u64, p: [f64], mut out: [f64]) -> bool {
+pub fn ride(target: [f64], times: [f64], active: [u8], sr: u64, p: [f64], fused: bool, mut out: [f64]) -> bool {
     if p.len() != 5 || times.len() != target.len() || active.len() != out.len() || sr == 0 || sr > 1000000 { return false }
     for v in p { if !std.f64.is_finite(v) { return false } }
     if p[3] < 0.0 || p[4] <= 0.0 { return false }
@@ -179,7 +189,7 @@ pub fn ride(target: [f64], times: [f64], active: [u8], sr: u64, p: [f64], mut ou
                     end = i + 1
                     while end < out.len() && active[end] != 0 { end += 1 }
                 }
-                let value = if t == left { prev } else { slope * (t - left) + prev }
+                let value = if t == left { prev } else { line(slope, t - left, prev, fused) }
                 let distance = std.num.min(i - start, end - 1 - i).to_f64() / rate
                 let bound = std.f64.min(p[4], p[3] * distance)
                 let size = std.f64.min(std.f64.abs(value), bound)
