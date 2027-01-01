@@ -1,0 +1,1 @@
+B-roll with a sound track that starts later in its clip is measured on the part that is shown. Its first frame was counted again for all the time before it, so a moving clip could be treated as a still picture.
