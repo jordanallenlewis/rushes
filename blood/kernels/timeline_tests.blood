@@ -1,0 +1,50 @@
+namespace rushes_kernels.timeline
+
+priv fn piece(src0: f64, src1: f64, out0: f64, copy: bool) -> Piece {
+    Piece { src0: src0, src1: src1, out0: out0, out1: out0 + (src1 - src0), sound0: 0.0, sound1: 0.0, copy: copy }
+}
+
+priv fn said(json: str) -> str fails { std.json.Bad, std.Malformed } {
+    let .Some(got) = words(read(json)?) else { return "none" }
+    got.to_str()?
+}
+
+test "spans are placed back to back in whole frames" {
+    let ends: Vec<f64> = Vec.filled(2, 0.0)
+    let frames: Vec<i64> = Vec.filled(4, 0)
+    assert place([1.0, 2.0, 5.0, 5.5], 30.0, mut ends, mut frames)
+    assert ends[0] == 1.0 && ends[1] == 1.5
+    assert frames[0] == 0 && frames[1] == 30 && frames[2] == 30 && frames[3] == 45
+}
+
+test "a reversed span, no frame rate and a frame number past 2^53 are left to Python" {
+    let ends: Vec<f64> = Vec.filled(1, 0.0)
+    let frames: Vec<i64> = Vec.filled(2, 0)
+    assert !place([2.0, 1.0], 30.0, mut ends, mut frames)
+    assert !place([1.0, 2.0], 0.0, mut ends, mut frames)
+    assert !place([0.0, 1.0e15], 60.0, mut ends, mut frames)
+    assert !place([0.0, std.f64.INFINITY], 60.0, mut ends, mut frames)
+}
+
+test "a cut instant has no output time, and a copy is not the body" {
+    let own = [piece(3.0, 4.0, 0.0, true), piece(1.0, 2.0, 1.0, false), piece(3.0, 4.0, 2.0, false)]
+    assert to_output(own, 2.5).is_none()
+    assert to_output(own, 3.5) is .Some(a) && a == 2.5
+    assert to_take(own, 0.5) is .Some(b) && b == 3.5
+    assert to_take(own, 3.5).is_none()
+}
+
+test "a word is clipped to what is kept, and text comes through whole" {
+    let kept = said(r#"[[[0.0,1.0,0.0,1.0,0.0,0.0,false,[]]],[[0.8,1.1,"größer \"日本\" 🎬"],[0.9,2.0,"cut"]],0.5,true]"#)?
+    assert kept == r#"[[0.8,1.0,"größer \"日本\" 🎬"]]"#
+}
+
+test "without words or pieces the answer is empty" {
+    assert said("[[],[],0.5,true]")? == "[]"
+    assert said("[[],[[0.0,1.0,\"a\"]],0.5,true]")? == "[]"
+}
+
+test "text that is not the agreed JSON is refused" {
+    let refused = match try read("[[],[[0.0,1.0]],0.5") { .Ok(_) => false, .Err(_) => true }
+    assert refused
+}

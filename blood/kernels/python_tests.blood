@@ -1,0 +1,25 @@
+namespace rushes_kernels.python
+
+test "a tie goes to the even digit, by the exact value" {
+    assert round6(0.0000005) == 0.0 // the number just below the tie
+    assert round6(0.0000015) == 0.000002 // the number just below, and Python gives the same
+    assert round6(0.5) == 0.5
+    assert round_whole(0.5) is .Some(a) && a == 0
+    assert round_whole(1.5) is .Some(b) && b == 2
+    assert round_whole(1.0e16).is_none()
+}
+
+test "of two equal numbers the first is taken" {
+    assert std.f64.to_bits(larger(-0.0, 0.0)) == std.f64.to_bits(-0.0)
+    assert std.f64.to_bits(smaller(0.0, -0.0)) == 0
+}
+
+test "a sum that carries keeps what plain addition loses" {
+    let carried = Sum { carry: true }
+    let plain = Sum { carry: false }
+    for x in [1.0f64, 1.0e100, 1.0, -1.0e100] {
+        carried.add(x)
+        plain.add(x)
+    }
+    assert carried.value() == 2.0 && plain.value() == 0.0
+}

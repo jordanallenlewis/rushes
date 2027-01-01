@@ -42,6 +42,18 @@ newer, and FFmpeg, the model libraries, HyperFrames and Node as separate tools. 
 Work starts now, behind the switch. Text and JSON results have to be the same as Python's. `stages/qa.py` stays in Python, so the check
 does not change together with what it checks.
 
+- [x] How text and JSON cross: UTF-8 bytes in, a buffer from Python out, a status and the needed length
+      ([blood/README.md](../../../blood/README.md#text-and-json))
+- [ ] Time and clips: `frame_pieces`, `words_in_pieces`, `to_output` and `to_take` (`timeline.py`). Written and compared, but
+      Python still answers. An edit asks for one word or one instant at a time, and a call into the library costs more than
+      that answer in Python: with `words_in_pieces` in the library, a real edit spent 1.4 s there instead of 0.2 s. They move
+      with the code that calls them
+- [ ] Words and sentences, with the rest of `timeline.py`, which reads the edit's rows, and `clip_time.py`, which reads words
+- [ ] Caption text and files
+- [ ] Trims and layout
+- [ ] Cut and retake planning
+- [ ] Schemas and profiles
+
 ### 4. The core: stage graph, command line, local server
 Work starts once step 3 has moved the parts it calls. A project has to open in the release before and after the change.
 
