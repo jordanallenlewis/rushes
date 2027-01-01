@@ -158,7 +158,7 @@ GOOD = {"f0": 0, "f1": 2, "visible": [None, None]}
         ({"alpha": "/no/such/file.pgm"}, "cannot read"),
         ({"alpha": "a\0b"}, "cannot read"),
         ({"alpha": ""}, "cannot read"),
-        ({"alpha": os.path.dirname(__file__)}, "16-bit PGM"),
+        ({"alpha": os.path.dirname(__file__)}, "cannot read" if os.name == "nt" else "16-bit PGM"),  # Windows opens no folder
     ],
 )
 def test_a_bad_request_is_bad_input(tmp_path, change, message):
