@@ -66,7 +66,7 @@ pub fn place(spans: [f64], fps: f64, mut ends: [f64], mut frames: [i64]) -> bool
 }
 
 /// Take time to output time in the body, for pieces as they are heard. A cold open's copy is not the body.
-priv fn placed(pieces: [Piece], t: f64) -> Option<f64> {
+pub fn placed(pieces: [Piece], t: f64) -> Option<f64> {
     for p in pieces {
         if !p.copy && p.src0 - EPS <= t && t <= p.src1 + EPS {
             let at = rushes_kernels.python.larger(p.out0, p.out0 + (t - p.src0))

@@ -1,0 +1,1 @@
+- The optional Blood library can select earned-value sections and find automatic Shorts windows when model routing is off. Python remains the default.

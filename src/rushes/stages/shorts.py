@@ -171,6 +171,29 @@ def find_windows(spans: list[dict], min_s: float, max_s: float, count: int, cfg:
     return sorted(pick, key=lambda c: c["t0"])
 
 
+def _describe(wins: list[dict], words: list[list]) -> None:
+    for win in wins:
+        win["text"] = shorts_choice.text_in(words, win["t0"], win["t1"])
+        win["title"] = shorts_choice.title_of(win["text"])
+
+
+def _short_windows_python(
+    edl: dict, sents: list[dict], words: list[list], min_s: float, max_s: float, count: int, cfg: dict | None = None
+) -> tuple[list[dict], list[dict]]:
+    """Automatic sentence spans and complete picks, including any model choice."""
+    spans = []
+    for s in sents:
+        if s["id"] not in edl["kept_sentences"]:
+            continue
+        a, b = out_time(edl["pieces"], s["t0"]), out_time(edl["pieces"], s["t1"])
+        if a is not None and b is not None:
+            a, b = round(a, 3), round(b, 3)
+            spans.append({"id": s["id"], "t0": a, "t1": b, "text": shorts_choice.text_in(words, a, b)})
+    wins = find_windows(spans, min_s, max_s, count, cfg)
+    _describe(wins, words)
+    return spans, wins
+
+
 def short_audio(mix: Path, t0: float, t1: float, dst: Path, target: float, tp: float) -> dict:
     """The finished mix from ``t0`` to ``t1`` (s), faded in and out, renormalised to ``target`` LUFS with the master
     limiter at ``tp`` dBTP (the chain's gain solver: limiter in the loop). Writes float WAV; returns what it measured."""
@@ -394,21 +417,19 @@ def shorts(ctx: Ctx) -> None:
         for w in wins:
             if "note" in w:
                 log(f"shorts: {w['from']}-{w['to']}: {w['note']}")
+        _describe(wins, words)
     else:
-        spans = []
-        for s in sents:
-            if s["id"] not in edl["kept_sentences"]:
-                continue
-            a, b = out_time(edl["pieces"], s["t0"]), out_time(edl["pieces"], s["t1"])
-            if a is not None and b is not None:
-                a, b = round(a, 3), round(b, 3)
-                spans.append({"id": s["id"], "t0": a, "t1": b, "text": shorts_choice.text_in(words, a, b)})
-        wins = find_windows(spans, float(S["min_s"]), float(S["max_s"]), int(S["count"]), ctx.profile.section("llm"))
+        args = edl, sents, words, float(S["min_s"]), float(S["max_s"]), int(S["count"])
+        cfg = ctx.profile.section("llm")
+        if cfg.get("routing"):
+            spans, wins = _short_windows_python(*args, cfg)
+        else:
+            from ..native.exact import pick, short_windows  # noqa: PLC0415
+
+            spans, wins = pick("short_windows", lambda: short_windows(*args), lambda: _short_windows_python(*args, cfg))
     for win in wins:
-        win["text"] = shorts_choice.text_in(words, win["t0"], win["t1"])
         if not win["text"]:
             raise StageFailed("Rushes could not find the words for a Short, so it left the Shorts alone.")
-        win["title"] = shorts_choice.title_of(win["text"])
     fps = output_fps(edl, ing)
     f = float(fps_rational(fps))
     by_id = {int(s["id"]): s for s in sents}

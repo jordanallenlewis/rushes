@@ -17,3 +17,11 @@ test "a small letter is known by its capital, and one without a capital is left 
     assert is_lower(0xe9) is .Some(d) && d
     assert is_lower(0x65e5).is_none()
 }
+
+test "decimal digits and case insensitive ASCII matches use Python's sets" {
+    for c: u32 in "0٣５𝟡".chars() { assert is_decimal(c) }
+    for c: u32 in "½²Ⅷ".chars() { assert !is_decimal(c) }
+    for c: u32 in "Iiİı".chars() { assert ascii_case(c) == 'i' }
+    assert ascii_case(0x17f) == 's' && ascii_case(0x212a) == 'k'
+    assert word_count(of("İa ΣΟΣ 'a_b' ٣…")) == 6
+}

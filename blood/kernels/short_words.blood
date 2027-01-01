@@ -1,0 +1,93 @@
+/// The fixed word rules in stages.shorts.find_windows and shorts_choice.title_of.
+namespace rushes_kernels.short_words
+
+/// An ASCII phrase at a word start in case-insensitive text, ending at a Unicode word boundary.
+priv fn at(chars: [u32], i: u64, phrase: str) -> bool {
+    let end = i + phrase.len()
+    if end > chars.len() { return false }
+    for k in 0..phrase.len() { if chars[i + k] != phrase.byte(k).to_u32() { return false } }
+    end == chars.len() || !rushes_kernels.letters.is_word(chars[end])
+}
+
+/// Only case-insensitive matches use this copy. Keep one character per input character.
+pub fn folded(chars: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(chars.len())
+    for c in chars { out.push(rushes_kernels.letters.ascii_case(c)) }
+    out
+}
+
+pub fn connective(chars: [u32]) -> bool {
+    for word in ["and", "so", "but", "this", "that", "it", "which", "also", "then", "or", "because"] {
+        if at(chars, 0, word) { return true }
+    }
+    false
+}
+
+pub fn hook(chars: [u32]) -> bool {
+    // The first alternative, I followed by a boundary, also covers I'm and I've.
+    for word in ["i", "my", "heres", "here's", "the", "you", "what", "why", "how"] {
+        if at(chars, 0, word) { return true }
+    }
+    !chars.is_empty() && rushes_kernels.letters.is_decimal(chars[0])
+        && (chars.len() == 1 || !rushes_kernels.letters.is_word(chars[1]))
+}
+
+/// Filler and back-reference matches, including a phrase across a sentence boundary. Within each list no
+/// phrase ends in the start of another. "like I mentioned" counts once in each list.
+pub fn counts(chars: [u32]) -> (u64, u64) {
+    let fills: u64 = 0
+    let refs: u64 = 0
+    let inside = false
+    for i in 0..chars.len() {
+        let word = rushes_kernels.letters.is_word(chars[i])
+        if word && !inside {
+            if at(chars, i, "um") || at(chars, i, "uh") || at(chars, i, "like") || at(chars, i, "kind of") || at(chars, i, "sort of") {
+                fills += 1
+            }
+            if at(chars, i, "as i said") || at(chars, i, "earlier") || at(chars, i, "like i mentioned")
+                || at(chars, i, "that one") || at(chars, i, "this one") || at(chars, i, "these") || at(chars, i, "those") {
+                refs += 1
+            }
+        }
+        inside = word
+    }
+    (fills, refs)
+}
+
+priv fn stop(c: u32) -> bool { c == '.' || c == '?' || c == '!' }
+
+/// Two slices of the stripped text: [0, prefix) and [from, to). Keep the closing marks, omit the stop itself.
+/// A leading stop without any alphanumeric character before it leaves the full text as the title.
+pub fn title(chars: [u32]) -> (u64, u64, u64) {
+    let end = chars.len()
+    let from = end
+    let to = end
+    let seen = false
+    let i: u64 = 0
+    while i < chars.len() {
+        let c = chars[i]
+        if !stop(c) {
+            if c != '_' && rushes_kernels.letters.is_word(c) { seen = true }
+            i += 1
+            continue
+        }
+        let start = i
+        while i < chars.len() && stop(chars[i]) { i += 1 }
+        let after = i
+        while i < chars.len() && rushes_kernels.letters.one_of("\"'”’»)]", chars[i]) { i += 1 }
+        if i == chars.len() || rushes_kernels.letters.is_space(chars[i]) {
+            if seen {
+                end = start
+                from = after
+                to = i
+            }
+            break
+        }
+    }
+    end = std.num.min(end, 90u64)
+    to = std.num.min(to, from + 90 - end)
+    if from == to {
+        while end > 0 && rushes_kernels.letters.is_space(chars[end - 1]) { end -= 1 }
+    }
+    (end, from, to)
+}

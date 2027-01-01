@@ -1,0 +1,15 @@
+namespace rushes_kernels.keeps
+
+test "an earlier keep beats all later keeps across a word boundary" {
+    let a = Mask {}
+    let b = Mask {}
+    a.set(63)
+    for i in 64..LIMIT { b.set(i) }
+    assert a.has(63) && !a.has(64) && b.has(64) && b.has(LIMIT - 1)
+    assert a.compare(b) is .Greater
+    let open = Mask {}
+    open.set(64)
+    open.set(511)
+    let key = b.signature(open, 8)
+    assert key[0] == 0 && key[1] == 1u64 << 63 && key[7] == 1
+}

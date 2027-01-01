@@ -70,6 +70,12 @@ does not change together with what it checks.
       when needed. Above the work budget it checks the bucketed plans against the exact overrun and share. Python answers
       when the array fourth power could change the screen choice or the stored score
 - [ ] Trims and the rest of layout, including scoring the units and writing the timeline
+- [x] Earned-value sections (`selector.py`). One call chooses the drops for the take. Python handles infeasible sections
+      and sections over 512 units. The 15-minute test took 578 ms in Python and 55 ms through the library, including
+      packing and reading the answer (median of five, seed 0).
+- [x] Automatic Shorts windows (`stages/shorts.py`). With no saved choices or model routing, one call returns the
+      spans and winners. On 150 sentences with 1,200 edited words the median of five calls was 65 ms in Python and
+      4 ms through the library, including packing and reading the answer.
 - [ ] Cut and retake planning
 - [ ] Schemas and profiles
 

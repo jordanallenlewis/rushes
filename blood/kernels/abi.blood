@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 16 }
+pub fn c_abi() -> u32 { 17 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -349,6 +349,24 @@ pub fn c_quarter_u16(from: [u16], mut to: [f32], w: u64) -> i32 {
 pub fn c_layout_auto(json: [u8], mut out: [u8], mut need: u64) -> i32 needs { rushes_kernels.layout.Math } {
     let got = rushes_kernels.layout.solve(json) catch {
         std.json.Bad { .. } | rushes_kernels.layout.Unsupported {} => return rushes_kernels.text.PYTHON
+    }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+/// All earned-value sections, in order. Status 3 includes infeasible sections and out-of-range integers.
+@export("rushes_select_sections")
+pub fn c_select_sections(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.select.select_sections(json) catch {
+        std.json.Bad { .. } | rushes_kernels.reader.Unsupported {} => return rushes_kernels.text.PYTHON
+    }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+/// Automatic Shorts without model routing. Status 3 leaves the entire set of spans and windows to Python.
+@export("rushes_short_windows")
+pub fn c_short_windows(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.shorts.short_windows(json) catch {
+        std.json.Bad { .. } | rushes_kernels.reader.Unsupported {} => return rushes_kernels.text.PYTHON
     }
     rushes_kernels.text.hand_over(got, mut out, mut need)
 }

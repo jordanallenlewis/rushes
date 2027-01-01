@@ -1,0 +1,20 @@
+namespace rushes_kernels.reader
+
+test "integers and indices must fit, and a record must end" {
+    let p = std.json.Pull.new("[[-4,2,3,4]]")
+    p.enter_array()?
+    array(mut p)?
+    assert integer(mut p)? == -4
+    assert index(mut p, 3)? == 2
+    let large: Option<u64> = try index(mut p, 3)
+    let extra: Option<()> = try end(mut p)
+    assert large.is_none() && extra.is_none()
+}
+
+test "times keep the sign of zero and reject very large values" {
+    let p = std.json.Pull.new("[-0.0,1e20]")
+    p.enter_array()?
+    assert std.f64.to_bits(seconds(mut p)?) == std.f64.to_bits(-0.0)
+    let large: Option<f64> = try seconds(mut p)
+    assert large.is_none()
+}

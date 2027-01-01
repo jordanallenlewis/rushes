@@ -14,7 +14,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from .artifacts import read_artifact, write_artifact
-from .direct.select import select
+from .direct.select import MAX_LABELS, select
 from .direct.select.signals import TICK_S, bridge, sections
 from .util import log
 
@@ -104,7 +104,9 @@ def apply(
         )
         if target > 0:
             secs = windowed(secs, sents, baseline, target, max_pause)
-        chosen["sel"] = select(secs)
+        from .native.exact import pick, select_sections  # noqa: PLC0415
+
+        chosen["sel"] = pick("select_sections", lambda: select_sections(secs, max_labels=MAX_LABELS), lambda: select(secs))
         return set(chosen["sel"].drop_sentences)
 
     baseline, drops, kept = bridge(ids, run_decide, choose)
