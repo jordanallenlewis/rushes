@@ -1,1 +1,1 @@
-- Thumbnail picking checks for a hand near the face on a smaller crop. The optional Blood library now also speeds up skin retouching and background blur on the CPU. Rebuild it for interface 13. Python remains the default.
+- Thumbnail picking checks for a hand near the face on a smaller crop. The optional Blood library now also speeds up skin retouching and background blur on the CPU. Rebuild it for interface 14. Python remains the default.

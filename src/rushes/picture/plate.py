@@ -10,7 +10,7 @@ round every segmentation blur). The bokeh stage therefore blurs a **plate** that
 - `fill_background`: the background of one frame: the frame itself outside the hole, the clean plate inside it (or a
   push-pull fill of the frame's own background when there is no plate, e.g. a moving camera), blended over a soft seam.
 
-Arrays: float32 frames (H, W, C) in any one unit, alphas float (H, W) in [0, 1]. numpy, scipy and Pillow only.
+Arrays: float32 frames (H, W, C) in any one unit, alphas float (H, W) in [0, 1]. OpenCV when available for local colour ranges, otherwise SciPy.
 
 Invariants:
 - A softened recovery mask may only read verified background. Test: tests/test_bokeh.py::test_recovered_gap_never_blurs_subject_colour_into_plate
@@ -71,12 +71,27 @@ def resize(a: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     return np.dstack([resize(a[..., c], size) for c in range(a.shape[2])])
 
 
+def _surroundings(mask: np.ndarray, pad: int) -> tuple[slice, slice]:
+    """The smallest box around a nonempty mask, plus the pixels its filter can reach."""
+    rows, cols = np.flatnonzero(mask.any(1)), np.flatnonzero(mask.any(0))
+    return (
+        slice(max(0, int(rows[0]) - pad), int(rows[-1]) + pad + 1),
+        slice(max(0, int(cols[0]) - pad), int(cols[-1]) + pad + 1),
+    )
+
+
 def hole_mask(alpha: np.ndarray, grow_px: int) -> np.ndarray:
     """Where the subject is or may bleed: alpha > `HOLE_ALPHA`, grown by ``grow_px`` (a round dilation)."""
     on = np.asarray(alpha) > HOLE_ALPHA
     if not on.any() or grow_px <= 0:
         return on
-    return native.pick("grow", lambda: native.grow(on, grow_px), lambda: ndi.distance_transform_edt(~on) <= grow_px)
+    # Outside this box the closest mark is already too far away. All the marks stay inside it.
+    box = _surroundings(on, int(grow_px)) if on.ndim == 2 and np.isfinite(grow_px) else (...,)
+    part = on[box]
+    on[box] = native.pick(
+        "grow", lambda: native.grow(part, grow_px), lambda: ndi.distance_transform_edt(~part) <= grow_px, strict=True
+    )
+    return on
 
 
 def _down(a: np.ndarray) -> np.ndarray:
@@ -224,8 +239,12 @@ def plate_agrees(
 
 def frame_agrees(frame: np.ndarray, alpha: np.ndarray, plate: np.ndarray, grow: int, white: float = 1.0) -> bool:
     """Apply the same ghost check to an individual frame on a composite worker."""
-    diff = np.abs(np.asarray(frame, np.float32) - np.asarray(plate, np.float32))
-    far = (diff.max(-1) if diff.ndim == 3 else diff) > GHOST_DIFF * white
+    diff = np.asarray(frame, np.float32) - np.asarray(plate, np.float32)
+    np.abs(diff, out=diff)
+    if diff.ndim == 3:
+        # Two array operations avoid a separate short reduction at every RGB pixel.
+        diff = np.maximum(np.maximum(diff[..., 0], diff[..., 1]), diff[..., 2]) if diff.shape[-1] == 3 else diff.max(-1)
+    far = diff > GHOST_DIFF * white
     far &= ~hole_mask(np.asarray(alpha, np.float32), grow)
     side = max(3, round(GHOST_SIZE * plate.shape[1])) | 1
     return far.mean() <= GHOST_SHARE or _patches(far, side).mean() <= GHOST_SHARE
@@ -236,6 +255,31 @@ def _patches(on: np.ndarray, side: int) -> np.ndarray:
     work per pixel that does not grow with ``side``."""
     kept = ndi.minimum_filter(on.astype(np.uint8), side, mode="constant")
     return ndi.maximum_filter(kept, side, mode="constant") > 0
+
+
+def _verified_background(scene: np.ndarray, seen: np.ndarray, candidate: np.ndarray, reach: int) -> np.ndarray:
+    """Test only candidate colours against the local range of visible background."""
+    try:
+        import cv2  # type: ignore[import-not-found]  # noqa: PLC0415
+    except ImportError:
+        cv2 = None
+
+    at = np.nonzero(candidate)
+    side = 2 * reach + 1
+    low = np.where(seen[..., None], scene, np.inf)
+    high = np.where(seen[..., None], scene, -np.inf)
+    # Repeating a border value cannot change an extremum. Keep SciPy's treatment of NaNs.
+    if cv2 is not None and scene.shape[2] == 3 and np.isfinite(scene).all():
+        kernel = np.ones((side, side), np.uint8)
+        lo = cv2.erode(low, kernel, borderType=cv2.BORDER_REPLICATE)[at]
+        hi = cv2.dilate(high, kernel, borderType=cv2.BORDER_REPLICATE)[at]
+    else:
+        lo = ndi.minimum_filter(low, (side, side, 1))[at]
+        hi = ndi.maximum_filter(high, (side, side, 1))[at]
+    values = scene[at]
+    safe = np.zeros_like(candidate)
+    safe[at] = np.all((values >= lo - 0.05) & (values <= hi + 0.05), axis=-1)
+    return safe
 
 
 def recover_unseen_background(
@@ -264,29 +308,28 @@ def recover_unseen_background(
     candidate = missing & (a >= HOLE_ALPHA) & (a < 0.5)
     if not candidate.any():
         return p, False
-    visible = a < HOLE_ALPHA
     reach = max(6, round(24 * I.shape[1] / 1920))
-    size = (2 * reach + 1, 2 * reach + 1, 1)
-    # only the candidates' surroundings: a filter's value there reads no pixel farther away than ``reach``
-    ys, xs = (np.flatnonzero(candidate.any(ax)) for ax in (1, 0))
-    box = tuple(slice(max(0, int(k[0]) - reach), int(k[-1]) + reach + 1) for k in (ys, xs))
-    I_box, seen = I[box], visible[box][..., None]
-    lo = ndi.minimum_filter(np.where(seen, I_box, np.inf), size)
-    hi = ndi.maximum_filter(np.where(seen, I_box, -np.inf), size)
-    safe = candidate.copy()
-    safe[box] &= np.all((I_box >= lo - 0.05) & (I_box <= hi + 0.05), axis=-1)
+    box = _surroundings(candidate, reach)
+    candidate[box] = _verified_background(I[box], a[box] < HOLE_ALPHA, candidate[box], reach)
+    safe = candidate
     if not safe.any():
         return p, False
+    # SciPy truncates its Gaussian at four sigma. Include all that support, even beyond the colour test's box.
     sigma = max(1.0, grow / 2.0)
+    box = _surroundings(safe, int(4 * sigma + 0.5))
+    safe = safe[box]
     weight = ndi.gaussian_filter(safe.astype(np.float32), sigma, mode="nearest")
-    support = ndi.gaussian_filter(missing.astype(np.float32), sigma, mode="nearest")
-    # Normalise at the hard seen/unseen boundary: when every missing pixel in the kernel is safe, use the current
-    # background fully instead of mixing the bad fill back into the edge. The lens blur supplies the visible seam.
-    weight = np.divide(weight, support, out=np.zeros_like(weight), where=support > 1e-4)
-    # Smoothing spreads confidence across the subject edge. Never sample the frame there.
-    weight[~safe] = 0.0
-    weight = np.clip(weight, 0.0, 1.0)[..., None]
-    return (weight * I + (1.0 - weight) * p).astype(np.float32), True
+    support = ndi.gaussian_filter(missing[box].astype(np.float32), sigma, mode="nearest")
+    # Normalise at the hard seen/unseen boundary. Smoothing spreads confidence across the subject edge,
+    # so only read the frame at verified pixels. Elsewhere keep the original zero-weight arithmetic
+    # for signed zeros and non-finite inputs.
+    at = np.nonzero(safe)
+    num, den = weight[at], support[at]
+    k = np.clip(np.divide(num, den, out=np.zeros_like(num), where=den > 1e-4), 0.0, 1.0)[:, None]
+    out = 0.0 * I
+    out += p
+    out[box][at] = k * I[box][at] + (1.0 - k) * p[box][at]
+    return out, True
 
 
 def fill_background(

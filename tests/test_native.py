@@ -856,3 +856,123 @@ def test_a_refused_chroma_plane_discards_the_whole_composite(monkeypatch):
     monkeypatch.setenv("RUSHES_NATIVE", "only")
     with pytest.raises(RushesError, match="composite_yuv"):
         run()
+
+
+@built
+@pytest.mark.parametrize("sub", ["420", "422", "444"])
+@pytest.mark.parametrize("depth", ["", "10le", "16le"])
+@pytest.mark.parametrize("shape", [(1, 1), (1, 31), (19, 1), (37, 73), (52, 108)])
+def test_yuv_conversions_have_the_same_bits(monkeypatch, sub, depth, shape):
+    from rushes.picture import yuv
+
+    rng = np.random.default_rng(268)
+    lay = yuv.layout(f"yuv{sub}p{depth}")
+    h, w = shape
+    cw, ch = lay.chroma_size(w, h)
+    small = max(1, w // 4), max(1, h // 4)
+    planes = tuple(
+        _readonly(rng.integers(0, 2**lay.bits, (ph, 2 * pw), lay.dtype)[::-1, ::2]) for ph, pw in (shape, (ch, cw), (ch, cw))
+    )
+    rgb = _readonly(rng.uniform(-0.1, 1.1, (small[1], small[0] * 2, 3)).astype(np.float32)[:, ::-2])
+
+    def run(matrix, levels):
+        return (
+            yuv.yuv_to_rgb(*planes, matrix, levels, lay),
+            yuv.yuv_to_rgb_resized(*planes, matrix, levels, lay, small),
+            *yuv.rgb_to_yuv_resized(rgb, (w, h), matrix, levels, lay),
+        )
+
+    for matrix in (*yuv._K, "unknown"):
+        for levels in ("pc", "tv"):
+            monkeypatch.setenv("RUSHES_NATIVE", "off")
+            want = run(matrix, levels)
+            for mode in ("only", "auto", "shadow"):
+                monkeypatch.setenv("RUSHES_NATIVE", mode)
+                for got, expected in zip(run(matrix, levels), want, strict=True):
+                    _same_pixels(got, expected)
+    names = {"yuv_to_rgb", "yuv_to_rgb_resized", "yuv_planes", "yuv_codes"}
+    if shape == (52, 108):
+        names.add("quarter")
+    assert native.differences == dict.fromkeys(names, 0)
+
+
+@built
+@pytest.mark.parametrize("pillow", [False, True])
+@pytest.mark.parametrize("fmt", ["yuv420p", "yuv422p10le", "yuv444p16le"])
+@pytest.mark.parametrize("size", [(1, 1), (21, 13)])
+def test_yuv_resize_keeps_the_installed_filters(monkeypatch, pillow, fmt, size):
+    import sys
+
+    from rushes.picture import yuv
+
+    if pillow:
+        monkeypatch.setitem(sys.modules, "cv2", None)
+    lay = yuv.layout(fmt)
+    rng = np.random.default_rng(398)
+    w, h = size
+    cw, ch = lay.chroma_size(w * 4, h * 4)
+    y = rng.integers(0, 2**lay.bits, (h * 4, w * 8), lay.dtype)[:, ::-2]
+    y[:4, :4] = 2**lay.bits - 1
+    y[0, 0] -= 1
+    u, v = rng.integers(0, 2**lay.bits, (2, ch, cw), lay.dtype)
+
+    def run():
+        proxy = yuv.yuv_to_rgb_resized(y, u, v, "bt601", "pc", lay, (w, h))
+        return yuv._resize(y, (w, h), area=True), proxy, *yuv.rgb_to_yuv_resized(proxy, (4 * w, 4 * h), "bt601", "tv", lay)
+
+    monkeypatch.setenv("RUSHES_NATIVE", "off")
+    want = run()
+    assert want[0][0, 0] == 2**lay.bits - 1 - 1 / 16
+    for mode in ("only", "auto", "shadow"):
+        monkeypatch.setenv("RUSHES_NATIVE", mode)
+        for got, expected in zip(run(), want, strict=True):
+            _same_pixels(got, expected)
+    assert native.differences["quarter"] == 0
+
+
+@built
+@pytest.mark.parametrize("bits", [8, 9, 10, 12, 14, 16])
+def test_yuv_codes_round_every_half_to_even(monkeypatch, bits):
+    dtype = np.dtype(np.uint8 if bits == 8 else np.uint16)
+    full = 2**bits - 1
+    half = np.arange(-1, full + 1, dtype=np.float32) + 0.5
+    plane = _readonly(np.stack([np.nextafter(half, -np.inf), half, np.nextafter(half, np.inf)])[:, ::-1])
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    _same_pixels(native.yuv_codes(plane, dtype, 0, 1, full), np.clip(np.rint(plane), 0, full).astype(dtype))
+
+
+@built
+def test_yuv_refusal_and_shadow_return_the_python_pixels(monkeypatch):
+    from rushes.picture import yuv
+
+    lay = yuv.layout("yuv444p")
+    p = np.full((1, 1), 128, np.uint8)
+
+    def run():
+        return yuv.yuv_to_rgb(p, p, p, "bt709", "tv", lay)
+
+    want = run()
+    monkeypatch.setenv("RUSHES_NATIVE", "shadow")
+    monkeypatch.setattr(native, "yuv_to_rgb", lambda *args: np.zeros_like(want))
+    _same_pixels(run(), want)
+    assert native.differences["yuv_to_rgb"] > 0
+    monkeypatch.setattr(native, "yuv_to_rgb", lambda *args: None)
+    monkeypatch.setenv("RUSHES_NATIVE", "auto")
+    _same_pixels(run(), want)
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    with pytest.raises(RushesError, match="yuv_to_rgb"):
+        run()
+    with pytest.raises(RushesError, match="yuv_codes"):
+        yuv.rgb_to_yuv_resized(np.full((1, 1, 3), np.nan, np.float32), (1, 1), "bt709", "tv", lay)
+
+
+@built
+def test_yuv_shapes_are_checked_before_flattening(monkeypatch):
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    y = np.zeros((4, 8), np.uint8)
+    u = np.zeros((2, 4), np.uint8)
+    assert native.yuv_to_rgb((y, u.T, u.T), (1.0,) * 9, 1, 1) is None
+    assert native.yuv_to_rgb((y, u, u.astype(np.uint16)), (1.0,) * 9, 1, 1) is None
+    assert native.yuv_planes(np.zeros((4, 8, 4), np.float32), (1.0,) * 5) is None
+    assert native.quarter(y.reshape(2, 16)) is None
+    assert native.yuv_codes(y, y.dtype, 0.0, 255.0, 255) is None

@@ -377,9 +377,8 @@ def subject_luma_range(
     reach = max(12, round(SUBJECT_REACH * W / 1920))
     a = np.asarray(alpha, np.float32)
     definite = a >= SUBJECT_ALPHA
-    if background is not None:
-        y = unmixed_foreground(y, a, background, definite, black, white)
-    f_lo, f_hi = _masked_range(y, definite, band, reach)
+    unmix = None if background is None else (a, background, black, white)
+    f_lo, f_hi = _masked_range(y, definite, band, reach, unmix=unmix)
     found = np.isfinite(f_lo)
     use_fallback = np.zeros_like(found) if fallback_mask is None else np.asarray(fallback_mask, bool)
     use_fallback &= fallback is not None
@@ -398,29 +397,44 @@ def unmixed_foreground(
     """``y`` with each ``mask`` sample below alpha 1 replaced by its foreground ``(I - (1 - a) B) / a`` (codes
     relative to ``black``, clipped to ``[black, white]``); other samples unchanged."""
     a = np.asarray(alpha, np.float32)
+    # The mixed edge is thin. Find it once, and convert only the background samples it uses.
     mixed = np.asarray(mask, bool) & (a < 1.0)
-    if not mixed.any():
+    at = np.flatnonzero(mixed)
+    if not at.size:
         return y
-    out = np.asarray(y, np.float32).copy()
-    av = a[mixed]
-    bg = np.asarray(background, np.float32)[mixed]
-    out[mixed] = np.clip(black + ((out[mixed] - black) - (1.0 - av) * (bg - black)) / av, black, white)
+    out = np.array(y, np.float32, order="C")
+    av = a.flat[at]
+    bg = np.asarray(background).flat[at].astype(np.float32, copy=False)
+    codes = out.reshape(-1)
+    codes[at] = np.clip(black + ((codes[at] - black) - (1.0 - av) * (bg - black)) / av, black, white)
     return out
 
 
-def _masked_range(y: np.ndarray, mask: np.ndarray, band: np.ndarray, reach: int) -> tuple[np.ndarray, np.ndarray]:
+def _masked_range(
+    y: np.ndarray,
+    mask: np.ndarray,
+    band: np.ndarray,
+    reach: int,
+    *,
+    unmix: tuple[np.ndarray, np.ndarray, float, float] | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
     """Per ``band`` sample: the min and max of ``y`` over ``mask`` samples within ``reach`` px (inf / -inf: none),
     on blocks of ``W // 960`` px (each block's min and max, so no sample is averaged away)."""
     k = max(1, y.shape[1] // 960)
+    # Unmix only what the filter can read. Keep the full frame's block size and grid origin.
+    part = _band_crop(band, reach, k)
+    values, marked, targets = y[part], np.asarray(mask[part], bool), band[part]
+    if unmix is not None:
+        alpha, background, black, white = unmix
+        values = unmixed_foreground(values, alpha[part], background[part], marked, black, white)
+    values = np.asarray(values, np.float32)
 
     def compiled() -> tuple[np.ndarray, np.ndarray] | None:
-        if native.library() is None or y.shape != mask.shape or y.shape != band.shape:
+        if y.shape != mask.shape or y.shape != band.shape:
             return None
-        part = _band_crop(band, reach, k)
-        values, marked = np.asarray(y[part], np.float32), np.asarray(mask[part], bool)
-        return native.range_near(values, marked, np.asarray(band[part], bool), k, max(1, -(-reach // k)))
+        return native.range_near(values, marked, np.asarray(targets, bool), k, max(1, -(-reach // k)))
 
-    low, high = native.pick("range_near", compiled, lambda: _masked_range_python(y, mask, band, reach, k), strict=True)
+    low, high = native.pick("range_near", compiled, lambda: _masked_range_python(values, marked, targets, reach, k), strict=True)
     return low, high
 
 
@@ -434,13 +448,8 @@ def _band_crop(band: np.ndarray, reach: int, k: int = 1) -> tuple[slice, slice]:
     )
 
 
-def _masked_range_python(y: np.ndarray, mask: np.ndarray, band: np.ndarray, reach: int, k: int) -> tuple[np.ndarray, np.ndarray]:
-    H, W = y.shape
+def _masked_range_python(yc: np.ndarray, sub: np.ndarray, band: np.ndarray, reach: int, k: int) -> tuple[np.ndarray, np.ndarray]:
     rows, cols = np.nonzero(band)
-    y0, y1 = max(0, int(rows.min()) - reach) // k * k, min(H, int(rows.max()) + reach + 1)
-    x0, x1 = max(0, int(cols.min()) - reach) // k * k, min(W, int(cols.max()) + reach + 1)
-    yc = np.asarray(y[y0:y1, x0:x1], np.float32)
-    sub = np.asarray(mask[y0:y1, x0:x1], bool)
     h, w = yc.shape
     ph, pw = -(-h // k) * k, -(-w // k) * k
     pad = ((0, ph - h), (0, pw - w))
@@ -448,7 +457,7 @@ def _masked_range_python(y: np.ndarray, mask: np.ndarray, band: np.ndarray, reac
     hi_b = np.pad(np.where(sub, yc, -np.inf), pad, constant_values=-np.inf).reshape(ph // k, k, pw // k, k).max((1, 3))
     size = 2 * max(1, -(-reach // k)) + 1
     lo_b, hi_b = ndi.minimum_filter(lo_b, size), ndi.maximum_filter(hi_b, size)
-    by, bx = (rows - y0) // k, (cols - x0) // k
+    by, bx = rows // k, cols // k
     return lo_b[by, bx], hi_b[by, bx]
 
 

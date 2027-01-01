@@ -1,0 +1,1 @@
+- Background blur now removes the old background from soft foreground edges only where the luma filter needs those samples, saving CPU time and memory on large frames.

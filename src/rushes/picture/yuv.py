@@ -11,6 +11,7 @@ Layouts: ``yuv420p``, ``yuv422p``, ``yuv444p`` and their 9 to 16-bit little-endi
 `planar_fmt` maps anything else to the nearest of these (ffmpeg converts once, at the decode).
 
 Invariants:
+- Stored samples, RGB pixels and proxy values must match the installed resize backend bit for bit. Test: tests/test_native.py::test_yuv_conversions_have_the_same_bits
 - Limit eight-bit TV luma to codes 16 through 235. Test: tests/test_bokeh.py::test_grain_clamps_luma_to_tv_range
 - Limit eight-bit TV chroma to codes 16 through 240. Test: tests/test_bokeh.py::test_planar_composite_clamps_changed_samples_to_tv_range
 """
@@ -21,6 +22,8 @@ import re
 from dataclasses import dataclass
 
 import numpy as np
+
+from .. import native
 
 __all__ = [
     "Layout",
@@ -138,6 +141,12 @@ def _resize(a: np.ndarray, size: tuple[int, int], *, area: bool = False) -> np.n
     """Fast deterministic plane resize; OpenCV comes with the matte extra, with Pillow as the core-only fallback."""
     if (a.shape[1], a.shape[0]) == size:
         return np.asarray(a, np.float32)
+    if area and a.dtype in (np.uint8, np.uint16) and a.shape == (4 * size[1], 4 * size[0]):
+        return native.pick("quarter", lambda: native.quarter(a), lambda: _resize_python(a, size, area), strict=True)
+    return _resize_python(a, size, area)
+
+
+def _resize_python(a: np.ndarray, size: tuple[int, int], area: bool) -> np.ndarray:
     x = np.asarray(a, np.float32)
     try:
         import cv2  # type: ignore[import-not-found]  # noqa: PLC0415
@@ -151,19 +160,48 @@ def _resize(a: np.ndarray, size: tuple[int, int], *, area: bool = False) -> np.n
         return np.asarray(Image.fromarray(x, "F").resize(size, how), np.float32)
 
 
+def _matrix(matrix: str) -> tuple[float, float, float, float, float]:
+    kr, kb = _K.get(matrix, _K["bt709"])
+    return kr, 1.0 - kr - kb, kb, 2.0 * (1.0 - kb), 2.0 * (1.0 - kr)
+
+
+def _rgb(planes: native.Planes, matrix: str, rng: str, lay: Layout, size: tuple[int, int] | None = None) -> np.ndarray:
+    kr, kg, kb, blue, red = coeffs = _matrix(matrix)
+    yo, yr, co, cr = scale = _scale(lay, rng)
+    y, u, v = planes
+
+    def compiled() -> np.ndarray | None:
+        if native.library() is None:
+            return None
+        if size is None:
+            return native.yuv_to_rgb(planes, (*coeffs, *scale), lay.sx, lay.sy)
+        small = _resize(y, size, area=True), _resize(u, size), _resize(v, size)
+        return native.yuv_to_rgb(small, (*coeffs, *scale), 0, 0)
+
+    def python() -> np.ndarray:
+        # Release each temporary plane before making the next one.
+        if size is None:
+            h, w = y.shape
+            Y = (y.astype(np.float32) - yo) / yr
+            Cb = (_up(u, lay, w, h).astype(np.float32) - co) / cr
+            Cr = (_up(v, lay, w, h).astype(np.float32) - co) / cr
+        else:
+            Y = (_resize(y, size, area=True) - yo) / yr
+            Cb = (_resize(u, size) - co) / cr
+            Cr = (_resize(v, size) - co) / cr
+        R = Y + red * Cr
+        B = Y + blue * Cb
+        G = (Y - kr * R - kb * B) / kg
+        rgb = np.dstack([R, G, B])
+        return np.clip(rgb, 0.0, 1.0, out=rgb)
+
+    name = "yuv_to_rgb" if size is None else "yuv_to_rgb_resized"
+    return native.pick(name, compiled, python, strict=True)
+
+
 def yuv_to_rgb(y: np.ndarray, u: np.ndarray, v: np.ndarray, matrix: str, rng: str, lay: Layout) -> np.ndarray:
     """Stored planes -> RGB float32 in [0, 1] (H, W, 3)."""
-    kr, kb = _K.get(matrix, _K["bt709"])
-    kg = 1.0 - kr - kb
-    yo, yr, co, cr = _scale(lay, rng)
-    h, w = y.shape
-    Y = (y.astype(np.float32) - yo) / yr
-    Cb = (_up(u, lay, w, h).astype(np.float32) - co) / cr
-    Cr = (_up(v, lay, w, h).astype(np.float32) - co) / cr
-    R = Y + 2.0 * (1.0 - kr) * Cr
-    B = Y + 2.0 * (1.0 - kb) * Cb
-    G = (Y - kr * R - kb * B) / kg
-    return np.clip(np.dstack([R, G, B]), 0.0, 1.0).astype(np.float32)
+    return _rgb((y, u, v), matrix, rng, lay)
 
 
 def yuv_to_rgb_resized(
@@ -171,20 +209,10 @@ def yuv_to_rgb_resized(
 ) -> np.ndarray:
     """Stored planes -> an RGB float32 proxy of ``size`` without materialising full-resolution RGB.
 
-    The conversion matrix is linear, so resizing its three input components before the matrix gives the same
-    bilinear result (within float rounding) as converting then resizing.  Chroma is interpolated instead of repeated,
-    which removes the block steps a downscaled proxy cannot represent usefully.
+    Resize luma by area and interpolate chroma bilinearly before applying the matrix. Keeping the samples in
+    float32 avoids rounding to stored codes at the proxy size.
     """
-    kr, kb = _K.get(matrix, _K["bt709"])
-    kg = 1.0 - kr - kb
-    yo, yr, co, cr = _scale(lay, rng)
-    Y = (_resize(y, size, area=True) - yo) / yr
-    Cb = (_resize(u, size) - co) / cr
-    Cr = (_resize(v, size) - co) / cr
-    R = Y + 2.0 * (1.0 - kr) * Cr
-    B = Y + 2.0 * (1.0 - kb) * Cb
-    G = (Y - kr * R - kb * B) / kg
-    return np.clip(np.dstack([R, G, B]), 0.0, 1.0).astype(np.float32)
+    return _rgb((y, u, v), matrix, rng, lay, size)
 
 
 def rgb_to_yuv(rgb: np.ndarray, matrix: str, rng: str, lay: Layout) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -213,22 +241,33 @@ def rgb_to_yuv_resized(
     Conversion precedes expansion in float: both are linear, and quantisation happens only at the destination.  This
     avoids the roughly 100 MB full-resolution RGB temporary made by ``resize`` + `rgb_to_yuv` at 4K.
     """
-    kr, kb = _K.get(matrix, _K["bt709"])
-    kg = 1.0 - kr - kb
+    kr, kg, kb, blue, red = coeffs = _matrix(matrix)
     yo, yr, co, cr = _scale(lay, rng)
     full = (1 << lay.bits) - 1
     x = np.asarray(rgb, np.float32)
-    R, G, B = x[..., 0], x[..., 1], x[..., 2]
-    Y = kr * R + kg * G + kb * B
-    Cb = (B - Y) / (2.0 * (1.0 - kb))
-    Cr = (R - Y) / (2.0 * (1.0 - kr))
-    w, h = size
-    cw, ch = lay.chroma_size(w, h)
+
+    def planes() -> native.Planes:
+        R, G, B = x[..., 0], x[..., 1], x[..., 2]
+        Y = kr * R + kg * G + kb * B
+        return Y, (B - Y) / blue, (R - Y) / red
+
+    Y, Cb, Cr = native.pick("yuv_planes", lambda: native.yuv_planes(x, coeffs), planes, strict=True)
+    chroma = lay.chroma_size(*size)
 
     def q(a: np.ndarray, shape: tuple[int, int], off: float, span: float) -> np.ndarray:
-        return np.clip(np.rint(off + span * _resize(a, shape)), 0, full).astype(lay.dtype)
+        plane = _resize(a, shape)
 
-    return q(Y, (w, h), yo, yr), q(Cb, (cw, ch), co, cr), q(Cr, (cw, ch), co, cr)
+        def python() -> np.ndarray:
+            # Both the new components and OpenCV's resized planes belong to this call. Pillow's are read-only.
+            codes = plane if plane.flags.writeable else plane.copy()
+            codes *= span
+            codes += off
+            np.rint(codes, out=codes)
+            return np.clip(codes, 0, full, out=codes).astype(lay.dtype)
+
+        return native.pick("yuv_codes", lambda: native.yuv_codes(plane, lay.dtype, off, span, full), python, strict=True)
+
+    return q(Y, size, yo, yr), q(Cb, chroma, co, cr), q(Cr, chroma, co, cr)
 
 
 def splice(

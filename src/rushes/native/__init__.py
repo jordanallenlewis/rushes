@@ -60,6 +60,7 @@ __all__ = [
     "mix",
     "mode",
     "pick",
+    "quarter",
     "range_near",
     "retouch",
     "soften",
@@ -72,9 +73,12 @@ __all__ = [
     "text",
     "tiles",
     "warp",
+    "yuv_codes",
+    "yuv_planes",
+    "yuv_to_rgb",
 ]
 
-ABI = 13  # rushes_abi() in blood/kernels/abi.blood
+ABI = 14  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 DONE, SMALL, PYTHON, NONE = 1, 2, 3, 4  # what a call returns (blood/kernels/text.blood); 0 is a trap
 log = logging.getLogger(__name__)
@@ -171,6 +175,19 @@ def _load(path: str) -> ctypes.CDLL | str:
         lib.rushes_band_range_luma.restype = ctypes.c_int32
         for call, kind in ((lib.rushes_composite_yuv_u8, _U8), (lib.rushes_composite_yuv_u16, _U16)):
             call.argtypes = [kind, _N] * 3 + [_F32, _N] * 3 + [kind, _N, _U8, _N, _U32, _N, _F32, _N]
+            call.restype = ctypes.c_int32
+        for call, kind in ((lib.rushes_yuv_to_rgb_u8, _U8), (lib.rushes_yuv_to_rgb_u16, _U16)):
+            call.argtypes = [kind, _N] * 3 + [_F32, _N] * 2 + [ctypes.c_uint64] * 3
+            call.restype = ctypes.c_int32
+        lib.rushes_yuv_to_rgb_f32.argtypes = [_F32, _N] * 5
+        lib.rushes_yuv_to_rgb_f32.restype = ctypes.c_int32
+        lib.rushes_yuv_planes.argtypes = [_F32, _N] * 5
+        lib.rushes_yuv_planes.restype = ctypes.c_int32
+        for call, kind in ((lib.rushes_quarter_u8, _U8), (lib.rushes_quarter_u16, _U16)):
+            call.argtypes = [kind, _N, _F32, _N, ctypes.c_uint64]
+            call.restype = ctypes.c_int32
+        for call, kind in ((lib.rushes_yuv_codes_u8, _U8), (lib.rushes_yuv_codes_u16, _U16)):
+            call.argtypes = [_F32, _N, kind, _N] + [ctypes.c_float] * 3
             call.restype = ctypes.c_int32
         lib.rushes_frame_pieces.argtypes = [_F64, _N, ctypes.c_double, _F64, _N, _I64, _N]
         lib.rushes_frame_pieces.restype = ctypes.c_int32
@@ -634,6 +651,59 @@ def band_range_luma(
 
 
 Planes = tuple[np.ndarray, np.ndarray, np.ndarray]
+
+
+def quarter(plane: np.ndarray) -> np.ndarray | None:
+    """Exact area means of whole 4 by 4 blocks of stored codes."""
+    lib = library()
+    code = _CODES.get(plane.dtype)
+    if lib is None or code is None or plane.ndim != 2 or not plane.size or any(n % 4 for n in plane.shape):
+        return None
+    out = np.empty((plane.shape[0] // 4, plane.shape[1] // 4), np.float32)
+    call = getattr(lib, f"rushes_quarter_{code[0]}")
+    status = call(*_view(np.ascontiguousarray(plane), code[1]), *_view(out, _F32), out.shape[1])
+    return out if _done(lib, "quarter", status) else None
+
+
+def yuv_to_rgb(planes: Planes, numbers: tuple[float, ...], sx: int, sy: int) -> np.ndarray | None:
+    """Stored or resized planes to RGB. The shifts are the log2 chroma steps, as in picture.yuv.Layout."""
+    lib = library()
+    y, u, v = planes
+    proxy = y.dtype == np.float32 and sx == sy == 0
+    code = ("f32", _F32) if proxy else _CODES.get(y.dtype)
+    if lib is None or code is None or y.ndim != 2 or not y.size or (sx, sy) not in ((0, 0), (1, 0), (1, 1)):
+        return None
+    h, w = y.shape
+    if u.dtype != y.dtype or v.dtype != y.dtype or u.shape != v.shape or u.shape != ((h + sy) >> sy, (w + sx) >> sx):
+        return None
+    out = np.empty((h, w, 3), np.float32)
+    views = [v for p in planes for v in _view(np.ascontiguousarray(p), code[1])]
+    call = getattr(lib, f"rushes_yuv_to_rgb_{code[0]}")
+    steps = () if proxy else (w, sx, sy)
+    status = call(*views, *_view(out, _F32), *_view(np.array(numbers, np.float32), _F32), *steps)
+    return out if _done(lib, "yuv_to_rgb", status) else None
+
+
+def yuv_planes(rgb: np.ndarray, matrix: tuple[float, ...]) -> Planes | None:
+    """Float32 brightness and colour before the resize."""
+    lib = library()
+    if lib is None or rgb.ndim != 3 or rgb.shape[-1] != 3 or not rgb.size:
+        return None
+    y, u, v = (np.empty(rgb.shape[:2], np.float32) for _ in range(3))
+    views = [v for a in (_f32(rgb), y, u, v, np.array(matrix, np.float32)) for v in _view(a, _F32)]
+    return (y, u, v) if _done(lib, "yuv_planes", lib.rushes_yuv_planes(*views)) else None
+
+
+def yuv_codes(plane: np.ndarray, dtype: np.dtype, off: float, span: float, full: int) -> np.ndarray | None:
+    """One resized plane to stored codes, with ties rounded to even."""
+    lib = library()
+    code = _CODES.get(dtype)
+    if lib is None or code is None or plane.ndim != 2 or not plane.size or plane.dtype != np.float32:
+        return None
+    out = np.empty(plane.shape, dtype)
+    call = getattr(lib, f"rushes_yuv_codes_{code[0]}")
+    status = call(*_view(_f32(plane), _F32), *_view(out, code[1]), off, span, full)
+    return out if _done(lib, "yuv_codes", status) else None
 
 
 def composite_yuv(
