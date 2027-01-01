@@ -1,0 +1,17 @@
+namespace rushes_kernels.masks
+
+test "shifts across word boundaries and a short destination" {
+    let a: [u64; 3] = [0; 3]
+    put(mut a, 0)
+    put(mut a, 63)
+    put(mut a, 130)
+    for k in 0..131 {
+        let b: [u64; 5] = [0; 5]
+        assert include(mut b, a, k)
+        assert has(b, k) && has(b, k + 63) && has(b, k + 130)
+        assert span(a, b, k) is .Some(pair) && pair.0 == 0 && pair.1 == 130
+        assert span(a, b, k + 1).is_none()
+    }
+    let small: [u64; 1] = [0]
+    assert !include(mut small, a, 1)
+}

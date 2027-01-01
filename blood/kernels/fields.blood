@@ -1,0 +1,41 @@
+/// Typed fields of positional JSON arrays. A missing or extra field rejects the whole document.
+namespace rushes_kernels.fields
+
+priv fn check(p: std.json.Pull, ok: bool) fails { std.json.Bad } {
+    if !ok { fail std.json.Bad { at: p.offset(), expected: "array field", found: .Other } }
+}
+
+pub fn end(mut p: std.json.Pull) fails { std.json.Bad } {
+    let done = p.next_elem_kind()?.is_none()
+    check(p, done)?
+}
+
+priv fn next(mut p: std.json.Pull) fails { std.json.Bad } {
+    let present = p.next_elem_kind()?.is_some()
+    check(p, present)?
+}
+
+pub fn array(mut p: std.json.Pull) fails { std.json.Bad } {
+    next(mut p)?
+    p.enter_array()?
+}
+
+pub fn number(mut p: std.json.Pull) -> f64 fails { std.json.Bad } {
+    next(mut p)?
+    p.read_f64()?
+}
+
+pub fn count(mut p: std.json.Pull) -> u64 fails { std.json.Bad } {
+    next(mut p)?
+    p.read_u64()?
+}
+
+pub fn integer(mut p: std.json.Pull) -> i64 fails { std.json.Bad } {
+    next(mut p)?
+    p.read_i64()?
+}
+
+pub fn flag(mut p: std.json.Pull) -> bool fails { std.json.Bad } {
+    next(mut p)?
+    p.read_bool()?
+}

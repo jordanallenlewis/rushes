@@ -1,0 +1,50 @@
+/// Sets of nonnegative integers, least significant word first.
+namespace rushes_kernels.masks
+
+pub fn has(bits: [u64], i: u64) -> bool {
+    i / 64 < bits.len() && std.u64.bit(bits[i / 64], i % 64)
+}
+
+pub fn put(mut bits: [u64], i: u64) {
+    bits[i / 64] |= 1u64 << (i % 64)
+}
+
+/// dst |= src << shift. Refuse to lose any set bit.
+pub fn include(mut dst: [u64], src: [u64], shift: u64) -> bool {
+    let k = shift / 64
+    let r = shift % 64
+    for i in 0..src.len() {
+        let x = src[i]
+        if x == 0 { continue }
+        if i + k >= dst.len() { return false }
+        dst[i + k] |= x << r
+        if r > 0 {
+            let high = x >> (64 - r)
+            if high != 0 {
+                if i + k + 1 >= dst.len() { return false }
+                dst[i + k + 1] |= high
+            }
+        }
+    }
+    true
+}
+
+/// The first and last set bits of a & (b >> shift), without allocating the intersection.
+pub fn span(a: [u64], b: [u64], shift: u64) -> Option<(u64, u64)> {
+    let k = shift / 64
+    let r = shift % 64
+    let first = std.u64.MAX
+    let last: u64 = 0
+    for i in 0..a.len() {
+        if i + k >= b.len() { break }
+        if a[i] == 0 { continue }
+        let x = b[i + k] >> r
+        if r > 0 && i + k + 1 < b.len() { x |= b[i + k + 1] << (64 - r) }
+        x &= a[i]
+        if x != 0 {
+            if first == std.u64.MAX { first = 64 * i + std.u64.trailing_zeros(x) }
+            last = 64 * i + 63 - std.u64.leading_zeros(x)
+        }
+    }
+    if first == std.u64.MAX { .None } else { .Some((first, last)) }
+}

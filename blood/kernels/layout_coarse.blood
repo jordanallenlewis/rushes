@@ -1,0 +1,192 @@
+/// Above the exact-work budget, use bucketed plans only as score hints. The two leading ranks stay exact.
+namespace rushes_kernels.layout
+
+@derive(Copy)
+struct Cell { over: u64 = std.u64.MAX, cue: i64 = 0, even: f32 = 0.0, start: u64 = 0 }
+
+priv fn shift(frames: u64, width: u64) -> u64 {
+    std.f64.round_ties_even(frames.to_f64() / width.to_f64()).to_u64()
+}
+
+/// Face predecessors run from latest to earliest. Each replacement goes through float32 before the next
+/// comparison. With NumPy's older scalar promotion both subtractions themselves also round to float32.
+priv fn face_row(a: Ask, j: u64, starts: [u64], width: u64, size: u64, mut table: [Cell]) needs { Math } {
+    for k in 0..starts.len() {
+        let i = starts[starts.len() - 1 - k]
+        let step = shift(a.fr[j] - a.fr[i], width)
+        if step >= size { continue }
+        let cost = 2.0 * Math.power((a.seconds[j] - a.seconds[i]) / a.max_s, 2.0)
+        for b in 0..size - step {
+            let prev = table[(2 * i + 1) * size + b]
+            if prev.over == std.u64.MAX { continue }
+            let at = 2 * j * size + b + step
+            let best = table[at]
+            let cue = prev.cue + (a.gain[j] - a.gain[i])
+            let even = if a.single {
+                (prev.even - cost.to_f32() - SWITCH.to_f32()).to_f64()
+            } else {
+                prev.even.to_f64() - cost - SWITCH
+            }
+            if prev.over < best.over || (prev.over == best.over && (cue > best.cue || (cue == best.cue && even >= best.even.to_f64()))) {
+                table[at] = Cell { over: prev.over, cue, even: even.to_f32(), start: i }
+            }
+        }
+    }
+}
+
+@derive(Copy)
+struct Screen {
+    cell: Cell = Cell {}, low: f64 = 0.0, high: f64 = 0.0, scaled: f64 = 0.0, before: f32 = 0.0,
+}
+
+/// NumPy squares a float64 array by multiplication, but its vector fourth power can differ from scalar pow.
+/// Bracket that term before the remaining operations. Require the same argmax and float32 store throughout.
+/// Equal inputs to the same array operation are tied. np.argmax keeps the first one.
+priv fn screen_row(a: Ask, j: u64, starts: [u64], size: u64, mut table: [Cell]) needs { Math } fails { Unsupported } {
+    let best = Vec.filled(size, Screen {})
+    for i in starts {
+        let excess = (a.fr[j] - a.fr[i]).saturating_sub(a.max_screen)
+        let x = if i > 0 && j < a.pins.len() { (a.seconds[j] - a.seconds[i]) / a.gap } else { 0.0 }
+        let square = a.spread * (x * x)
+        let fourth = Math.power(x, 4.0) / 4.0
+        let margin = 16.0 * std.f64.EPSILON * fourth
+        let low_cost = square + (fourth - margin) + SWITCH
+        let high_cost = square + (fourth + margin) + SWITCH
+        for k in 0..size {
+            let prev = table[2 * i * size + k]
+            if prev.over == std.u64.MAX { continue }
+            let over = prev.over + excess
+            let old = best[k]
+            if over > old.cell.over || (over == old.cell.over && prev.cue < old.cell.cue) { continue }
+            let low = prev.even.to_f64() - high_cost
+            let high = prev.even.to_f64() - low_cost
+            if over == old.cell.over && prev.cue == old.cell.cue {
+                if high <= old.low || (x == old.scaled && prev.even == old.before) { continue }
+                if low <= old.high { fail Unsupported {} }
+            }
+            let cell = Cell { over, cue: prev.cue, even: low.to_f32(), start: i }
+            best[k] = Screen { cell, low, high, scaled: x, before: prev.even }
+        }
+    }
+    for k in 0..size {
+        let choice = best[k]
+        // At -1e18 NumPy's sentinel for a rejected predecessor could itself win.
+        if choice.low <= -1.0e18 || choice.cell.even != choice.high.to_f32() { fail Unsupported {} }
+        table[(2 * j + 1) * size + k] = choice.cell
+    }
+}
+
+/// np.lexsort keys, most significant first. The last key makes the ordering total even on equal scores.
+@derive(Copy, Ord)
+struct Rank { over: u64, off: f64, negative_cue: i64, negative_score: f64, bucket: u64, vertex: u64 }
+
+priv fn order(a: Ask, table: [Cell], width: u64, size: u64) -> Vec<Rank> {
+    let ranks: Vec<Rank> = []
+    let end = 2 * a.pins.len()
+    let total = a.total.to_f64()
+    for k in 0..size {
+        let face = table[end * size + k]
+        let screen = table[(end + 1) * size + k]
+        let v = end + 1
+        if face.over < screen.over || (face.over == screen.over && (face.cue > screen.cue
+            || (face.cue == screen.cue && face.even > screen.even))) { v = end }
+        let best = table[v * size + k]
+        if best.over == std.u64.MAX { continue }
+        let d = std.f64.abs((k * width).to_f64() / total - a.share)
+        let score = best.even.to_f64() - PULL * d * total / a.fps
+        let off = if d <= a.band + EPS { 0.0 } else { 1.0 + std.f64.floor((d - a.band) * total / width.to_f64()) }
+        ranks.push(Rank { over: best.over, off, negative_cue: -best.cue, negative_score: -score, bucket: k, vertex: v })
+    }
+    ranks.sort()
+    ranks
+}
+
+priv fn coarse_plans(a: Ask, edges: [Vec<Edge>]) -> Vec<Vec<u64>> needs { Math } fails { Unsupported } {
+    let width = (a.total + a.buckets - 1) / a.buckets
+    let size = a.total / width + 2
+    let table = Vec.filled(edges.len() * size, Cell {})
+    table[0] = Cell { over: 0 }
+    table[size] = Cell { over: 0 }
+    // Only screen ends with a following face (or the end) can appear on a complete path.
+    let starts: Vec<Vec<u64>> = Vec.filled(edges.len(), [])
+    for v in 0..edges.len() {
+        for e in edges[v] { starts[e.to].push(v / 2) }
+    }
+    for j in 1..=a.pins.len() {
+        face_row(a, j, starts[2 * j + 1], width, size, mut table)
+        screen_row(a, j, starts[2 * j], size, mut table)?
+    }
+    let paths: Vec<Vec<u64>> = []
+    for rank in order(a, table, width, size) {
+        if paths.len() == 512 { break }
+        let v = rank.vertex
+        let k = rank.bucket
+        let path: Vec<u64> = [v ^ 1]
+        while v >= 2 {
+            let i = table[v * size + k].start
+            if v % 2 == 0 { k -= shift(a.fr[v / 2] - a.fr[i], width) }
+            path.push(2 * i + v % 2)
+            v = 2 * i + 1 - v % 2
+        }
+        path.reverse()
+        paths.push(path)
+    }
+    paths
+}
+
+/// Re-score every eligible hint at full precision. Ties retain the first plan in bucket order.
+priv fn choose_hint(a: Ask, g: Graph, hints: [Vec<u64>]) -> Vec<u64> needs { Math } fails { Unsupported } {
+    let winner = Winner { path: [] }
+    for path in hints {
+        let count: u64 = 0
+        let over: u64 = 0
+        let score = Score {}
+        for k in 1..path.len() {
+            let v = path[k - 1]
+            let e = edge(a, v / 2, path[k] / 2, v % 2 == 0)
+            count += e.frames
+            over += e.excess
+            score = add(score, e.score)
+        }
+        if over != g.minimum || !rushes_kernels.masks.has(g.wanted, count) { continue }
+        score.spacing -= PULL * std.f64.abs(count.to_f64() - a.share * a.total.to_f64()) / a.fps
+        if wins(score, count, winner) { winner = Winner { score, frames: count, path: path.clone() } }
+    }
+    if !winner.path.is_empty() { return winner.path }
+    reachable_plan(a, g)?
+}
+
+/// When all hints missed, choose the nearest wanted total (smaller first), then the earliest best legal edges.
+priv fn reachable_plan(a: Ask, g: Graph) -> Vec<u64> fails { Unsupported } {
+    let target = a.share * a.total.to_f64()
+    let remaining: u64 = 0
+    let distance = std.f64.INFINITY
+    for k in 0..=a.total {
+        let d = std.f64.abs(k.to_f64() - target)
+        if d < distance && rushes_kernels.masks.has(g.wanted, k) {
+            remaining = k
+            distance = d
+        }
+    }
+    let v: u64 = 0
+    if !rushes_kernels.masks.has(g.reach[0], remaining)
+        || (a.gain[a.pins.len()] <= 0 && rushes_kernels.masks.has(g.reach[1], remaining)) { v = 1 }
+    let path: Vec<u64> = [v]
+    while v < g.edges.len() - 2 {
+        let top = DEAD.cue
+        let next = v
+        let used: u64 = 0
+        for e in g.edges[v] {
+            if e.frames <= remaining && e.score.cue > top && rushes_kernels.masks.has(g.reach[e.to], remaining - e.frames) {
+                top = e.score.cue
+                next = e.to
+                used = e.frames
+            }
+        }
+        if next == v { fail Unsupported {} }
+        remaining -= used
+        v = next
+        path.push(v)
+    }
+    path
+}

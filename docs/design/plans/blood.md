@@ -66,7 +66,10 @@ does not change together with what it checks.
 - [ ] The other word functions: `join_words`, the rest of `timeline.py`, which reads the edit's rows, and `clip_time.py`, which
       reads words
 - [ ] Caption text and files
-- [ ] Trims and layout
+- [x] Automatic layout (`layout_auto` in `layout.py`). One call searches the prepared units and retries with fewer pins
+      when needed. Above the work budget it checks the bucketed plans against the exact overrun and share. Python answers
+      when the array fourth power could change the screen choice or the stored score
+- [ ] Trims and the rest of layout, including scoring the units and writing the timeline
 - [ ] Cut and retake planning
 - [ ] Schemas and profiles
 

@@ -1,0 +1,187 @@
+/// Exact cue then spacing search in rushes.layout._best_lane.
+namespace rushes_kernels.layout
+
+struct Winner { score: Score = DEAD, frames: u64 = 0, path: Vec<u64> }
+
+priv fn local(e: Edge, pull: f64) -> Score {
+    Score { cue: e.score.cue, spacing: e.score.spacing + pull * e.frames.to_f64() }
+}
+
+struct Bound { lam: f64, best: Vec<Score> }
+
+/// Ties in crossing_bound propagate the largest frame count. Its path independently takes the first best edge.
+priv fn suffix(g: Graph, pull: f64, lam: f64, mut frames: [u64], mut next: [u64]) -> Bound {
+    let size = g.edges.len()
+    let best = Vec.filled(size, DEAD)
+    best[size - 1] = Score {}
+    best[size - 2] = Score {}
+    for k in 0..size - 2 {
+        let v = size - 3 - k
+        if g.reach[v].is_empty() { continue }
+        for e in g.edges[v] {
+            let score = add(local(e, pull + lam), best[e.to])
+            let count = e.frames + frames[e.to]
+            if score > best[v] {
+                best[v] = score
+                frames[v] = count
+                next[v] = e.to
+            } else if score == best[v] && count > frames[v] {
+                frames[v] = count
+            }
+        }
+    }
+    Bound { lam, best }
+}
+
+priv fn wins(score: Score, count: u64, w: Winner) -> bool {
+    score > w.score || (score == w.score && count < w.frames)
+}
+
+priv fn improves(score: Score, count: u64, w: Winner) -> bool {
+    better(score, w.score) || (!better(w.score, score) && count < w.frames)
+}
+
+priv fn bounds(g: Graph, wanted: [u64], pull: f64, goal: u64, mut winner: Winner) -> Vec<Bound> {
+    let tables: Vec<Bound> = []
+    let frames: Vec<u64> = Vec.filled(g.edges.len(), 0)
+    let next: Vec<u64> = Vec.filled(g.edges.len(), 0)
+    for lam in [0.0f64, -0.128, -0.064, -0.032, -0.016, -0.008, -0.004, -0.002, -0.001,
+                0.001, 0.002, 0.004, 0.008, 0.016, 0.032, 0.064, 0.128] {
+        tables.push(suffix(g, pull, lam, mut frames, mut next))
+    }
+    let low = -0.5
+    let high = 0.5
+    for _ in 0..20 {
+        let lam = (low + high) / 2.0
+        let b = suffix(g, pull, lam, mut frames, mut next)
+        let v: u64 = 0
+        if b.best[1] > b.best[0] || (b.best[1] == b.best[0] && frames[1] >= frames[0]) { v = 1 }
+        let count = frames[v]
+        let score = Score { cue: b.best[v].cue, spacing: b.best[v].spacing - lam * count.to_f64() }
+        if rushes_kernels.masks.has(wanted, count) && wins(score, count, winner) {
+            let path: Vec<u64> = [v]
+            while v < g.edges.len() - 2 {
+                v = next[v]
+                path.push(v)
+            }
+            winner = Winner { score, frames: count, path }
+        }
+        if count < goal { low = lam } else { high = lam }
+        tables.push(b)
+    }
+    tables
+}
+
+/// Best suffix at each step among edges that can still reach a wanted total.
+priv fn greedy(g: Graph, wanted: [u64], pull: f64, best: [Score], mut winner: Winner) {
+    let v: u64 = 0
+    if rushes_kernels.masks.span(g.reach[0], wanted, 0).is_none()
+        || (best[1] >= best[0] && rushes_kernels.masks.span(g.reach[1], wanted, 0).is_some()) { v = 1 }
+    let path: Vec<u64> = [v]
+    let score = Score {}
+    let count: u64 = 0
+    while v < g.edges.len() - 2 {
+        let top = DEAD
+        let chosen: u64 = 0
+        for k in 0..g.edges[v].len() {
+            let e = g.edges[v][k]
+            let s = add(local(e, pull), best[e.to])
+            if s > top && rushes_kernels.masks.span(g.reach[e.to], wanted, count + e.frames).is_some() {
+                top = s
+                chosen = k
+            }
+        }
+        if top == DEAD { return }
+        let e = g.edges[v][chosen]
+        score = add(score, local(e, pull))
+        count += e.frames
+        v = e.to
+        path.push(v)
+    }
+    if improves(score, count, winner) { winner = Winner { score, frames: count, path } }
+}
+
+@derive(Copy)
+struct Node { parent: u64, vertex: u64, frames: u64, score: Score }
+
+/// The heap is greatest first. For equal upper bounds the earlier insertion wins.
+@derive(Copy, Ord)
+struct Entry { upper: Score, reverse_index: u64 }
+
+struct Search {
+    nodes: Vec<Node>, queue: std.BinaryHeap<Entry>, seen: Map<u64, Score>,
+    tables: Vec<Bound>, winner: Winner,
+}
+
+/// A frame count is at most 4,000,000.
+priv fn key(node: Node) -> u64 { (node.vertex << 32) | node.frames }
+
+priv fn push(mut s: Search, g: Graph, wanted: [u64], node: Node) fails { Unsupported } {
+    let v = node.vertex
+    let .Some(range) = rushes_kernels.masks.span(g.reach[v], wanted, node.frames) else { return }
+    let upper = add(node.score, s.tables[0].best[v])
+    for k in 1..s.tables.len() {
+        let b = s.tables[k]
+        let remaining = if b.lam > 0.0 { range.0 } else { range.1 }
+        let score = add(node.score, b.best[v])
+        score.spacing -= b.lam * remaining.to_f64()
+        if score < upper { upper = score }
+    }
+    if !better(upper, s.winner.score) || !better(node.score, s.seen.get(key(node)) ?? DEAD) { return }
+    if s.nodes.len() >= 2000000 { fail Unsupported {} }
+    s.seen.insert(key(node), node.score)
+    s.queue.push(Entry { upper, reverse_index: std.u64.MAX - s.nodes.len() })
+    s.nodes.push(node)
+}
+
+priv fn lane(g: Graph, a: Ask, wanted: [u64], sign: f64) -> Winner fails { Unsupported } {
+    let winner = Winner { path: [] }
+    let .Some(range) = rushes_kernels.masks.span(wanted, wanted, 0) else { return winner }
+    let pull = sign * PULL / a.fps
+    let tables = bounds(g, wanted, pull, (range.0 + range.1) / 2, mut winner)
+    greedy(g, wanted, pull, tables[0].best, mut winner)
+    let s = Search { nodes: [], queue: std.BinaryHeap.new(), seen: Map.new(), tables, winner }
+    for v in 0..2 {
+        push(mut s, g, wanted, Node { parent: std.u64.MAX, vertex: v, frames: 0, score: Score {} })?
+    }
+    while s.queue.pop() is .Some(entry) {
+        if !better(entry.upper, s.winner.score) { break }
+        let index = std.u64.MAX - entry.reverse_index
+        let node = s.nodes[index]
+        if better(s.seen.get(key(node)) ?? DEAD, node.score) { continue }
+        if node.vertex >= g.edges.len() - 2 {
+            if improves(node.score, node.frames, s.winner) {
+                let path: Vec<u64> = []
+                let p = index
+                while p != std.u64.MAX {
+                    path.push(s.nodes[p].vertex)
+                    p = s.nodes[p].parent
+                }
+                path.reverse()
+                s.winner = Winner { score: node.score, frames: node.frames, path }
+            }
+            continue
+        }
+        for e in g.edges[node.vertex] {
+            let score = add(node.score, local(e, pull))
+            push(mut s, g, wanted, Node { parent: index, vertex: e.to, frames: node.frames + e.frames, score })?
+        }
+    }
+    s.winner.score.spacing += -sign * PULL * a.share * a.total.to_f64() / a.fps
+    s.winner
+}
+
+/// On either side of the target, the share pull is linear in the number of face frames.
+priv fn exact(g: Graph, a: Ask) -> Vec<u64> fails { Unsupported } {
+    let pivot = std.f64.floor(a.share * a.total.to_f64() + EPS).to_u64()
+    let lower = g.wanted.clone()
+    let upper = g.wanted.clone()
+    for i in 0..lower.len() {
+        let mask = std.u64.mask_below((pivot + 1).saturating_sub(64 * i))
+        lower[i] &= mask
+        upper[i] ^= lower[i]
+    }
+    let left = lane(g, a, lower, 1.0)?
+    let right = lane(g, a, upper, -1.0)?
+    if wins(right.score, right.frames, left) { right.path } else { left.path }
+}

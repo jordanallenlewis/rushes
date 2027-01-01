@@ -1,0 +1,34 @@
+namespace rushes_kernels.layout
+
+test "keep the opening pin if the full set cannot fit" {
+    provide { Math } {
+        let got = solve("[1,3,1000,false,[1,1,2,4,1,1,0.5,0],[[0,1,0,false,true],[1,2,1,false,true],[2,3,0,false,false]]]")?
+        assert got.to_str()? == "[[[0,1,0],[1,3,1]],[true,false,false],true]"
+    }
+}
+
+test "release the opening pin last" {
+    provide { Math } {
+        let got = solve("[1,3,1000,false,[1,1,0,4,1,1,0.5,0],[[0,2,0,false,true],[2,3,1,false,false]]]")?
+        assert got.to_str()? == "[[[0,1,1],[1,2,0]],[false,false],true]"
+    }
+}
+
+test "a face bucket rounds a half to even" {
+    assert shift(1, 2) == 0 && shift(3, 2) == 2 && shift(5, 2) == 2
+}
+
+test "bucket ranks prefer a smaller overrun, then band distance, cue, spacing and the earlier bucket" {
+    let a = read("[1,6,6,false,[1,1,1,1,1,1,0.5,0.34],[[0,6,0,false,false]]]")?
+    let table = Vec.filled(32, Cell {})
+    for k in 0..7 { table[16 + k] = Cell { over: 0 } }
+    table[16].over = 1
+    table[17].even = -1.0
+    table[20].cue = 1
+    table[27] = Cell { over: 0 }
+    let ranks = order(a, table, 1, 8)
+    let buckets: Vec<u64> = []
+    for r in ranks { buckets.push(r.bucket) }
+    assert buckets == [4u64, 3, 2, 5, 1, 6, 0]
+    assert ranks[1].vertex == 3 // same score for both final layouts, so screen
+}

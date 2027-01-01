@@ -1,8 +1,7 @@
 # Blood kernels and engines
 
 Parts of Rushes written in [Blood](https://github.com/anomalyco/blood), built as a C library that Python loads: array
-maths, and decisions such as where a clip and its words land on the output. The decisions are written and compared, but
-no step calls them yet.
+maths and automatic layout. The time and word functions are written and compared, but no step calls those yet.
 Python keeps its own version of everything here, and is what runs unless you ask for the library. The decision is in
 [ADR 0029](../docs/design/adr/0029-blood-behind-a-switch.md), the order of work in
 [the plan](../docs/design/plans/blood.md).
@@ -52,6 +51,10 @@ to another Clang.
 | `kernels/bokeh.blood` | Masked luma ranges, the soft edge of the YUV composite and counts of bad and clipped pixels |
 | `kernels/warp.blood` | A layer moved with the face |
 | `kernels/strands.blood` | Which thin strands the picture supports and the box holding the rest |
+| `kernels/layout.blood` | Automatic layout, minimum screen overrun, reachable face times and pin retries |
+| `kernels/layout_exact.blood` | Cue and spacing search within the work budget |
+| `kernels/layout_coarse.blood` | Bucketed plans above the budget and their checks against the first two ranks |
+| `kernels/fields.blood`, `kernels/masks.blood` | Reading fields of JSON arrays and sets of frame counts |
 | `kernels/timeline.blood` | Clips on the output, take time to output time, and the words on them |
 | `kernels/sentences.blood` | Words to sentences: full stops, long pauses, hesitations and the space between two words |
 | `kernels/letters.blood` | Which characters are letters, spaces and marks, and their small form, as Python has them |
@@ -107,6 +110,17 @@ across the border. Numbers cross as the shortest decimal that reads back as the 
 Blood's Unicode is newer than any Python's. `kernels/letters.blood` names every character that came after Unicode 14
 (Python 3.11), and text that has one is left to Python. A test compares all other characters, so an upgrade of Blood that
 reads one of them otherwise fails there.
+
+### Automatic layout
+
+`layout_auto` takes the scored units in frame order. It returns segment boundaries and kinds, the pins still in force
+and whether it dropped any. Python keeps the words, reasons, warnings and output files.
+
+The exact search uses the system `pow` for the same scalar powers as NumPy. Above the work budget, NumPy can compute
+an array's fourth powers slightly differently. The library checks a range around each fourth power before comparing
+screen scores and storing the winner as a 32-bit float. If either choice is uncertain, it returns 3 for the whole
+layout. The same applies outside its size limits, including 4,096 units, 4,000,000 frames and the separate limits
+on the graph, masks and queued paths in `kernels/layout*.blood`.
 
 ## Move a decision
 

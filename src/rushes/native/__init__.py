@@ -5,7 +5,7 @@ runs both, returns Python's answer and notes the largest difference (``differenc
 (for tests). ``RUSHES_NATIVE_LIB`` is the path of the library that ``blood/build.sh`` makes.
 
 Text and JSON cross as UTF-8 bytes: Python hands over the input and a buffer for the answer (``text``). Functions whose
-answers are the same as Python's to the last bit are in ``rushes.native.exact``; no step calls those yet.
+answers are the same as Python's to the last bit are in ``rushes.native.exact``.
 
 The library works only on data Rushes has already decoded. Files are never handed to it: Blood's own checks for memory
 errors still have known gaps, and the library runs inside the Rushes process.
@@ -78,7 +78,7 @@ __all__ = [
     "yuv_to_rgb",
 ]
 
-ABI = 14  # rushes_abi() in blood/kernels/abi.blood
+ABI = 16  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 DONE, SMALL, PYTHON, NONE = 1, 2, 3, 4  # what a call returns (blood/kernels/text.blood); 0 is a trap
 log = logging.getLogger(__name__)
@@ -92,7 +92,7 @@ _F32 = ctypes.POINTER(ctypes.c_float)
 _F64 = ctypes.POINTER(ctypes.c_double)
 _I64 = ctypes.POINTER(ctypes.c_int64)
 _N = ctypes.c_size_t
-_TEXT = ("words_in_pieces", "sentences")  # bytes in, bytes out
+_TEXT = ("words_in_pieces", "sentences", "layout_auto")  # bytes in, bytes out
 
 
 def mode() -> str:

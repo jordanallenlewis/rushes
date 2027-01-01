@@ -2,5 +2,5 @@
 Package {
     name: "rushes_kernels"
     version: "0.1.0"
-    ffi: Ffi { symbols: ["rushes_*"] }
+    ffi: Ffi { symbols: ["rushes_*", "pow"] }
 }

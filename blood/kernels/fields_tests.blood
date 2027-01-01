@@ -1,0 +1,19 @@
+namespace rushes_kernels.fields
+
+priv fn pair(s: str) -> bool fails { std.json.Bad } {
+    let p = std.json.Pull.new(s)
+    p.enter_array()?
+    array(mut p)?
+    let a = integer(mut p)?
+    let b = flag(mut p)?
+    end(mut p)?
+    end(mut p)?
+    p.at_end() && a == -1 && b
+}
+
+test "an array has exactly the requested fields" {
+    assert pair("[[-1,true]]")?
+    for s in ["[[-1]]", "[[-1,true,2]]", "[[-1.0,true]]", "[[-1,1]]", "[[-1,true]] 1"] {
+        assert !(pair(s) ?? false)
+    }
+}

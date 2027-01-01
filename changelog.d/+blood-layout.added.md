@@ -1,0 +1,1 @@
+- Automatic layout can use the optional Blood library for the search and pin retries. Rebuild the library after updating. Python remains the default.
