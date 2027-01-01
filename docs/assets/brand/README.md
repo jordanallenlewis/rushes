@@ -23,7 +23,7 @@ lowercase lettering. Use these files as they are. After a change to `rushes-word
 | `cloud-favicon.svg`, `cloud-favicon-32.png`, `cloud-apple-touch-icon-180.png`, `cloud-icon-512-dark.png` | The same icons for Rushes Cloud |
 | `icon-mac.svg` | The app icon for a Mac: a rounded tile with room around it, because macOS draws the file as it is |
 | `github-avatar-500.png` | Square avatar for the project's accounts |
-| `og-image-1200x630.png` | Link preview image: the `r` with its ring above a black hole, what Rushes is, and the name. The same picture as on rushes.cloud, drawn in code |
+| `og-image-1200x630.png` | Link preview image: the name, what Rushes is, and the black hole from rushes.cloud, drawn in code |
 | `social-preview.png` | 1280x640 GitHub social preview (same picture as the og image, cropped to GitHub's size). GitHub's API cannot set it: upload it by hand under Settings, General, Social preview. |
 
 ## Usage rules

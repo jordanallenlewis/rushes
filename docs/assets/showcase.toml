@@ -5,9 +5,9 @@
 
 [example.readme_hero]
 what = "The README banner: film clips circle a black hole, then the name and what it is"
-rev = 8
+rev = 9
 file = "docs/assets/readme/banner.webp"
-spokes = { "README.md" = 8 }
+spokes = { "README.md" = 9 }
 
 [example.readme_before_after]
 what = "The same sentence before and after the cuts, side by side"
@@ -23,9 +23,9 @@ spokes = { "README.md" = 1, "docs/how-to/gui.md" = 1, "docs/how-to/reproduce-exa
 
 [example.social_card]
 what = "The link preview card of the repository. The website has a card of its own"
-rev = 4
+rev = 5
 file = "docs/assets/brand/og-image-1200x630.png"
-spokes = { "docs/assets/brand/README.md" = 4 }
+spokes = { "docs/assets/brand/README.md" = 5 }
 
 [example.edited_video]
 what = "The full edit of the public NASA interview"
