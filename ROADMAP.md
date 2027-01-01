@@ -582,6 +582,14 @@ The 1.0 contract is met, launch assets are ready and the project is announced.
 - [ ] [#688](https://github.com/jordanallenlewis/rushes/issues/688) site: 'See it' package showcase from one passing run, media hosted outside git (P2)
 - [ ] [#54](https://github.com/jordanallenlewis/rushes/issues/54) Launch assets: repo card and README hero (P3)
 
+### Later: Move to Blood
+
+0 of 1 done
+
+Rushes moves to the Blood language step by step, behind a switch that is off by default. Order of work: docs/design/plans/blood.md. No due date.
+
+- [ ] [#1357](https://github.com/jordanallenlewis/rushes/issues/1357) Move Rushes to Blood, behind a switch (P1) (in progress)
+
 ### No milestone yet
 
 - [ ] [#370](https://github.com/jordanallenlewis/rushes/issues/370) render: window writes one frame short of the plan on a variable-frame-rate source ("wrote 883 frames, the plan needs 884") (P1)
@@ -631,6 +639,7 @@ The 1.0 contract is met, launch assets are ready and the project is announced.
 - [ ] [#1242](https://github.com/jordanallenlewis/rushes/issues/1242) A supplied word file with a word that ends before it starts is only noticed at the Shorts step
 - [ ] [#1261](https://github.com/jordanallenlewis/rushes/issues/1261) Starting an edit can hold up the studio, and Co-pilot from the command line lets go of the project between its phases
 - [ ] [#1263](https://github.com/jordanallenlewis/rushes/issues/1263) Single black frames at the end of loud moments and words
+- [ ] [#1350](https://github.com/jordanallenlewis/rushes/issues/1350) Render only the seconds a change touches
 
 <!-- roadmap:end -->
 
