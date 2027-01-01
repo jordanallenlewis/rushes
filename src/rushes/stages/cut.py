@@ -26,6 +26,7 @@ Invariants:
 - A filler cut keeps the word that leads into it. Test: tests/test_outdoor_cuts.py::test_so_still_leads_into_we_across_a_removed_filler
 - The letters and sound can rule out a written filler. Test: tests/test_align.py::test_a_forced_um_cannot_overrule_the_letters
 - A sentence made of such words stays. Test: tests/test_outdoor_cuts.py::test_a_word_written_as_a_filler_sentence_stays
+- A hesitation right after a word plays whole or not at all. Test: tests/test_dialogue_joins.py::test_a_hesitation_right_after_a_word_plays_whole_or_not_at_all
 - A quiet gap between words is one pause. Test: tests/test_outdoor_cuts.py::test_a_silent_mark_cannot_hide_a_long_pause
 - List a cut sentence's words that a lead or tail still holds, so no caption writes them. Test: tests/test_tail_fillers.py::test_a_filler_with_no_room_before_it_is_heard_but_not_written
 - A tightened pause keeps no more than its limit, whatever the rolls add up to. Test: tests/test_pause_limit.py::test_no_setting_leaves_a_pause_the_validator_refuses
@@ -786,6 +787,29 @@ def _voice_after(env: np.ndarray, t: float, until: float, thr: float) -> float:
     return round((i0 + int(hot[0])) * edgelib.HOP, 4) if len(hot) else t
 
 
+def _pause_before_sound(env: np.ndarray, a: float, b: float, thr: float) -> tuple[float, float] | None:
+    """The quiet stretch around the deepest frame in ``[a, b]`` that a sound (over ``thr``) still follows there. None
+    without one: quiet at the end comes after the sound, so it says nothing about where that sound starts."""
+    i0, i1 = max(0, math.ceil(a / edgelib.HOP)), min(len(env), math.floor(b / edgelib.HOP) + 1)
+    hot = i0 + np.flatnonzero(env[i0:i1] > thr)
+    if not len(hot) or (v := trimlib.valley(env, edgelib.HOP, a, hot[-1] * edgelib.HOP, thr)) is None:
+        return None
+    k = round(v / edgelib.HOP)
+    start = max(hot[hot < k], default=i0 - 1) + 1
+    return round(start * edgelib.HOP, 4), round(hot[hot > k][0] * edgelib.HOP, 4)
+
+
+def _still_heard(w: dict, spans: list[tuple[float, float]], pause: tuple[float, float] | None = None) -> bool:
+    """Whether half or more of removed word ``w`` lies inside ``spans``, beyond ``rushes.trims.removed_slack`` (two frames,
+    at most a quarter of the word). ``pause``: quiet measured inside its written time, which is no part of the word."""
+    t0, t1 = trimlib.sound_span(w)
+    q0, q1 = pause or (t1, t1)
+    parts = [(a, b) for a, b in ((t0, min(q0, t1)), (max(q1, t0), t1)) if b > a]
+    d = sum(b - a for a, b in parts)
+    inside = sum(max(0.0, min(b, z) - max(a, y)) for a, b in parts for y, z in spans)
+    return d > 0 and inside - trimlib.removed_slack(d) >= 0.5 * d
+
+
 def protect_joins(
     pieces: list[dict],
     words: list[dict],
@@ -800,6 +824,7 @@ def protect_joins(
     notes: list[dict] | None = None,
     releases: dict[int, float] | None = None,
     silent: set[int] | frozenset[int] = frozenset(),
+    pauses: dict[int, tuple[float, float]] | None = None,
 ) -> None:
     """Choose quiet source frames after the release. Never borrow time from discarded speech.
 
@@ -815,6 +840,7 @@ def protect_joins(
     has already sunk into the background (``rushes.trims.refine``); there the floor is that instant when it is sooner.
     Where there is room, a tail ends before the letters of a discarded filler as well as before its measured sound, and a
     lead starts after that sound (#894); a release or an onset is never shortened for it.
+    ``pauses`` collects, by word index, the pause inside the written time of a hesitation cut at that pause (``validate``).
     Each fallback, and a release shorter than the one measured, leaves a note (``kind: "release"``)."""
     floor = edgelib.speech_relative_floor(env)
 
@@ -856,18 +882,21 @@ def protect_joins(
             and not (len(suffix) == 1 and trimlib.norm(suffix[0]["w"]) == "so" and edgelib.SENTENCE_END.search(suffix[0]["w"]))
             and not any(w["i"] in protected for w in suffix)
         ):
-            on = suffix[0]["t0"]
+            on, pause = suffix[0]["t0"], None
             if i and on - left[i - 1]["t1"] < trimlib.TAIL + 1 / fps:
                 # The aligner can butt a hesitation onto the kept word ("direction." 36.40-36.80, "Uh," 36.80-37.46)
                 # while the audio has a pause inside the hesitation's own span: its sound starts after that quiet.
-                v = trimlib.valley(env, edgelib.HOP, left[i - 1]["t1"] + trimlib.TAIL, suffix[0]["t1"], floor + edgelib.VOICED_DB)
-                if v is not None:
-                    on = _voice_after(env, v, suffix[0]["t1"], floor + edgelib.VOICED_DB)
+                # Quiet that only follows its sound is no place to cut: all of the hesitation would play (#1371).
+                pause = _pause_before_sound(env, left[i - 1]["t1"] + trimlib.TAIL, suffix[0]["t1"], floor + edgelib.VOICED_DB)
+                if pause is not None and not _still_heard(suffix[0], [(0.0, pause[1])], pause):
+                    on = pause[1]
             if not i or on - left[i - 1]["t1"] < trimlib.TAIL + 1 / fps:
                 # Continuous speech: keeping the hesitation is safer than cutting into the preceding word.
                 untrim(suffix, left[i - 1] if i else suffix[0], suffix[0]["t0"])
             else:
                 removed.update(w["i"] for w in suffix)
+                if pause is not None and pauses is not None:
+                    pauses[suffix[0]["i"]] = pause
                 left = left[:i]
                 # The suffix's sound can start well before its aligned letter onset (an unwritten "uh" run into "and"):
                 # the piece ends before that sound, at the quiet frame between it and the kept word, never inside it.
@@ -1162,8 +1191,8 @@ def validate(
     by_hand: set[int] | None = None,
 ) -> tuple[list[str], list[str]]:
     """``removed``: indices of words a word-level trim takes out of a kept sentence: none may lie half or more inside
-    the pieces, beyond ``rushes.trims.removed_slack`` (two frames, at most a quarter of the word). ``by_hand``: the ones a
-    person took out: their cut is placed by the sound (``rushes.word_cuts``), so their written times say nothing."""
+    the pieces (``_still_heard``; ``E["pauses"]``: the pause ``protect_joins`` measured inside such a word). ``by_hand``:
+    the ones a person took out: their cut is placed by the sound (``rushes.word_cuts``), so their written times say nothing."""
     removed = removed or set()
     rej, warn = [], []
     if details is None:
@@ -1177,13 +1206,10 @@ def validate(
     if short:
         rej.append("stutter: a piece shorter than 120 ms")
         details.append(f"A clip at {mmss(short['src0'])} is too short to play smoothly.")
-    silent = E.get("silent", set())
+    silent, pauses, spans = E.get("silent", set()), E.get("pauses", {}), [(p["src0"], p["src1"]) for p in pieces]
     for i in sorted(removed - (by_hand or set()) - silent):
         w = words[i]
-        t0, t1 = trimlib.sound_span(w)
-        d = t1 - t0
-        inside = sum(max(0.0, min(p["src1"], t1) - max(p["src0"], t0)) for p in pieces)
-        if d > 0 and inside - trimlib.removed_slack(d) >= 0.5 * d:
+        if _still_heard(w, spans, pauses.get(i)):
             rej.append(f"removed word '{w['w']}' at {w['t0']:.2f}s is at least half inside the pieces")
             details.append(f"Part of the word '{w['w']}' at {mmss(w['t0'])} would still be audible.")
             break
@@ -2517,7 +2543,10 @@ def build_edl(
         gap = min(0.15, float(ctx.p("cut.min_gap", 0.2)))
         short_breaths: list[dict] = []
         over = {t["w0"]: t["release"] for t in found if t["action"] == "cut" and "release" in t}
-        protect_joins(pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes, short_breaths, over, silent)
+        protect_joins(
+            pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes, short_breaths, over, silent,
+            E.setdefault("pauses", {}),
+        )  # fmt: skip
         tighten_joins(pieces, words, kept, sent_of, removed, env, ing["fps"], E)
         playing = {i for i, sid in sent_of.items() if sid in kept and i not in removed}
         single_words.hold_min_piece(pieces, words, playing, env, ing["fps"], E["min_piece"], scenes)

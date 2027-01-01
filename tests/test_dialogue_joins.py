@@ -16,7 +16,7 @@ from rushes.audio.soundscape import accent_peak, mix_sfx
 from rushes.pipeline import Ctx
 from rushes.profiles import load
 from rushes.stages.audio import splice_pcm
-from rushes.stages.cut import _word_conflicts, build_edl, protect_joins, tighten_joins
+from rushes.stages.cut import _word_conflicts, build_edl, protect_joins, tighten_joins, validate
 from rushes.stages.qa import QARun, accent_offset, delivery_audio_gates, dialogue_change, word_end_drops
 from rushes.stages.render import fill_tail
 from rushes.stages.transcribe import sentences_from_words
@@ -491,10 +491,44 @@ def test_a_hesitation_the_aligner_glued_to_the_kept_word_is_cut_at_its_own_pause
     ]
     env = _env(300, [(0.4, 0.62, -22), (0.66, 0.94, -35), (1.3, 1.66, -24), (1.68, 1.78, -24), (2.0, 2.4, -24)])
     pieces = [dict(src0=0.0, src1=1.6667), dict(src0=1.9667, src1=3.0)]
-    removed = {2, 3}
-    protect_joins(pieces, words, {0, 1}, {0: 0, 1: 1, 2: 1, 3: 1, 4: 1, 5: 1}, removed, set(), env, 30, 0.15)
+    removed, pauses = {2, 3}, {}
+    protect_joins(pieces, words, {0, 1}, {0: 0, 1: 1, 2: 1, 3: 1, 4: 1, 5: 1}, removed, set(), env, 30, 0.15, pauses=pauses)
     assert {1, 2, 3} <= removed
     assert 0.8 + trims.TAIL <= pieces[0]["src1"] <= 1.3  # the release kept, the "uh" sound (1.30 on) left out
+    # The validator knows that only the pause in the word's written time plays (#1371), and still hears its sound.
+    sents = [dict(id=0, w0=0, w1=0), dict(id=1, w0=1, w1=5)]
+    E = dict(max_pause=1.2, max_cuts_per_min=60, frame=1 / 30, pauses=pauses)
+    assert validate(pieces, words, {0, 1}, sents, E, removed)[0] == []
+    pieces[0]["src1"] = 1.45
+    assert "removed word 'Uh,'" in validate(pieces, words, {0, 1}, sents, E, removed)[0][0]
+
+
+@pytest.mark.parametrize("um", ["um", "um..."])
+@pytest.mark.parametrize(
+    ("sound", "stays"),
+    [
+        ([(2.0, 2.3)], True),  # it runs on from "right,", and only quiet follows: the quiet is no place to cut (#1371)
+        ([(2.0, 2.52)], True),
+        ([(2.0, 2.3), (2.6, 2.63)], True),  # a short noise after it does not make that quiet its pause
+        ([(2.45, 2.64)], False),  # quiet first: cut at that pause
+        ([(2.3, 2.64)], False),
+    ],
+)
+def test_a_hesitation_right_after_a_word_plays_whole_or_not_at_all(tmp_path, um, sound, stays):
+    spec = [
+        ("Yes,", 0.5, 0.7),
+        ("that", 0.72, 0.9),
+        ("is", 0.92, 1.1),
+        ("all", 1.12, 1.4),
+        ("right,", 1.42, 2.0),
+        (um, 2.02, 2.64),
+    ]
+    spec += [(w, 5 + k / 4, 5.2 + k / 4) for k, w in enumerate("A lot of people ask.".split())]
+    edl = build_edl(_cut_ctx(tmp_path, spec, [(0.5, 2.0), *sound, (5.0, 6.2)], 7.5, aligned=False))
+    assert edl["reject"] == [] and edl["kept_sentences"] == [0, 1]
+    assert edl.get("trimmed_words", []) == ([] if stays else [5])
+    end = edl["pieces"][0]["src1"]
+    assert end >= sound[0][1] if stays else 2.0 + trims.TAIL - 1e-3 <= end <= sound[0][0]
 
 
 def test_a_hesitation_glued_to_the_kept_word_with_no_pause_is_kept():
