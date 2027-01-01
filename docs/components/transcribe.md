@@ -30,7 +30,7 @@ CTranslate2 backend; CUDA float16 or CPU int8. The Python-only ASR path (no comp
 
 - **Tier:** core (flags: weights-separate, attribution)
 - **Licence:** MIT (onnx-asr); weights CC-BY-4.0
-- **Pinned:** `0.13.0`  **Update source:** `pypi:onnx-asr`
+- **Pinned:** `0.14.0`  **Update source:** `pypi:onnx-asr`
 - **Repo:** https://github.com/istupakov/onnx-asr  **Home:** https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
 - **Install:** `pip install onnx-asr[cpu,hub]`
 - **Used by:** transcribe  **Formats:** all  **Hardware:** cpu, cuda, rocm, apple
