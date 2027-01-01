@@ -2221,7 +2221,7 @@ components:
   licence_flags:
   - agpl
   licence_fit_for_core: plugin
-  pinned_version: "2.31.0"
+  pinned_version: "2.33.0"
   update_source:
     type: github
     id: gitroomhq/postiz-app
@@ -2760,7 +2760,7 @@ components:
   licence_flags:
   - telemetry
   licence_fit_for_core: core
-  pinned_version: "0.1.1691"
+  pinned_version: "0.1.1697"
   update_source:
     type: github
     id: Forward-Future/scarlet
