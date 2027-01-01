@@ -1,0 +1,80 @@
+/// All the kept pieces of one voice. Python plans handles, checks exclusions, finds clicks,
+/// supplies the original room tone and evaluates the trigonometric windows.
+namespace rushes_kernels.joins
+
+priv fn fits(start: i64, count: i64, n: u64) -> bool {
+    start >= 0 && count >= 0 && start.to_u64() <= n && count.to_u64() <= n - start.to_u64()
+}
+
+@inline
+priv fn ramp(i: u64, n: u64, up: bool) -> f32 {
+    let r = (i.to_f64() + 0.5) / n.to_f64()
+    (if up { r } else { 1.0 - r }).to_f32()
+}
+
+/// [start, end, ramp length] for each isolated transient, in output coordinates.
+priv fn repair(clicks: [i64], mut y: [f32]) -> bool {
+    if clicks.len() % 3 != 0 { return false }
+    for k in 0..clicks.len() / 3 {
+        let row = clicks[3 * k..3 * k + 3]
+        if row[0] < 0 || row[1] < row[0] || !fits(row[1], row[2], y.len()) || row[2] <= 0 || row[0] / 2 < row[2] { return false }
+        let n = row[2].to_u64()
+        let a = row[0].to_u64() - n
+        let b = row[1].to_u64() + n
+        for i in a..b {
+            let gain = if i < a + n { ramp(i - a, n, true) } else if i >= b - n { ramp(i - (b - n), n, false) } else { 1.0 }
+            let donor = y[a - n + (i - a) % n]
+            y[i] += (donor - y[i]) * gain
+        }
+    }
+    true
+}
+
+/// [start, count, up, inner] for each fade, in order of room tone use.
+priv fn fade(fades: [i64], room: [f32], mut y: [f32]) -> bool {
+    if fades.len() % 4 != 0 { return false }
+    let rp: u64 = 0
+    for k in 0..fades.len() / 4 {
+        let r = fades[4 * k..4 * k + 4]
+        if !fits(r[0], r[1], y.len()) { return false }
+        let n = r[1].to_u64()
+        for i in 0..n {
+            let g = ramp(i, n, r[2] != 0)
+            let j = r[0].to_u64() + i
+            y[j] *= g
+            if !room.is_empty() && r[3] != 0 {
+                y[j] += room[rp] * std.f32.sqrt(1.0 - g * g)
+                rp = (rp + 1) % room.len()
+            }
+        }
+    }
+    true
+}
+
+/// [source start, length, output length] includes any padding for a piece beyond the recording.
+/// [destination, first source, second source, count, window offset] uses adjacent cosine and sine arrays.
+pub fn splice(x: [f32], pieces: [i64], clicks: [i64], fades: [i64], room: [f32], joins: [i64], windows: [f64], mut y: [f32]) -> bool {
+    if pieces.len() % 3 != 0 || joins.len() % 5 != 0 || y.len() > 4294967296 { return false }
+    let pos: u64 = 0
+    for k in 0..pieces.len() / 3 {
+        let p = pieces[3 * k..3 * k + 3]
+        if !fits(p[0], p[1], x.len()) || p[2] < p[1] || p[2].to_u64() > y.len() - pos { return false }
+        let a = p[0].to_u64()
+        let n = p[1].to_u64()
+        for i in 0..n { y[pos + i] = x[a + i] }
+        for i in n..p[2].to_u64() { y[pos + i] = 0.0 }
+        pos += p[2].to_u64()
+    }
+    if pos != y.len() || !repair(clicks, mut y) || !fade(fades, room, mut y) { return false }
+    for k in 0..joins.len() / 5 {
+        let r = joins[5 * k..5 * k + 5]
+        if !fits(r[0], r[3], y.len()) || !fits(r[1], r[3], x.len()) || !fits(r[2], r[3], x.len()) { return false }
+        if !fits(r[4], 2 * r[3], windows.len()) { return false }
+        let n = r[3].to_u64()
+        for i in 0..n {
+            let w = r[4].to_u64() + i
+            y[r[0].to_u64() + i] = (x[r[1].to_u64() + i].to_f64() * windows[w] + x[r[2].to_u64() + i].to_f64() * windows[w + n]).to_f32()
+        }
+    }
+    true
+}

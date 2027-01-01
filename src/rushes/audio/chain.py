@@ -181,7 +181,31 @@ def _finite(x: np.ndarray, step: str, S: dict) -> np.ndarray:
 
 
 def _gain_curve(x: np.ndarray, g_db: np.ndarray, step: int) -> np.ndarray:
+    """Python reference for control-rate gain applied to a mono signal."""
     return (x * undb(to_samples(g_db, len(x), step))).astype(np.float32)
+
+
+def _split_gain(x: np.ndarray, band: np.ndarray, samples: np.ndarray) -> np.ndarray:
+    from ..native.audio import pick, split  # noqa: PLC0415
+
+    gain = undb(samples)
+    return pick("split", lambda: split(x, band, gain), lambda: (x - (1 - gain) * band).astype(np.float32))
+
+
+def _levels(env: np.ndarray, step: int) -> np.ndarray:
+    from ..native.audio import blocks, pick  # noqa: PLC0415
+
+    return pick("blocks", lambda: blocks(env, step), lambda: ctrl(env, step))
+
+
+def _envelope(req: np.ndarray, attack: float, release: float, n: int, step: int) -> np.ndarray:
+    from ..native.audio import pick, smooth  # noqa: PLC0415
+
+    return pick(
+        "envelope",
+        lambda: smooth(req, STEP_S, attack, release, n, step),
+        lambda: to_samples(ballistics(req, STEP_S, attack, release), n, step),
+    )
 
 
 def pause_floor(x: np.ndarray, sr: int, words: Words | None) -> float:
@@ -271,6 +295,12 @@ def _of(x: np.ndarray, where: np.ndarray | None) -> np.ndarray:
     return x if where is None else x[where]
 
 
+def _deplosive_python(le: np.ndarray, threshold: float, step: int, max_db: float) -> tuple[np.ndarray, np.ndarray]:
+    o = ctrl(le - threshold, step)
+    g = ballistics(-np.clip(o * 3, 0, max_db), STEP_S, 0.002, 0.08)
+    return g, to_samples(g, len(le), step)
+
+
 def deplosive(
     x: np.ndarray,
     sr: int,
@@ -287,9 +317,16 @@ def deplosive(
     step = step_of(sr)
     lf = band(x, sr, None, cutoff)
     le = rms_env_db(lf, round(0.005 * sr))
-    o = ctrl(le - (np.percentile(_of(le, where)[:: round(0.005 * sr)], 95) + over), step)
-    g = ballistics(-np.clip(o * 3, 0, max_db), STEP_S, 0.002, 0.08)
-    y = (x - (1 - undb(to_samples(g, len(x), step))) * lf).astype(np.float32)
+    from ..native.audio import curve, pick  # noqa: PLC0415
+
+    threshold = np.percentile(_of(le, where)[:: round(0.005 * sr)], 95) + over
+
+    g, samples = pick(
+        "deplosive",
+        lambda: curve("split", le, step, STEP_S, 0.002, 0.08, (3, max_db, threshold)),
+        lambda: _deplosive_python(le, threshold, step, max_db),
+    )
+    y = _split_gain(x, lf, samples)
     return y, {"events_ms": int((g < -1).sum() * STEP_S * 1000), "max_db": round(float(abs(g.min())), 1)}
 
 
@@ -337,6 +374,19 @@ def latency(x: np.ndarray, y: np.ndarray, sr: int, max_s: float = 30.0) -> int:
     return max(0, lag_samples(x, y, sr, max_lag=_MAX_LAG, max_s=max_s, both=False))
 
 
+def _expander_python(
+    level: np.ndarray, step: int, thr: float, ratio: float, range_db: float, k: int, hold: float, close_s: float, open_s: float
+) -> tuple[np.ndarray, np.ndarray]:
+    lc = ctrl(level, step)
+    lc = np.maximum.reduce([np.concatenate([lc[i:], np.full(i, lc[-1])]) for i in range(k + 1)])  # look-ahead
+    idx = np.arange(len(lc))
+    last = np.maximum.accumulate(np.where(lc >= thr, idx, -(10**9)))
+    held = (idx - last) <= round(hold / STEP_S)
+    g = np.where(held, 0.0, np.maximum(-range_db, (lc - thr) * (ratio - 1)))
+    g = np.minimum(ballistics(g, STEP_S, close_s, open_s), 0.0)
+    return g, to_samples(g, len(level), step)
+
+
 def expander(
     x: np.ndarray,
     sr: int,
@@ -357,15 +407,18 @@ def expander(
     floor = pause_floor(x, sr, words) if floor is None else floor
     i = integrated_loudness(x, sr)
     thr = float(np.clip(floor + 12, i - 30, i - 18))
-    lc = ctrl(rms_env_db(x, round(0.01 * sr)), step)
+    from ..native.audio import curve, pick  # noqa: PLC0415
+
+    level = rms_env_db(x, round(0.01 * sr))
     k = max(1, round(look / STEP_S))
-    lc = np.maximum.reduce([np.concatenate([lc[i:], np.full(i, lc[-1])]) for i in range(k + 1)])  # look-ahead
-    idx = np.arange(len(lc))
-    last = np.maximum.accumulate(np.where(lc >= thr, idx, -(10**9)))
-    held = (idx - last) <= round(hold / STEP_S)
-    g = np.where(held, 0.0, np.maximum(-range_db, (lc - thr) * (ratio - 1)))
-    g = np.minimum(ballistics(g, STEP_S, close_s, open_s), 0.0)
-    return _gain_curve(x, g, step), {
+
+    params = (thr, ratio - 1, range_db, k, round(hold / STEP_S))
+    g, samples = pick(
+        "expander",
+        lambda: curve("expander", level, step, STEP_S, close_s, open_s, params),
+        lambda: _expander_python(level, step, thr, ratio, range_db, k, hold, close_s, open_s),
+    )
+    return (x * undb(samples)).astype(np.float32), {
         "threshold_dbfs": round(thr, 1),
         "floor_dbfs": round(floor, 1),
         "max_db": round(float(-g.min()), 2),
@@ -392,6 +445,15 @@ def tonal(x: np.ndarray, sr: int) -> bool:
     return bool(p.size) and float(p.max()) >= TONAL_SHARE * (float(p.sum()) or 1e-30)
 
 
+def _breaths_python(events: list[tuple], atts: list[float], f: int, n: int, step: int) -> tuple[np.ndarray, np.ndarray]:
+    g = np.zeros(-(-n // step))
+    for (lo, s, e, hi), att in zip(events, atts, strict=True):
+        i = np.arange(lo, hi)
+        shape = np.clip(np.minimum.reduce([i - (s - f), (e - 1 + f) - i, i - lo, hi - 1 - i]) / f, 0.0, 1.0)
+        g[lo:hi] = np.minimum(g[lo:hi], -att * shape)
+    return g, to_samples(g, n, step)
+
+
 def breaths(x: np.ndarray, sr: int, words: Words | None, floor: float, cap_db: float) -> tuple[np.ndarray, dict]:
     """Breaths, mouth clicks and mic bumps in the word gaps lowered, not cut (rushes#565): every run of the 10 ms RMS
     more than ``BREATH_OVER`` dB over the room tone ``floor``, at least ``BREATH_GUARD`` s from any word, comes down to
@@ -402,10 +464,10 @@ def breaths(x: np.ndarray, sr: int, words: Words | None, floor: float, cap_db: f
     if not words:
         return x, {"skipped": "no word timings"}
     step = step_of(sr)
-    lc = ctrl(rms_env_db(x, round(0.01 * sr)), step)
+    lc = _levels(rms_env_db(x, round(0.01 * sr)), step)
     low = band(x, sr, None, BUMP_HZ)
     thr = floor + BREATH_OVER
-    g = np.zeros(len(lc))
+    events = []
     f = max(1, round(BREATH_FADE / STEP_S))
     merge = round(BREATH_MERGE / STEP_S)
     count = {"breath": 0, "click": 0, "bump": 0, "tonal": 0}
@@ -438,9 +500,7 @@ def breaths(x: np.ndarray, sr: int, words: Words | None, floor: float, cap_db: f
                 kind = "breath"
             count[kind] += 1
             atts.append(att)
-            i = np.arange(lo, hi)
-            shape = np.clip(np.minimum.reduce([i - (s - f), (e - 1 + f) - i, i - lo, hi - 1 - i]) / f, 0.0, 1.0)
-            g[lo:hi] = np.minimum(g[lo:hi], -att * shape)
+            events.append((lo, s, e, hi))
     rep = {
         "cap_db": float(cap_db),
         "threshold_dbfs": round(thr, 1),
@@ -452,7 +512,14 @@ def breaths(x: np.ndarray, sr: int, words: Words | None, floor: float, cap_db: f
         "removed_db": round(sum(atts), 1),
         "max_db": round(max(atts, default=0.0), 2),
     }
-    return (_gain_curve(x, g, step) if atts else x), rep
+    if not atts:
+        return x, rep
+    from ..native.audio import breath_curve, pick  # noqa: PLC0415
+
+    _, samples = pick(
+        "breaths", lambda: breath_curve(events, atts, f, len(x), step), lambda: _breaths_python(events, atts, f, len(x), step)
+    )
+    return (x * undb(samples)).astype(np.float32), rep
 
 
 def eq(x: np.ndarray, sr: int, bells: list) -> np.ndarray:
@@ -483,6 +550,15 @@ def sibilance_band(x: np.ndarray, sr: int) -> tuple[float, float]:
     return round(max(SIB_LOW, c / 1.35)), round(min(c * 1.35, nyq))
 
 
+def _deesser_python(
+    hb: np.ndarray, broad: np.ndarray, ref: float, over: float, rel: float, ratio: float, max_db: float, step: int
+) -> tuple[np.ndarray, np.ndarray]:
+    o = np.maximum(hb - (ref - over), hb - (broad + rel))
+    o = ctrl(np.where(hb > ref - 40, o, 0.0), step)
+    g = ballistics(-np.clip(o * (1 - 1 / ratio), 0, max_db), STEP_S, 0.001, 0.06)
+    return g, to_samples(g, len(hb), step)
+
+
 def deesser(
     x: np.ndarray,
     sr: int,
@@ -505,10 +581,17 @@ def deesser(
     w = round(0.01 * sr)
     ref = np.percentile(_of(rms_env_db(x, w), where)[::w], 90)
     hb = rms_env_db(hf, round(0.005 * sr))
-    o = np.maximum(hb - (ref - over), hb - (rms_env_db(x, round(0.005 * sr)) + rel))
-    o = ctrl(np.where(hb > ref - 40, o, 0.0), step)
-    g = ballistics(-np.clip(o * (1 - 1 / ratio), 0, max_db), STEP_S, 0.001, 0.06)
-    y = (x - (1 - undb(to_samples(g, len(x), step))) * hf).astype(np.float32)
+    from ..native.audio import curve, pick  # noqa: PLC0415
+
+    broad = rms_env_db(x, round(0.005 * sr))
+
+    params = (1 - 1 / ratio, max_db, ref - over, rel, ref - 40)
+    g, samples = pick(
+        "deesser",
+        lambda: curve("split", hb, step, STEP_S, 0.001, 0.06, params, broad),
+        lambda: _deesser_python(hb, broad, ref, over, rel, ratio, max_db, step),
+    )
+    y = _split_gain(x, hf, samples)
     return y, {
         "band": [int(lo), int(hi)],
         "ms_active": int((g < -1).sum() * STEP_S * 1000),
@@ -543,6 +626,29 @@ def _rate_limited_gain(target: np.ndarray, step_s: float) -> np.ndarray:
         state += float(np.clip(smooth - state, -max_step, max_step))
         out[i] = state
     return out
+
+
+def _speech_gain_python(
+    target: np.ndarray, times: np.ndarray, active: np.ndarray, sr: int, control_s: float, max_db: float
+) -> np.ndarray:
+    control = _rate_limited_gain(target, control_s)
+    duration = len(active) / sr
+    inside = times < duration
+    gain = np.interp(
+        np.arange(len(active)) / sr,
+        np.concatenate(([0.0], times[inside], [duration])),
+        np.concatenate(([0.0], control[inside], [0.0])),
+    )
+
+    # Anchor every phrase to 0 dB at both edges. The distance cap has exactly the same slope as the slew limiter, and
+    # gain is identically zero outside confirmed timed phrases.
+    edges = np.flatnonzero(np.diff(np.concatenate([[False], active, [False]]).astype(np.int8)))
+    gain[~active] = 0.0
+    for a, b in edges.reshape(-1, 2):
+        distance = np.minimum(np.arange(b - a), np.arange(b - a)[::-1]) / sr
+        cap = SPEECH_LEVEL_MAX_SLOPE * distance
+        gain[a:b] = np.sign(gain[a:b]) * np.minimum(np.abs(gain[a:b]), cap)
+    return np.clip(gain, -float(max_db), float(max_db))
 
 
 def speech_leveller(
@@ -598,25 +704,15 @@ def speech_leveller(
     active = _phrase_mask(len(x), sr, words)
     control_active = active[np.minimum((times * sr).astype(int), len(active) - 1)]
     target[~control_active] = 0.0
-    control = _rate_limited_gain(target, control_s)
-    duration = len(x) / sr
-    inside = times < duration
-    gain = np.interp(
-        np.arange(len(x)) / sr,
-        np.concatenate(([0.0], times[inside], [duration])),
-        np.concatenate(([0.0], control[inside], [0.0])),
+    from ..native.audio import pick, ride  # noqa: PLC0415
+
+    gain = pick(
+        "ride",
+        lambda: ride(
+            target, times, active, sr, control_s, SPEECH_LEVEL_ATTACK, SPEECH_LEVEL_RELEASE, SPEECH_LEVEL_MAX_SLOPE, max_db
+        ),
+        lambda: _speech_gain_python(target, times, active, sr, control_s, max_db),
     )
-
-    # Anchor every phrase to 0 dB at both edges. The distance cap has exactly the same slope as the slew limiter, and
-    # gain is identically zero outside confirmed timed phrases.
-    edges = np.flatnonzero(np.diff(np.concatenate([[False], active, [False]]).astype(np.int8)))
-    gain[~active] = 0.0
-    for a, b in edges.reshape(-1, 2):
-        distance = np.minimum(np.arange(b - a), np.arange(b - a)[::-1]) / sr
-        cap = SPEECH_LEVEL_MAX_SLOPE * distance
-        gain[a:b] = np.sign(gain[a:b]) * np.minimum(np.abs(gain[a:b]), cap)
-    gain = np.clip(gain, -float(max_db), float(max_db))
-
     y = x.astype(np.float32, copy=True)
     y[active] *= np.asarray(undb(gain[active]), dtype=np.float32)
     one_ms = max(1, round(0.001 * sr))
@@ -808,11 +904,10 @@ def parallel_compress(
         return x, {"mix": 0.0}
     step = step_of(sr)
     env = rms_env_db(x, round(0.005 * sr))
-    lvl = ctrl(env, step)
+    lvl = _levels(env, step)
     thr = float(np.percentile(lvl if where is None else env[where], 95)) - threshold_below
     req = minimum_filter1d(np.minimum(0.0, (lvl - thr) * (1 / ratio - 1)), 11, mode="nearest")  # 5 ms look-ahead
-    g = ballistics(req, STEP_S, 0.001, 0.12)
-    wet = _gain_curve(x, g, step)
+    wet = (x * undb(_envelope(req, 0.001, 0.12, len(x), step))).astype(np.float32)
     # matched to the dry loudness before mixing, so mix is a share, not a level change
     wet = wet * np.float32(np.sqrt((x.astype(np.float64) ** 2).mean() / max((wet.astype(np.float64) ** 2).mean(), 1e-24)))
     return ((x + mix * wet) / (1 + mix)).astype(np.float32), {"mix": float(mix), "threshold_dbfs": round(thr, 1)}
@@ -910,6 +1005,16 @@ def boom_match(
             lo = cut + 1
 
 
+def _leveler_python(
+    level: np.ndarray, step: int, threshold: float, ratio: float, knee: float, attack: float, release: float
+) -> tuple[np.ndarray, np.ndarray]:
+    lvl = ctrl(level, step)
+    o = lvl - threshold
+    k = (1 / ratio - 1) * np.where(o >= knee / 2, o, np.where(o > -knee / 2, (o + knee / 2) ** 2 / (2 * knee), 0.0))
+    g = ballistics(k, STEP_S, attack, release)
+    return g, to_samples(g, len(level), step)
+
+
 def leveler(
     x: np.ndarray,
     sr: int,
@@ -922,11 +1027,20 @@ def leveler(
     """RMS compressor, ``ratio``:1 over ``threshold`` dBFS (20 ms RMS detector, soft knee, ``attack`` / ``release``):
     evens the level from phrase to phrase. No makeup gain; the linear gain to the target comes later."""
     step = step_of(sr)
-    lvl = ctrl(rms_env_db(x, round(0.02 * sr)), step)
-    o = lvl - threshold
-    k = (1 / ratio - 1) * np.where(o >= knee / 2, o, np.where(o > -knee / 2, (o + knee / 2) ** 2 / (2 * knee), 0.0))
-    g = ballistics(k, STEP_S, attack, release)
-    return _gain_curve(x, g, step), {"mean_db": round(float(-g.mean()), 2), "p95_db": round(float(-np.percentile(g, 5)), 2)}
+    from ..native.audio import curve, pick  # noqa: PLC0415
+
+    level = rms_env_db(x, round(0.02 * sr))
+
+    params = (threshold, 1 / ratio - 1, knee)
+    g, samples = pick(
+        "leveler",
+        lambda: curve("leveler", level, step, STEP_S, attack, release, params),
+        lambda: _leveler_python(level, step, threshold, ratio, knee, attack, release),
+    )
+    return (x * undb(samples)).astype(np.float32), {
+        "mean_db": round(float(-g.mean()), 2),
+        "p95_db": round(float(-np.percentile(g, 5)), 2),
+    }
 
 
 def peak_catcher(x: np.ndarray, sr: int, over: float = PEAK_OVER, *, tolerance: float = 0.3) -> tuple[np.ndarray, dict]:
@@ -935,7 +1049,7 @@ def peak_catcher(x: np.ndarray, sr: int, over: float = PEAK_OVER, *, tolerance: 
     Limiting lowers the loudness a little, so the ceiling is re-solved (a few secant steps) until peak-to-loudness is
     within ``tolerance`` dB of ``over``. Linear makeup preserves this peak-to-loudness ratio."""
     i_in = integrated_loudness(x, sr)
-    pk = peak_blocks(x, sr)
+    pk = peak_blocks(x, sr, processing=True)
 
     def run(c: float) -> tuple[np.ndarray, np.ndarray, float]:
         y, gr = limit(x, sr, c, attack=0.003, release=0.025, peaks=pk)
@@ -965,9 +1079,11 @@ def peak_catcher(x: np.ndarray, sr: int, over: float = PEAK_OVER, *, tolerance: 
 # ---- master -----------------------------------------------------------------------------------------------------------
 
 
-def master_limit(x: np.ndarray, sr: int, tp: float, peaks: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+def master_limit(
+    x: np.ndarray, sr: int, tp: float, peaks: np.ndarray | None = None, *, trial: np.float32 | None = None
+) -> tuple[np.ndarray, np.ndarray]:
     """The master safety limiter: 4x-oversampled look-ahead at ``tp`` - 0.1 dBTP, 5 ms attack, 80 ms release."""
-    return limit(x, sr, tp - 0.1, attack=0.005, release=0.08, peaks=peaks)
+    return limit(x, sr, tp - 0.1, attack=0.005, release=0.08, peaks=peaks, trial=trial)
 
 
 def solve_gain(mix: np.ndarray, sr: int, target: float, tp: float, hi: float | None = None) -> float:
@@ -979,10 +1095,14 @@ def solve_gain(mix: np.ndarray, sr: int, target: float, tp: float, hi: float | N
     i0 = integrated_loudness(mix, sr)
     if i0 <= -70:
         return 0.0
-    pk = peak_blocks(mix, sr)
+    pk = peak_blocks(mix, sr, processing=True)
 
     def out(g: float) -> float:
-        y, _ = master_limit(mix * np.float32(undb(g)), sr, tp, peaks=pk * np.float32(undb(g)))
+        factor = np.float32(undb(g))
+        if mix.dtype == np.float32 and mix.shape[1:] in ((), (1,), (2,)):
+            y, _ = master_limit(mix, sr, tp, peaks=pk * factor, trial=factor)
+        else:
+            y, _ = master_limit(mix * factor, sr, tp, peaks=pk * factor)
         return integrated_loudness(y, sr)
 
     lim = float("inf") if hi is None else float(hi)
@@ -1081,9 +1201,12 @@ def music_bed(
     g0 = want - integrated_loudness(y, sr)
     hold = float(C.get("duck_hold", 0.0))
     held = hold_gaps(act, round(max(0.0, hold - 2 * pad) / STEP_S) - 1)
-    env = ballistics(np.where(held, -duck, 0.0), STEP_S, float(C["duck_attack"]), float(C["duck_release"]))
-    g = undb(to_samples(env, len(y), step_of(sr)))
-    bed = (y * np.float32(undb(g0)) * g[:, None]).astype(np.float32)
+    from ..native.audio import pick, scale  # noqa: PLC0415
+
+    env = _envelope(np.where(held, -duck, 0.0), float(C["duck_attack"]), float(C["duck_release"]), len(y), step_of(sr))
+    g = undb(env)
+    factor = np.float32(undb(g0))
+    bed = pick("bed", lambda: scale(y, g, factor), lambda: (y * factor * g[:, None]).astype(np.float32))
     fade = close_out(bed, sr, list(words or []))
     return bed, {
         "file": Path(path).name,
@@ -1153,14 +1276,31 @@ def dip_bed(bed: np.ndarray, sr: int, dip: dict) -> tuple[np.ndarray, dict]:
     return out, {**{k: v for k, v in dip.items() if k not in ("t", "db")}, **info}
 
 
+def _mix_python(voice: np.ndarray, beds: list[np.ndarray], fx: np.ndarray | None = None) -> np.ndarray:
+    mid = voice.astype(np.float32) if fx is None else (voice + fx).astype(np.float32)
+    stereo = np.repeat((mid * np.float32(CENTRE))[:, None], 2, 1)
+    for bed in beds:
+        stereo += bed[: len(stereo)]
+    return stereo
+
+
 def mix_bus(voice: np.ndarray, beds: list[np.ndarray], fx: np.ndarray | None = None) -> np.ndarray:
     """The stereo master bus ``(n, 2)``: the mono voice (and the mono SFX bus) centred at -3 dB per channel, plus any
     number of stereo beds ``(n, 2)`` as they are."""
-    mid = voice.astype(np.float32) if fx is None else (voice + fx).astype(np.float32)
-    mix = np.repeat((mid * np.float32(CENTRE))[:, None], 2, 1)
-    for b in beds:
-        mix += b[: len(mix)]
-    return mix
+    from ..native.audio import mix, pick  # noqa: PLC0415
+
+    bed = beds[0][: len(voice)] if beds else None
+    if bed is not None and bed.dtype != np.float32:
+        return _mix_python(voice, beds, fx)
+
+    def compiled() -> np.ndarray | None:
+        stereo = mix(voice, fx, bed, CENTRE)
+        if stereo is not None:
+            for b in beds[1:]:
+                stereo += b[: len(stereo)]
+        return stereo
+
+    return pick("mix", compiled, lambda: _mix_python(voice, beds, fx))
 
 
 def sfx_bus(events: list[dict], n: int, sr: int, ref_m: float) -> tuple[np.ndarray, list[dict]]:
@@ -1456,7 +1596,7 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
     sparse = bool(S.get("sparse_speech"))
     if sparse:  # a word or two in a long film can be too short to reach the target without the limiter
         top = tp - 0.6 + CENTRE_DB  # the peak room every voice is given (``_process_voice``)
-        gv = min(gv, top - float(db(peak_blocks(x, sr).max())))
+        gv = min(gv, top - float(db(peak_blocks(x, sr, processing=True).max())))
     if music_only and not nothing:  # the music carries the film: faint noise on the footage is not brought up like a voice
         gv = min(gv, NO_SPEECH_RAISE - g0) if i0 > -70 else 0.0
     vbus = _finite((x * undb(gv)).astype(np.float32), "voice bus", S)

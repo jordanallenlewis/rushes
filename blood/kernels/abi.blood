@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 19 }
+pub fn c_abi() -> u32 { 20 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -395,4 +395,71 @@ pub fn c_edge_u8(src: [u8], old: [u8], mut alpha: [f32], mut low: [f32], mut hig
 @export("rushes_edge_u16")
 pub fn c_edge_u16(src: [u16], old: [u16], mut alpha: [f32], mut low: [f32], mut high: [f32], boxes: [u32], limits: [f32], w: u64, k: u64) -> i32 {
     if rushes_kernels.edge.prepare(src, old, mut alpha, mut low, mut high, boxes, limits, w, k) { 1 } else { 3 }
+}
+
+/// Audio outputs have known sizes. A refused buffer or parameter set leaves the entire call to Python.
+priv fn audio_status(ok: bool) -> i32 {
+    if ok { rushes_kernels.text.DONE } else { rushes_kernels.text.PYTHON }
+}
+
+@export("rushes_audio_peaks")
+pub fn c_audio_peaks(up: [f64], step: u64, mut out: [f32]) -> i32 {
+    audio_status(rushes_kernels.audio.peaks(up, step, mut out))
+}
+
+@export("rushes_audio_power")
+pub fn c_audio_power(x: [f64], channels: u64, mut out: [f64]) -> i32 {
+    audio_status(rushes_kernels.audio.power(x, channels, mut out))
+}
+
+@export("rushes_audio_mix")
+pub fn c_audio_mix(voice: [f32], fx: [f32], bed: [f32], centre: f32, mut out: [f32]) -> i32 {
+    audio_status(rushes_kernels.audio.mix(voice, fx, bed, centre, mut out))
+}
+
+@export("rushes_audio_scale")
+pub fn c_audio_scale(x: [f32], gain: [f64], channels: u64, factor: f32, mut out: [f32]) -> i32 {
+    audio_status(rushes_kernels.audio.scale(x, gain, channels, factor, mut out))
+}
+
+@export("rushes_audio_split")
+pub fn c_audio_split(x: [f64], band: [f64], gain: [f64], mut out: [f32]) -> i32 {
+    audio_status(rushes_kernels.audio.split(x, band, gain, mut out))
+}
+
+@export("rushes_audio_blocks")
+pub fn c_audio_blocks(level: [f64], step: u64, mut out: [f64]) -> i32 {
+    audio_status(rushes_kernels.envelopes.blocks(level, [], step, [], mut out))
+}
+
+@export("rushes_audio_curve")
+pub fn c_audio_curve(level: [f64], broad: [f64], step: u64, kind: u32, p: [f64], mut g: [f64], mut out: [f64]) -> i32 {
+    audio_status(rushes_kernels.envelopes.curve(level, broad, step, kind, p, mut g, mut out))
+}
+
+/// With no sample output the next step is a SciPy minimum or box filter.
+@export("rushes_audio_smooth")
+pub fn c_audio_smooth(req: [f64], attack: f64, release: f64, step: u64, mut g: [f64], mut out: [f64]) -> i32 {
+    if !rushes_kernels.envelopes.smooth(req, attack, release, out.is_empty(), mut g) { return rushes_kernels.text.PYTHON }
+    audio_status(out.is_empty() || rushes_kernels.envelopes.interpolate(g, step, mut out))
+}
+
+@export("rushes_audio_interpolate")
+pub fn c_audio_interpolate(g: [f64], step: u64, mut out: [f64]) -> i32 {
+    audio_status(rushes_kernels.envelopes.interpolate(g, step, mut out))
+}
+
+@export("rushes_audio_breaths")
+pub fn c_audio_breaths(events: [i64], cuts: [f64], fade: u64, step: u64, mut g: [f64], mut out: [f64]) -> i32 {
+    audio_status(rushes_kernels.envelopes.breaths(events, cuts, fade, step, mut g, mut out))
+}
+
+@export("rushes_audio_ride")
+pub fn c_audio_ride(target: [f64], times: [f64], active: [u8], sr: u64, p: [f64], mut out: [f64]) -> i32 {
+    audio_status(rushes_kernels.envelopes.ride(target, times, active, sr, p, mut out))
+}
+
+@export("rushes_audio_splice")
+pub fn c_audio_splice(x: [f32], pieces: [i64], clicks: [i64], fades: [i64], room: [f32], joins: [i64], windows: [f64], mut y: [f32]) -> i32 {
+    audio_status(rushes_kernels.joins.splice(x, pieces, clicks, fades, room, joins, windows, mut y))
 }

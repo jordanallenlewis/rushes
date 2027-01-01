@@ -1,0 +1,1 @@
+- The optional Blood library can join decoded audio, shape voice and limiter gains and mix stereo beds. Rebuild the library after updating. Python remains the default.

@@ -39,6 +39,14 @@ def _mono(y: np.ndarray) -> np.ndarray:
 
 def _power(y: np.ndarray) -> np.ndarray:
     """Running sum of the power over the channels, so that sound out of phase does not count as silence."""
+    from ..native.audio import pick, power  # noqa: PLC0415
+
+    if y.shape[1:] not in ((), (1,), (2,)):
+        return _power_python(y)
+    return pick("power", lambda: power(y), lambda: _power_python(y))
+
+
+def _power_python(y: np.ndarray) -> np.ndarray:
     p = np.square(y.astype(np.float64))
     return np.concatenate([[0.0], np.cumsum(p.mean(1) if p.ndim > 1 else p)])
 

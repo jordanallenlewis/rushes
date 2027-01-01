@@ -1,0 +1,75 @@
+/// Already decoded PCM. NumPy supplies the transcendental functions and SciPy the filtered samples.
+namespace rushes_kernels.audio
+
+/// Reduce the useful part of one oversampled chunk. Positive IEEE bit patterns are ordered, with
+/// infinity and every NaN above every finite peak. Padding the final block with zeros is implicit.
+@overflow(wrap)
+pub fn peaks(up: [f64], step: u64, mut out: [f32]) -> bool {
+    if step == 0 || step > 4000000 || up.len() > 4294967296 || out.len() != (up.len() + step - 1) / step { return false }
+    for k in 0..out.len() {
+        let end = std.num.min(up.len(), (k + 1) * step)
+        let top: u64 = 0
+        for i in k * step..end {
+            top = std.num.max(top, std.f64.to_bits(std.f64.abs(up[i])))
+        }
+        let peak = std.f64.from_bits(top)
+        if !std.f64.is_finite(peak) { return false }
+        out[k] = peak.to_f32()
+    }
+    true
+}
+
+/// Bed fitting uses a sequential cumsum, including the initial zero. Preserve the order of the channels.
+pub fn power(x: [f64], channels: u64, mut out: [f64]) -> bool {
+    if (channels != 1 && channels != 2) || x.len() % channels != 0 || out.len() != x.len() / channels + 1 { return false }
+    out[0] = 0.0
+    let sum: f64 = 0.0
+    for i in 0..out.len() - 1 {
+        let a = x[i * channels]
+        let v = a * a
+        if channels == 2 {
+            let b = x[i * 2 + 1]
+            v = (v + b * b) / 2.0
+        }
+        sum += v
+        out[i + 1] = sum
+    }
+    std.f64.is_finite(sum)
+}
+
+/// Centre the mono buses and add the first stereo bed, rounding each operation to float32.
+@overflow(wrap)
+pub fn mix(voice: [f32], fx: [f32], bed: [f32], centre: f32, mut out: [f32]) -> bool {
+    let n = voice.len()
+    if n > 4294967296 || out.len() != 2 * n || (!fx.is_empty() && fx.len() != n) { return false }
+    if !bed.is_empty() && bed.len() != out.len() { return false }
+    for i in 0..n {
+        let mid = (if fx.is_empty() { voice[i] } else { voice[i] + fx[i] }) * centre
+        out[2 * i] = if bed.is_empty() { mid } else { mid + bed[2 * i] }
+        out[2 * i + 1] = if bed.is_empty() { mid } else { mid + bed[2 * i + 1] }
+    }
+    true
+}
+
+/// Linked limiter and music ducking. A trial master gain or bed gain rounds *before* the envelope.
+@overflow(wrap)
+pub fn scale(x: [f32], gain: [f64], channels: u64, factor: f32, mut out: [f32]) -> bool {
+    if x.len() != out.len() || (channels != 1 && channels != 2) || x.len() % channels != 0 { return false }
+    if gain.is_empty() {
+        for i in 0..x.len() { out[i] = x[i] * factor }
+        return true
+    }
+    if gain.len() != x.len() / channels { return false }
+    for i in 0..gain.len() {
+        out[i * channels] = ((x[i * channels] * factor).to_f64() * gain[i]).to_f32()
+        if channels == 2 { out[i * 2 + 1] = ((x[i * 2 + 1] * factor).to_f64() * gain[i]).to_f32() }
+    }
+    true
+}
+
+/// Turn down just one band of the voice. The input is widened exactly before the subtraction.
+pub fn split(x: [f64], band: [f64], gain: [f64], mut out: [f32]) -> bool {
+    if x.len() != out.len() || band.len() != x.len() || gain.len() != x.len() { return false }
+    for i in 0..x.len() { out[i] = (x[i] - (1.0 - gain[i]) * band[i]).to_f32() }
+    true
+}

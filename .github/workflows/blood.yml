@@ -9,6 +9,10 @@ on:
       - "src/rushes/native/**"
       - "src/rushes/cache.py"
       - "src/rushes/engines/matte.py"
+      - "src/rushes/audio/chain.py"
+      - "src/rushes/audio/dsp.py"
+      - "src/rushes/audio/bedfit.py"
+      - "src/rushes/stages/audio.py"
       - "src/rushes/picture/alpha.py"
       - "src/rushes/picture/bokeh.py"
       - "src/rushes/picture/dropout.py"
@@ -39,6 +43,7 @@ on:
       - "tests/test_native.py"
       - "tests/test_native_exact.py"
       - "tests/test_native_v2.py"
+      - "tests/test_native_audio.py"
       - "tests/test_timeline.py"
       - "tests/test_alpha.py"
       - "tests/test_blood_engine.py"
@@ -92,12 +97,12 @@ jobs:
           blood/build.sh
       - name: Install
         run: uv sync --group dev --extra serve
-      - name: Python and Blood compared (every call goes to the library)
-        env: {RUSHES_NATIVE: only}
-        run: RUSHES_NATIVE_LIB="$PWD/blood/dist/${{ matrix.library }}" uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_alpha.py tests/test_timeline.py tests/test_native_v2.py
-      - name: System tools (ffmpeg makes the engine's test matte; elsewhere that one test skips without it)
+      - name: System tools (ffmpeg measures audio and makes the engine's test matte; elsewhere those tests skip without it)
         if: matrix.system == 'Linux'
         run: command -v ffmpeg > /dev/null || { .github/scripts/apt-install.sh ffmpeg; }
+      - name: Python and Blood compared (every call goes to the library)
+        env: {RUSHES_NATIVE: only}
+        run: RUSHES_NATIVE_LIB="$PWD/blood/dist/${{ matrix.library }}" uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_alpha.py tests/test_timeline.py tests/test_native_v2.py tests/test_native_audio.py
       - name: The engines against Python's
         run: |
           ls blood/dist/rushes-engine-screen-blood*  # without it the tests would skip

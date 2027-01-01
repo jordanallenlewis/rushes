@@ -1,0 +1,11 @@
+namespace rushes_kernels.joins
+
+test "a padded splice never reads beyond either handle" {
+    let out: Vec<f32> = Vec.filled(3, 9.0)
+    assert splice([1.0, 2.0], [0, 2, 3], [], [], [], [], [], mut out)
+    assert out[0] == 1.0 && out[1] == 2.0 && out[2] == 0.0
+    assert !splice([1.0, 2.0], [0, 2, 3], [], [], [], [1, 1, 2, 1, 0], [1.0, 0.0], mut out)
+    assert !splice([1.0, 2.0], [0, 2, 3], [], [], [], [1, 1, 0, 1, 0], [1.0], mut out)
+    assert !splice([1.0, 2.0], [0, 2, 3], [0, 1, 1], [], [], [], [], mut out)
+    assert !splice([1.0, 2.0], [0, 2, 3], [], [2, 2, 1, 0], [], [], [], mut out)
+}

@@ -123,11 +123,9 @@ def splice_pcm(
     lens = [b - a for a, b in bd]
     want = [round(p["src1"] * sr) - round(p["src0"] * sr) for p in pieces]
     offs = np.concatenate([[0], np.cumsum(want)]).astype(int)
-    y = np.zeros(int(offs[-1]), np.float32)
-    for (a, b), o in zip(bd, offs[:-1], strict=True):
-        y[o : o + b - a] = x[a:b]
     if not pieces:
-        return y
+        return np.zeros(0, np.float32)
+    pauses = []
     head_room = lens[0] if first_onset is None else max(0, round(first_onset * sr) - bd[0][0])
     tail_room = lens.copy()
     if words:
@@ -138,16 +136,28 @@ def splice_pcm(
                 # so later pieces are never click-repaired from them.
                 onset = min(min(t0 for t0, _ in timed), first_onset)
                 head_room = max(0, round(onset * sr) - a)
-                cover_clicks(y[:head_room], sr)
+                pauses.append((i, 0, head_room))
             end = max((round(t1 * sr) for _, t1 in timed), default=a)
             tail_room[i] = max(0, b - end)
             if i + 1 < len(bd) and b < bd[i + 1][0]:
                 start = max(end + round(0.08 * sr), b - round(0.35 * sr))
-                cover_clicks(y[offs[i] + start - a : offs[i + 1]], sr)
+                if start - a < want[i]:
+                    pauses.append((i, start - a, want[i]))
     calm = [min(round(LOUD_FADE_S * sr), n // 3) if p.get("loud") else 0 for p, n in zip(pieces, lens, strict=True)]
+    from ..native.audio import pick, splice_samples  # noqa: PLC0415
+
+    fades, crosses = [], []
+    rt = None
+
+    def render() -> np.ndarray:
+        return pick(
+            "splice",
+            lambda: splice_samples(x, sr, bd, offs, pauses, fades, rt, crosses),
+            lambda: _splice_python(x, sr, bd, offs, pauses, fades, rt, crosses),
+        )
+
     if mode in ("fade", "roomtone"):
         rt = room_tone(x, sr, words, seconds=2.0, exclude=prohibited) if mode == "roomtone" else None
-        rp = 0
         for i, (L, o) in enumerate(zip(lens, offs[:-1], strict=True)):
             duration = min(round(fade_ms / 1000 * sr), L // 3)
             if duration <= 0:
@@ -155,14 +165,9 @@ def splice_pcm(
             first = min(duration, head_room) if i == 0 else duration
             for up, fd in ((True, first), (False, min(max(duration, calm[i]), tail_room[i]))):
                 s0 = o if up else o + L - fd
-                g = _ramp(fd, up)
-                y[s0 : s0 + fd] *= g
                 inner = (up and i > 0) or (not up and i < len(pieces) - 1)
-                if rt is not None and inner and len(rt):
-                    k = (rp + np.arange(fd)) % len(rt)
-                    y[s0 : s0 + fd] += rt[k] * np.sqrt(np.clip(1 - g * g, 0, 1))
-                    rp += fd
-        return y
+                fades.append((s0, fd, up, inner))
+        return render()
     if mode != "crossfade":
         raise ValueError(f"unknown join mode {mode!r} (one of {', '.join(JOINS)})")
     h = round(crossfade_ms / 2000 * sr)
@@ -181,18 +186,48 @@ def splice_pcm(
         if hj <= 0:  # no handle on one side (the source's edge): short in-piece fades rather than a butt splice
             fo, fi = min(max(2 * h, calm[i]), tail_room[i], lens[i] // 3), min(2 * h, lens[i + 1] // 3)
             if fo > 0:
-                y[j - fo : j] *= _ramp(fo, False)
+                fades.append((j - fo, fo, False, False))
             if fi > 0:
-                y[j : j + fi] *= _ramp(fi, True)
+                fades.append((j, fi, True, False))
             continue
-        th = (np.arange(2 * hj) + 0.5) / (2 * hj) * (np.pi / 2)
-        y[j - hj : j + hj] = x[b0 - hj : b0 + hj] * np.cos(th) + x[a1 - hj : a1 + hj] * np.sin(th)
+        crosses.append((j, b0, a1, hj))
+    y = render()
     head = min(2 * h, lens[0] // 3, head_room)
     if head > 0:
         y[:head] *= np.sin((np.arange(head) + 0.5) / head * np.pi / 2) ** 2
     tail = min(max(2 * h, calm[-1]), lens[-1] // 3, tail_room[-1])
     if tail > 0:
         y[len(y) - tail :] *= np.cos((np.arange(tail) + 0.5) / tail * np.pi / 2) ** 2
+    return y
+
+
+def _splice_python(
+    x: np.ndarray,
+    sr: int,
+    bd: list[tuple[int, int]],
+    offs: np.ndarray,
+    pauses: list[tuple],
+    fades: list[tuple],
+    rt: np.ndarray | None,
+    crosses: list[tuple],
+) -> np.ndarray:
+    """Assemble the full edit. Fades and crossfades touch disjoint thirds of their pieces."""
+    y = np.zeros(int(offs[-1]), np.float32)
+    for (a, b), o in zip(bd, offs[:-1], strict=True):
+        y[o : o + b - a] = x[a:b]
+    for i, start, end in pauses:
+        cover_clicks(y[offs[i] + start : offs[i] + end], sr)
+    rp = 0
+    for s0, fd, up, inner in fades:
+        g = _ramp(fd, up)
+        y[s0 : s0 + fd] *= g
+        if rt is not None and inner and len(rt):
+            k = (rp + np.arange(fd)) % len(rt)
+            y[s0 : s0 + fd] += rt[k] * np.sqrt(np.clip(1 - g * g, 0, 1))
+            rp += fd
+    for j, b0, a1, hj in crosses:
+        th = (np.arange(2 * hj) + 0.5) / (2 * hj) * (np.pi / 2)
+        y[j - hj : j + hj] = x[b0 - hj : b0 + hj] * np.cos(th) + x[a1 - hj : a1 + hj] * np.sin(th)
     return y
 
 

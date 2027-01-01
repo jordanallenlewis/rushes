@@ -53,6 +53,11 @@ newer, and FFmpeg, the model libraries, HyperFrames and Node as separate tools. 
 - [ ] Built libraries in an optional package, with their hashes in `components/registry.yaml`
 - [ ] `auto` as the default, one system at a time, after a release in `shadow`
 
+- [x] Decoded audio (interface 20). Assemble the kept pieces, compute voice and limiter envelopes, reduce
+      oversampled peaks, apply trial gains and mix stereo beds. Samples and decisions match Python bit for bit.
+      SciPy still filters and resamples. Python measures loudness and checks the result.
+      [Processor time per minute](../../../blood/audio.md).
+
 ### 3. Decisions: time, words, captions, layout, cuts, profiles
 Work starts now, behind the switch. Text and JSON results have to be the same as Python's. `stages/qa.py` stays in Python, so the check
 does not change together with what it checks.

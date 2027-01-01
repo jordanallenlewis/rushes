@@ -84,24 +84,39 @@ def momentary(x: np.ndarray, sr: int) -> np.ndarray:
 # ---- peaks ------------------------------------------------------------------------------------------------------------
 
 
-def peak_blocks(x: np.ndarray, sr: int, step: int | None = None) -> np.ndarray:
+def peak_blocks(x: np.ndarray, sr: int, step: int | None = None, *, processing: bool = False) -> np.ndarray:
     """Per-block maximum of |x| oversampled 4x (true peak per block), linear; the maximum over channels for
-    ``(n, channels)``."""
+    ``(n, channels)``. Only processing passes opt into compiled reduction. Measurements always use Python."""
     step = step or step_of(sr)
     if x.ndim > 1:
-        return np.max([peak_blocks(x[:, c], sr, step) for c in range(x.shape[1])], axis=0).astype(np.float32)
+        return np.max([peak_blocks(x[:, c], sr, step, processing=processing) for c in range(x.shape[1])], axis=0).astype(
+            np.float32
+        )
     nb = -(-len(x) // step)
     out = np.zeros(nb, np.float32)
     chunk = max(step, int(_CHUNK_S * sr) // step * step)
     pad = 64
     for s in range(0, len(x), chunk):
         a, b = max(0, s - pad), min(len(x), s + chunk + pad)
-        up = np.abs(signal.resample_poly(x[a:b].astype(np.float64), OVERSAMPLE, 1))
+        up = signal.resample_poly(x[a:b].astype(np.float64), OVERSAMPLE, 1)
         up = up[(s - a) * OVERSAMPLE : (s - a + min(chunk, len(x) - s)) * OVERSAMPLE]
-        m = -(-len(up) // (step * OVERSAMPLE))
-        up = np.pad(up, (0, m * step * OVERSAMPLE - len(up)))
-        out[s // step : s // step + m] = up.reshape(m, -1).max(1)
+        width = step * OVERSAMPLE
+        if processing:
+            from ..native.audio import peaks, pick  # noqa: PLC0415
+
+            values = pick(
+                "peaks", lambda up=up, width=width: peaks(up, width), lambda up=up, width=width: _peaks_python(up, width)
+            )
+        else:  # independent measurements, including the check after encoding
+            values = _peaks_python(up, width)
+        out[s // step : s // step + len(values)] = values
     return out
+
+
+def _peaks_python(up: np.ndarray, width: int) -> np.ndarray:
+    m = -(-len(up) // width)
+    padded = np.pad(np.abs(up), (0, m * width - len(up)))
+    return padded.reshape(m, width).max(1).astype(np.float32)
 
 
 def true_peak_db(x: np.ndarray, sr: int) -> float:
@@ -204,6 +219,8 @@ def limit(
     attack: float = 0.005,
     release: float = 0.08,
     peaks: np.ndarray | None = None,
+    *,
+    trial: np.float32 | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Look-ahead limiter on 4x-oversampled peaks: no sample (and no inter-sample peak at the detector) above the ceiling.
 
@@ -212,20 +229,36 @@ def limit(
     so the per-sample interpolation never exceeds what any block needs. Returns ``(y, gain_reduction_db_per_block)``.
     ``peaks`` = ``peak_blocks(x, sr)`` when the caller already has it (it scales linearly with gain). ``(n, channels)``:
     one gain for every channel (linked, the image never moves).
+
+    With a trial gain, the solver supplies the scaled peaks. Round the gain to float32 before
+    applying the envelope, as if the solver had already scaled the entire mix.
     """
+    from ..native.audio import interpolate, pick, scale, smooth  # noqa: PLC0415
+
     step = step_of(sr)
-    pk = peak_blocks(x, sr, step) if peaks is None else peaks
+    if trial is not None and (peaks is None or x.dtype != np.float32 or x.shape[1:] not in ((), (1,), (2,))):
+        raise ValueError("a trial gain requires float32 mono or stereo and the scaled peaks")
+    pk = peak_blocks(x, sr, step, processing=True) if peaks is None else peaks
     req = np.minimum(0.0, ceiling_db - db(pk.astype(np.float64)))
     if not (req < 0).any():
-        return x.astype(np.float32, copy=True), np.zeros(len(req))
+        if trial is None:
+            return x.astype(np.float32, copy=True), np.zeros(len(req))
+        return pick("trial", lambda: scale(x, None, trial), lambda: (x * trial).astype(np.float32)), np.zeros(len(req))
     a = max(1, round(attack / STEP_S))
     m = minimum_filter1d(req, 2 * a + 1, mode="nearest")
-    y = ballistics(m, STEP_S, 1e-6, release)  # instant down (the look-ahead already ramps), released slowly
-    y = np.minimum(y, m)
+    y = pick("limiter", lambda: smooth(m, STEP_S, 1e-6, release), lambda: np.minimum(ballistics(m, STEP_S, 1e-6, release), m))
     y = uniform_filter1d(y, 2 * a + 1, mode="nearest")
     y = minimum_filter1d(y, 3, mode="nearest")
-    g = undb(to_samples(y, len(x), step))
-    return (x * (g[:, None] if x.ndim > 1 else g)).astype(np.float32), -y
+    db_samples = pick("interpolate", lambda: interpolate(y, len(x), step), lambda: to_samples(y, len(x), step))
+    g = undb(db_samples)
+
+    def apply_python() -> np.ndarray:
+        src = x if trial is None else x * trial
+        return (src * (g[:, None] if x.ndim > 1 else g)).astype(np.float32)
+
+    if x.dtype != np.float32 or x.shape[1:] not in ((), (1,), (2,)):
+        return apply_python(), -y
+    return pick("limit_gain", lambda: scale(x, g, 1.0 if trial is None else trial), apply_python), -y
 
 
 TAIL_FADE_S = 3.0  # s: the longest closing fade of a bed
