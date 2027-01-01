@@ -685,7 +685,17 @@ def damaged_spans(rush: Path, grey: Path, src_fps: float, offset: float, camera:
     rate = source_rate(src_fps)
     first = damage.near(picture_start(rush) * rate)
     out = []
-    for s in damage.detect(frames, src_fps, camera):
+    from ..native.exact import pick
+    from ..native.recording import damage_scan
+
+    def check() -> list[dict]:
+        return damage.detect(frames, src_fps, camera)
+
+    def scan() -> list[dict] | None:
+        possible = damage_scan(frames, camera)
+        return check() if possible else ([] if possible is False else None)
+
+    for s in pick("damage_scan", scan, check, strict=n <= 2000000):
         a, b = first + s["frame"], first + s["frame"] + s["frames"]
         t0, t1 = (round(float(k / rate) - offset, 6) for k in (a, b))
         out.append({"t0": t0, "t1": t1, "frame": a, "frames": b - a, "fps": src_fps, "kinds": s["kinds"]})
@@ -727,6 +737,24 @@ def _sample_count(rush: Path, fps: float) -> int:
     return counts[len(counts) // 2]
 
 
+def _analysis_python(rows: list[dict], diffs: np.ndarray, fps: float, known: dict[int, float]) -> tuple:
+    cuts = with_joins(cut_samples(diffs), known)
+    return cuts, activity_per_second(diffs, fps), build_track(rows, fps, cuts)
+
+
+def _analysis(rows: list[dict], diffs: np.ndarray, fps: float, known: dict[int, float]) -> tuple:
+    from ..native.exact import pick
+    from ..native.recording import analysis_role
+
+    covered = 0.1 <= fps <= 120 and len(diffs) <= 1_000_000 and len(rows) * _window(fps) ** 2 <= 100_000_000
+    return pick(
+        "analysis_role",
+        lambda: analysis_role(rows, diffs, fps, known),
+        lambda: _analysis_python(rows, diffs, fps, known),
+        strict=covered,
+    )
+
+
 def analyze_rush(
     ctx: Ctx,
     prepared: dict,
@@ -765,17 +793,17 @@ def analyze_rush(
         rows = [r | {"boxes": []} if i in bad else r for i, r in enumerate(rows)]
         diffs = frame_diffs(decode(proxy, fps, max(2, width // 2), "gray"), bad)
         known = join_samples(joins, fps, first, len(diffs))
-        cuts = with_joins(cut_samples(diffs), known)
-        track = build_track(rows, fps, cuts)
+        cuts, act, track = _analysis(rows, diffs, fps, known)
         for s in track:
             s["t"] = round(s["t"] - offset, 4)
         light = (
-            samples(decode(proxy, min(fps, 5), 160), track, min(fps, 5), offset)
+            samples(decode(proxy, min(fps, 5), 160), track, min(fps, 5), offset, compiled=True)
             if role == "cam" or (role == "main" and any(r.get("box") for r in track))
             else []
         )
         reach = 0.5 / min(fps, 5)
-        light = [s for s in light if not damage.hits(damage.take_spans({"damaged": spans}), s[0] - reach, s[0] + reach)]
+        damaged = damage.take_spans({"damaged": spans})
+        light = [s for s in light if not damage.hits(damaged, s[0] - reach, s[0] + reach)]
     finally:
         proxy.unlink(missing_ok=True)
         grey_file(proxy).unlink(missing_ok=True)
@@ -793,7 +821,6 @@ def analyze_rush(
         # the new view starts where the damage between the two samples ends
         frame = next((s["frame"] + s["frames"] for s in spans if s["frame"] <= frame <= s["frame"] + s["frames"]), frame)
         scenes.append({"t": round(frame / src_fps - offset, 4), "frame": frame, "score": round(max(score, float(diffs[i])), 4)})
-    act = activity_per_second(diffs, fps)
     return {
         "rush": rush.name,
         "offset": offset,

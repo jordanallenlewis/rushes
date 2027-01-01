@@ -57,6 +57,21 @@ on:
       - "src/rushes/on_beat.py"
       - "src/rushes/montage.py"
       - "tests/test_native_highlights.py"
+      - "src/rushes/stages/ingest.py"
+      - "src/rushes/stages/analyze.py"
+      - "src/rushes/damage.py"
+      - "src/rushes/exposure.py"
+      - "src/rushes/exposure_match.py"
+      - "src/rushes/sync_probe.py"
+      - "src/rushes/scene_cuts.py"
+      - "src/rushes/screen.py"
+      - "tests/test_native_recording.py"
+      - "src/rushes/stages/moves.py"
+      - "src/rushes/stages/camoverlay.py"
+      - "src/rushes/picture/moves.py"
+      - "src/rushes/picture/camoverlay.py"
+      - "src/rushes/render/camera.py"
+      - "tests/test_native_camera.py"
       - "tests/test_native_exact.py"
       - "tests/test_native_v2.py"
       - "tests/test_native_audio.py"
@@ -129,7 +144,7 @@ jobs:
         run: command -v ffmpeg > /dev/null || { .github/scripts/apt-install.sh ffmpeg; }
       - name: Python and Blood compared (every call goes to the library)
         env: {RUSHES_NATIVE: only}
-        run: RUSHES_NATIVE_LIB="$PWD/blood/dist/${{ matrix.library }}" uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_alpha.py tests/test_timeline.py tests/test_native_v2.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py tests/test_native_edl.py
+        run: RUSHES_NATIVE_LIB="$PWD/blood/dist/${{ matrix.library }}" uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_alpha.py tests/test_timeline.py tests/test_native_v2.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py tests/test_native_edl.py tests/test_native_camera.py tests/test_native_recording.py
       - name: The engines against Python's
         run: |
           ls blood/dist/rushes-engine-screen-blood*  # without it the tests would skip

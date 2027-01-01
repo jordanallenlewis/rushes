@@ -1,0 +1,20 @@
+namespace rushes_kernels.camera
+
+test "one large linear step is too quick but the same zoom over a second is smooth" {
+    provide { rushes_kernels.layout.Math } {
+        let c = Curve { a: 10, b: 12, p: View {}, q: View { s: 1.06 }, ease: 1 }
+        assert !smooth(c)
+        c.b = 40
+        assert smooth(c)
+        assert at(c,39).s == 1.06
+    }
+}
+
+test "the eight pixel limit includes a matching edge" {
+    let a = Box { x: 0.0, y: 0.0, w: 0.0, h: 0.1 }
+    let b = a
+    b.x = 8.0/1920.0
+    assert matches(a,b)
+    b.x = 8.01/1920.0
+    assert !matches(a,b)
+}

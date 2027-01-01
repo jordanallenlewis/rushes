@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 23 }
+pub fn c_abi() -> u32 { 24 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -593,5 +593,39 @@ pub fn c_speech_pieces(json: [u8], mut out: [u8], mut need: u64, levels: [f64]) 
     let got = rushes_kernels.speech.solve(json, levels) catch {
         std.json.Bad { .. } => return rushes_kernels.text.PYTHON
     }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_sync_lags")
+pub fn c_sync_lags(json: [u8], mut out: [u8], mut need: u64, samples: [f64]) -> i32 {
+    let got = rushes_kernels.analysis.lags(json, samples) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_analysis_role")
+pub fn c_analysis_role(json: [u8], mut out: [u8], mut need: u64, samples: [f64]) -> i32 {
+    let got = rushes_kernels.analysis.role(json, samples) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_damage_scan")
+pub fn c_damage_scan(src: [u8], mut black: [u8], mut edges: [u32], camera: u8) -> i32 {
+    if rushes_kernels.recording.scan(src, mut black, mut edges, camera != 0) { 1 } else { 3 }
+}
+
+@export("rushes_proxy_light")
+pub fn c_proxy_light(src: [u8], boxes: [i64], table: [u8], mut y: [f32], mut stats: [f64], w: u64, h: u64) -> i32 {
+    if rushes_kernels.recording.light(src, boxes, table, mut y, mut stats, w, h) { 1 } else { 3 }
+}
+
+@export("rushes_presenter_corners")
+pub fn c_presenter_corners(json: [u8], mut out: [u8], mut need: u64, samples: [f64]) -> i32 {
+    let got = rushes_kernels.presenter.choose(json, samples) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_camera_path")
+pub fn c_camera_path(json: [u8], mut out: [u8], mut need: u64) -> i32 needs { rushes_kernels.layout.Math } {
+    let got = rushes_kernels.camera.plan(json) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
     rushes_kernels.text.hand_over(got, mut out, mut need)
 }

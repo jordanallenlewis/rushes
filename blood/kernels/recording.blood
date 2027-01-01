@@ -1,0 +1,101 @@
+/// Measurements of decoded pictures. No timestamps, model calls or file access here.
+namespace rushes_kernels.recording
+
+/// Count wide edges without sorting 32 differences on every line. The upper median is
+/// above EDGE iff at least 16 values are above EDGE. Only possible onsets need the
+/// exact row profiles and the same-view, fade and title-card checks in damage.detect.
+pub fn scan(src: [u8], mut black: [u8], mut edges: [u32], camera: bool) -> bool {
+    let n = black.len()
+    if n > 2000000 || src.len() != n * 5760 || edges.len() != n { return false }
+    for i in 0..n {
+        let frame = src[i * 5760..(i + 1) * 5760]
+        let sum: u64 = 0
+        let count: u64 = 0
+        for x in frame {
+            sum += x.to_u64()
+            count += if x > 32 { 1 } else { 0 }
+        }
+        black[i] = if sum <= 12 * 5760 && count <= 28 { 1 } else { 0 }
+        let wide: u32 = 0
+        if camera {
+            for y in 1..180 {
+                let row = frame[(y - 1) * 32..(y + 1) * 32]
+                let hits: u32 = 0
+                for x in 0..32 {
+                    let a = row[x].to_i32()
+                    let b = row[x + 32].to_i32()
+                    hits += if a - b > 14 || b - a > 14 { 1 } else { 0 }
+                }
+                if hits >= 16 { wide += 1 }
+            }
+        }
+        edges[i] = wide
+    }
+    true
+}
+
+/// One stream of RGB proxy frames. Share the brightest channel between the
+/// histogram and both clipping limits. Boxes are already rounded to pixel edges.
+pub fn light(src: [u8], boxes: [i64], table: [u8], mut y: [f32], mut stats: [f64], w: u64, h: u64) -> bool {
+    let n = boxes.len() / 4
+    if n > 1024 || boxes.len() != n * 4 || w == 0 || h == 0 || w > 4096 || h > 4096 { return false }
+    let size = w * h
+    if table.len() != 65536 || y.len() != n * size || src.len() != y.len() * 3 || stats.len() != 10 * n { return false }
+    for v in table { if v > 10 { return false } }
+    for i in 0..n {
+        let rect = boxes[4 * i..4 * i + 4]
+        for v in rect { if v < 0 || v > 4096 { return false } }
+        let hist: [u64; 256] = [0; 256]
+        let all: [u64; 11] = [0; 11]
+        let face: [u64; 11] = [0; 11]
+        let clipped: u64 = 0
+        let pixels: u64 = 0
+        for row in 0..h {
+            let inside = row >= rect[1].to_u64() && row < rect[3].to_u64()
+            for col in 0..w {
+                let j = i * size + row * w + col
+                let p = src[3 * j..3 * j + 3]
+                let peak = std.num.max(std.num.max(p[0], p[1]), p[2]).to_u64()
+                let luma = p[0].to_f32() * 0.2126 + p[1].to_f32() * 0.7152 + p[2].to_f32() * 0.0722
+                y[j] = luma
+                hist[peak] += 1
+                if luma >= 253.0 { clipped += 1 }
+                let room = table[256 * std.f32.round_ties_even(luma).to_u64() + peak].to_u64()
+                all[room] += 1
+                if inside && col >= rect[0].to_u64() && col < rect[2].to_u64() {
+                    face[room] += 1
+                    pixels += 1
+                }
+            }
+        }
+        let steps: u64 = 0
+        let lost: u64 = 0
+        let skin: u64 = 0
+        for k in 0..10 {
+            lost += all[k]
+            skin += face[k]
+            if lost.to_f64() <= 0.02 * size.to_f64() && skin.to_f64() <= 0.01 * pixels.to_f64() { steps += 1 }
+        }
+        stats[i * 10] = clipped.to_f64() / size.to_f64()
+        stats[i * 10 + 1] = steps.to_f64() / 10.0
+        let levels: [f64; 8] = [0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9, 0.98]
+        let code: u64 = 0
+        let seen = hist[0]
+        for k in 0..8 {
+            let pos = (size - 1).to_f64() * levels[k]
+            let j = pos.to_u64()
+            while seen <= j {
+                code += 1
+                seen += hist[code]
+            }
+            let next = code
+            if seen == j + 1 && seen < size {
+                next += 1
+                while hist[next] == 0 { next += 1 }
+            }
+            let pair: [f64; 2] = [code.to_f64(), next.to_f64()]
+            stats[i * 10 + 2 + k] = 16.0 + 219.0 * rushes_kernels.statistics.percentile(pair, pos - j.to_f64()) / 255.0
+        }
+    }
+    true
+}

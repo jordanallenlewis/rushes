@@ -228,6 +228,22 @@ def group_scores(primary: Path, offset: float, spans: list[list[tuple[float, flo
     return out, error
 
 
+def _corners(groups: list[dict], scores: dict, cfg: dict, track: dict | None, spans: list) -> list[dict]:
+    """One placement for the entire variant. Score-only and pinned choices are cheaper in Python."""
+    args = groups, scores, cfg, track, spans
+    if str(cfg.get("corner", "auto")) != "auto" or cfg.get("consistent") or not track or not track.get("faces") or not groups:
+        return C.corner_decisions(*args)
+    from ..native.camera import presenter_corners
+    from ..native.exact import pick
+
+    return pick(
+        "presenter_corners",
+        lambda: presenter_corners(*args),
+        lambda: C.corner_decisions(*args),
+        strict=len(groups) <= 100000 and (sum(map(len, spans)) + len(groups)) * len(track["faces"]) <= 200000000,
+    )
+
+
 def notices(doc: dict) -> list[str]:
     """What qa reports from ``camoverlay.json`` as notices (never a failure): the camera mostly lost."""
     return [f"camoverlay: {doc['warning']}"] if doc.get("warning") else []
@@ -404,7 +420,7 @@ def planned_matte_ranges(ctx: Ctx, role: str, placed: list, fps: float) -> list[
             segs = load_segments(ctx)
             regions = {side: cover_region(r, segs) for side, r in regions.items()} if segs else regions
             scores, _ = group_scores(main_path, main_off, source_spans, regions)
-            decisions = C.corner_decisions(groups, scores, cfg, track, source_spans)
+            decisions = _corners(groups, scores, cfg, track, source_spans)
             holes = [(int(x["f0"]), int(x["f1"])) for x in (load_layout(ctx) or {}).get("appearances") or []]
             for group, decision in zip(groups, decisions, strict=True):
                 if decision["corner"] == "hidden":
@@ -451,7 +467,7 @@ def planned_matte_ranges(ctx: Ctx, role: str, placed: list, fps: float) -> list[
             sc, _ = group_scores(clip, 0.0, [[(0.0, (f1 - f0) / fps)]], regions) if clip.is_file() else ({}, None)
             for side in C.SIDES:
                 scores[side].append((sc.get(side) or [0.0])[0])
-        decisions = C.corner_decisions(groups, scores, cfg, track, source_spans)
+        decisions = _corners(groups, scores, cfg, track, source_spans)
         intervals += [
             (int(group["f0"]), int(group["f1"]))
             for group, decision in zip(groups, decisions, strict=True)
@@ -628,7 +644,7 @@ def camoverlay(ctx: Ctx) -> None:
     # Every group is scored in one decode. With consistent=true those scores choose one take-wide corner; only a
     # sustained obstruction may produce a recorded eased transition.
     scores, score_error = group_scores(main_path, main_off, spans, regions) if groups else ({s: [] for s in C.SIDES}, None)
-    decisions = C.corner_decisions(groups, scores, cfg, track, spans)
+    decisions = _corners(groups, scores, cfg, track, spans)
     corners = [d["corner"] for d in decisions]
     _keep_band(ctx, geo, cfg, W, H)  # scored where the corner is; drawn clear of the caption band
     lay = load_layout(ctx) or {}
@@ -1179,7 +1195,7 @@ def _broll_cards(ctx: Ctx, cfg: dict, style: str, ing: dict, bspans: list[dict])
     scores = avoid_text(scores, cards, group_text)
     # B-roll islands do not provide a continuous obstruction interval; choose one take-wide corner and keep it.
     decision_cfg = {**cfg, "busy": math.inf} if bool(cfg["consistent"]) else cfg
-    decisions = C.corner_decisions(groups, scores, decision_cfg, track, source_spans)
+    decisions = _corners(groups, scores, decision_cfg, track, source_spans)
     corners = [d["corner"] for d in decisions]
     if bool(cfg["consistent"]) and style == "cutout":
         fallback = None

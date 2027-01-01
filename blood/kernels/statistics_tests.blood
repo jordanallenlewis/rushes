@@ -24,3 +24,10 @@ test "the eightieth percentile and NTSC interpolation agree with float64 NumPy" 
     assert cumulative(y, 14.0 / fps, false) == 0.5213573333333332
     assert cumulative(y, 23.0 / fps, false) == 0.7634866666666666
 }
+
+test "even and odd medians use the central samples" {
+    let x: Vec<f64> = [9.0, 2.0, 1.0, 3.0]
+    assert median(mut x) == 2.5
+    x.push(-2.0)
+    assert median(mut x) == 2.0
+}

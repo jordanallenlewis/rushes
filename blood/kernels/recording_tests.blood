@@ -1,0 +1,13 @@
+namespace rushes_kernels.recording
+
+test "a half-width step has a high upper median" {
+    let src = Vec.filled(5760, 0u8)
+    let black = Vec.filled(1, 0u8)
+    let edges = Vec.filled(1, 0u32)
+    for i in 0..16 { src[i] = 15 }
+    assert scan(src, mut black, mut edges, true)
+    assert black[0] == 1 && edges[0] == 1
+    src[0] = 14
+    assert scan(src, mut black, mut edges, true)
+    assert edges[0] == 0
+}

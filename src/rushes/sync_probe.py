@@ -219,7 +219,16 @@ def _mouth_motion(frames: Iterable[np.ndarray]) -> np.ndarray:
 def _envelope(audio: np.ndarray, n: int) -> np.ndarray:
     hop = SR / FPS
     env = np.zeros(n)
-    for i in range(n):
+    # Each complete group of three frames has the same 1600 samples. Reduce identical contiguous slices together.
+    if audio.ndim == 1 and audio.dtype == np.float32 and hop == 16000 / 30:
+        groups = min(n // 3, len(audio) // 1600)
+        block = audio[: groups * 1600].reshape(groups, 1600)
+        for j, (lo, hi) in enumerate(((0, 533), (533, 1066), (1066, 1600))):
+            part = block[:, lo:hi]
+            env[j : groups * 3 : 3] = np.sqrt((part * part).mean(axis=1))
+    else:
+        groups = 0
+    for i in range(groups * 3, n):
         a = audio[int(i * hop) : int((i + 1) * hop)]
         env[i] = float(np.sqrt((a * a).mean())) if len(a) else 0.0
     return env
@@ -236,15 +245,27 @@ def _band(x: np.ndarray, lo: float = 1.5, hi: float = 8.0) -> np.ndarray:
 def lag_frames(motion: np.ndarray, env: np.ndarray, max_lag: int = MAX_LAG) -> tuple[int, float, float]:
     """(lag, peak correlation, peak/median ratio): the shift of ``motion`` relative to ``env`` that correlates best.
     A positive lag means the motion (picture) happens ``lag`` frames after the matching audio."""
+    return _peak(_signals(motion, env, max_lag), max_lag)
+
+
+def _signals(motion: np.ndarray, env: np.ndarray, max_lag: int) -> tuple[np.ndarray, np.ndarray] | None:
     n = min(len(motion), len(env))
     m, e = motion[:n].copy(), env[:n].copy()
     ok = np.isfinite(m)
     if ok.sum() < 3 * max_lag:
-        return 0, 0.0, 0.0
+        return None
     m[~ok] = np.nanmean(m)
     m, e = _band(m), _band(e)  # syllable-rate band: drift and frame noise out
     m = (m - m.mean()) / (m.std() + 1e-9)
     e = (e - e.mean()) / (e.std() + 1e-9)
+    return m, e
+
+
+def _peak(signals: tuple[np.ndarray, np.ndarray] | None, max_lag: int) -> tuple[int, float, float]:
+    if signals is None:
+        return 0, 0.0, 0.0
+    m, e = signals
+    n = len(m)
     scores = []
     for lag in range(-max_lag, max_lag + 1):
         if lag >= 0:
@@ -343,6 +364,7 @@ def measure(
     ranges: list[tuple[float, float]] | None = None,
     signal_extractor: SignalExtractor | None = None,
     allow_fallback: bool = True,
+    ingest: bool = False,
 ) -> dict:
     total = _probe_duration(video)
     fallback_reason = None
@@ -372,15 +394,30 @@ def measure(
                 "reason": fallback_reason or f"{LANDMARKER_MODEL} is unavailable",
                 "meaning": "positive = picture late (behind the voice)",
             }
-    rows = []
+    prepared = []
+    windows_data = []
     for t, duration in ranges if ranges is not None else _ranges(total, start, windows, window):
         if t < 0 or duration <= 0 or t + duration > total + 0.01:
             continue
         au = _audio(audio or video, t, duration)
         motion = extractor(_frames(video, t, duration))
         env = _envelope(au, len(motion))
-        lag, corr, ratio = lag_frames(motion, env)
+        prepared.append(_signals(motion, env, MAX_LAG))
         face = float(np.isfinite(motion).mean()) if len(motion) else 0.0
+        windows_data.append((t, duration, face))
+
+    def peaks() -> list[tuple[int, float, float]]:
+        return [_peak(pair, MAX_LAG) for pair in prepared]
+
+    if ingest and prepared:
+        from .native.exact import pick
+        from .native.recording import sync_lags
+
+        lags_found = pick("sync_lags", lambda: sync_lags(prepared, MAX_LAG), peaks, strict=True)
+    else:
+        lags_found = peaks()
+    rows = []
+    for (t, duration, face), (lag, corr, ratio) in zip(windows_data, lags_found, strict=True):
         rows.append(
             {
                 "t": round(t, 2),

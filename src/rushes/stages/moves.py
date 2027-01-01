@@ -1233,6 +1233,8 @@ def moves(ctx: Ctx) -> None:
         cut_sids=edl.get("cut_sentences") or [],
         salience=(sal or {}).get("sentences") if sal is not None else None,
         prosody=pro,
+        _compiled=True,
+        screen_moves=screen_moves,
     )
     pushed = {m["piece"] for m in plan.moves if m["piece"] in (cfg.get("asked_view") or {})}
     screen_moves = [m for m in screen_moves if m["piece"] not in pushed]
@@ -1240,20 +1242,6 @@ def moves(ctx: Ctx) -> None:
     if screen_moves:
         plan.moves += screen_moves
         plan.moves.sort(key=lambda m: (int(m["f0"]), int(m["f1"]), str(m["kind"])))
-        # A view that changes at a cut covers it; a dissolve the planner put there stays.
-        segs = M.segments(plan.moves)
-        sc, _cx, _cy = M.sample(segs, int(plan.frames)) if plan.frames else ([], [], [])
-        dissolved = {int(d["f"]) for d in plan.dissolves if not d.get("soften")}  # a soft cut covers nothing itself
-        for cut in plan.cuts:
-            f = int(cut["f"])
-            if not cut.get("screen") or f in dissolved:
-                continue
-            if sc and 0 < f < len(sc) and abs(sc[f] - sc[f - 1]) >= M.MIN_STEP - 1e-9:
-                cut["exempt"] = None
-                cut["coverage"] = "screen-reframe"
-            else:
-                cut["exempt"] = cut["exempt"] or "the screen keeps the same view across this cut"
-                cut.pop("coverage", None)
     plan.warnings.extend(screen_doc.get("warnings") or [])
     for r in screen_doc.get("rejected") or []:  # refused screen views (a flat crop, a review veto) are decisions too
         plan.considered.append(M._skip(edl["pieces"][int(r["piece"])], "screen-reframe", f"{r['reason']} at {r['out_t']:.2f} s"))

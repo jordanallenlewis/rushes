@@ -41,3 +41,12 @@ pub fn cumulative(values: [f64], t: f64, fused: bool) -> f64 {
     if d == 0.0 { return values[k] }
     rushes_kernels.envelopes.line((values[k + 1] - values[k]) / 0.25, d, values[k], fused)
 }
+
+/// np.median of a nonempty finite float64 vector. Even windows use the
+/// arithmetic mean of the two central entries, not percentile interpolation.
+pub fn median(mut values: Vec<f64>) -> f64 {
+    values.sort_by { a, b => rushes_kernels.stable.compare(a, b) }
+    let n = values.len()
+    let mid = values[n / 2]
+    0.0 + (if n % 2 == 1 { mid } else { (values[n / 2 - 1] + mid) / 2.0 })
+}
