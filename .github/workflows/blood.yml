@@ -8,6 +8,7 @@ on:
       - "blood/**"
       - "src/rushes/native/**"
       - "src/rushes/picture/alpha.py"
+      - "src/rushes/picture/bokeh.py"
       - "src/rushes/picture/dropout.py"
       - "src/rushes/picture/plate.py"
       - "src/rushes/picture/skin.py"

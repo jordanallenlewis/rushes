@@ -42,6 +42,7 @@ import numpy as np
 from scipy import ndimage as ndi
 from scipy import signal
 
+from .. import native
 from .skin import luma
 
 __all__ = [
@@ -221,9 +222,50 @@ def composite_yuv(
 
     new, old = backgrounds or composite_yuv_backgrounds(blurred, plate_fill, size, matrix, rng, lay)
     a = np.asarray(alpha, np.float32)
+    y_lo, y_hi = plane_bounds(lay, rng, 0)
     if a.shape == base[0].shape:
-        y_lo, y_hi = plane_bounds(lay, rng, 0)
         a = consistent_alpha_yuv(base[0], a, old[0], float(y_lo), float(y_hi))
+
+    def compiled() -> tuple[np.ndarray, ...] | None:
+        if native.library() is None or a.shape != base[0].shape or base[0].dtype != lay.dtype:
+            return None
+        band = (a >= EDGE_LO) & (a < 1.0)
+        foreground = (np.empty(0, np.float32), np.empty(0, np.float32))
+        if band.any():
+            foreground = subject_luma_range(
+                base[0],
+                a,
+                band,
+                float(y_lo),
+                float(y_hi),
+                fallback=old[0][band].astype(np.float32),
+                fallback_mask=a[band] < 0.5,
+                background=old[0],
+            )
+        chroma = _resize(a, base[1].shape[::-1], area=True)
+        edge = EDGE_LO, EDGE_HI - EDGE_LO
+        limits = (y_lo, y_hi, *edge), (*plane_bounds(lay, rng, 1), *edge)
+        return native.composite_yuv(base, new, old, a, chroma, foreground, keep, (1 << lay.sx, 1 << lay.sy), limits)
+
+    y, u, v, clipped_full = native.pick(
+        "composite_yuv", compiled, lambda: _composite_yuv_python(base, new, old, a, rng, lay, keep), strict=True
+    )
+    planes = (y, u, v)
+    result: tuple = (planes,)
+    if return_background:
+        result += (new,)
+    if return_clipped:
+        result += (clipped_full,)
+    if return_alpha:
+        result += (a,)
+    return result[0] if len(result) == 1 else result
+
+
+def _composite_yuv_python(
+    base: native.Planes, new: native.Planes, old: native.Planes, a: np.ndarray, rng: str, lay: Any, keep: np.ndarray | None
+) -> tuple[np.ndarray, ...]:
+    from .yuv import _resize, plane_bounds  # noqa: PLC0415
+
     out = []
     clipped_full = np.zeros(a.shape, bool)
     for i, (src, bn, bo) in enumerate(zip(base, new, old)):
@@ -264,15 +306,7 @@ def composite_yuv(
                 kept = kept.reshape(ph // by, by, pw // bx, bx).any((1, 3))
             dst[kept] = src[kept]
         out.append(dst)
-    planes = (out[0], out[1], out[2])
-    result: tuple = (planes,)
-    if return_background:
-        result += (new,)
-    if return_clipped:
-        result += (clipped_full,)
-    if return_alpha:
-        result += (a,)
-    return result[0] if len(result) == 1 else result
+    return *out, clipped_full
 
 
 A_MAX = 0.999  # consistent_alpha_yuv never makes a band sample hard subject (the splice keeps the matte's own alpha 1)
@@ -377,8 +411,31 @@ def unmixed_foreground(
 def _masked_range(y: np.ndarray, mask: np.ndarray, band: np.ndarray, reach: int) -> tuple[np.ndarray, np.ndarray]:
     """Per ``band`` sample: the min and max of ``y`` over ``mask`` samples within ``reach`` px (inf / -inf: none),
     on blocks of ``W // 960`` px (each block's min and max, so no sample is averaged away)."""
+    k = max(1, y.shape[1] // 960)
+
+    def compiled() -> tuple[np.ndarray, np.ndarray] | None:
+        if native.library() is None or y.shape != mask.shape or y.shape != band.shape:
+            return None
+        part = _band_crop(band, reach, k)
+        values, marked = np.asarray(y[part], np.float32), np.asarray(mask[part], bool)
+        return native.range_near(values, marked, np.asarray(band[part], bool), k, max(1, -(-reach // k)))
+
+    low, high = native.pick("range_near", compiled, lambda: _masked_range_python(y, mask, band, reach, k), strict=True)
+    return low, high
+
+
+def _band_crop(band: np.ndarray, reach: int, k: int = 1) -> tuple[slice, slice]:
+    """The same crop as the Python filter, without listing every pixel. Only the start aligns to the block grid."""
+    h, w = band.shape
+    rows, cols = np.flatnonzero(band.any(1)), np.flatnonzero(band.any(0))
+    return (
+        slice(max(0, int(np.min(rows)) - reach) // k * k, min(h, int(np.max(rows)) + reach + 1)),
+        slice(max(0, int(np.min(cols)) - reach) // k * k, min(w, int(np.max(cols)) + reach + 1)),
+    )
+
+
+def _masked_range_python(y: np.ndarray, mask: np.ndarray, band: np.ndarray, reach: int, k: int) -> tuple[np.ndarray, np.ndarray]:
     H, W = y.shape
-    k = max(1, W // 960)
     rows, cols = np.nonzero(band)
     y0, y1 = max(0, int(rows.min()) - reach) // k * k, min(H, int(rows.max()) + reach + 1)
     x0, x1 = max(0, int(cols.min()) - reach) // k * k, min(W, int(cols.max()) + reach + 1)
@@ -692,12 +749,42 @@ def band_range_luma(
     if not band.any():
         return 0, 0, 0
     yo, ys, yb = (np.asarray(x, np.float32) for x in (out, frame, blurred))
-    H, W = a.shape
-    size = 2 * r + 1
     clipped_map = np.zeros_like(band) if clipped is None else np.asarray(clipped, bool)
     grain_map = np.zeros_like(band) if grain is None else np.asarray(grain, bool)
     if clipped_map.shape != band.shape or grain_map.shape != band.shape:
         raise ValueError("band_range_luma: clipped map and alpha must have the same shape")
+
+    def compiled() -> np.ndarray | None:
+        if native.library() is None or not yo.shape == ys.shape == yb.shape == a.shape:
+            return None
+        part = _band_crop(band, r)
+        limits = RANGE_TOL + quantum, BLACK_STEP, 1.0 - BLACK_STEP, 2.0 * WHITE_STEP
+        return native.band_range_luma(
+            (yo[part], a[part], yb[part], ys[part]), (band[part], clipped_map[part], grain_map[part]), limits, r
+        )
+
+    counts = native.pick(
+        "band_range_luma",
+        compiled,
+        lambda: _band_range_luma_python(yo, a, yb, ys, band, clipped_map, grain_map, quantum, r),
+        strict=True,
+    )
+    return int(counts[0]), int(counts[1]), int(counts[2])
+
+
+def _band_range_luma_python(
+    yo: np.ndarray,
+    a: np.ndarray,
+    yb: np.ndarray,
+    ys: np.ndarray,
+    band: np.ndarray,
+    clipped_map: np.ndarray,
+    grain_map: np.ndarray,
+    quantum: float,
+    r: int,
+) -> np.ndarray:
+    H, W = a.shape
+    size = 2 * r + 1
     bad = total = clipped_total = 0
     rows, cols = np.nonzero(band)
     for y0 in range(int(rows.min()) // EDGE_TILE * EDGE_TILE, int(rows.max()) + 1, EDGE_TILE):
@@ -721,7 +808,7 @@ def band_range_luma(
             bad += int((fail | clipped_core).sum())
             total += int(bc.sum())
             clipped_total += int(clipped_core.sum())
-    return bad, total, clipped_total
+    return np.array([bad, total, clipped_total], np.int64)
 
 
 def _hp_gain(sigma: float = 1.0) -> float:

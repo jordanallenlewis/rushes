@@ -192,6 +192,10 @@ def _resize2_fast(a: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
 def _mix(x: np.ndarray, m: np.ndarray) -> np.ndarray:
     """``x @ m.T`` over the last axis (3 channels), without BLAS threads (they only add overhead at this size)."""
     x = np.asarray(x, np.float32)
+    return native.pick("mix", lambda: native.mix(x, m), lambda: _mix_python(x, m), strict=True)
+
+
+def _mix_python(x: np.ndarray, m: np.ndarray) -> np.ndarray:
     r, g, b = x[..., 0], x[..., 1], x[..., 2]
     return np.stack([np.float32(m[i, 0]) * r + np.float32(m[i, 1]) * g + np.float32(m[i, 2]) * b for i in range(m.shape[0])], -1)
 
@@ -307,10 +311,20 @@ def _beard(shape: tuple[int, int], P: np.ndarray) -> np.ndarray:
     dy = mc - ec
     ly = float(np.linalg.norm(dy))
     uy = dy / max(ly, 1e-3)
+    face = ec, ux, max(iod, 1e-3), uy, max(ly, 1e-3)
+    # NumPy 2 promotes the float32 grid for float64 landmarks. Older versions can keep it in float32.
+    wide = (np.zeros(1, np.float32) - ec[0]).dtype == np.float64
+    numbers = *ec, *ux, face[2], *uy, face[4]
+    return native.pick("beard", lambda: native.beard(shape, numbers, wide), lambda: _beard_python(shape, *face), strict=True)
+
+
+def _beard_python(
+    shape: tuple[int, int], ec: np.ndarray, ux: np.ndarray, eyes: float, uy: np.ndarray, mouth: float
+) -> np.ndarray:
     yy, xx = np.mgrid[0 : shape[0], 0 : shape[1]].astype(np.float32)
     vx, vy = xx - ec[0], yy - ec[1]
-    X = np.abs(vx * ux[0] + vy * ux[1]) / max(iod, 1e-3)
-    Y = (vx * uy[0] + vy * uy[1]) / max(ly, 1e-3)
+    X = np.abs(vx * ux[0] + vy * ux[1]) / eyes
+    Y = (vx * uy[0] + vy * uy[1]) / mouth
     edge = 0.78 - 0.36 * np.clip(X - 0.3, 0, 1.2)
     return np.clip((Y - edge) / 0.12 + 0.5, 0, 1).astype(np.float32)
 
@@ -462,13 +476,18 @@ def dither_round(x: np.ndarray, y0: int = 0, x0: int = 0) -> np.ndarray:
     plateaus with hard borders wherever it crosses half a code (issue 89); with the dither the written change averages to
     the computed one over a few pixels, with no contour. An unchanged integer sample stays exactly itself (the
     thresholds lie in [0, 1))."""
+    x = np.asarray(x, np.float32)
+    return native.pick("dither", lambda: native.dither(x, (y0, x0)), lambda: _dither_python(x, y0, x0), strict=True)
+
+
+def _dither_python(x: np.ndarray, y0: int, x0: int) -> np.ndarray:
     h, w = x.shape[:2]
     yy = np.arange(y0, y0 + h, dtype=np.float64)[:, None]
     xx = np.arange(x0, x0 + w, dtype=np.float64)[None, :]
     t = np.modf(52.9829189 * np.modf(0.06711056 * xx + 0.00583715 * yy)[0])[0].astype(np.float32)
     if x.ndim == 3:
         t = t[..., None]
-    return np.floor(np.asarray(x, np.float32) + t)
+    return np.floor(x + t)
 
 
 def retouch_layer_render(
@@ -477,13 +496,33 @@ def retouch_layer_render(
     """Materialise one carry-resolved retouch; independent again, so it can return to the frame pool."""
     frame, roi = prepared.frame, prepared.roi
     mt, mr, d = prepared.mt, prepared.mr, prepared.deltas
-    x0, y0, x1, y1 = prepared.box
-    out = frame.copy()
     if roi is None or mt is None or mr is None or d is None:
-        return out, None, prepared.box
-    layer = (np.float32(prepared.full * prepared.strength) * (mt * d[..., :3] + mr * d[..., 3:])).astype(np.float32)
-    out[y0:y1, x0:x1] = np.clip(dither_round(roi + layer, y0, x0), 0, prepared.full).astype(frame.dtype)
-    return out, layer, (x0, y0, x1, y1)
+        return frame.copy(), None, prepared.box
+    gain, full = prepared.full * prepared.strength, prepared.full
+    out, layer = native.pick(
+        "retouch",
+        lambda: native.retouch(frame, roi, (mt, mr), d, prepared.box, gain, full),
+        lambda: _render_python(frame, roi, mt, mr, d, prepared.box, gain, full),
+        strict=True,
+    )
+    return out, layer, prepared.box
+
+
+def _render_python(
+    frame: np.ndarray,
+    roi: np.ndarray,
+    mt: np.ndarray,
+    mr: np.ndarray,
+    d: np.ndarray,
+    box: tuple[int, int, int, int],
+    gain: float,
+    full: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    x0, y0, x1, y1 = box
+    out = frame.copy()
+    layer = (np.float32(gain) * (mt * d[..., :3] + mr * d[..., 3:])).astype(np.float32)
+    out[y0:y1, x0:x1] = np.clip(_dither_python(roi + layer, y0, x0), 0, full).astype(frame.dtype)
+    return out, layer
 
 
 def retouch_layer_finish(

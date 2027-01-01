@@ -64,7 +64,6 @@ from ..picture.skin import (
     FEATURES,
     SWS_FLAGS,
     Carry,
-    dither_round,
     face_box,
     face_width,
     luma,
@@ -565,16 +564,37 @@ def splice(
     one = 2**depth - 1
     sY, sC = (219 * 2 ** (depth - 8), 224 * 2 ** (depth - 8)) if colour.src_range != "pc" else (one, one)
     x0, y0, x1, y1 = box
+    # chroma: whole cells covering the box; the change is the mean over the cell's pixels inside the frame
+    ph, pw = yuv[1].shape
+    cbox = x0 // sx, y0 // sy, min(-(-x1 // sx), pw), min(-(-y1 // sy), ph)
+    numbers = full, kr, 1 - kr - kb, kb, 2 * (1 - kb), 2 * (1 - kr), sY, sC, one
+    Y, cb, cr, keep, keep_c = native.pick(
+        "splice",
+        lambda: native.splice(yuv, layer, mask, (box, cbox), numbers, (sx, sy)),
+        lambda: _splice_python(yuv, layer, mask, (box, cbox), (full, kr, kb, sY, sC, one), (sx, sy)),
+        strict=True,
+    )
+    return [Y, cb, cr], (box, keep, cbox, keep_c)
+
+
+def _splice_python(
+    yuv: list[np.ndarray],
+    layer: np.ndarray,
+    mask: np.ndarray,
+    boxes: tuple[native.Box, native.Box],
+    numbers: tuple[float, ...],
+    step: tuple[int, int],
+) -> tuple[np.ndarray, ...]:
+    (x0, y0, x1, y1), (cx0, cy0, cx1, cy1) = boxes
+    full, kr, kb, sY, sC, one = numbers
+    sx, sy = step
     d = layer / np.float32(full)
     dy = kr * d[..., 0] + (1 - kr - kb) * d[..., 1] + kb * d[..., 2]
     dcb, dcr = (d[..., 2] - dy) / (2 * (1 - kb)), (d[..., 0] - dy) / (2 * (1 - kr))
     reach = ndi.binary_dilation(np.asarray(mask[y0:y1, x0:x1]).max(-1) > 0, np.ones((3, 3), bool))
     Y = yuv[0].copy()
-    Y[y0:y1, x0:x1] = np.where(reach, np.clip(dither_round(Y[y0:y1, x0:x1] + sY * dy, y0, x0), 0, one), Y[y0:y1, x0:x1])
-    # chroma: whole cells covering the box; the change is the mean over the cell's pixels inside the frame
-    cx0, cy0, cx1, cy1 = x0 // sx, y0 // sy, -(-x1 // sx), -(-y1 // sy)
-    ph, pw = yuv[1].shape
-    cx1, cy1 = min(cx1, pw), min(cy1, ph)
+    reg = Y[y0:y1, x0:x1]
+    reg[:] = np.where(reach, np.clip(picture_skin._dither_python(reg + sY * dy, y0, x0), 0, one), reg)
     gh, gw = (cy1 - cy0) * sy, (cx1 - cx0) * sx
 
     def cells(a: np.ndarray, how: str) -> np.ndarray:
@@ -593,9 +613,9 @@ def splice(
         c = plane.copy()
         reg = c[cy0:cy1, cx0:cx1]
         mean = cells(dc * valid, "sum") / count
-        c[cy0:cy1, cx0:cx1] = np.where(creach, np.clip(dither_round(reg + sC * mean, cy0, cx0), 0, one), reg)
+        c[cy0:cy1, cx0:cx1] = np.where(creach, np.clip(picture_skin._dither_python(reg + sC * mean, cy0, cx0), 0, one), reg)
         out.append(c)
-    return out, (box, ~reach, (cx0, cy0, cx1, cy1), ~creach)
+    return (*out, ~reach, ~creach)
 
 
 def _outside_changed(

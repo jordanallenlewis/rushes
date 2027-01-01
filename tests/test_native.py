@@ -580,3 +580,279 @@ def test_shapes_are_checked_before_flattening(monkeypatch):
         assert native.dropout_hide(empty, 0.05) is None
         assert native.strand_candidates(empty, *strands._limits(7)) is None
         assert native.guide(empty, (1, 1)) is None
+
+
+def _same_pixels(got, want):
+    assert got.dtype == want.dtype and got.shape == want.shape
+    np.testing.assert_array_equal(got, want)
+    assert got.tobytes() == want.tobytes()
+
+
+@built
+@pytest.mark.parametrize("shape", [(1, 1), (1, 91), (41, 1), (25, 67)])
+def test_skin_pixel_steps_have_the_same_bits(monkeypatch, shape):
+    from rushes.picture import skin
+
+    rng = np.random.default_rng(491)
+    h, w = shape
+    x = _readonly(rng.standard_normal((h, w * 2, 3), np.float32)[::-1, ::2])
+    points = rng.random((478, 2)) * shape[::-1]
+    points[skin.FEATURES["lips"], 1] += h / 4
+
+    def run():
+        return (
+            skin.dither_round(x, 13, 47),
+            skin.dither_round(x[..., 0], 1, 3),
+            skin._mix(x, skin._M),
+            skin._mix(x[0], skin._M_INV),
+            skin.luma(x),
+            skin._beard(shape, points),
+            skin._beard(shape, points.astype(np.float32)),
+            skin._beard(shape, np.zeros_like(points)),
+        )
+
+    want = run()
+    for mode in ("only", "shadow", "auto"):
+        monkeypatch.setenv("RUSHES_NATIVE", mode)
+        for a, b in zip(run(), want, strict=True):
+            _same_pixels(a, b)
+    assert native.differences == {"dither": 0, "mix": 0, "beard": 0}
+
+
+@built
+@pytest.mark.parametrize("ypix", ["yuv420p", "yuv422p10le", "yuv444p", "yuv420p16le"])
+@pytest.mark.parametrize("shape", [(1, 1), (1, 47), (17, 1), (33, 2), (53, 79)])
+def test_retouched_planes_and_keep_masks_are_exact(monkeypatch, shape, ypix):
+    from types import SimpleNamespace
+
+    from rushes.picture import skin
+    from rushes.stages import skin as stage
+
+    rng = np.random.default_rng(726)
+    h, w = shape
+    depth = stage.yuv_layout(ypix)[1]
+    dtype, full = (np.uint16, 65535.0) if depth > 8 else (np.uint8, 255.0)
+    frame = _readonly(rng.integers(0, int(full) + 1, (h, w * 2, 3), dtype)[::-1, ::2])
+    planes = [_readonly(rng.integers(0, 2**depth, s, dtype)[:, ::-1]) for s in stage._plane_shapes(ypix, (w, h))]
+    before = [p.copy() for p in (frame, *planes)]
+
+    def run():
+        out, layer, where = skin.retouch_layer_render(prepared)
+        # A nonzero change even outside the mask exercises the keep maps.
+        yuv, (b, keep, cbox, keep_c) = stage.splice(planes, layer + spread, box, mask, colour, ypix, full)
+        return (out, layer, *yuv, keep, keep_c), (where, b, cbox)
+
+    for share, matrix, src_range in [(0, "bt709", "tv"), (0.03, "bt2020", "tv"), (1, "smpte170m", "pc")]:
+        colour = SimpleNamespace(matrix=matrix, src_range=src_range)
+        box = x0, y0, x1, y1 = (int(w > 3), int(h > 3), w, h)
+        mask = rng.random((h, 2 * w, 2), np.float32)[:, ::-2]
+        mask[rng.random(shape) >= share] = 0
+        m = _readonly(mask)[y0:y1, x0:x1]
+        deltas = rng.standard_normal((*m.shape[:2], 6), np.float32)[:, ::-1]
+        roi = frame[y0:y1, x0:x1].astype(np.float32)
+        prepared = skin.PreparedRetouch(frame, roi, m[..., :1], m[..., 1:], deltas, box, full, 0.6)
+        spread = rng.standard_normal(roi.shape, np.float32) * (0.02 * full)
+        monkeypatch.setenv("RUSHES_NATIVE", "off")
+        want, boxes = run()
+        for mode in ("only", "shadow", "auto"):
+            monkeypatch.setenv("RUSHES_NATIVE", mode)
+            got, actual = run()
+            assert actual == boxes
+            for a, b in zip(got, want, strict=True):
+                _same_pixels(a, b)
+    for a, b in zip((frame, *planes), before, strict=True):
+        _same_pixels(a, b)
+    assert native.differences == {"retouch": 0, "splice": 0}
+
+
+@built
+@pytest.mark.filterwarnings("ignore:invalid value:RuntimeWarning")
+def test_a_retouch_that_is_not_a_number_is_left_to_python(monkeypatch):
+    from types import SimpleNamespace
+
+    from rushes.picture import skin
+    from rushes.stages import skin as stage
+
+    frame, mask = np.full((8, 8, 3), 90, np.uint8), np.ones((8, 8, 2), np.float32)
+    deltas = np.zeros((8, 8, 6), np.float32)
+    deltas[3, 4, 1] = np.nan
+    box, roi = (0, 0, 8, 8), frame.astype(np.float32)
+    prepared = skin.PreparedRetouch(frame, roi, mask[..., :1], mask[..., 1:], deltas, box, 255.0, 0.6)
+    planes = [np.full(s, 90, np.uint8) for s in ((8, 8), (4, 4), (4, 4))]
+    colour = SimpleNamespace(matrix="bt709", src_range="tv")
+    got = {}
+    for mode in ("off", "auto"):
+        monkeypatch.setenv("RUSHES_NATIVE", mode)
+        out, layer, _ = skin.retouch_layer_render(prepared)
+        got[mode] = [out, layer, *stage.splice(planes, layer, box, mask, colour, "yuv420p", 255.0)[0]]
+    for a, b in zip(got["auto"], got["off"], strict=True):
+        _same_pixels(a, b)
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    with pytest.raises(RushesError, match="retouch"):
+        skin.retouch_layer_render(prepared)
+    with pytest.raises(RushesError, match="splice"):
+        stage.splice(planes, layer, box, mask, colour, "yuv420p", 255.0)
+    with pytest.raises(RushesError, match="dither"):
+        skin.dither_round(roi, -1, 0)
+
+
+@built
+@pytest.mark.parametrize("shape", [(1, 1), (1, 97), (51, 1), (49, 71), (31, 1921), (29, 2883), (25, 3841)])
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.float32])
+def test_masked_ranges_have_the_same_bits(monkeypatch, shape, dtype):
+    from rushes.picture import bokeh
+
+    rng = np.random.default_rng(359)
+    h, w = shape
+    y = _readonly((rng.random((h, w * 2)) * 255).astype(dtype)[::-1, ::2])
+    for share, reach in [(0, 1), (0.02, 7), (1, 13)]:
+        mask = _readonly((rng.random((h, w * 2)) < share)[:, ::-2])
+        band = (rng.random((h, w * 2)) < 0.15)[:, ::2]
+        if share == 0:
+            band[:] = True
+        elif share == 1:
+            # The crop begins on a block boundary but ends partway through the last block.
+            band[:] = False
+        band[h // 2, w // 2] = True
+        monkeypatch.setenv("RUSHES_NATIVE", "off")
+        want = bokeh._masked_range(y, mask, _readonly(band), reach)
+        for mode in ("only", "shadow", "auto"):
+            monkeypatch.setenv("RUSHES_NATIVE", mode)
+            got = bokeh._masked_range(y, mask, band, reach)
+            for a, b in zip(got, want, strict=True):
+                _same_pixels(a, b)
+    assert native.differences == {"range_near": 0}
+
+
+@built
+@pytest.mark.parametrize("shape", [(1, 1), (1, 19), (33, 1), (17, 53), (23, 1031), (515, 69)])
+def test_luma_band_counts_are_exact(monkeypatch, shape):
+    from rushes.picture import bokeh
+
+    rng = np.random.default_rng(69)
+    h, w = shape
+    out, src, blur = rng.random((3, h, 2 * w), np.float32)[:, ::-1, ::2]
+    src[:] = 0.2 + 0.5 * src
+    blur[:] = 0.3 + 0.4 * blur
+    alpha = rng.choice(np.array([0.0, 0.019, 0.02, 0.49, 0.5, 0.999, 1.0], np.float32), (h, 2 * w))[:, ::-2]
+    clipped, grain = (rng.random((2, h, w)) < 0.2)[:, :, ::-1]
+    # A clamped grain sample whose change is invisible at black or white.
+    out[0, ::2] = src[0, ::2] = blur[0, ::2] = 0.0
+    out[0, 1::2] = src[0, 1::2] = blur[0, 1::2] = 1.0
+    clipped[0], grain[0] = False, True
+    for a in (np.zeros(shape), np.ones(shape), np.full(shape, 0.5), alpha):
+        for flags in ({}, {"clipped": clipped, "grain": grain, "quantum": 1 / 219}):
+            monkeypatch.setenv("RUSHES_NATIVE", "off")
+            want = bokeh.band_range_luma(out, a, blur, src, **flags)
+            for mode in ("only", "shadow", "auto"):
+                monkeypatch.setenv("RUSHES_NATIVE", mode)
+                got = bokeh.band_range_luma(out, a, blur, src, **flags)
+                assert got == want and all(type(n) is int for n in got)
+    assert native.differences == {"band_range_luma": 0}
+
+
+@built
+@pytest.mark.parametrize("shape", [(1, 1), (1, 31), (19, 1), (39, 61), (9, 1921)])
+@pytest.mark.parametrize("ypix", ["yuv420p", "yuv422p10le", "yuv444p16le"])
+def test_yuv_background_planes_clips_and_alpha_are_exact(monkeypatch, shape, ypix):
+    from rushes.picture import bokeh, yuv
+
+    rng = np.random.default_rng(23)
+    h, w = shape
+    lay = yuv.layout(ypix)
+    cw, ch = lay.chroma_size(w, h)
+
+    def planes():
+        return tuple(
+            _readonly(rng.integers(0, 2**lay.bits, (ph, pw * 2), lay.dtype)[::-1, 1::2]) for ph, pw in (shape, (ch, cw), (ch, cw))
+        )
+
+    base, new, old = planes(), planes(), planes()
+    alpha = rng.random((h, 2 * w), np.float32)[:, ::-2]
+    alpha[0, ::2] = 1
+    keep = (rng.random((h, 2 * w)) < 0.1)[:, ::2]
+    keep[-1, -1] = True
+    empty = np.zeros(shape, bool)
+
+    def run(a, kept, colour_range):
+        result, background, clipped, used = bokeh.composite_yuv(
+            base,
+            a,
+            None,
+            None,
+            (w, h),
+            "bt709",
+            colour_range,
+            lay,
+            keep=kept,
+            backgrounds=(new, old),
+            return_background=True,
+            return_clipped=True,
+            return_alpha=True,
+        )
+        assert background is new
+        return *result, clipped, used
+
+    for a, kept, colour_range in [
+        (np.zeros(shape), empty, "tv"),
+        (np.ones(shape), ~empty, "pc"),
+        (np.full(shape, 0.5), None, "tv"),
+        (_readonly(alpha), _readonly(keep), "tv"),
+        (alpha, None, "pc"),
+    ]:
+        monkeypatch.setenv("RUSHES_NATIVE", "off")
+        want = run(a, kept, colour_range)
+        for mode in ("only", "shadow", "auto"):
+            monkeypatch.setenv("RUSHES_NATIVE", mode)
+            for x, y in zip(run(a, kept, colour_range), want, strict=True):
+                _same_pixels(x, y)
+    assert native.differences == {"range_near": 0, "composite_yuv": 0}
+
+
+@built
+@pytest.mark.parametrize("value", [-0.0, np.nan])
+def test_ambiguous_range_values_stay_with_scipy(monkeypatch, value):
+    from rushes.picture import bokeh
+
+    y = np.array([[0, value]], np.float32)
+    band = np.ones_like(y, bool)
+    want = bokeh._masked_range(y, band, band, 1)
+    for mode in ("auto", "shadow"):
+        monkeypatch.setenv("RUSHES_NATIVE", mode)
+        for got, expected in zip(bokeh._masked_range(y, band, band, 1), want, strict=True):
+            _same_pixels(got, expected)
+    assert "range_near" not in native.differences
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    with pytest.raises(RushesError, match="range_near"):
+        bokeh._masked_range(y, band, band, 1)
+
+
+@built
+def test_a_refused_chroma_plane_discards_the_whole_composite(monkeypatch):
+    from rushes.picture import bokeh, yuv
+
+    lay = yuv.layout("yuv444p")
+    a = np.full((3, 5), 0.5, np.float32)
+    base, new, old = [tuple(np.full(a.shape, v, np.uint8) for _ in range(3)) for v in (41, 120, 51)]
+
+    def run():
+        return bokeh.composite_yuv(base, a, None, None, (5, 3), "bt709", "tv", lay, backgrounds=(new, old))
+
+    want = run()
+    monkeypatch.setenv("RUSHES_NATIVE", "auto")
+    lib = native.library()
+    call = lib.rushes_composite_yuv_u8
+    calls = 0
+
+    def refuse_second(*args):
+        nonlocal calls
+        calls += 1
+        return native.PYTHON if calls % 2 == 0 else call(*args)
+
+    monkeypatch.setattr(lib, "rushes_composite_yuv_u8", refuse_second)
+    for got, expected in zip(run(), want, strict=True):
+        _same_pixels(got, expected)
+    assert calls == 2
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    with pytest.raises(RushesError, match="composite_yuv"):
+        run()

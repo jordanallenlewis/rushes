@@ -11,6 +11,57 @@ import pytest
 from .test_thumbs import _analysis, _row, ffmpeg_only
 
 
+def _full_frame_hand(rgb: np.ndarray, box: list[float] | None) -> float:
+    """Cheap skin-area cue for a hand entering the chin/neck region from below or either side."""
+    import cv2
+
+    if not box or len(box) < 4:
+        return 0.0
+    x0, y0, x1, y1 = (float(value) for value in box[:4])
+    width, height = x1 - x0, y1 - y0
+    if width <= 1 or height <= 1:
+        return 0.0
+    H, W = rgb.shape[:2]
+    left, right = max(0, round(x0 - width)), min(W, round(x1 + width))
+    top, bottom = max(0, round(y0 + 0.50 * height)), min(H, round(y1 + 1.25 * height))
+    if right <= left or bottom <= top:
+        return 0.0
+    ycc = cv2.cvtColor(rgb, cv2.COLOR_RGB2YCrCb)
+    skin = (ycc[..., 1] > 133) & (ycc[..., 1] < 180) & (ycc[..., 2] > 77) & (ycc[..., 2] < 135) & (ycc[..., 0] > 45)
+    yy, xx = np.mgrid[:H, :W]
+    face = ((xx - (x0 + x1) / 2) / max(width * 0.62, 1)) ** 2 + ((yy - (y0 + y1) / 2) / max(height * 0.62, 1)) ** 2 <= 1
+    neck = (xx > x0 + 0.31 * width) & (xx < x1 - 0.31 * width) & (yy >= y1) & (yy < y1 + 0.65 * height)
+    region = np.zeros((H, W), bool)
+    region[top:bottom, left:right] = True
+    candidate = (skin & region & ~face & ~neck).astype(np.uint8)
+    candidate = cv2.morphologyEx(candidate, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    count, _labels, stats, _ = cv2.connectedComponentsWithStats(candidate, connectivity=8)
+    area = 0
+    for index in range(1, count):
+        x, y, w, _h, pixels = stats[index]
+        enters = x <= x0 or x + w >= x1 or y <= y1 + 0.25 * height
+        if enters and pixels >= 0.008 * width * height:
+            area += int(pixels)
+    return float(np.clip(area / max(width * height, 1), 0, 1))
+
+
+def test_hand_occluder_crop_matches_the_full_frame():
+    from rushes.thumbs.pick import hand_occluder
+
+    rng = np.random.default_rng(563)
+    rgb = rng.integers(0, 256, (97, 262, 3), np.uint8)[::-1, ::2]
+    # Two-pixel strips survive the opening at a frame edge, but must disappear at a crop edge.
+    rgb[40:60, :2] = rgb[40:60, 20:22] = rgb[40:60, -2:] = [195, 126, 94]
+    rgb[51:66, 72:80] = rgb[-2:, 30:42] = [195, 126, 94]
+    boxes = [[40, 20, 60, 50], [12, 25, 37, 48], [95, 40, 118, 60], [55.5, -5.1, 73.2, 33.9]]
+    for _ in range(60):
+        x, y = rng.uniform(-15, 110, 2)
+        w, h = rng.uniform(2, 49, 2)
+        boxes.append([x, y, x + w, y + h])
+    for box in [None, [], [4, 3, 4, 5], *boxes]:
+        assert hand_occluder(rgb, box).hex() == _full_frame_hand(rgb, box).hex(), box
+
+
 def test_cheap_preselection_is_deterministic_and_bounded_per_group():
     from collections import Counter
 

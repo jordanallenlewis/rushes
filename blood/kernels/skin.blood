@@ -1,0 +1,340 @@
+namespace rushes_kernels.skin
+
+/// The whole numbers a picture is stored in.
+pub trait Code {
+    fn value(x: Self) -> f32
+    fn code(x: f32) -> Self
+}
+impl Code for u8 {
+    @inline fn value(x: u8) -> f32 { x.to_f32() }
+    @inline fn code(x: f32) -> u8 { x.to_u8() }
+}
+impl Code for u16 {
+    @inline fn value(x: u16) -> f32 { x.to_f32() }
+    @inline fn code(x: f32) -> u16 { x.to_u16() }
+}
+
+/// The part of the fixed pattern that belongs to the columns from `x0` on.
+fn columns(x0: u64, w: u64) -> Vec<f64> { [0.06711056 * (x0 + x).to_f64() for x in 0..w] }
+
+/// What is added to each pixel of row `y` before it is rounded down, 0 to 1. The steps are Python's, so the bits are too.
+fn pattern(columns: [f64], y: u64, mut to: [f32]) {
+    let row = 0.00583715 * y.to_f64()
+    for x in 0..to.len() {
+        let a = columns[x] + row
+        let b = 52.9829189 * (a - std.f64.trunc(a))
+        to[x] = (b - std.f64.trunc(b)).to_f32()
+    }
+}
+
+@overflow(wrap)
+fn round_row(from: [f32], add: [f32], mut to: [f32], c: u64) {
+    if c == 1 {
+        for x in 0..to.len() { to[x] = std.f32.floor(from[x] + add[x]) }
+        return
+    }
+    for x in 0..add.len() {
+        for j in 0..c { to[x * c + j] = std.f32.floor(from[x * c + j] + add[x]) }
+    }
+}
+
+fn fits(at: u64, size: u64, all: u64) -> bool { size > 0 && size <= all && at <= all - size }
+
+/// `from` (rows of `w` pixels with `c` values each) rounded with the fixed pattern; its first pixel is at (`x0`, `y0`).
+/// False when the sizes do not fit together.
+pub fn dither(from: [f32], mut out: [f32], w: u64, c: u64, x0: u64, y0: u64) -> bool {
+    if w == 0 || w > 65536 || c == 0 || c > 16 || x0 > 65536 || y0 > 65536 { return false }
+    let n = from.len()
+    if n % (w * c) != 0 || n / (w * c) > 65536 || out.len() != n { return false }
+    let table = columns(x0, w)
+    let add: Vec<f32> = Vec.filled(w, 0.0)
+    for y in 0..n / (w * c) {
+        pattern(table, y0 + y, mut add)
+        let at = y * w * c
+        round_row(from[at..at + w * c], add, mut out[at..at + w * c], c)
+    }
+    true
+}
+
+/// How much each value of one row changes: `gain` times the two changes of a pixel, each with its own weight.
+@overflow(wrap)
+fn change_row(tone: [f32], red: [f32], deltas: [f32], mut layer: [f32], gain: f32) {
+    for x in 0..tone.len() {
+        for j in 0..3u64 {
+            layer[x * 3 + j] = gain * (tone[x] * deltas[x * 6 + j] + red[x] * deltas[x * 6 + 3 + j])
+        }
+    }
+}
+
+@overflow(wrap)
+/// False when a value is not a number: how NumPy stores that is not defined, so Python has to answer.
+fn put_row<T: Code + std.Copy>(from: [f32], layer: [f32], add: [f32], mut to: [T], full: f32) -> bool {
+    let bad: u32 = 0
+    for x in 0..add.len() {
+        for j in 0..3u64 {
+            let i = x * 3 + j
+            let v = std.f32.floor(from[i] + layer[i] + add[x])
+            bad = bad | (if v == v { 0 } else { 1 })
+            to[i] = Code.code<T>(std.f32.min(std.f32.max(v, 0.0), full))
+        }
+    }
+    bad == 0
+}
+
+/// Where the box lies: its size, its first pixel, and the width of the whole picture.
+@derive(Copy)
+pub struct Box { pub w: u64, pub h: u64, pub x0: u64, pub y0: u64, pub wide: u64 }
+
+fn inside(b: Box, pixels: u64) -> bool {
+    b.wide > 0 && b.wide <= 65536 && pixels % b.wide == 0 && pixels / b.wide <= 65536 && fits(b.x0, b.w, b.wide)
+        && fits(b.y0, b.h, pixels / b.wide)
+}
+
+/// Put the retouch of a box into `frame` (RGB, the whole picture) and what it changed into `layer`. `from` is the box
+/// before, `deltas` holds two changes of three values per pixel, `tone` and `red` how much of each applies.
+/// False when the sizes do not fit together, or a new value is not a number.
+pub fn render<T: Code + std.Copy>(from: [f32], tone: [f32], red: [f32], deltas: [f32], mut layer: [f32], mut frame: [T], b: Box, gain: f32, full: f32) -> bool {
+    if frame.len() % 3 != 0 || !inside(b, frame.len() / 3) { return false }
+    let n = b.w * b.h
+    if from.len() != n * 3 || layer.len() != n * 3 || deltas.len() != n * 6 || tone.len() != n || red.len() != n { return false }
+    let table = columns(b.x0, b.w)
+    let add: Vec<f32> = Vec.filled(b.w, 0.0)
+    for y in 0..b.h {
+        let p = y * b.w
+        let q = p + b.w
+        change_row(tone[p..q], red[p..q], deltas[p * 6..q * 6], mut layer[p * 3..q * 3], gain)
+        pattern(table, b.y0 + y, mut add)
+        let to = ((b.y0 + y) * b.wide + b.x0) * 3
+        if !put_row(from[p * 3..q * 3], layer[p * 3..q * 3], add, mut frame[to..to + b.w * 3], full) { return false }
+    }
+    true
+}
+
+/// The numbers that take a change of RGB to a change of the stored brightness and colour. `sx` and `sy` are the
+/// columns and rows of brightness for each sample of colour.
+@derive(Copy)
+pub struct Matrix {
+    pub full: f32, pub r: f32, pub g: f32, pub b: f32, pub blue: f32, pub red: f32, pub luma: f32, pub chroma: f32,
+    pub one: f32, pub sx: u64, pub sy: u64,
+}
+
+@overflow(wrap)
+fn to_yuv(layer: [f32], mut dy: [f32], mut du: [f32], mut dv: [f32], m: Matrix) {
+    for x in 0..dy.len() {
+        let r = layer[x * 3] / m.full
+        let g = layer[x * 3 + 1] / m.full
+        let b = layer[x * 3 + 2] / m.full
+        let y = m.r * r + m.g * g + m.b * b
+        dy[x] = y
+        du[x] = (b - y) / m.blue
+        dv[x] = (r - y) / m.red
+    }
+}
+
+/// `to[x]` becomes 1 where some value of the pixel's mask is above 0.
+@overflow(wrap)
+fn marked(mask: [f32], mut to: [u8], k: u64) {
+    for x in 0..to.len() {
+        let any: u8 = 0
+        let bad: u8 = 0
+        for j in 0..k {
+            let v = mask[x * k + j]
+            any = any | (if v > 0.0 { 1 } else { 0 })
+            bad = bad | (if v == v { 0 } else { 1 })
+        }
+        to[x] = any & (bad ^ 1)
+    }
+}
+
+/// 1 where one of the nine marks around is 1. The rows have one empty place at each end.
+fn around(a: [u8], b: [u8], c: [u8], mut to: [u8]) {
+    let w = to.len()
+    let left = [a[0..w], b[0..w], c[0..w]]
+    let mid = [a[1..w + 1], b[1..w + 1], c[1..w + 1]]
+    let right = [a[2..w + 2], b[2..w + 2], c[2..w + 2]]
+    for x in 0..w {
+        to[x] = left[0][x] | left[1][x] | left[2][x] | mid[0][x] | mid[1][x] | mid[2][x] | right[0][x] | right[1][x] | right[2][x]
+    }
+}
+
+/// Add `change` to the samples of `plane` where `reach` is not 0. False when one of those is not a number.
+fn put_plane<T: Code + std.Copy>(mut plane: [T], change: [f32], reach: [u8], add: [f32], gain: f32, one: f32) -> bool {
+    let bad: u32 = 0
+    for x in 0..plane.len() {
+        let old = plane[x]
+        let v = std.f32.floor(Code.value<T>(old) + gain * change[x] + add[x])
+        let new = Code.code<T>(std.f32.min(std.f32.max(v, 0.0), one))
+        plane[x] = if reach[x] != 0 { new } else { old }
+        bad = bad | (if v == v { 0 } else { reach[x].to_u32() })
+    }
+    bad == 0
+}
+
+fn not_reached(reach: [u8], mut to: [u8]) {
+    for x in 0..to.len() { to[x] = reach[x] ^ 1 }
+}
+
+@overflow(wrap)
+fn add_pairs(from: [f32], mut to: [f32]) {
+    for x in 0..to.len() { to[x] += from[2 * x] + from[2 * x + 1] }
+}
+
+fn add_all(from: [f32], mut to: [f32]) {
+    for x in 0..to.len() { to[x] += from[x] }
+}
+
+/// Add one row of brightness samples to the cells of colour samples it belongs to. NumPy adds the row first.
+fn collect(row: [f32], mut cells: [f32], sx: u64) {
+    // When there is just one column, both reduction axes are contiguous. NumPy sums left to right.
+    if sx == 2 && cells.len() == 1 {
+        cells[0] += row[0]
+        cells[0] += row[1]
+    } else if sx == 2 {
+        add_pairs(row, mut cells)
+    } else {
+        add_all(row, mut cells)
+    }
+}
+
+fn mean_of(mut sum: [f32], count: [f32]) {
+    for x in 0..sum.len() { sum[x] = sum[x] / std.f32.max(count[x], 1.0) }
+}
+
+/// The retouch `layer` of a box taken into the planes, brightness and two of colour, wherever `mask` (the whole picture,
+/// `k` values per pixel) grown by one pixel is above 0. `keep` and `keep_c` become 1 where nothing may change.
+/// `wide_c` is the width of a colour plane. False when the sizes do not fit together, or a new value is not a number.
+pub fn splice<T: Code + std.Copy>(
+    mut luma: [T], mut blue: [T], mut red: [T], layer: [f32], mask: [f32], mut keep: [u8], mut keep_c: [u8], b: Box, wide_c: u64, m: Matrix,
+) -> bool {
+    if !inside(b, luma.len()) || (m.sx != 1 && m.sx != 2) || (m.sy != 1 && m.sy != 2) { return false }
+    let n = b.w * b.h
+    if layer.len() != n * 3 || keep.len() != n || mask.len() == 0 || mask.len() % luma.len() != 0 { return false }
+    let k = mask.len() / luma.len()
+    if k > 16 || wide_c == 0 || wide_c > 65536 || blue.len() != red.len() || blue.len() % wide_c != 0 || blue.len() / wide_c > 65536 { return false }
+    let c = Box {
+        x0: b.x0 / m.sx, y0: b.y0 / m.sy, wide: wide_c,
+        w: std.num.min((b.x0 + b.w + m.sx - 1) / m.sx, wide_c).saturating_sub(b.x0 / m.sx),
+        h: std.num.min((b.y0 + b.h + m.sy - 1) / m.sy, blue.len() / wide_c).saturating_sub(b.y0 / m.sy),
+    }
+    if !inside(c, blue.len()) || keep_c.len() != c.w * c.h { return false }
+
+    let line = b.w + 2
+    let on: Vec<u8> = Vec.filled(line * (b.h + 2), 0)
+    for y in 0..b.h {
+        let from = ((b.y0 + y) * b.wide + b.x0) * k
+        let to = (y + 1) * line + 1
+        marked(mask[from..from + b.w * k], mut on[to..to + b.w], k)
+    }
+    let table = columns(b.x0, b.w)
+    let table_c = columns(c.x0, c.w)
+    let add: Vec<f32> = Vec.filled(b.w, 0.0)
+    let add_c: Vec<f32> = Vec.filled(c.w, 0.0)
+    let reach: Vec<u8> = Vec.filled(b.w, 0)
+    let dy: Vec<f32> = Vec.filled(b.w, 0.0)
+    // One row of the cells, each with room for the pixels of a cell that lie outside the box.
+    let grid = std.num.max(c.w * m.sx, b.w + m.sx)
+    let ox = b.x0 - c.x0 * m.sx
+    let du: Vec<f32> = Vec.filled(grid, 0.0)
+    let dv: Vec<f32> = Vec.filled(grid, 0.0)
+    let ones: Vec<f32> = Vec.filled(grid, 0.0)
+    let near: Vec<f32> = Vec.filled(grid, 0.0)
+    for x in 0..b.w { ones[ox + x] = 1.0 }
+    let sum_u: Vec<f32> = Vec.filled(c.w, 0.0)
+    let sum_v: Vec<f32> = Vec.filled(c.w, 0.0)
+    let count: Vec<f32> = Vec.filled(c.w, 0.0)
+    let reached: Vec<f32> = Vec.filled(c.w, 0.0)
+    let reach_c: Vec<u8> = Vec.filled(c.w, 0)
+    for y in 0..b.h {
+        let p = y * b.w
+        to_yuv(layer[p * 3..(p + b.w) * 3], mut dy, mut du[ox..ox + b.w], mut dv[ox..ox + b.w], m)
+        around(on[y * line..(y + 1) * line], on[(y + 1) * line..(y + 2) * line], on[(y + 2) * line..(y + 3) * line], mut reach)
+        not_reached(reach, mut keep[p..p + b.w])
+        pattern(table, b.y0 + y, mut add)
+        let to = (b.y0 + y) * b.wide + b.x0
+        if !put_plane(mut luma[to..to + b.w], dy, reach, add, m.luma, m.one) { return false }
+
+        let cy = (b.y0 + y) / m.sy - c.y0
+        if cy >= c.h { continue }
+        for x in 0..b.w { near[ox + x] = reach[x].to_f32() }
+        collect(du, mut sum_u, m.sx)
+        collect(dv, mut sum_v, m.sx)
+        collect(ones, mut count, m.sx)
+        collect(near, mut reached, m.sx)
+        if y + 1 < b.h && (b.y0 + y + 1) / m.sy - c.y0 == cy { continue }
+        mean_of(mut sum_u, count)
+        mean_of(mut sum_v, count)
+        for x in 0..c.w { reach_c[x] = if reached[x] > 0.0 { 1 } else { 0 } }
+        not_reached(reach_c, mut keep_c[cy * c.w..cy * c.w + c.w])
+        pattern(table_c, c.y0 + cy, mut add_c)
+        let at = (c.y0 + cy) * wide_c + c.x0
+        if !put_plane(mut blue[at..at + c.w], sum_u, reach_c, add_c, m.chroma, m.one) { return false }
+        if !put_plane(mut red[at..at + c.w], sum_v, reach_c, add_c, m.chroma, m.one) { return false }
+        std.slice.fill(mut sum_u, 0.0)
+        std.slice.fill(mut sum_v, 0.0)
+        std.slice.fill(mut count, 0.0)
+        std.slice.fill(mut reached, 0.0)
+    }
+    true
+}
+
+/// Three values per pixel times a matrix of `rows` x 3, in Python's order.
+@overflow(wrap)
+pub fn mix(from: [f32], matrix: [f32], mut out: [f32]) -> bool {
+    let n = from.len() / 3
+    if from.len() != n * 3 { return false }
+    if matrix.len() == 3 && out.len() == n {
+        let a = matrix[0]
+        let b = matrix[1]
+        let c = matrix[2]
+        for x in 0..n { out[x] = a * from[x * 3] + b * from[x * 3 + 1] + c * from[x * 3 + 2] }
+        return true
+    }
+    if matrix.len() != 9 || out.len() != n * 3 { return false }
+    let m: [f32; 9] = [matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5], matrix[6], matrix[7], matrix[8]]
+    for x in 0..n {
+        let r = from[x * 3]
+        let g = from[x * 3 + 1]
+        let b = from[x * 3 + 2]
+        out[x * 3] = m[0] * r + m[1] * g + m[2] * b
+        out[x * 3 + 1] = m[3] * r + m[4] * g + m[5] * b
+        out[x * 3 + 2] = m[6] * r + m[7] * g + m[8] * b
+    }
+    true
+}
+
+/// The middle between the eyes, the direction and distance across them, and the direction and distance to the mouth.
+@derive(Copy)
+pub struct Face { pub x: f64, pub y: f64, pub ux: f64, pub uy: f64, pub eyes: f64, pub vx: f64, pub vy: f64, pub mouth: f64 }
+
+fn beard_row(mut to: [f32], y: f64, f: Face) {
+    let dy = y - f.y
+    for x in 0..to.len() {
+        let dx = x.to_u32().to_f64() - f.x
+        let across = std.f64.abs(dx * f.ux + dy * f.uy) / f.eyes
+        let down = (dx * f.vx + dy * f.vy) / f.mouth
+        let edge = 0.78 - 0.36 * std.f64.min(std.f64.max(across - 0.3, 0.0), 1.2)
+        to[x] = std.f64.min(std.f64.max((down - edge) / 0.12 + 0.5, 0.0), 1.0).to_f32()
+    }
+}
+
+// The grid starts in float32. Keep its precision when subtracting the eye centre does not promote it.
+fn beard_row_f32(mut to: [f32], y: f32, f: Face) {
+    let dy = y - f.y.to_f32()
+    for x in 0..to.len() {
+        let dx = x.to_f32() - f.x.to_f32()
+        let across = std.f32.abs(dx * f.ux.to_f32() + dy * f.uy.to_f32()) / f.eyes.to_f32()
+        let down = (dx * f.vx.to_f32() + dy * f.vy.to_f32()) / f.mouth.to_f32()
+        let edge = 0.78 - 0.36 * std.f32.min(std.f32.max(across - 0.3, 0.0), 1.2)
+        to[x] = std.f32.min(std.f32.max((down - edge) / 0.12 + 0.5, 0.0), 1.0)
+    }
+}
+
+/// How much each pixel belongs to a full beard, 0 to 1. False when the sizes do not fit together.
+pub fn beard(mut out: [f32], w: u64, f: Face, wide: bool) -> bool {
+    if w == 0 || w > 65536 || out.len() % w != 0 || out.len() / w > 65536 { return false }
+    for y in 0..out.len() / w {
+        if wide { beard_row(mut out[y * w..y * w + w], y.to_f64(), f) }
+        else { beard_row_f32(mut out[y * w..y * w + w], y.to_f32(), f) }
+    }
+    true
+}

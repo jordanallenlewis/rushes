@@ -34,7 +34,10 @@ newer, and FFmpeg, the model libraries, HyperFrames and Node as separate tools. 
 - [x] The strands the picture does not support, in `picture/strands.py` (no difference)
 - [x] The matte tiles that need work, their brightness, the full-size guided matte (at most 1 level of 65,535), the subject mask in
       `picture/dropout.py` and the box around unsupported strands (no difference)
-- [ ] For computers without a graphics card: `_masked_range`, `composite_yuv` and `band_range_luma` in `picture/bokeh.py`
+- [x] Skin retouch in `picture/skin.py` and `stages/skin.py`, including the change layer, dither and splice into YUV
+      (identical pixels and keep masks)
+- [x] Background blur on the CPU in `picture/bokeh.py`. `_masked_range`, `composite_yuv` and `band_range_luma`
+      match Python exactly, including the clipping mask and all three counts
 - [x] One whole `rushes-engine-<id>` in Blood that passes `rushes.engines.testing.engine_contract`:
       `qa_alpha/screen-blood`, which says which frames of a matte cannot fail the check for holes. No accepted difference
 - [ ] The check for holes can use it: Rushes hands it the matte as PGM frames when a taste chooses it
@@ -91,6 +94,25 @@ The rest is FFmpeg, models and libraries that are compiled already. So moving al
 1.2 to 1.4 times as fast without a card, and less with one. The matte comes first: it has no version for the graphics card, so
 every computer gains. A ten-minute take has the same shape as a short one. The decisions in step 3 are about 1% of a run or less:
 they move to have one language, not for speed.
+
+The thumbnail picker's `hand_occluder` stays in Python. It only needs the area around the chin and neck. A one-pixel
+border of zeros inside the frame keeps the same connected components as opening the mask over the whole picture.
+
+## CPU picture timings
+
+One thread on a busy Linux machine, median milliseconds per synthetic frame over five repeats, including the Python
+call and copies. The skin box is a third of the frame width and half the height. The blur uses a soft-edged subject
+and prepared 8-bit 4:2:0 backgrounds. The hand check compares the full frame with the Python crop. All other rows
+compare `off` with `only`. Pixels, masks and counts matched exactly.
+
+| Work | Python 1080p | New 1080p | Python 4K | New 4K |
+| --- | ---: | ---: | ---: | ---: |
+| Hand near the face | 54.16 | 9.88 | 177.54 | 27.67 |
+| Render the skin change | 16.44 | 5.19 | 38.87 | 13.89 |
+| Splice the change into YUV | 41.88 | 4.55 | 149.98 | 14.93 |
+| Masked luma range | 51.09 | 5.69 | 114.44 | 14.20 |
+| YUV composite including ranges | 201.93 | 36.56 | 535.35 | 128.35 |
+| Count bad and clipped edge pixels | 129.47 | 14.82 | 329.90 | 62.59 |
 
 ## First results
 One thread on a busy Core i9-11900K with Windows 11 and OpenCV installed. Made-up 1080p frames whose matte is full size,
