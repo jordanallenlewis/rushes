@@ -1,7 +1,8 @@
 # Blood kernels and engines
 
 Parts of Rushes written in [Blood](https://github.com/anomalyco/blood), built as a C library that Python loads: array
-maths, and decisions such as where a clip and its words land on the output.
+maths, and decisions such as where a clip and its words land on the output. The decisions are written and compared, but
+no step calls them yet.
 Python keeps its own version of everything here, and is what runs unless you ask for the library. The decision is in
 [ADR 0029](../docs/design/adr/0029-blood-behind-a-switch.md), the order of work in
 [the plan](../docs/design/plans/blood.md).
@@ -108,9 +109,9 @@ Times, words, captions, layout, cuts and profiles have to come out the same as P
 1. Put the function in `kernels/`, its exported form in `abi.blood`, and raise `rushes_abi` and `ABI` together.
 2. Add the call to `native/exact.py`. Return None for every input the library does not take, so Python's own answer or
    error comes out.
-3. Keep the Python version as `_<name>_python` and choose with `exact.pick`. Measure it on short and long
-   input first: a function that takes longer through the library stays in Python until its callers move. That is so for
-   every function called once per instant or word.
+3. Measure it in a real edit, with the number of words each call really carries. A function that takes longer through the
+   library stays in Python until its callers move. That is so for every function called once per instant or word. For one
+   that is faster, keep the Python version as `_<name>_python` and choose with `exact.pick`.
 4. Compare both by `repr` in `tests/test_native_exact.py`: empty, very long, fractions, NTSC rates and non-Latin text.
    Then break a rule in the Blood code and see a test fail.
 5. Import as `from .native.exact import name`. These answers are Python's, so no cache key names the library, and any

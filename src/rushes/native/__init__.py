@@ -5,7 +5,7 @@ runs both, returns Python's answer and notes the largest difference (``differenc
 (for tests). ``RUSHES_NATIVE_LIB`` is the path of the library that ``blood/build.sh`` makes.
 
 Text and JSON cross as UTF-8 bytes: Python hands over the input and a buffer for the answer (``text``). Functions whose
-answers are the same as Python's to the last bit are in ``rushes.native.exact``.
+answers are the same as Python's to the last bit are in ``rushes.native.exact``; no step calls those yet.
 
 The library works only on data Rushes has already decoded. Files are never handed to it: Blood's own checks for memory
 errors still have known gaps, and the library runs inside the Rushes process.

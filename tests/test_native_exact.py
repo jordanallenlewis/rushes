@@ -36,6 +36,15 @@ def compiled(call):
         return call()
 
 
+def _framed(spans, fps, rush):
+    """The library's pieces. None where it leaves them to Python."""
+    if (got := exact.frame_pieces(spans, fps)) is None:
+        return None
+    ends, f = got
+    starts = [0.0, *ends]
+    return [T.Piece(rush, a, b, starts[i], ends[i], f[2 * i], f[2 * i + 1]) for i, (a, b) in enumerate(spans)]
+
+
 def same(got, want):
     assert got is not None, "left to Python"
     assert repr(got) == repr(want)  # the bits of every number, the sign of a zero, int or float
@@ -62,7 +71,7 @@ def layouts(draw):
             spans.append((a, t))
     if spans and draw(st.booleans()):
         spans.insert(0, spans[draw(st.integers(0, len(spans) - 1))])
-    pieces = T._frame_pieces_python(spans, draw(st.sampled_from(FPS)), "main")
+    pieces = T.frame_pieces(spans, draw(st.sampled_from(FPS)), "main")
     ends = st.lists(st.tuples(seconds, seconds, seconds), max_size=2).map(tuple)
     return [
         replace(p, copy=draw(st.integers(0, 4)) == 0, sound0=draw(offsets), sound1=draw(offsets), word_ends=draw(ends))
@@ -96,7 +105,7 @@ def takes(draw):
 @example([(0.0, 0.25), (0.25, 0.1)], 50)
 def test_pieces_are_pythons(parts, fps):
     spans = [(a, a + d) for a, d in parts if a + d > a]
-    same(compiled(lambda: T._framed(spans, fps, "cam")), T._frame_pieces_python(spans, fps, "cam"))
+    same(compiled(lambda: _framed(spans, fps, "cam")), T.frame_pieces(spans, fps, "cam"))
 
 
 @built
@@ -115,7 +124,7 @@ def test_times_are_pythons(pieces, data):
 @given(takes(), st.sampled_from([0.5, 0.0, 1.0, 1 / 3]))
 def test_words_are_pythons(take, share):
     pieces, words = take
-    same(compiled(lambda: exact.words_in_pieces(words, pieces, share)), T._words_in_pieces_python(words, pieces, share))
+    same(compiled(lambda: exact.words_in_pieces(words, pieces, share)), T.words_in_pieces(words, pieces, share))
 
 
 @built
@@ -133,7 +142,7 @@ def test_any_number_crosses_and_rounds_as_in_python(x):
     """A word without length at the start of a piece: its time goes in as JSON, is rounded and comes back as JSON."""
     pieces = [T.Piece("main", x, x, x, x, 0, 0)]
     words = [{"w": "a", "t0": x, "t1": x}]
-    want = T._words_in_pieces_python(words, pieces, 0.5)
+    want = T.words_in_pieces(words, pieces, 0.5)
     assert want
     same(compiled(lambda: exact.words_in_pieces(words, pieces, 0.5)), want)
 
@@ -147,7 +156,7 @@ def test_of_two_equal_times_python_takes_the_first():
         same(compiled(lambda p=pieces, t=t: exact.to_output(p, t)), (T.to_output(pieces, t),))
         same(compiled(lambda p=pieces, t=t: exact.to_take(p, t)), (T.to_take(pieces, t),))
         words = [{"w": "a", "t0": t, "t1": end} for end in (0.0, 0.5, 1.0)]
-        want = T._words_in_pieces_python(words, pieces, 0.5)
+        want = T.words_in_pieces(words, pieces, 0.5)
         same(compiled(lambda p=pieces, w=words: exact.words_in_pieces(w, p, 0.5)), want)
 
 
@@ -157,7 +166,7 @@ def test_the_kept_part_is_added_as_this_python_adds():
     big = 2.0**53
     pieces = [T.Piece("main", 0.0, end, 0.0, end, 0, 30) for end in (big, 1.0, 1.0)]
     words = [{"w": "a", "t0": 0.0, "t1": big + 2}]
-    want = T._words_in_pieces_python(words, pieces, 1.0)
+    want = T.words_in_pieces(words, pieces, 1.0)
     assert bool(want) is exact.CARRY
     same(compiled(lambda: exact.words_in_pieces(words, pieces, 1.0)), want)
 
@@ -166,7 +175,7 @@ def test_the_kept_part_is_added_as_this_python_adds():
 def test_a_word_counts_from_half_of_it_with_pythons_tolerance():
     pieces = [T.Piece("main", 0.0, 1.0, 0.0, 1.0, 0, 30)]
     words = [{"w": str(d), "t0": 0.0, "t1": 2.0 + d} for d in (0.0, 1.9e-9, 2.1e-9, 1e-6)]
-    want = T._words_in_pieces_python(words, pieces, 0.5)
+    want = T.words_in_pieces(words, pieces, 0.5)
     assert len(want) == 2
     same(compiled(lambda: exact.words_in_pieces(words, pieces, 0.5)), want)
 
@@ -177,7 +186,7 @@ def test_the_last_corrected_end_of_a_word_counts():
     pieces = [T.Piece("main", 0.0, 2.0, 0.0, 2.0, 0, 60, word_ends=m) for m in marks]
     words = [{"w": "a", "t0": 0.5, "t1": 1.0}]
     for some, end in ((pieces, 0.9), (pieces[:1], 0.8), (pieces[::-1], 0.8)):
-        want = T._words_in_pieces_python(words, some, 0.5)
+        want = T.words_in_pieces(words, some, 0.5)
         assert want == [[0.5, end, "a"]]
         same(compiled(lambda some=some: exact.words_in_pieces(words, some, 0.5)), want)
 
@@ -192,22 +201,22 @@ def _long(n, seed=5):
         if i % 50 == 49:
             spans.append((t - rng.uniform(4, 9), t))
             t += 0.5
-    return words, T._frame_pieces_python(spans, 30000 / 1001, "main")
+    return words, T.frame_pieces(spans, 30000 / 1001, "main")
 
 
 @built
 def test_a_very_long_take():
     words, pieces = _long(20_000)
-    same(compiled(lambda: exact.words_in_pieces(words, pieces, 0.5)), T._words_in_pieces_python(words, pieces, 0.5))
+    same(compiled(lambda: exact.words_in_pieces(words, pieces, 0.5)), T.words_in_pieces(words, pieces, 0.5))
     spans = [(i * 1.1, i * 1.1 + 1.0) for i in range(100_000)]
-    same(compiled(lambda: T._framed(spans, 60000 / 1001, "main")), T._frame_pieces_python(spans, 60000 / 1001, "main"))
+    same(compiled(lambda: _framed(spans, 60000 / 1001, "main")), T.frame_pieces(spans, 60000 / 1001, "main"))
 
 
 @built
 def test_one_word_of_a_megabyte():
     words = [{"w": "日本\n" * 150_000, "t0": 0.0, "t1": 1.0}]
-    pieces = T._frame_pieces_python([(0.0, 1.0)], 25, "main")
-    same(compiled(lambda: exact.words_in_pieces(words, pieces, 0.5)), T._words_in_pieces_python(words, pieces, 0.5))
+    pieces = T.frame_pieces([(0.0, 1.0)], 25, "main")
+    same(compiled(lambda: exact.words_in_pieces(words, pieces, 0.5)), T.words_in_pieces(words, pieces, 0.5))
 
 
 @built
@@ -225,10 +234,10 @@ def test_a_long_answer_is_asked_for_again(monkeypatch):
 def test_what_the_library_leaves_to_python(monkeypatch):
     """Errors, and answers in types only Python has: each is Python's own, also when only the library may answer."""
     monkeypatch.setenv("RUSHES_NATIVE", "only")
-    pieces = T._frame_pieces_python([(0.0, 1.0), (2.0, 3.0)], 30, "main")
+    pieces = T.frame_pieces([(0.0, 1.0), (2.0, 3.0)], 30, "main")
     word = {"w": "a", "t0": 0.0, "t1": 1.0}
     for spans, fps, why in (([(1.0, 1.0)], 30, "empty or reversed"), ([(0.0, 1.0)], 0, "must be positive")):
-        assert T._framed(spans, fps, "main") is None
+        assert _framed(spans, fps, "main") is None
         with pytest.raises(ValueError, match=why):
             T.frame_pieces(spans, fps)
     with pytest.raises(OverflowError):
@@ -517,9 +526,13 @@ class _Refuses:
 
 
 def _use_every_one():
-    pieces = T.frame_pieces([(0.0, 1.0), (2.0, 3.0)], 30000 / 1001)
+    """As a caller of the library does it: ask for its answer, with Python's as the spare."""
+    spans, fps = [(0.0, 1.0), (2.0, 3.0)], 30000 / 1001
+    pieces = exact.pick("frame_pieces", lambda: _framed(spans, fps, "main"), lambda: T.frame_pieces(spans, fps))
     words = [{"w": "größer", "t0": 0.8, "t1": 1.1}, {"w": "日本", "t0": 2.0, "t1": 2.5}]
-    return pieces, T.words_in_pieces(words, pieces)
+    return pieces, exact.pick(
+        "words_in_pieces", lambda: exact.words_in_pieces(words, pieces, 0.5), lambda: T.words_in_pieces(words, pieces)
+    )
 
 
 def test_a_failed_call_falls_back_to_python(monkeypatch):
@@ -531,14 +544,16 @@ def test_a_failed_call_falls_back_to_python(monkeypatch):
     assert exact.sentences(_take(["a", "b."]), 1.6, None, "en") is None
     monkeypatch.setenv("RUSHES_NATIVE", "only")
     with pytest.raises(native.RushesError, match="code 7"):
-        T.frame_pieces([(0.0, 1.0)], 30)
+        _use_every_one()
 
 
-def test_one_instant_at_a_time_stays_in_python(monkeypatch):
-    """A call into the library costs more than the whole answer does in Python, so these two move with their callers."""
-    pieces = T._frame_pieces_python([(0.0, 1.0), (2.0, 3.0)], 30, "main")
+def test_the_timeline_stays_in_python(monkeypatch):
+    """An edit asks for one instant or one word at a time, and a call into the library costs more than Python's whole
+    answer. So these functions move with their callers."""
     monkeypatch.setattr(native, "_load", lambda path: pytest.fail("loaded a library"))
     monkeypatch.setenv("RUSHES_NATIVE", "only")
+    pieces = T.frame_pieces([(0.0, 1.0), (2.0, 3.0)], 30, "main")
+    assert T.words_in_pieces([{"w": "日本", "t0": 2.0, "t1": 2.5}], pieces) == [[1.0, 1.5, "日本"]]
     assert (T.to_output(pieces, 2.5), T.to_output(pieces, 1.5), T.to_take(pieces, 1.5)) == (1.5, None, 2.5)
 
 
@@ -583,8 +598,9 @@ def test_the_tolerance_is_pythons():
 
 
 def test_no_key_names_the_exact_functions():
-    from rushes.cache import fingerprint_modules
+    from rushes.cache import _CODE_FINGERPRINT_EXCLUDE, fingerprint_modules
 
+    assert "rushes.native.exact" in _CODE_FINGERPRINT_EXCLUDE  # for the step that will call it
     names = fingerprint_modules("rushes.stages.cut")
     assert "rushes.timeline" in names and not [n for n in names if n.startswith("rushes.native")]
     assert "rushes.native.exact" not in fingerprint_modules("rushes.stages.transcribe")
