@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 22 }
+pub fn c_abi() -> u32 { 23 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -582,6 +582,15 @@ pub fn c_broll_styles(json: [u8], mut out: [u8], mut need: u64) -> i32 {
 @export("rushes_broll_seams")
 pub fn c_broll_seams(json: [u8], mut out: [u8], mut need: u64) -> i32 {
     let got = rushes_kernels.broll.choices(json, true) catch {
+        std.json.Bad { .. } => return rushes_kernels.text.PYTHON
+    }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+/// Speech pieces and their joins. The second input is the measured 10 ms level track.
+@export("rushes_speech_pieces")
+pub fn c_speech_pieces(json: [u8], mut out: [u8], mut need: u64, levels: [f64]) -> i32 {
+    let got = rushes_kernels.speech.solve(json, levels) catch {
         std.json.Bad { .. } => return rushes_kernels.text.PYTHON
     }
     rushes_kernels.text.hand_over(got, mut out, mut need)

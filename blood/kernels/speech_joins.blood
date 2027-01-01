@@ -1,0 +1,299 @@
+/// Join repairs use the measured 10 ms levels, never source samples.
+namespace rushes_kernels.speech
+
+fn audible(w: Word) -> bool { w.kept && !w.gone }
+
+fn Take.pair(t: Take, p: Piece, q: Piece) -> (u64, u64) {
+    let last = t.words.len()
+    let first = t.words.len()
+    for i in 0..t.words.len() {
+        let w = t.words[i]
+        if !audible(w) { continue }
+        if p.a <= w.a && w.a < p.b { last = i }
+        if first == t.words.len() && q.a - 0.03 <= w.a && w.a < q.b { first = i }
+    }
+    (last, first)
+}
+
+fn Take.level(t: Take, levels: [f64], frame: f64) -> f64 {
+    let k = nearest(frame / t.fps)
+    let a = if k > 0 { k - 1 } else { 0u64 }
+    let loud = -180.0
+    for i in a..std.num.min(k + 2, levels.len()) { loud = high(loud, levels[i]) }
+    loud
+}
+
+fn Take.quiet(t: Take, levels: [f64], start: f64, stop: f64) -> f64 fails { std.json.Bad } {
+    let step = if stop > start { 1.0 } else { -1.0 }
+    let frame = start
+    let best = start
+    let level = t.level(levels, frame)
+    if std.f64.abs(stop - start) > 100000.0 { fail rushes_kernels.words.bad() }
+    while frame != stop {
+        frame += step
+        let now = t.level(levels, frame)
+        if now < level {
+            level = now
+            best = frame
+        }
+    }
+    r4(best / t.fps)
+}
+
+fn lower_hop(a: f64) -> u64 { high(0.0, std.f64.ceil(a / HOP)).to_u64() }
+fn upper_hop(b: f64, n: u64) -> u64 { std.num.min(n, high(0.0, std.f64.floor(b / HOP) + 1.0).to_u64()) }
+
+fn Take.sound_start(t: Take, levels: [f64], w: Word, after: f64) -> f64 {
+    if !w.gap { return w.sound.a }
+    let limit = upper_hop(w.sound.b, levels.len())
+    for i in lower_hop(high(after, w.sound.a))..limit {
+        if levels[i] > t.threshold { continue }
+        let a = i.to_f64() * HOP
+        for j in lower_hop(a)..limit {
+            if levels[j] > t.threshold { return high(w.sound.a, r4(j.to_f64() * HOP)) }
+        }
+        return high(w.sound.a, a)
+    }
+    w.sound.a
+}
+
+fn Take.valley(t: Take, levels: [f64], a: f64, b: f64) -> Option<f64> {
+    let best = levels.len()
+    for i in lower_hop(a)..upper_hop(b, levels.len()) {
+        if best == levels.len() || levels[i] < levels[best] { best = i }
+    }
+    if best == levels.len() || levels[best] > t.threshold { .None } else { .Some(r4(best.to_f64() * HOP)) }
+}
+
+fn Take.pause_before(t: Take, levels: [f64], a: f64, b: f64) -> Option<Span> {
+    let start = lower_hop(a)
+    let end = upper_hop(b, levels.len())
+    let last = end
+    for k in start..end { if levels[k] > t.threshold { last = k } }
+    if last == end { return .None }
+    let .Some(v) = t.valley(levels, a, last.to_f64() * HOP) else { return .None }
+    let k = nearest(v)
+    let i = k
+    let j = k
+    while i > start && levels[i - 1] <= t.threshold { i -= 1 }
+    while j <= last && levels[j] <= t.threshold { j += 1 }
+    .Some(Span { a: r4(i.to_f64() * HOP), b: r4(j.to_f64() * HOP) })
+}
+
+fn still_heard(w: Word, pause: Span) -> bool {
+    let inside = high(0.0, low(pause.a, w.sound.b) - w.sound.a)
+    let d = inside + high(0.0, w.sound.b - high(pause.b, w.sound.a))
+    d > 0.0 && inside - low(2.0 * (1.0 / 23.976), 0.25 * d) >= 0.5 * d
+}
+
+fn Take.suffix(mut t: Take, levels: [f64], mut p: Piece, last: u64, first: u64) -> u64 fails { std.json.Bad } {
+    if first == last + 1 && t.words[first].sid == t.words[last].sid { return last }
+    let j = last + 1
+    let filler = false
+    while j > 0 {
+        let w = t.words[j - 1]
+        if !audible(w) || w.a < p.a || w.a >= p.b { break }
+        if w.norm != "and" && w.norm != "uh" && w.norm != "um" && w.norm != "er" && w.norm != "so" { break }
+        if w.safe { return last }
+        if w.norm != "and" { filler = true }
+        j -= 1
+    }
+    if !filler || (j == last && t.words[j].norm == "so" && t.words[j].stop) { return last }
+    // A suffix interrupted by an already discarded word needs the original discontiguous indices.
+    if j > 0 && (!audible(t.words[j - 1]) || t.words[j - 1].a < p.a || t.words[j - 1].a >= p.b) {
+        for k in 0..j {
+            if audible(t.words[k]) && p.a <= t.words[k].a && t.words[k].a < p.b { fail rushes_kernels.words.bad() }
+        }
+    }
+    let prior = j > 0 && audible(t.words[j - 1]) && p.a <= t.words[j - 1].a && t.words[j - 1].a < p.b
+    let on = t.words[j].a
+    let pause: Option<Span> = .None
+    if prior && on - t.words[j - 1].b < TAIL + 1.0 / t.fps {
+        pause = t.pause_before(levels, t.words[j - 1].b + TAIL, t.words[j].b)
+        if pause is .Some(s) && !still_heard(t.words[j], s) { on = s.b }
+    }
+    if !prior || on - t.words[j - 1].b < TAIL + 1.0 / t.fps {
+        t.notes.push(Note { kind: 3, word: if prior { j - 1 } else { j }, t: t.words[j].a, first: j, end: last + 1, raw: 2 })
+        return last
+    }
+    for i in j..last + 1 { t.words[i].gone = true }
+    if pause is .Some(s) { t.pauses.push((j, s, nearest(s.a) > lower_hop(t.words[j - 1].b + TAIL))) }
+    if t.valley(levels, t.words[j - 1].b, on) is .Some(v) { on = low(on, t.onset(levels, on, v)) }
+    p.b = std.f64.floor(on * t.fps) / t.fps
+    j - 1
+}
+
+fn Take.protect(mut t: Take, levels: [f64], mut pieces: Vec<Piece>, j: u64) fails { std.json.Bad } {
+    let (last, first) = t.pair(pieces[j], pieces[j + 1])
+    let n = t.words.len()
+    if last == n || first == n { return }
+    last = t.suffix(levels, mut pieces[j], last, first)?
+    pieces[j].raw = 0
+    let a = pieces[j].b
+    let b = pieces[j + 1].a
+    let fps = t.fps
+    let cut = t.over(levels, t.words[last])
+    let end = if cut < FAR { cut } else { t.words[last].b }
+    let start = t.words[first].a
+    let before = n
+    let after = n
+    let restore = true
+    for k in last + 1..first {
+        if t.words[k].silent { continue }
+        if before == n { before = k }
+        after = k
+        if !t.words[k].gone || !t.words[k].kept { restore = false }
+    }
+    let breath = if t.words[last].sid != t.words[first].sid { t.breath } else { 0.0 }
+    if cut < FAR { a = r4(cut) }
+    else {
+        let ceiling = start
+        let limit = b
+        let post = TAIL
+        if before != n {
+            if t.words[before].gone {
+                ceiling = a + SRC
+                limit = low(b, ceiling)
+                if t.words[before].release is .Some(over) { post = low(post, over - end) }
+            } else {
+                ceiling = t.sound_start(levels, t.words[before], end + TAIL)
+                limit = low(b, ceiling - 0.005)
+            }
+        }
+        let scene = t.following(end)
+        limit = low(limit, scene)
+        ceiling = low(ceiling, scene)
+        let release = high(end + post, t.end(levels, end, limit, 0.16))
+        let floor_f = up(end + post, fps)
+        let want = up(release, fps)
+        let available = std.f64.floor(limit * fps + SRC * fps + EPS)
+        let kind: u64 = 1
+        let tight = false
+        if available < floor_f {
+            let onset_f = down(low(start - HEAD, ceiling), fps)
+            if b - SRC <= limit && floor_f <= onset_f {
+                b = r4(low(want, onset_f) / fps)
+                limit = b
+                kind = 2
+            } else if before != n && scene == FAR && restore && b >= end + post - SRC {
+                for k in before..after + 1 { if !t.words[k].silent { t.words[k].gone = false } }
+                t.notes.push(Note { kind: 3, word: last, t: end, first: before, end: after + 1 })
+                pieces[j].b = b
+                return
+            } else {
+                let lo = up(end, fps)
+                tight = true
+                if lo > available && end <= ceiling && end <= b { pieces[j].raw = last + 1 }
+                a = if lo <= available { t.quiet(levels, available, lo)? } else { low(low(end, ceiling), b) }
+            }
+        }
+        let short = tight
+        if !tight {
+            let need = high(release, end + breath - (start - b))
+            let hi = std.f64.floor(low(limit, high(a, need) + 0.08) * fps + SRC * fps + EPS)
+            if before != n && !t.words[before].gone { hi = low(hi, high(want, down(t.words[before].a, fps))) }
+            let lo = high(floor_f, low(want, hi))
+            let from = low(hi, high(lo, up(high(need, a - 0.03), fps)))
+            a = t.quiet(levels, from, hi)?
+            short = hi < want && b - a > 0.5 / fps && !(post < TAIL && release - a < 1.0 / fps)
+        }
+        if kind == 2 || short {
+            t.notes.push(Note { kind, word: last, t: end, actual: a - end, wanted: rushes_kernels.python.round3(release - end) })
+        }
+    }
+    if after != n && !t.words[after].gone {
+        let onset = t.onset(levels, start, b)
+        let clear = t.clear(levels, b, onset, t.words[after])
+        if b < clear && clear <= low(onset, start - HEAD) { b = r4(clear) }
+    }
+    if start - b + a - end < breath - 0.0001 {
+        let earliest = a
+        if after != n {
+            earliest = t.words[after].sound.b + 0.005
+            if t.words[after].gone { earliest = low(b, earliest) }
+        }
+        for s in t.scenes { if s <= start { earliest = high(earliest, s) } }
+        let target = down(start - breath + a - end, fps) / fps
+        if target < earliest - 0.0001 {
+            target = low(b, up(earliest, fps) / fps)
+            t.notes.push(Note { kind: 0, word: last, t: end, actual: start - target + a - end, wanted: breath, raw: if cut < FAR { 0 } else { 1 } })
+        }
+        b = r4(target)
+    }
+    pieces[j].b = a
+    pieces[j + 1].a = b
+}
+
+fn Take.tighten(t: Take, levels: [f64], mut pieces: Vec<Piece>, j: u64) {
+    let (last, first) = t.pair(pieces[j], pieces[j + 1])
+    if first == t.words.len() || first <= last { return }
+    let l = t.words[last]
+    let r = t.words[first]
+    let key = l.key && l.sid != r.sid
+    let most = if key { t.key_pause } else { t.pause }
+    let a = pieces[j].b
+    let b = pieces[j + 1].a
+    if (a - l.b) + (r.a - b) <= most + EPS { return }
+    let release = t.end(levels, l.b, a, 0.16)
+    let pre = high(t.pre, HEAD)
+    let post = high(high(if key { t.key_post } else { t.post }, TAIL), release - l.b)
+    let fps = t.fps
+    let end = up(l.b + post, fps) / fps
+    let start = down(r.a - pre, fps) / fps
+    if end - l.b + r.a - start > most {
+        let earliest = up(high(l.b + TAIL, release), fps) / fps
+        let latest = down(r.a - HEAD, fps) / fps
+        let budget = low(most * post / (post + pre), most - (r.a - latest))
+        end = high(earliest, down(l.b + budget, fps) / fps)
+        let rest = most - (end - l.b)
+        start = low(latest, up(r.a - rest, fps) / fps)
+    }
+    if end < a { pieces[j].raw = 0 }
+    pieces[j].b = r4(low(a, end))
+    pieces[j + 1].a = r4(high(b, start))
+}
+
+fn Take.room(t: Take, levels: [f64], p: Piece, q: Piece, left: bool) -> f64 {
+    let (last, first) = t.pair(p, q)
+    if first >= t.words.len() || first != last + 1 || q.a <= p.b { return 0.0 }
+    let free = 0.0
+    let spare = 0.0
+    let shot = FAR
+    if left {
+        spare = q.b - q.a - t.minimum
+        free = t.onset(levels, t.words[first].a, q.a) - HEAD - q.a
+        for s in t.scenes { if s > p.b { shot = low(shot, s - p.b) } }
+    } else {
+        spare = p.b - p.a - t.minimum
+        let end = t.words[last].b
+        free = p.b - high(end + TAIL, t.end(levels, end, p.b, 0.16))
+        for s in t.scenes { if s <= q.a { shot = low(shot, q.a - s) } }
+    }
+    high(0.0, down(low(low(spare, free), shot), t.fps))
+}
+
+fn Take.joins(mut t: Take, levels: [f64], mut pieces: Vec<Piece>) fails { std.json.Bad } {
+    let n = pieces.len()
+    if n * t.words.len() > 32000000 { fail rushes_kernels.words.bad() }
+    for i in 0..n - 1 { t.protect(levels, mut pieces, i)? }
+    for i in 0..n - 1 { t.tighten(levels, mut pieces, i) }
+    for i in 0..n {
+        let need = std.f64.ceil((t.minimum - (pieces[i].b - pieces[i].a)) * t.fps - 0.001)
+        if need <= 0.0 { continue }
+        let before = if i == 0 { 0.0 } else { t.room(levels, pieces[i - 1], pieces[i], false) }
+        let after = if i + 1 == n { 0.0 } else { t.room(levels, pieces[i], pieces[i + 1], true) }
+        let left = low(before, std.f64.floor(need / 2.0))
+        let right = low(after, need - left)
+        left = low(before, need - right)
+        if left > 0.0 {
+            pieces[i - 1].raw = 0
+            pieces[i - 1].b = r4(pieces[i - 1].b - left / t.fps)
+            pieces[i].a = r4(pieces[i].a - left / t.fps)
+        }
+        if right > 0.0 {
+            pieces[i].raw = 0
+            pieces[i].b = r4(pieces[i].b + right / t.fps)
+            pieces[i + 1].a = r4(pieces[i + 1].a + right / t.fps)
+        }
+    }
+}

@@ -1,0 +1,183 @@
+/// Apply measured trim spans. Keep their positions so Python can update the original records and their IDs.
+namespace rushes_kernels.speech
+
+fn read_trims(mut r: rushes_kernels.words.Reader, mut t: Take) fails { std.json.Bad } {
+    r.array()?
+    while r.next()? {
+        if t.trims.len() >= 2048 { fail rushes_kernels.words.bad() }
+        r.p.enter_array()?
+        let first = r.count()?
+        let last = r.count()?
+        let active = r.flag()?
+        let bounds = span(mut r)?
+        let kind = r.count()?
+        let close = r.flag()?
+        let moved = r.count()?
+        let release: Option<f64> = .None
+        if r.flag()? { release = .Some(r.seconds()?) }
+        r.end()?
+        if first > last || last >= t.words.len() || kind > 2 || moved > 3 { fail rushes_kernels.words.bad() }
+        t.trims.push(Trim { pos: t.trims.len(), first, last, active, span: bounds, kind: kind.to_u8(), close, moved: moved.to_u8(), release })
+    }
+}
+
+struct Group { rows: Vec<u64>, cut: Span }
+
+fn groups(trims: [Trim], n: u64) -> Vec<Group> {
+    let keys: Vec<u64> = []
+    for t in trims { keys.push(t.first) }
+    let out: Vec<Group> = []
+    let next: u64 = 0
+    for i in rushes_kernels.positions.ordered(keys, n) {
+        let item = trims[i]
+        if !item.active { continue }
+        let j = out.len()
+        if j > 0 && item.first <= next {
+            out[j - 1].rows.push(i)
+            out[j - 1].cut.b = item.span.b
+        } else { out.push(Group { rows: [i], cut: item.span }) }
+        next = item.last + 1
+    }
+    out
+}
+
+fn Take.openers(mut t: Take, base: [Piece]) fails { std.json.Bad } {
+    let extra: Vec<Trim> = []
+    for group in groups(t.trims, t.words.len()) {
+        let restart = t.trims[group.rows[0]]
+        if restart.kind != 2 || restart.first < 2 { continue }
+        let i = restart.first - 1
+        if !t.words[i].opener { continue }
+        if for item in t.trims { if item.first <= i && i <= item.last { break true } } else { false } { continue }
+        if restart.last + 1 >= t.words.len() || !t.words[i].kept || t.words[i].sid != t.words[restart.last + 1].sid { continue }
+        for p in base {
+            if p.a <= t.words[i].a && t.words[i].a < restart.span.a && restart.span.a <= p.b {
+                if t.words[i - 1].b <= p.a && restart.span.a - p.a < 1.0 {
+                    if t.probes.veto { fail rushes_kernels.words.bad() }
+                    extra.push(Trim { pos: restart.pos, first: i, last: i, kind: 2, active: true, added: true,
+                        span: Span { a: p.a, b: restart.span.b }, moved: 0, close: false, release: .None })
+                }
+                break
+            }
+        }
+    }
+    for e in extra { t.trims.push(e) }
+}
+
+/// Splitting one piece can duplicate its sentence list. Limit that work before making copies.
+fn subtract(base: [Piece], cuts: [Span], trimming: bool, mut work: u64) -> Vec<Piece> fails { std.json.Bad } {
+    let out: Vec<Piece> = []
+    for p in base {
+        let parts: Vec<Span> = [Span { a: p.a, b: p.b }]
+        for c in cuts {
+            work += parts.len()
+            if work > 16000000 { fail rushes_kernels.words.bad() }
+            let next: Vec<Span> = []
+            for v in parts {
+                if c.b <= v.a || c.a >= v.b { next.push(v) }
+                else {
+                    if c.a > v.a { next.push(Span { a: v.a, b: c.a }) }
+                    if c.b < v.b { next.push(Span { a: c.b, b: v.b }) }
+                }
+            }
+            parts = next
+        }
+        for v in parts {
+            if trimming && v.b - v.a <= 0.000000001 { continue }
+            if !trimming && !cuts.is_empty() && v.b <= v.a { continue }
+            work += p.ids.len()
+            if out.len() >= 30000 || work > 16000000 { fail rushes_kernels.words.bad() }
+            out.push(Piece { a: v.a, b: v.b, ids: p.ids.clone() })
+        }
+    }
+    out
+}
+
+fn touches(p: Piece, c: Span) -> bool {
+    std.f64.abs(c.b - p.a) < 0.000000001 || std.f64.abs(c.a - p.b) < 0.000000001
+}
+
+fn spoken(p: Piece, words: [Word]) -> bool {
+    for w in words { if inside(p, w) { return true } }
+    false
+}
+
+fn Take.narrow(mut t: Take, index: u64, base: [Piece], cuts: [Span], at: u64, mut work: u64) -> bool fails { std.json.Bad } {
+    let item = t.trims[index]
+    let j = item.last
+    if item.kind != 1 || (item.first != j && item.moved != 1) || j + 1 >= t.words.len() || item.moved >= 2 { return false }
+    if t.words[j].norm != t.words[j + 1].norm { return false }
+    let best = -FAR
+    for k in j..j + 2 {
+        if k == 0 || k + 1 >= t.words.len() { continue }
+        let p = t.words[k - 1]
+        let w = t.words[k]
+        let q = t.words[k + 1]
+        if !p.aligned || !w.aligned || !q.aligned || p.b > w.a || w.b > q.a { continue }
+        let bounds = Span { a: (p.b + w.a) / 2.0, b: (w.b + q.a) / 2.0 }
+        let trial = cuts.to_vec()
+        trial[at] = bounds
+        let shortest = t.minimum
+        for part in subtract(base, trial, true, mut work)? {
+            if part.b - part.a >= shortest { continue }
+            for c in trial {
+                if touches(part, c) && spoken(part, t.words) {
+                    shortest = part.b - part.a
+                    break
+                }
+            }
+        }
+        if shortest > best {
+            best = shortest
+            let moved: u8 = if best >= t.minimum - 0.000000001 { 2 } else { 3 }
+            t.trims[index] = Trim { first: k, last: k, span: bounds, moved, changed: true, ..item }
+            if moved == 2 { break }
+        }
+    }
+    best > -FAR
+}
+
+/// The later touching trim goes first, unless its neighbour has less room. Re-group after every repair.
+fn Take.apply(mut t: Take, move base: Vec<Piece>, mut work: u64) -> Vec<Piece> fails { std.json.Bad } {
+    let any = for item in t.trims { if item.active { break true } } else { false }
+    if !any { return base }
+    t.openers(base)?
+    for _ in 0..2 * t.trims.len() + 1 {
+        let choices = groups(t.trims, t.words.len())
+        let cuts: Vec<Span> = []
+        for g in choices {
+            if g.cut.a > g.cut.b { fail rushes_kernels.words.bad() }
+            for i in g.rows { t.trims[i].span = g.cut }
+            cuts.push(g.cut)
+        }
+        let parts = subtract(base, cuts, true, mut work)?
+        let bad = choices.len()
+        for p in parts {
+            if p.b - p.a >= t.minimum - 0.000000001 { continue }
+            let close = false
+            for k in 0..choices.len() {
+                let item = t.trims[choices[k].rows[0]]
+                if touches(p, cuts[k]) && item.moved != 3 && (!close || item.close) {
+                    close = item.close
+                    bad = k
+                }
+            }
+            if bad < choices.len() && spoken(p, t.words) { break }
+            bad = choices.len()
+        }
+        if bad == choices.len() {
+            for item in t.trims {
+                if !item.active { continue }
+                t.blocked.push(item.span)
+                if item.release.is_some() { t.words[item.first].release = item.release }
+                if item.kind == 0 && item.first > 0 { t.words[item.first - 1].safe = true }
+                for j in item.first..item.last + 1 { t.words[j].gone = true }
+            }
+            return parts
+        }
+        let g = choices[bad]
+        if g.rows.len() == 1 && t.narrow(g.rows[0], base, cuts, bad, mut work)? { continue }
+        for i in g.rows { t.trims[i].active = false }
+    }
+    fail rushes_kernels.words.bad()
+}

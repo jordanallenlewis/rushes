@@ -20,7 +20,7 @@ Every change is built and compared with Python on all three.
 blood/build.sh        # checks, tests, builds the library and prints its path
 export RUSHES_NATIVE_LIB="$PWD/blood/dist/librushes_kernels.so"
 export RUSHES_NATIVE=auto
-uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py
+uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py tests/test_native_edl.py
 ```
 
 On Windows, run the script in Git Bash, with the Visual Studio Build Tools and the Windows SDK installed. The library is
@@ -228,6 +228,15 @@ After sampling the clips, a second call chooses moves for every focus track and 
 reads files, measures bars, renders pages and draws the overlays. The separate fit and fade batch and the
 material seam batch were slower including packing, so the stage calls Python for those. Direct calls to the
 Python planners and independent checks never select a kernel.
+
+### Edit decisions
+
+`speech_pieces` takes the kept words, trim spans and observations for a source-order English cut. The JSON travels
+with a contiguous array of measured levels, one per 10 ms. Python measures clicks and faces at the proposed opening.
+Blood checks the measurement window and returns source spans, sentence positions, trim changes, edge facts and join
+reasons. Python builds the records, checks the proposal and retries a rejected cut. Reordered scripts, storyboards
+and other languages use Python. A changed measurement window, more than 30,000 words, 2,048 trims, four million
+levels or 16 MiB of JSON gives no proposal. Interface 23.
 
 ## Move a decision
 

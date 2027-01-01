@@ -1,0 +1,345 @@
+/// One source-order speech pass, from kept words to source intervals and repair decisions.
+namespace rushes_kernels.speech
+
+const EPS: f64 = 0.000001
+const SRC: f64 = 0.00005
+const HEAD: f64 = 0.03
+const TAIL: f64 = 0.08
+const HOP: f64 = 0.01
+const FAR: f64 = 1000000000000.0
+
+@derive(Copy)
+struct Span { a: f64, b: f64 }
+struct Piece { a: f64, b: f64, ids: Vec<u64>, raw: u64 = 0 }
+struct Word {
+    a: f64, b: f64, sid: u64, kept: bool, silent: bool, key: bool, safe: bool, aligned: bool
+    norm: str, opener: bool, stop: bool, gap: bool, sound: Span
+    gone: bool = false, release: Option<f64> = .None
+}
+@derive(Copy)
+struct Trim {
+    pos: u64, first: u64, last: u64, span: Span, kind: u8, close: bool, active: bool
+    moved: u8, release: Option<f64>, changed: bool = false, added: bool = false
+}
+@derive(Copy)
+struct Note { kind: u64, word: u64, t: f64, actual: f64 = 0.0, wanted: f64 = 0.0, first: u64 = 0, end: u64 = 0, raw: u64 = 1 }
+struct Take {
+    fps: f64, duration: f64, pre: f64, post: f64, pause: f64, minimum: f64, key_pause: f64, key_post: f64
+    lead: f64, tail: f64, min_lead: f64, breath: f64, threshold: f64, fit: bool, sound: bool
+    words: Vec<Word> = [], blocked: Vec<Span> = [], trims: Vec<Trim> = []
+    private: Vec<Span> = [], damage: Vec<Span> = [], scenes: Vec<f64> = []
+    probes: Probes = .{}, notes: Vec<Note> = [], pauses: Vec<(u64, Span, bool)> = []
+}
+
+fn low(a: f64, b: f64) -> f64 { rushes_kernels.python.smaller(a, b) }
+fn high(a: f64, b: f64) -> f64 { rushes_kernels.python.larger(a, b) }
+fn r4(x: f64) -> f64 { rushes_kernels.python.rounded(x, 4) }
+fn down(t: f64, fps: f64) -> f64 { std.f64.floor(t * fps + EPS) }
+fn up(t: f64, fps: f64) -> f64 { std.f64.ceil(t * fps - EPS) }
+
+fn span(mut r: rushes_kernels.words.Reader) -> Span fails { std.json.Bad } {
+    let a = r.seconds()?
+    let b = r.seconds()?
+    if b < a { fail rushes_kernels.words.bad() }
+    Span { a, b }
+}
+
+fn spans(mut r: rushes_kernels.words.Reader) -> Vec<Span> fails { std.json.Bad } {
+    let out: Vec<Span> = []
+    r.array()?
+    while r.next()? {
+        if out.len() >= 4096 { fail rushes_kernels.words.bad() }
+        r.p.enter_array()?
+        out.push(span(mut r)?)
+        r.end()?
+    }
+    out
+}
+
+fn read(json: [u8]) -> Take fails { std.json.Bad } {
+    if json.len() > 16777216 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let d: [f64; 13] = [0.0; 13]
+    for j in 0..d.len() {
+        d[j] = r.seconds()?
+        if j < 12 && d[j] < 0.0 { fail rushes_kernels.words.bad() }
+    }
+    if d[0] < 0.001 || d[0] > 1000.0 { fail rushes_kernels.words.bad() }
+    let sound = r.flag()?
+    let fit = r.flag()?
+    let t = Take {
+        fps: d[0], duration: d[1], pre: d[2], post: d[3], pause: d[4], minimum: d[5],
+        key_pause: high(d[4], d[6]), key_post: high(d[3], d[7]), lead: d[8], tail: d[9],
+        min_lead: d[10], breath: d[11], threshold: d[12], fit, sound,
+    }
+    r.array()?
+    while r.next()? {
+        if t.words.len() >= 30000 { fail rushes_kernels.words.bad() }
+        r.p.enter_array()?
+        let spelling = r.spelling()?
+        let norm = rushes_kernels.trims.norm(spelling.lower)
+        let opener = spelling.lower == "and" || spelling.lower == "and," || spelling.lower == "so,"
+        let w = span(mut r)?
+        let sid = r.count()?
+        let kept = r.flag()?
+        let silent = r.flag()?
+        let key = r.flag()?
+        let safe = r.flag()?
+        let aligned = r.flag()?
+        let stop = r.flag()?
+        let gap = r.flag()?
+        let interval = if gap { span(mut r)? } else { w }
+        r.end()?
+        if !kept { t.blocked.push(w) }
+        t.words.push(Word { a: w.a, b: w.b, sid, kept, silent, key, safe, aligned, stop, norm, opener, gap, sound: interval })
+    }
+    read_trims(mut r, mut t)?
+    t.private = spans(mut r)?
+    t.damage = spans(mut r)?
+    r.array()?
+    while r.next()? {
+        let s = r.p.read_f64()?
+        if !std.f64.is_finite(s) || std.f64.abs(s) > 1000000.0 || t.scenes.len() >= 4096 { fail rushes_kernels.words.bad() }
+        t.scenes.push(s)
+    }
+    t.probes = probes(mut r)?
+    r.end()?
+    if !r.p.at_end() { fail rushes_kernels.words.bad() }
+    t
+}
+
+fn Take.least(t: Take, at: f64) -> f64 {
+    let lo = 0.0
+    for b in t.blocked { if b.b <= at { lo = high(lo, b.b + 0.03) } }
+    low(lo, at)
+}
+
+fn Take.most(t: Take, at: f64) -> f64 {
+    let hi = FAR
+    for b in t.blocked { if b.a >= at { hi = low(hi, high(b.a - 0.03, at)) } }
+    hi
+}
+
+/// Keep pauses within a sentence and across a run of silent marks. Only the last word of a key sentence gets its beat.
+fn Take.build(t: Take) -> Vec<Piece> {
+    let voiced = for w in t.words { if w.kept && !w.silent { break true } } else { false }
+    let out: Vec<Piece> = []
+    let last = t.words.len()
+    let contiguous = true
+    for i in 0..t.words.len() {
+        let w = t.words[i]
+        if !w.kept || (w.silent && voiced) {
+            if !w.silent { contiguous = false }
+            continue
+        }
+        let start = 0.0
+        if out.is_empty() {
+            start = high(high(0.0, w.a - t.pre), t.least(w.a))
+        } else {
+            let j = out.len() - 1
+            let p = t.words[last]
+            let key = p.key && p.sid != w.sid
+            let limit = if key { t.key_pause } else { t.pause }
+            let tail = if key { t.key_post } else { t.post }
+            let lead = t.pre
+            let rolls = tail + lead
+            let wide = contiguous && rolls > limit
+            if wide {
+                tail = limit * tail / rolls
+                lead = limit * lead / rolls
+            }
+            if contiguous && w.a - p.b <= limit + (if wide { 0.05 + 0.000000001 } else { 0.0 }) {
+                if w.sid != p.sid { out[j].ids.push(w.sid) }
+                last = i
+                continue
+            }
+            let end = low(low(p.b + tail, t.most(p.b)), if contiguous { w.a - 0.05 } else { FAR })
+            out[j].b = end
+            start = high(high(w.a - lead, t.least(w.a)), if contiguous { end } else { 0.0 })
+        }
+        out.push(Piece { a: start, b: 0.0, ids: [w.sid] })
+        last = i
+        contiguous = true
+    }
+    if !out.is_empty() {
+        let end = t.words[last].b
+        out[out.len() - 1].b = low(end + t.post, t.most(end))
+    }
+    out
+}
+
+fn inside(p: Piece, w: Word) -> bool { p.a <= w.a && w.b <= p.b }
+
+fn Take.merge(t: Take, move pieces: Vec<Piece>) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    for p in move pieces {
+        let n = out.len()
+        if n > 0 && p.a - out[n - 1].b <= 0.02 {
+            out[n - 1].b = high(out[n - 1].b, p.b)
+            for sid in p.ids {
+                if !out[n - 1].ids.contains(sid) { out[n - 1].ids.push(sid) }
+            }
+        } else { out.push(p) }
+    }
+    for i in 0..out.len() {
+        let a = out[i].a
+        let b = out[i].b
+        let short = t.minimum - (b - a)
+        if short > EPS {
+            let lo = if i > 0 { out[i - 1].b } else { 0.0 }
+            let hi = if i + 1 < out.len() { out[i + 1].a } else { b + short }
+            for cut in t.blocked {
+                if cut.a >= b { hi = low(hi, cut.a) }
+                if cut.b <= a { lo = high(lo, cut.b) }
+            }
+            let grow = low(short / 2.0, high(0.0, hi - b))
+            out[i].b += grow
+            out[i].a = high(lo, a - (short - grow))
+        }
+    }
+    out
+}
+
+fn Take.snap(t: Take, mut out: Vec<Piece>) {
+    for i in 0..out.len() {
+        let a = r4(high(0.0, down(out[i].a, t.fps) / t.fps))
+        let b = low(t.duration, up(out[i].b, t.fps) / t.fps)
+        if i > 0 && a < out[i - 1].b {
+            if a - out[i - 1].a >= 0.12 {
+                out[i - 1].b = a
+            } else {
+                a = out[i - 1].b
+            }
+        }
+        out[i].a = r4(a)
+        out[i].b = r4(b)
+    }
+}
+
+fn Take.slivers(t: Take, move pieces: Vec<Piece>) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    for p in move pieces {
+        let keep = p.b - p.a >= 0.12 - EPS
+        if !keep {
+            for w in t.words {
+                if w.kept && !w.gone && inside(p, w) {
+                    keep = true
+                    break
+                }
+            }
+        }
+        if keep { out.push(p) }
+    }
+    for i in 0..out.len() {
+        let a = out[i].a
+        let b = out[i].b
+        let short = 0.12 - (b - a)
+        if short <= EPS { continue }
+        let lo = if i > 0 { out[i - 1].b } else { 0.0 }
+        let hi = if i + 1 < out.len() { out[i + 1].a } else { t.duration }
+        for cut in t.blocked {
+            if cut.b <= a { lo = high(lo, cut.b) } else if cut.a < a && a < cut.b { lo = a }
+            if cut.a >= b { hi = low(hi, cut.a) } else if cut.a < b && b < cut.b { hi = b }
+        }
+        let need = up(short, t.fps)
+        let before = high(0.0, down(a - lo, t.fps))
+        let after = high(0.0, down(hi - b, t.fps))
+        let left = low(before, std.f64.floor(need / 2.0))
+        let right = low(after, need - left)
+        left += low(before - left, need - left - right)
+        right += low(after - right, need - left - right)
+        out[i].a = r4(a - left / t.fps)
+        out[i].b = r4(b + right / t.fps)
+    }
+    out
+}
+
+/// Pieces, edge facts, removed word positions, trim changes, join reasons and measured pauses.
+pub fn solve(json: [u8], levels: [f64]) -> std.bytes.Bytes fails { std.json.Bad } {
+    let t = read(json)?
+    if levels.len() > 4000000 || (t.sound != !levels.is_empty()) || (t.fit && !t.sound) { fail rushes_kernels.words.bad() }
+    for level in levels { if !std.f64.is_finite(level) { fail rushes_kernels.words.bad() } }
+    let work: u64 = 0
+    let base = t.build()
+    let parts = t.apply(move base, mut work)?
+    for w in mut t.words { if w.silent { w.gone = true } }
+    if !t.damage.is_empty() {
+        let cut = subtract(parts, t.damage, false, mut work)?
+        parts = []
+        for p in move cut {
+            let heard = for w in t.words {
+                let mid = (w.a + w.b) / 2.0
+                if w.kept && !w.gone && p.a <= mid && mid < p.b { break true }
+            } else { false }
+            if heard { parts.push(p) }
+        }
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("[[")
+    if parts.len() * t.words.len() > 32000000 { fail rushes_kernels.words.bad() }
+    t.fit_edges(levels, mut parts, mut out)?
+    out.push_str("],[")
+    for c in t.damage { t.blocked.push(c) }
+    let merged = t.merge(move parts)
+    t.snap(mut merged)
+    let kept = subtract(merged, t.private, false, mut work)?
+    let pieces = t.slivers(move kept)
+    if t.sound && pieces.len() > 1 { t.joins(levels, mut pieces)? }
+    for i in 0..pieces.len() {
+        let p = pieces[i]
+        if i > 0 { out.push_byte(',') }
+        out.push_byte('[')
+        rushes_kernels.text.number(mut out, p.a)
+        out.push_byte(',')
+        rushes_kernels.text.number(mut out, p.b)
+        out.push_byte(',')
+        out.push_u64(p.raw)
+        for sid in p.ids {
+            out.push_byte(',')
+            out.push_u64(sid)
+        }
+        out.push_byte(']')
+    }
+    out.push_str("],[")
+    let comma = false
+    for i in 0..t.words.len() {
+        if !t.words[i].gone { continue }
+        if comma { out.push_byte(',') }
+        out.push_u64(i)
+        comma = true
+    }
+    out.push_str("],[")
+    for i in 0..t.trims.len() {
+        let item = t.trims[i]
+        if i > 0 { out.push_byte(',') }
+        out.push_str("[${item.pos},${item.active},${item.added},${item.changed},${item.first},${item.moved},")
+        rushes_kernels.text.number(mut out, item.span.a)
+        out.push_byte(',')
+        rushes_kernels.text.number(mut out, item.span.b)
+        out.push_byte(']')
+    }
+    out.push_str("],[")
+    for i in 0..t.notes.len() {
+        let note = t.notes[i]
+        if i > 0 { out.push_byte(',') }
+        out.push_str("[${note.kind},${note.word},${note.first},${note.end},${note.raw}")
+        for v in [rushes_kernels.python.rounded(note.t, 2), rushes_kernels.python.round3(note.actual), note.wanted] {
+            out.push_byte(',')
+            rushes_kernels.text.number(mut out, v)
+        }
+        out.push_byte(']')
+    }
+    out.push_str("],[")
+    for i in 0..t.pauses.len() {
+        let (j, s, indexed) = t.pauses[i]
+        if i > 0 { out.push_byte(',') }
+        out.push_str("[$j,")
+        rushes_kernels.text.number(mut out, s.a)
+        out.push_byte(',')
+        rushes_kernels.text.number(mut out, s.b)
+        out.push_str(",$indexed]")
+    }
+    out.push_str("]]")
+    out
+}

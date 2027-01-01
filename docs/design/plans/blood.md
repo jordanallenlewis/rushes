@@ -100,6 +100,11 @@ does not change together with what it checks.
       `stages/transcribe.py`. Python supplies the acoustic measurements and checks the resulting words.
 - [x] B-roll placement and named clip windows, then page and focus moves together in `stages/broll.py`.
       Fit, fades and material matches stay in Python because the library took longer.
+
+- [x] Speech pieces and edge repairs in one call from `build_edl` for English speech in source order. Python checks
+      the proposal and retries rejected edits. Five minutes of speech took 4.53 ms in Python and 1.00 ms through
+      the library including conversion (median of five).
+- Placement was written, compared and removed because it took 1,329 ms instead of 312 ms on a 30-minute take with measured mouth positions.
 - [ ] Cut and retake planning
 - [ ] Schemas and profiles
 
