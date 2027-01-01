@@ -50,7 +50,7 @@ does not change together with what it checks.
       with the code that calls them
 - [ ] Words to sentences: `sentences_from_words` (`stages/transcribe.py`), with the fillers it looks past, the space between
       two words and the split of an open last sentence. Written and compared, but Python still answers: with the words
-      crossing as JSON, English takes 1.5 to 3.3 times as long through the library. It moves with the code that calls it
+      crossing as JSON, English takes 1.4 to 3.3 times as long through the library. It moves with the code that calls it
 - [ ] The other word functions: `join_words`, the rest of `timeline.py`, which reads the edit's rows, and `clip_time.py`, which
       reads words
 - [ ] Caption text and files
@@ -58,7 +58,7 @@ does not change together with what it checks.
 - [ ] Cut and retake planning
 - [ ] Schemas and profiles
 
-### 4. The core: stage graph, command line, local server
+### 4. The core: stage graph, command line, local server and MCP server
 Work starts once step 3 has moved the parts it calls. A project has to open in the release before and after the change.
 
 ## Gates
