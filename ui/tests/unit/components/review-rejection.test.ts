@@ -95,3 +95,18 @@ it('checks saved votes again before Apply', async () => {
   await fireEvent.click(reject);
   expect(s.feedbackFile().decisions).toEqual([]);
 });
+
+it('lets a refused change be tried again while an older Apply is waiting', async () => {
+  shell.phone = true;
+  const older = { id: 'first', kind: 'review' as const, state: 'waiting' as const, say: '', result: null, why: null };
+  const planned = vi.spyOn(app.client, 'planned').mockResolvedValue({ state: 'none', waiting: [older] });
+  const { s, apply } = await open([2]);
+  app.caps = { ...app.caps, live_edit: true };
+  vi.mocked(s.written).mockRestore();
+  apply.mockResolvedValue({ applied: [], changes: [], conflicts: [], edits_changed: true, warnings: [], next: null, waiting: { id: 'second' } });
+  planned.mockResolvedValue({ state: 'none', waiting: [older, { ...older, id: 'second', state: 'refused', why: 'Try again.' }] });
+  await fireEvent.click(screen.getByText('Apply 1 change'));
+  await waitFor(() => expect(apply).toHaveBeenCalledWith('take', 'test', { during: true }));
+  await waitFor(() => expect(s.review?.saving).toBe(false));
+  expect(screen.getByText('Apply 1 change')).toBeEnabled();
+});
