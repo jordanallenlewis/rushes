@@ -68,6 +68,7 @@ to another Clang.
 | `kernels/stable.blood` | Descending order that keeps ties in input order |
 | `kernels/reader.blood` | Required fields of positional JSON records |
 | `kernels/words.blood` | Reading word rows, case and word lists supplied by Python |
+| `kernels/example_words.blood` | Ordered word overlap and timing drift for example edits |
 | `kernels/positions.blood` | Stable order by word position |
 | `kernels/trims.blood`, `kernels/broken_words.blood` | Fillers, repeats, broken words and restarts for the cut |
 | `kernels/caption_words.blood`, `kernels/captions.blood`, `kernels/caption_reading.blood` | Caption boundaries and reading time |
@@ -286,6 +287,14 @@ and pool pairs. The cut-out can use all three blur scales in one pass over a nar
 shade the plate, apply the edge lights, adjust the subject colours, blend the subject onto its plate
 and draw the cropped text layers together. The judge and
 rendered-picture scores use Python. See the [interface 26 measurements and checks](music-thumbnails.md).
+
+### Example comparisons
+
+Interface 28 compares both word lists in one call. Python supplies lowercase NFC text and optional start and end
+times. Blood finds the longest common subsequence, preferring complete times and then the smallest maximum drift
+for repeated words. Identical spellings need only a single pass over the times. The 16 MiB request limit,
+200,000 tokens per list, times beyond a million seconds, or more than 500 million cells after trimming unchanged
+ends leave the comparison to Python. The counts and largest shift must agree exactly.
 
 ## New code starts here
 

@@ -51,6 +51,56 @@ def same(got, want):
     assert repr(got) == repr(want)  # the bits of every number, the sign of a zero, int or float
 
 
+@built
+def test_example_words_are_pythons(monkeypatch):
+    from rushes.examples_check import _example_words_python, _word_values
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    rng = random.Random(25)
+    vocab = ["one", "one-two", "東京", "大阪", "a", "\u0430", "दिन", "दीन", "Café", "cafe\u0301", "it's", "..."]
+
+    def rows():
+        return _word_values(
+            [
+                [i / 3, (i + 1) / 3, w] if rng.randrange(4) else {"text": w}
+                for i, w in enumerate(rng.choices(vocab, k=rng.randrange(30)))
+            ]
+        )
+
+    for _ in range(100):
+        a, b = rows(), rows()
+        same(exact.example_words(a, b), _example_words_python(a, b))
+    repeated = _word_values([[i / 30, (i + 1) / 30, "echo"] for i in range(250)])
+    for b in ([], repeated, repeated[::-1], repeated[1:]):
+        same(exact.example_words(repeated, b), _example_words_python(repeated, b))
+
+
+@built
+def test_example_words_switch(monkeypatch, tmp_path):
+    from rushes import examples_check
+
+    expected, run = tmp_path / "expected", tmp_path / "run"
+    expected.mkdir()
+    run.mkdir()
+    (expected / "words_out.json").write_text(json.dumps([[0, 1, "a"], [1, 2, "東京"], [2, 3, "b"]]))
+    (run / "words_out.json").write_text(json.dumps([[1, 2, "東京"], [0, 1, "a"], [2, 3.1, "b"]]))
+    calls = []
+
+    def record(name, data):
+        calls.append(name)
+        return native.text(name, data)
+
+    monkeypatch.setattr(exact, "text", record)
+    results = []
+    for mode in ("off", "shadow", "only", "auto"):
+        monkeypatch.setenv("RUSHES_NATIVE", mode)
+        if mode in ("only", "auto"):
+            monkeypatch.setattr(examples_check, "_example_words_python", lambda *_: pytest.fail("fell back"))
+        results.append(examples_check.compare(expected, run))
+    assert all(result == results[0] for result in results)
+    assert calls == ["example_words"] * 3 and native.differences["example_words"] == 0.0
+
+
 seconds = st.one_of(
     st.floats(0, 4000, allow_nan=False),
     st.integers(0, 4_000_000).map(lambda n: n / 1000),

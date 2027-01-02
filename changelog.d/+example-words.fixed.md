@@ -1,0 +1,1 @@
+`rushes examples check` now compares Unicode words in order. Changed words or times count as `close` when at least 98% match in order and matched starts and ends stay within 80 ms. Larger changes, missing recorded times or lists with only unreadable words count as `differs`.

@@ -118,11 +118,16 @@ pub fn shown(cs: [u32]) -> u64 {
 
 /// util.norm_words with the running interpreter's context-sensitive lower case.
 pub fn normalized(lower: str) -> Vec<str> fails { std.json.Bad } {
+    tokens(lower, false)?
+}
+
+/// For example comparisons keep vowel signs and other combining marks with their letters.
+pub fn tokens(lower: str, marks: bool) -> Vec<str> fails { std.json.Bad } {
     let result: Vec<str> = []
     let word = ""
     for c: u32 in lower.chars() {
         if rushes_kernels.letters.is_newer(c) { fail bad() }
-        if c == '\'' || (c != '_' && rushes_kernels.letters.is_word(c)) {
+        if c == '\'' || (c != '_' && rushes_kernels.letters.is_word(c)) || (marks && rushes_kernels.letters.is_mark(c)) {
             word.push_scalar(c)
         } else if !word.is_empty() {
             result.push(word)

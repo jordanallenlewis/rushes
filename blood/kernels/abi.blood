@@ -2,7 +2,13 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 26 }
+pub fn c_abi() -> u32 { 28 }
+
+@export("rushes_example_words")
+pub fn c_example_words(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.examples.example_words(json) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")

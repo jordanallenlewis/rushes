@@ -65,6 +65,70 @@ def test_kept_word_overlap_below_98_percent_differs(tmp_path):
     assert words.status == "differs" and words.delta["overlap"] == 0.97
 
 
+def _compare_words(tmp_path, expected, actual):
+    run = tmp_path / "run"
+    (run / "work").mkdir(parents=True)
+    (tmp_path / "words_out.json").write_text(json.dumps({"words": expected}))
+    (run / "work/words_out.json").write_text(json.dumps(actual))
+    return _by_stage(compare(tmp_path, run))["words"]
+
+
+def test_words_in_reverse_do_not_get_full_credit(tmp_path):
+    words = [[i, i + 1, word] for i, word in enumerate("one two three four".split())]
+    result = _compare_words(tmp_path, words, words[::-1])
+    assert result.status == "differs" and result.delta["overlap"] == 0.25
+
+
+@pytest.mark.parametrize(("before", "after"), [("東京", "大阪"), ("a", "\u0430"), ("\u03bf", "\u043e"), ("दिन", "दीन")])
+def test_unicode_word_substitutions_differ(tmp_path, before, after):
+    result = _compare_words(tmp_path, [[0, 1, before]], [[0, 1, after]])
+    assert result.status == "differs" and result.delta["overlap"] == 0
+    assert result.delta["expected"] == result.delta["actual"] == 1
+
+
+def test_words_shifted_by_one_second_differ(tmp_path):
+    words = [[0, 0.5, "one"], [1, 1.5, "two"]]
+    result = _compare_words(tmp_path, words, [[a + 1, b + 1, w] for a, b, w in words])
+    assert result.status == "differs" and result.delta["max_drift_ms"] == 1000
+
+
+@pytest.mark.parametrize(("start", "end", "ms", "status"), [(0, 1.08, 80, "close"), (0.080001, 1, 80.001, "differs")])
+def test_word_drift_at_the_limit(tmp_path, start, end, ms, status):
+    result = _compare_words(tmp_path, [{"word": "one", "t0": 0, "t1": 1}], [{"text": "one", "start": start, "end": end}])
+    assert result.status == status and result.delta["max_drift_ms"] == ms
+
+
+@pytest.mark.parametrize("insert", [False, True])
+@pytest.mark.parametrize("shift", [0, 0.01])
+def test_timing_follows_the_right_occurrence_of_repeated_words(tmp_path, insert, shift):
+    words = [[i, i + 1, str(i // 2)] for i in range(50)]
+    kept = [[a + shift, b + shift, word] for a, b, word in words[:21] + words[22:]]
+    result = _compare_words(tmp_path, kept, words) if insert else _compare_words(tmp_path, words, kept)
+    assert result.status == "close" and result.delta["overlap"] == 0.98
+    assert result.delta["timed"] == 49 and result.delta["max_drift_ms"] == shift * 1000
+
+
+def test_legacy_reference_without_times_matches_canonical_spelling(tmp_path):
+    result = _compare_words(tmp_path, [{"text": "CAFÉ!"}], [[0, 1, "cafe\u0301"]])
+    assert result.status == "match" and result.delta["max_drift_ms"] is None
+
+
+def test_missing_word_times_cannot_hide_a_shift(tmp_path):
+    result = _compare_words(tmp_path, [[0, 1, "one"]], [{"word": "one"}])
+    assert result.status == "differs" and result.delta["missing_times"] == 1
+
+
+def test_empty_lists_match_only_when_both_are_empty(tmp_path):
+    assert _compare_words(tmp_path / "silent", [], []).status == "match"
+    assert _compare_words(tmp_path / "unreadable", [[0, 1, "..."]], []).status == "differs"
+
+
+def test_a_reordered_pair_cannot_round_up_to_full_overlap(tmp_path):
+    words = [[i, i + 1, str(i)] for i in range(20_001)]
+    result = _compare_words(tmp_path, words, [words[1], words[0], *words[2:]])
+    assert result.status == "close" and result.delta["overlap"] < 1
+
+
 def test_loudness_over_half_a_lu_differs(tmp_path):
     expected, run = _copy(tmp_path)
     path = run / "out" / "qa.json"
