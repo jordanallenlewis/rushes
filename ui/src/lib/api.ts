@@ -310,7 +310,7 @@ export class Client {
     return this.post(`api/takes/${enc(take)}/feedback`, fb, { profile, rev });
   }
   /** `rushes feedback apply`: writes edits.json; it starts no run (the studio re-runs from the earliest stage). */
-  applyFeedback(take: string, profile: string, choice?: { copilot: CopilotDecision; action: 'apply' | 'undo' } | { during: true }): Promise<FeedbackApplied> {
+  applyFeedback(take: string, profile: string, choice?: { copilot: CopilotDecision; action: 'apply' | 'undo' } | { during: true } | { feedback: Feedback; rev: string; during?: true }): Promise<FeedbackApplied> {
     return this.post<FeedbackApplied>(`api/takes/${enc(take)}/feedback/apply`, choice ?? {}, { profile });
   }
   /** What Apply would make again for these decisions; nothing is written. */

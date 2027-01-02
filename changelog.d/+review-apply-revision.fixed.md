@@ -1,0 +1,1 @@
+Studio now applies the choices you saw when you pressed **Apply**, even if you edit or save more while it waits. If another tab saved different choices before Apply reached Studio, it stops and keeps yours for review.

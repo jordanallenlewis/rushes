@@ -404,7 +404,7 @@
         { id: 'review.undo', title: 'Undo', group: 'Review', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => s.canUndoAny, run: () => void s.undoAny() },
         { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => s.canRedoAny, run: () => void s.redoAny() },
         { id: 'review.save', title: 'Save feedback', group: 'Review', keys: 'Mod+S', inFields: true, when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void save() },
-        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
+        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && !waits && pending > 0 && !s.profileMissing, run: () => void apply() },
         { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => source !== 'ba', run: () => (arrange = !arrange) },
         { id: 'review.source-time', title: 'Source time: the whole take, with what the cut removed', group: 'Review', aliases: ['take time', 'removed', 'gaps', 'pauses'], when: () => !!srcLayout, run: () => (srcView = !srcView) },
         { id: 'review.edit-cuts', title: 'Edit cuts', group: 'Review', aliases: ['trim', 'drag edges'], when: () => !!cuts, run: () => (editCuts = !editCuts) },
@@ -618,9 +618,9 @@
   // a reject or a restore carries no stage here: apply names it, so the button only says that a re-run follows
   const rejectCount = $derived(openRejects(s.fb, list));
   // sent to the run already: the button does not ask for them again
-  let sent = $state('');
+  let sent = $state<{ id: string; choices: string } | null>(null);
   const now = $derived(JSON.stringify([s.changes, s.fb.votes]));
-  const waits = $derived(s.live.waiting.some((w) => w.kind === 'review' && w.state === 'waiting') && sent === now);
+  const waits = $derived(sent?.choices === now && s.live.waiting.some(w => w.kind === 'review' && w.id === sent?.id && w.state === 'waiting'));
   const rejects = $derived(rejectCount > 0);
   // what Apply will act on: the proposed changes and the rejects (keeps and notes are saved, and change nothing)
   const pending = $derived(s.changes.filter(applies).length + rejectCount);
@@ -655,28 +655,29 @@
     if (scope?.warning && accepted !== scope) return ask(scope.warning, () => { accepted = scope; void apply(); });
     saving = true;
     try {
-      const reviewed = scope;
+      const reviewed = scope, as = now;
+      const submission = s.submission();
+      const submitted = submission.changes;
       await asking; // it reads the same files
       if (scope !== reviewed && (scope?.problem || scope?.warning)) return app.toast('info', 'The edit changed. Check the piece again.');
-      s.sent = s.changes;
-      const as = now; // what is changed from here on is not sent
-      if (s.fb.dirty && !(await s.saveFeedback())) return;
       const during = app.caps.live_edit; // the server knows whether a run works right now; this page looks every few seconds
-      const r = await app.client.applyFeedback(s.take, s.profile, during ? { during } : undefined);
+      const r = await s.applyFeedback(submission, !!during);
+      if (!r) return;
       if (during && r?.waiting !== undefined) {
         // the run picks it up; the picture shows it already
-        if (r.waiting) sent = as;
-        else await s.written(r);
+        if (r.waiting) sent = { id: r.waiting.id, choices: as };
         const why = notApplied(r);
         if (why) app.toast('info', `Not applied: ${why}`);
         else app.toast('ok', r.waiting ? 'The run picks your change up.' : 'Nothing in the edit changes.');
-        return void (await s.live.refresh());
+        await s.written(r, submitted);
+        if (!r.waiting) await s.live.refresh();
+        return;
       }
       if (r?.conflicts?.length) app.toast('info', `${r.conflicts.length} decision(s) changed since you reviewed them; not applied: ${r.conflicts.map((c) => c.id).join(', ')}`);
       const unmapped = r?.for_agent?.unmapped ?? [];
       if (unmapped.length) app.toast('info', `Not applied: ${unmapped.map((u) => u.reason).join('; ')}`);
       // what was applied leaves the pending list and the feedback file (a re-run renames the pieces it touched)
-      if (r) await s.written(r);
+      if (r) await s.written(r, submitted);
       if (r?.applied?.length && app.caps.style) learnAsk++; // corrections repeated across takes: offer them as the style (#392)
       // re-run only when edits.json changed (a reject or a restore too, #454), with no --from: the cache re-runs every
       // stage that is out of date, also one an earlier Apply left behind; rerun_from only says where this one starts

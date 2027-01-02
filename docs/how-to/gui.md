@@ -336,6 +336,12 @@ A change shows at once. **Apply** puts it in the edit. While a run works you can
 up and makes only what it touches again, or the studio says why it could not be applied. A new cut plays with the music
 of the old one until the update is there, and the studio says so.
 
+If you keep editing while **Save feedback** or **Apply** is waiting, your later changes stay in Review.
+You can still undo and redo them. Press **Save feedback** to save those changes or **Apply** to use them in the edit.
+
+**Apply** uses the choices you saw when you pressed it. If another tab saved different choices first,
+Studio stops and keeps yours here. Choose **Load theirs** to see the saved choices. **Undo** brings yours back.
+
 If Studio closes before it applies your review changes, reopen the project. Check the saved
 choices in **Review** and press **Apply** if they are still pending.
 
