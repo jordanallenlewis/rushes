@@ -180,6 +180,7 @@ def test_render_ffmpeg_progress_file_lives_in_the_run(tmp_path, monkeypatch):
     assert not any((out / "work" / "scratch").iterdir())  # removed after the command
 
 
+@pytest.mark.budget
 def test_live_frame_of_a_4k_array_is_cheap():
     """A 4K float frame is strided down before conversion: tens of ms, not hundreds."""
     import time

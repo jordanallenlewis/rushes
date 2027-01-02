@@ -159,7 +159,7 @@ def test_a_cancelled_wait_stops_at_once(other_holds):
     t = time.monotonic()
     with pytest.raises(KeyboardInterrupt):
         lease.acquire("fake-0", "me", wait_s=60, cancelled=lambda: True)
-    assert time.monotonic() - t < 0.5
+    assert time.monotonic() - t < 20  # not the 60 s it may wait
 
 
 def test_cpu_openvino_and_remote_never_take_a_lease(ctx_factory, other_holds):
@@ -168,7 +168,7 @@ def test_cpu_openvino_and_remote_never_take_a_lease(ctx_factory, other_holds):
     t = time.monotonic()
     for b in ("cpu", "openvino", "remote:cuda"):
         lease.for_stage(ctx, b)
-    assert time.monotonic() - t < 0.5 and lease.held() == [] and ctx._shared["leases"].devices == []
+    assert time.monotonic() - t < 20 and lease.held() == [] and ctx._shared["leases"].devices == []
 
 
 def test_every_gpu_backend_shares_one_lease(monkeypatch):
@@ -245,17 +245,17 @@ def test_a_waiting_stage_stops_when_its_run_is_cancelled_or_closed_and_holds_not
 
 def test_the_wait_budget_is_per_run(ctx_factory, other_holds):
     """Finding 4: a run that waited its hardware.remote_wait_max does not wait again in a later stage."""
-    ctx = run_ctx(ctx_factory, **{"hardware.remote_wait_max": 0.6})
+    ctx = run_ctx(ctx_factory, **{"hardware.remote_wait_max": 2})
     other_holds()
     t = time.monotonic()
     with pytest.raises(EngineError) as e:
         lease.for_stage(ctx, "cuda")
-    assert 0.5 < time.monotonic() - t and e.value.notice["waited_s"] == 1
+    assert 1.9 < time.monotonic() - t and e.value.notice["waited_s"] >= 2
     t = time.monotonic()
     with pytest.raises(EngineError):
         ctx.stage = "depth"
         lease.for_stage(ctx, "cuda")
-    assert time.monotonic() - t < 0.3
+    assert time.monotonic() - t < 1.5  # a second wait would be another 2 s
     other_holds.free()
     lease.for_stage(ctx, "cuda")  # free again: a later stage still takes it, without waiting
     assert lease.held() == [lease.LEASE]

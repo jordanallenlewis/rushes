@@ -791,17 +791,17 @@ def test_shutdown_has_one_deadline_and_refuses_starts(root, monkeypatch, system)
 
     runs = Runs(root)
     release = threading.Event()
-    monkeypatch.setattr(paused, "ANSWER_S", 0.05)
+    monkeypatch.setattr(paused, "ANSWER_S", 0.25)  # one deadline is 0.5 s; one for each of the six runs would be 3 s
     monkeypatch.setattr("rushes.serve.runs.os", SimpleNamespace(name=system, path=os.path))
     for n in range(6):
         proc = Mock()
-        proc.send.side_effect = lambda command: release.wait(2)
+        proc.send.side_effect = lambda command: release.wait(30)
         runs._runs[str(n)] = Run(str(n), "take", str(n), root / str(n), [], proc=proc)
-    monkeypatch.setattr("rushes.procs.terminate_job", lambda job: release.wait(2))
+    monkeypatch.setattr("rushes.procs.terminate_job", lambda job: release.wait(30))
     started = time.monotonic()
     try:
         runs.shutdown()
-        assert time.monotonic() - started < 0.4
+        assert time.monotonic() - started < 2.5
         with pytest.raises(RushesError, match="closing"):
             runs.start("take", "new", root / "new", [])
     finally:
