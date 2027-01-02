@@ -302,9 +302,10 @@
       const { time, hold } = fields;
       const { size, corner } = d.id.startsWith('overlay:') ? fields.params ?? {} : {};
       const place = fields.place ?? corner;
-      const label = [d.label, typeof place === 'string' ? `to ${placeLabel(place)}` : '',
-        typeof size === 'number' ? `size ${Math.round(size * 100)}%` : '',
-        time !== undefined ? `at ${fmtTime(time, true)}` : '', hold !== undefined ? `for ${hold.toFixed(1)} s` : ''].filter(Boolean).join(' ');
+      const at = [typeof place === 'string' ? `to ${placeLabel(place)}` : '',
+        typeof size === 'number' ? `size ${Math.round(size * 100)}%` : ''].filter(Boolean).join(', ');
+      const label = [d.label, at, time !== undefined ? `at ${fmtTime(time, true)}` : '',
+        hold !== undefined ? `for ${hold.toFixed(1)} s` : ''].filter(Boolean).join(' ');
       const stage = d.id.startsWith('graphic:') ? 'graphics' : d.id.startsWith('broll:') ? 'broll' : 'camoverlay';
       return { fb, changes: [...others, { id: d.id, rev: d.rev, fb: fields, t: d.t0, stage, label }] };
     });

@@ -66,14 +66,16 @@ export function rejection(pack: ReviewPack, changes: Change[], votes: Votes): Re
     const shared = own.filter(id => gone.has(id));
     if (!rejected(c) && !shared.length) continue;
     const said = (c.sentences ?? []).filter(s => shared.includes(s.sid));
-    if (said.length !== shared.length || (!own.length && c.sids?.length))
+    // Reviews made by older versions have no sentence times. Like the server: one sentence in a piece is clear without
+    // them, several are not.
+    if ((own.length > 1 && said.length !== shared.length) || (!own.length && c.sids?.length))
       return { cuts: new Map(), back, problem: 'The sentence times are missing. Refresh the review before rejecting this piece.' };
     if (shared.length) {
       affected.push(c.n);
       wider ||= !rejected(c) || said.some(s => s.src0 < c.src0 || s.src1 > c.src1);
       for (const w of c.words ?? []) {
         const mid = (w.src0 + w.src1) / 2;
-        if (!w.out && (w.sid != null ? gone.has(w.sid) : said.some(s => s.src0 <= mid && mid < s.src1))) {
+        if (!w.out && (w.sid != null ? gone.has(w.sid) : said.length ? said.some(s => s.src0 <= mid && mid < s.src1) : true)) {
           spoken.push(...w.text.split(/\s+/));
           refs.push(w.ref);
         }
