@@ -66,6 +66,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Compare lip sync with the voice used for this recording. Test: tests/test_sources.py::test_lip_sync_checks_the_selected_voice
 - Count usable sound and picture readings separately from the join verdict. Test: tests/test_qa_coverage.py::test_join_coverage_is_separate_from_the_verdict
 - Recheck a master when its platform's duration limit changes. Test: tests/test_platform_cache.py::test_a_tighter_duration_limit_rechecks_the_same_master
 - Check disfluencies only where the cut knows how to remove them. Test: tests/test_keep_speech.py::test_keep_speech
@@ -1756,6 +1757,7 @@ def lip_sync_gate(r: QARun) -> None:
         r.info["lip_sync"] = f"not checked (work/ingest.json names no {role} rush to compare with)"
         return
     from ..models import model_path  # noqa: PLC0415
+    from ..sources import sync_audio  # noqa: PLC0415
     from ..sync_probe import FPS, LANDMARKER_MODEL, NATURAL_LEAD_MS, measure, measurement_summary  # noqa: PLC0415
 
     try:
@@ -1768,7 +1770,8 @@ def lip_sync_gate(r: QARun) -> None:
     s_ranges = [(round(t + offset, 6), d) for _m, d, t in windows]
     try:
         master = measure(r.master, landmarker=landmarker, ranges=m_ranges, allow_fallback=False)
-        source = measure(Path(ing[role]), landmarker=landmarker, ranges=s_ranges, allow_fallback=False)
+        sound = sync_audio(ing, role, r.ctx.w("voice.wav"))
+        source = measure(Path(ing[role]), landmarker=landmarker, ranges=s_ranges, allow_fallback=False, **sound)
     except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
         log(f"qa: lip sync probe failed: {e}")
         r.info["lip_sync"] = "not checked (face-landmarker probe unavailable)"

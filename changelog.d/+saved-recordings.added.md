@@ -1,0 +1,1 @@
+Save recording order and a microphone per file in `_rushes/sources.json`. With this list, ingest follows your order and uses each clip’s own track even when microphone positions change. Projects without a list keep their existing choices.

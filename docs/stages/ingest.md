@@ -40,6 +40,26 @@ The whole `[ingest]` and `[rushes]` sections. When B-roll inserts are set it als
 | `rushes.main.video_delay_ms` | `"auto"` | Picture-only milliseconds for the main rush. A number overrides measurement; positive selects a later picture frame. |
 | `rushes.cam.video_delay_ms` | `"auto"` | The same picture-only setting for the camera rush. |
 
+## Saved recordings
+
+An optional `_rushes/sources.json` applies to the whole take. [Save a selection](../how-to/recordings.md#save-an-order-and-a-microphone-for-each-recording)
+to set the files and their voices together. Without this file, the settings above work as before.
+
+The `rushes.sources/1` record holds an ordered `sources` list. Each ready entry contains the file name
+in the take folder (`file`), its BLAKE2b-256 content `hash`, `role`, zero-based `audio_track` (null for
+a file without sound), `duration` in seconds and `state` set to `ready`. A `pending` entry stops the edit
+until the import finishes and the list is saved again. Missing files, changed contents and unavailable
+tracks stop the edit too.
+
+- `main` is the default role. Several main videos play in list order. The usual join restrictions apply.
+- One main video can have a `cam` and an `audio` recording. The latter supplies the master voice.
+- Only videos marked `broll` supply local matches for B-roll inserts.
+
+The selection replaces the file globs and track setting for ingest. The same list appears in
+`work/ingest.json` under `sources`. For a join, each clip supplies its own voice to `work/voice.wav`.
+There is no single `audio_track` for that join. Camera sync and the lip-sync check follow the saved
+tracks. The working video keeps its original track order.
+
 ## Picture-only lip sync
 
 For a presenter camera (or the main rush of a single-camera talking head), `auto` samples at most six 12-second, 640-pixel windows. It cross-correlates the MediaPipe `jawOpen` blendshape with the rush's own voice envelope in the 1.5-8 Hz speech band. An in-sync jaw naturally leads its sound: `NATURAL_LEAD_MS` is **-133 ms**, measured from an in-sync public broadcast reference. The correction is `median lag - NATURAL_LEAD_MS`, rounded to whole source frames.

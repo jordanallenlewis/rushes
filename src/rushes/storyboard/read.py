@@ -7,6 +7,8 @@ more clip only does what is new.
 
 Invariants:
 - Results arrive in order: every file, then words and pictures as they are ready, then the end. Test: tests/test_storyboard_read.py::test_partial_results_arrive_in_order
+- A saved recording list sets membership and order. Test: tests/test_sources.py::test_join_preserves_the_selected_order
+- A selected main clip remains part of the talk when another has the same words. Test: tests/test_sources.py::test_selected_roles_win_over_globs_and_repeated_words
 - A file that does not open, or breaks half way, never stops the others. Test: tests/test_storyboard_read.py::test_a_damaged_file_does_not_stop_the_rest
 - A second read of the same files decodes and recognises nothing. Test: tests/test_storyboard_read.py::test_a_second_read_is_a_cache_hit
 - It hears what the full edit hears, which takes the words from here. Test: tests/test_hearing.py::test_the_full_edit_takes_the_storyboards_transcript
@@ -38,7 +40,7 @@ from typing import Any
 
 import numpy as np
 
-from .. import sdr
+from .. import sdr, sources
 from ..cache import atomic_write, read_text_shared, remove_links_out
 from ..contract import RushesError
 from ..hearing import LOOK_DIR, RECIPE, VOICE, folder, transcript  # noqa: F401 - RECIPE: part of the names of what is kept
@@ -82,7 +84,13 @@ def _nothing(kind: str, **data: Any) -> None:
 
 
 def material(take: Path) -> list[Path]:
-    """The recordings, sounds and pictures directly in ``take``, in name order with numbers by value."""
+    """The selected files in order, or everything in the folder in natural name order."""
+    if saved := sources.read(take):
+        return saved.files()
+    return _discovered(take)
+
+
+def _discovered(take: Path) -> list[Path]:
     from ..footage_log import natural_key  # noqa: PLC0415
 
     known = VIDEO_EXT | AUDIO_EXT | STILL_EXT
@@ -547,14 +555,19 @@ def give_roles(rows: list[dict]) -> None:
 
     alone = sum(r["kind"] in ("video", "sound") for r in rows) == 1
     preserve = any(r.get("words") and languages.base(r.get("language")) != "en" for r in rows)
+    voice_role = "audio" if any(r.get("source_role") == "audio" for r in rows) else "main"
     for r in rows:
         if r["kind"] == "unreadable":
             r["role"] = "unreadable"
         elif r["kind"] == "still":
             r["role"] = "still"
         else:
-            r["role"] = "talk" if _talks(r, alone or preserve) else "sound" if r["kind"] == "sound" else "footage"
-    if preserve:
+            if "source_role" in r:
+                speaks = r["source_role"] == voice_role and bool(r["words"])
+            else:
+                speaks = _talks(r, alone or preserve)
+            r["role"] = "talk" if speaks else "sound" if r["kind"] == "sound" else "footage"
+    if preserve or any("source_role" in r for r in rows):
         return  # Matching words alone cannot demote another take to a second camera.
     talk = [r for r in rows if r["role"] == "talk"]
     for i, a in enumerate(talk):
@@ -617,7 +630,8 @@ class Reader:
             self._tell(kind, at=round(time.monotonic() - self.started, 2), **data)
 
     def files(self) -> list[dict]:
-        found = material(self.take)
+        saved = sources.read(self.take)
+        found = saved.files() if saved else _discovered(self.take)
         if not found:
             raise RushesError("bad_input", f"no recordings in {self.take}", fix="put your video, sound or picture files there")
         memo = self.take / "_rushes" / "hashes.json"
@@ -629,7 +643,10 @@ class Reader:
 
         sound = {p for p, r in zip(found, rows) if r["sound"] and r["kind"] in ("video", "sound")}
         sides = transcripts(self.take, found, sound)
-        for path, r in zip(found, rows):
+        for i, (path, r) in enumerate(zip(found, rows)):
+            if saved:
+                r["source_role"] = saved.rows[i]["role"]
+                r["audio_track"] = saved.rows[i]["audio_track"]
             if side := sides.get(path):
                 r["sidecar"] = str(side)
             r |= {"words": [], "timing": "none", "shots": [], "copies": [], "bad": []}

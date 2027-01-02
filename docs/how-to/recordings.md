@@ -22,6 +22,29 @@ Everything Rushes makes goes into `my-take/_rushes/`. Your recordings are never 
 The settings below work for one run with `--set`. To keep them, write them in [your own
 taste](first-run-profile.md#make-a-profile).
 
+## Save an order and a microphone for each recording
+
+With Rushes installed, run this Python example after copying the recordings into the project folder.
+Use your file names and put the clips in the order you want. Track numbers start at zero.
+
+```python
+from pathlib import Path
+from rushes import sources
+
+sources.save(Path("my-take"), [
+    {"file": "opening.mkv", "audio_track": 1},
+    {"file": "answer.mkv", "audio_track": 0},
+])
+```
+
+Leave out `audio_track` to let Rushes choose by track name for that file. Run the example again to
+change the choices. The [saved list](../stages/ingest.md#saved-recordings) applies to every taste.
+It takes priority over file patterns and the taste's track setting. Move `_rushes/sources.json` out
+of the project to go back to folder discovery.
+
+The storyboard lists the selected files in order. Its preview and speech recognition still use the
+first audio track. Listen to `work/voice.wav` after ingest to check the microphones used in the edit.
+
 ## Choose the main file
 
 With one video in the folder there is nothing to choose. With more than one, Rushes takes the largest. Name the right

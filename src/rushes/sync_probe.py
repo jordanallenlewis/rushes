@@ -91,9 +91,9 @@ def _frames(path: Path, start: float, dur: float) -> Iterator[np.ndarray]:
         raise subprocess.CalledProcessError(code, cmd, stderr=said)
 
 
-def _audio(path: Path, start: float, dur: float) -> np.ndarray:
+def _audio(path: Path, start: float, dur: float, track: int = 0) -> np.ndarray:
     raw = subprocess.run(
-        ["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(path), "-map", "0:a:0",
+        ["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(path), "-map", f"0:a:{track}",
          "-af", ON_FILE_CLOCK, "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
         capture_output=True,
         check=True,
@@ -365,6 +365,7 @@ def measure(
     signal_extractor: SignalExtractor | None = None,
     allow_fallback: bool = True,
     ingest: bool = False,
+    audio_track: int = 0,
 ) -> dict:
     total = _probe_duration(video)
     fallback_reason = None
@@ -399,7 +400,7 @@ def measure(
     for t, duration in ranges if ranges is not None else _ranges(total, start, windows, window):
         if t < 0 or duration <= 0 or t + duration > total + 0.01:
             continue
-        au = _audio(audio or video, t, duration)
+        au = _audio(audio or video, t, duration, audio_track)
         motion = extractor(_frames(video, t, duration))
         env = _envelope(au, len(motion))
         prepared.append(_signals(motion, env, MAX_LAG))
