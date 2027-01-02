@@ -27,6 +27,8 @@ ways to help without code and where to ask questions. Then:
   library call per small function. Blood stays optional and off by default, and a complete Python version stays beside it
   with equal results. This is not for models, FFmpeg, the web interface or `stages/qa.py`. If your pull request adds
   computing code outside Blood, say why in one line. How to build and compare it: [blood/README.md](blood/README.md).
+- **You don't need to know Blood to contribute.** A pull request from an outside contributor is not turned away because its
+  computing code is only in Python. It is merged on its merits, and we add the Blood version afterwards.
 
 ## Testing the latest main
 
