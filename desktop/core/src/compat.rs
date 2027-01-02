@@ -38,8 +38,23 @@ pub fn check(engine_api: Option<u32>) -> Result<(), Old> {
     }
 }
 
+/// A nightly: `0.5.0-0.dev.20270102`, or `0.5.0-rc.1.dev.20270102` after the first candidate (scripts/app_version.py).
+pub fn is_nightly(semver: &str) -> bool {
+    semver.contains(".dev.")
+}
+
 /// The app's SemVer as the Python package writes it: `0.4.0-rc.1` is `0.4.0rc1` (scripts/release_notes.py).
 pub fn python_version(semver: &str) -> String {
+    if let Some((before, day)) = semver.split_once(".dev.") {
+        // the one it leads to: the number after the candidate that is out
+        let next = match before.rsplit_once('.') {
+            Some((front, n)) if !before.ends_with("-0") => {
+                python_version(&format!("{front}.{}", n.parse::<u32>().unwrap_or(0) + 1))
+            }
+            _ => before.trim_end_matches("-0").to_string(),
+        };
+        return format!("{next}.dev{day}");
+    }
     let Some((base, pre)) = semver.split_once('-') else {
         return semver.to_string();
     };
@@ -85,5 +100,13 @@ mod tests {
         assert_eq!(python_version("1.0.0-beta.12"), "1.0.0b12");
         assert_eq!(python_version("1.0.0-alpha.2"), "1.0.0a2");
         assert_eq!(python_version("0.4.8-0.1"), "0.4.7.1");
+        for (ours, theirs) in [
+            ("0.5.0-0.dev.20270102", "0.5.0.dev20270102"),
+            ("0.5.0-rc.1.dev.20270102", "0.5.0rc2.dev20270102"),
+        ] {
+            assert_eq!(python_version(ours), theirs);
+            assert!(is_nightly(ours) && !is_nightly(theirs));
+        }
+        assert!(!is_nightly("0.5.0") && !is_nightly("0.4.8-0.1"));
     }
 }

@@ -248,7 +248,10 @@ switch **Look for updates automatically**. Turn it off to stop all automatic che
 The menu has the same controls. **Check for updates** always checks now. The version is also at the
 foot of the sidebar; click it to get there. **Copy** puts the versions and the system on the clipboard for a bug report.
 
-The same switch covers the [signed list](reference/updates.md) for plugins, local models and supporting programs.
+**Get nightly versions**, below it, is off by default. On, the app also offers [each night's build](how-to/nightly.md#in-the-desktop-app)
+of the newest code. Off again, it offers the newest release, also when that is older.
+
+**Look for updates automatically** covers the [signed list](reference/updates.md) for plugins, local models and supporting programs.
 Rushes checks it at the first idle moment and once a day while open. This list waits for an unmetered connection.
 [Update all](how-to/plugins.md#check-for-updates) tests these items together. The app keeps its own installer and restart.
 
@@ -294,6 +297,7 @@ Delete the data folder as well to get its space back (on Windows the tick does t
 | All installers | Their SHA-256 in `SHA256SUMS-desktop.txt`, signed with the update key | `sha256sum --check --ignore-missing SHA256SUMS-desktop.txt`, and `minisign -Vm SHA256SUMS-desktop.txt -P KEY` |
 | All installers | A statement by GitHub of the commit and workflow that built them | `gh attestation verify FILE --repo OWNER/rushes`, with the owner from this repository's address |
 | Updates | The update key. The app checks this before it installs anything | by the app |
+| Nightlies | A key of their own, [nightly.pub](../desktop/nightly.pub), which the app accepts only from the nightly list with the switch on | by the app |
 
 `KEY` is the second line of what `plugins.updater.pubkey` in
 [tauri.conf.json](../desktop/src-tauri/tauri.conf.json) holds, decoded from base64.
@@ -343,6 +347,10 @@ node desktop/node_modules/@tauri-apps/cli/tauri.js signer generate -w ~/rushes-u
 3. Keep the key file and the password in two safe places offline, then delete the file. **If the key is lost, no
    installed app can ever be updated again:** everybody has to install by hand. If it is stolen, whoever has it and can
    write to the releases can send code to every installed app.
+
+**Nightlies** have a second key, made the same way. Its two secrets have the same names, in an environment `nightly-signing`
+that allows only the tag `nightly`. Its public half is `desktop/nightly.pub`. Whoever steals it can reach only the apps with
+the nightly switch on.
 
 ### 3. Apple (optional)
 

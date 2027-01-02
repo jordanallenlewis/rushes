@@ -361,12 +361,24 @@ jobs:
           # Replace, not accumulate: drop every asset of an earlier night (their names carry the old date).
           (cd dist && ls) | sort > new.txt
           gh release view nightly --json assets --jq '.assets[].name' | sort > have.txt
-          for name in $(comm -13 new.txt have.txt); do gh release delete-asset nightly "$name" --yes; done
+          # The desktop app's files and their list stay until desktop-release.yml has the new ones.
+          for name in $(comm -13 new.txt have.txt | grep -vE '^(Rushes-.*|latest\.json)$'); do gh release delete-asset nightly "$name" --yes; done
           gh release view nightly --json url,isPrerelease,assets --jq '"\(.url) prerelease=\(.isPrerelease) assets=\([.assets[].name] | join(", "))"' | tee -a "$GITHUB_STEP_SUMMARY"
+
+  desktop:
+    name: Start the desktop app's build
+    needs: release
+    runs-on: ubuntu-latest
+    permissions: {actions: write}
+    timeout-minutes: 5
+    steps:
+      # It runs by itself, as after a release: about an hour, and its own issue when it fails.
+      - env: {GH_TOKEN: "${{ github.token }}"}
+        run: gh workflow run desktop-release.yml --repo "$GITHUB_REPOSITORY" --ref refs/tags/nightly
 
   report-failure:
     name: Open or update the "Nightly build failing" issue
-    needs: [check, test, build, image, release]
+    needs: [check, test, build, image, release, desktop]
     # A job past its time limit, or one that never got a runner, ends as `cancelled`, which failure() does not see.
     # cancelled() is true only when the whole run was cancelled (by a person, as a rule): nothing to report then.
     if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}

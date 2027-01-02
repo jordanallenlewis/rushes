@@ -60,6 +60,18 @@
         <button class="switch" role="switch" aria-labelledby="st-auto" aria-describedby="st-auto-what" aria-checked={updates.auto} onclick={() => updates.setAuto(!updates.auto)}></button>
       </div>
     {/if}
+    {#if updates.byApp && updates.told?.nightly !== undefined && !setup}
+      <div class="set-row">
+        <div class="set-what">
+          <span id="st-nightly">Get nightly versions</span>
+          <small id="st-nightly-what">
+            The newest work, built every night. It can have faults a release does not.
+            Turn this off to go back to the newest release.
+          </small>
+        </div>
+        <button class="switch" role="switch" aria-labelledby="st-nightly" aria-describedby="st-nightly-what" aria-checked={updates.told.nightly} onclick={() => updates.setNightly(!updates.told?.nightly)}></button>
+      </div>
+    {/if}
   </div>
   {#if app.has('setup') || updates.catalogue}<InstallStatus owner={!!v.here && (updates.catalogue?.owner ?? true)} />{/if}
   {#if v.here && !updates.oldPage}<CatalogueUpdates />{/if}

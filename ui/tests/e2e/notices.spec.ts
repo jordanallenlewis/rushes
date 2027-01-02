@@ -154,6 +154,13 @@ test('the settings show every state with the app, and keep the switch in step', 
   await expect.poll(() => app.asked.at(-1)).toBe('auto-off');
   await app.tell({ auto: true }); // the menu item changed it back
   await expect(auto).toBeChecked();
+  const nightly = page.getByRole('switch', { name: 'Get nightly versions' });
+  await expect(nightly).toHaveCount(0); // an app from before the switch
+  await app.tell({ nightly: false });
+  await expect(nightly).not.toBeChecked();
+  await nightly.click();
+  await expect.poll(() => app.asked.at(-1)).toBe('nightly-on');
+  await expect(nightly).toBeChecked();
 });
 
 test('without the app the check asks when pressed and says how to update', async ({ page }) => {

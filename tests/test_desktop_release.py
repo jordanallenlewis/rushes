@@ -71,12 +71,60 @@ def test_no_other_desktop_workflow_has_a_secret():
 
 def test_only_a_tag_with_the_update_key_is_published():
     for job in ("publish", "publish-mac"):  # no always() or !cancelled(): a failed need stops both
-        assert JOBS[job]["if"] == "github.ref_type == 'tag' && needs.plan.outputs.updates == 'true'"
+        assert (
+            JOBS[job]["if"] == "github.ref_type == 'tag' && github.ref_name != 'nightly' && needs.plan.outputs.updates == 'true'"
+        )
     writers = [j for j, job in JOBS.items() if job["permissions"].get("contents") == "write"]
-    assert writers == ["publish", "publish-mac"]
+    assert writers == ["publish", "publish-mac", "publish-nightly"]
     # the secrets are in an environment that only tags use
     for job in ("plan", "app", "mac"):
-        assert JOBS[job]["environment"] == "${{ github.ref_type == 'tag' && 'desktop-signing' || '' }}"
+        assert JOBS[job]["environment"] == (
+            "${{ github.ref_type == 'tag' && (github.ref_name == 'nightly' && 'nightly-signing' || 'desktop-signing') || '' }}"
+        )
+
+
+def test_a_nightly_is_all_three_systems_under_its_own_key_and_touches_no_release():
+    job = JOBS["publish-nightly"]
+    assert job["if"] == "github.ref_type == 'tag' && github.ref_name == 'nightly' && needs.plan.outputs.updates == 'true'"
+    assert {"app", "mac"} <= set(job["needs"]) and "environment" not in job and "secrets." not in yaml.dump(job)
+    upload = job["steps"][-1]["run"]
+    assert upload.index("upload nightly out/*") < upload.index("upload nightly latest.json") < upload.index("delete-asset")
+    assert "--latest" not in upload and "$TAG" not in upload
+    steps = [s.get("name") for s in JOBS["app"]["steps"]]
+    assert steps.index("The night's own version (this checkout only)") < steps.index("Engine, uv and icons into the app")
+    night = yaml.safe_load((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"))["jobs"]
+    assert night["desktop"]["needs"] == "release" and "--ref refs/tags/nightly" in night["desktop"]["steps"][0]["run"]
+    assert "^(Rushes-.*|latest\\.json)$" in night["release"]["steps"][-1]["run"], (
+        "the last good apps stay until the new ones are there"
+    )
+
+
+def test_the_list_of_a_night(tmp_path):
+    import desktop_manifest as dm  # noqa: PLC0415
+
+    signed = _minisign(KEY, True)
+    for ours, _ in dm.PLATFORMS.values():
+        for _, end, update in dm.FILES[ours.split("-")[0]]:
+            (tmp_path / dm.asset(ours, end)).write_text("x")
+            if update:
+                (tmp_path / f"{dm.asset(ours, end)}.sig").write_text(signed)
+    version = "0.5.0.dev20270102"
+    with pytest.raises(dm.Refused, match="another key"):
+        dm.nightly(tmp_path, version, dm.NIGHTLY_KEY.read_text(encoding="utf-8"))
+    found = dm.nightly(tmp_path, version, _minisign(KEY, False))
+    assert found["version"] == "0.5.0-0.dev.20270102" and found["rollout"] == {"percent": 100}
+    for platform in found["platforms"].values():
+        assert "/download/nightly/Rushes-0.5.0.dev20270102-" in platform["url"]
+        assert (tmp_path / platform["url"].rsplit("/", 1)[1]).is_file()
+    with pytest.raises(dm.Refused, match="missing"):  # a system less, and the last good night stays
+        dm.nightly(tmp_path, version, _minisign(KEY, False))
+
+
+def test_a_nightly_key_is_no_release_key():
+    import desktop_manifest as dm  # noqa: PLC0415
+
+    release = json.loads(dm.CONF.read_text(encoding="utf-8"))["plugins"]["updater"]["pubkey"]
+    assert dm.key_id(dm.NIGHTLY_KEY.read_text(encoding="utf-8")) != dm.key_id(release)
 
 
 def test_the_app_is_built_from_the_releases_own_wheel():
@@ -320,7 +368,14 @@ def _needs(job: dict) -> list[str]:
 
 def test_another_try_for_the_mac_starts_nothing_that_is_out_already():
     first = dict.fromkeys(("plan", "wheel", "app", "publish"), "success") | {"mac": "cancelled"}
-    assert _again(first) == {"mac", "window", "publish-mac", "again"}  # `window` is skipped on a tag
+    assert _again(first) == {
+        "mac",
+        "window",
+        "publish-mac",
+        "publish-nightly",
+        "nightly-issue",
+        "again",
+    }  # those of another kind of run are skipped
     assert "pypi" not in yaml.dump(JOBS).lower()
 
 
