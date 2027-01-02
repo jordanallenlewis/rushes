@@ -390,6 +390,8 @@ Signing is the cheapest, has no key that can be stolen, and keeps its reputation
 
 1. Commit `desktop/Cargo.lock`. The Desktop CI run offers it as the file `desktop-cargo-lock`.
 2. Run Desktop release by hand on a branch. It builds all four installers unsigned and publishes nothing.
+   On each system, the installed engine must pass `rushes doctor`. If FFmpeg is too old, cannot draw captions
+   or cannot encode H.264, follow the fix in the first start log and rerun the job.
 3. Tag a release candidate. Its installers are attached, and no installed app is offered a pre-release.
 4. From then on every release starts the workflow by itself. It offers the new version to 10 percent of the installed
    apps. Widen that with the workflow Desktop rollout: 50, then 100. **To call a version back, set it to 0.** That stops

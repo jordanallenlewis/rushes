@@ -5,7 +5,8 @@
 
 PROGRAM is the installed app's program. It runs on a computer without the app's data folder. The app has to fetch its engine
 by itself. Once the studio has drawn itself in the window (state.json gets "good", desktop/core/src/drawn.rs), it fetches
-FFmpeg if needed. Then the app is closed, and its engine has to be gone too. It needs a desktop session.
+FFmpeg if needed. Then the app is closed, and its engine has to be gone too. Restarting that engine must give a passing
+doctor check. The test needs a desktop session.
 """
 
 from __future__ import annotations
@@ -53,7 +54,7 @@ def runs(program: Path | str | None) -> bool:
         return False
 
 
-def has_ffmpeg() -> bool:
+def program_path() -> str:
     """Search the same extra folders as desktop/core/src/environment.rs on a fresh install."""
     folders = list(filter(None, os.get_exec_path()))
     if sys.platform == "darwin":
@@ -65,14 +66,17 @@ def has_ffmpeg() -> bool:
     folders.append(str(Path.home() / ".local/bin"))
     if sys.platform == "linux":
         folders.append("/usr/local/bin")
-    path = os.pathsep.join(folders)
+    return os.pathsep.join(folders)
+
+
+def has_ffmpeg(path: str) -> bool:
     names = ("ffmpeg.exe", "ffprobe.exe") if sys.platform == "win32" else ("ffmpeg", "ffprobe")
     return all(runs(shutil.which(name, path=path)) for name in names)
 
 
 def check_ffmpeg(data: Path, seconds: float = 300) -> str | None:
     folder = data / "ffmpeg"
-    if has_ffmpeg():
+    if has_ffmpeg(program_path()):
         print("FFmpeg and ffprobe already work on this computer")
         return "the app downloaded FFmpeg despite a working copy" if any(folder.glob("*")) else None
     probe = folder / ("ffprobe.exe" if sys.platform == "win32" else "ffprobe")
@@ -83,6 +87,16 @@ def check_ffmpeg(data: Path, seconds: float = 300) -> str | None:
             return f"no ffprobe after {seconds:g} s"
         time.sleep(1)
     return None if runs(probe) else "the installed ffprobe failed to run"
+
+
+def engine_path(data: Path) -> str:
+    """As in desktop/core/src/parts.rs, prefer the download only if a broken program would hide it."""
+    path = program_path()
+    folder = data / "ffmpeg"
+    if not folder.is_dir():
+        return path
+    combined = os.pathsep.join((path, str(folder)))
+    return combined if has_ffmpeg(combined) else os.pathsep.join((str(folder), path))
 
 
 def engines(data: Path) -> list[str]:
@@ -96,6 +110,21 @@ def engines(data: Path) -> list[str]:
     return [line for line in lines if str(data / "engines") in line]
 
 
+def doctor_problem(body: bytes) -> str | None:
+    """The outer ok says the request succeeded. Only data.ok says the checks passed."""
+    try:
+        answer = json.loads(body)
+    except ValueError:
+        return "/api/doctor returned invalid JSON. Check the engine log."
+    match answer:
+        case {"ok": True, "data": {"ok": True}}:
+            return None
+        case {"ok": True, "data": {"ok": False, "error": {"message": str(message)} as error}}:
+            return f"/api/doctor failed. {message} {error.get('fix', '')}".rstrip()
+        case _:
+            return "/api/doctor gave no valid result. Check the engine log."
+
+
 def answers(data: Path, root: Path, seconds: float = 180) -> str | None:
     """What is wrong when the app's own engine, started the way the app starts it, does not answer the first questions of
     the studio. The page alone proves little: it is on screen before the engine has loaded its libraries, and an engine
@@ -105,18 +134,20 @@ def answers(data: Path, root: Path, seconds: float = 180) -> str | None:
     if not found:
         return "the app left no engine behind"
     cmd = [str(found[-1]), "-P", "-m", "rushes", "serve", "--root", str(root), "--supervised", "1", "--json"]
-    engine = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    env = {**os.environ, "PATH": engine_path(data)}
+    engine = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
     end = time.monotonic() + seconds
     try:
         ready = json.loads(engine.stdout.readline() or b"{}")
         if "token" not in ready:
             return "the engine did not start"
+        replies = {}
         for path in ("/api/hardware", "/api/doctor"):
             url = f"http://127.0.0.1:{ready['port']}{path}"
             ask = urllib.request.Request(url, headers={"Authorization": f"Bearer {ready['token']}"})
             try:
                 with urllib.request.urlopen(ask, timeout=max(1, end - time.monotonic())) as reply:
-                    reply.read()
+                    replies[path] = reply.read()
             except urllib.error.HTTPError as e:
                 return f"{path} answered {e.code}"
             except OSError as e:  # a timeout too
@@ -127,7 +158,7 @@ def answers(data: Path, root: Path, seconds: float = 180) -> str | None:
         return "the engine outlived its supervisor"
     finally:
         engine.kill()
-    return None
+    return doctor_problem(replies["/api/doctor"])
 
 
 def show_logs(program_says: Path) -> None:

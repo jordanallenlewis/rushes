@@ -1,7 +1,9 @@
 """Desktop release scripts and the first start of the installed app."""
 
 import base64
+import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -10,6 +12,7 @@ import tomllib
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -374,3 +377,64 @@ def test_desktop_smoke_accepts_only_a_working_pair(tmp_path, monkeypatch):
     (tmp_path / "ffmpeg").mkdir()
     (tmp_path / "ffmpeg" / "copy").touch()
     assert "despite a working copy" in desktop_smoke.check_ffmpeg(tmp_path)
+
+
+def _smoke_answers(tmp_path, monkeypatch, doctor):
+    python = tmp_path / "engines" / "1" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    python.parent.mkdir(parents=True)
+    python.touch()
+    start = Mock()
+    start.return_value.stdout.readline.return_value = b'{"port": 8765, "token": "test"}'
+    monkeypatch.setattr(subprocess, "Popen", start)
+    replies = {"/api/hardware": b'{"ok":true,"data":{}}', "/api/doctor": doctor}
+    monkeypatch.setattr(desktop_smoke.urllib.request, "urlopen", lambda ask, timeout: io.BytesIO(replies.pop(ask.selector)))
+    problem = desktop_smoke.answers(tmp_path, tmp_path)
+    assert not replies
+    start.return_value.stdin.close.assert_called_once()
+    start.return_value.wait.assert_called_once()
+    start.return_value.kill.assert_called_once()
+    return problem, start.call_args.kwargs.get("env", os.environ)["PATH"]
+
+
+@pytest.mark.parametrize(
+    ("ffmpeg", "encoder_ok"),
+    [({"version": "ffmpeg version 5.1"}, True), ({"filters": {"ass": False}}, True), ({}, False)],
+    ids=["old-ffmpeg", "missing-ass", "failed-encoder"],
+)
+def test_desktop_smoke_reports_doctor_failure_even_on_http_success(tmp_path, monkeypatch, ffmpeg, encoder_ok):
+    from rushes.contract import envelope
+    from rushes.firstaid import check_ffmpeg
+
+    tools = {"ffmpeg": True, "ffprobe": True}
+    error = check_ffmpeg({"tools": tools, "ffmpeg": ffmpeg}, encoder_ok)
+    assert error is not None
+    reply = envelope("serve doctor", True, {"ok": False, "error": error.as_dict(), "report": {"caps": {"tools": tools}}})
+    problem, _ = _smoke_answers(tmp_path, monkeypatch, json.dumps(reply).encode())
+    assert problem and error.message in problem and error.fix in problem
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"invalid", b'{"ok":false,"data":{"ok":true}}', b'{"ok":true}', b'{"ok":true,"data":{"ok":"false"}}'],
+)
+def test_desktop_smoke_needs_a_clear_doctor_result(tmp_path, monkeypatch, body):
+    problem, _ = _smoke_answers(tmp_path, monkeypatch, body)
+    assert problem and "/api/doctor" in problem
+
+
+@pytest.mark.parametrize("system_runs", [True, False])
+def test_desktop_smoke_checks_the_same_ffmpeg_as_the_app(tmp_path, monkeypatch, system_runs):
+    # The computer had ffmpeg but no ffprobe, so the app downloaded both.
+    system = tmp_path / "system"
+    folder = tmp_path / "ffmpeg"
+    folder.mkdir()
+    monkeypatch.setenv("PATH", str(system))
+    monkeypatch.setattr(shutil, "which", lambda name, path: (system if name.startswith("ffmpeg") else folder) / name)
+    monkeypatch.setattr(desktop_smoke, "runs", lambda program: program.parent == folder or system_runs)
+    problem, path = _smoke_answers(tmp_path, monkeypatch, b'{"ok":true,"data":{"ok":true}}')
+    assert problem is None
+    folders = path.split(os.pathsep)
+    if system_runs:
+        assert folders.index(str(system)) < folders.index(str(folder))
+    else:
+        assert folders[0] == str(folder)
