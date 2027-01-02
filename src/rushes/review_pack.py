@@ -334,6 +334,13 @@ def pack(
     def listed(rows: list[dict]) -> list[list[dict]]:
         return word_cuts.listed(rows, sid_of.get, words or [], gone, trims or [], hand or [], set(tight or []))
 
+    def spoken(sid: int, played: list[dict]) -> str:
+        """A sentence that plays whole reads as the sentence itself, a part of one as the words that play."""
+        own = " ".join(w["text"] for w in played if w["sid"] == sid)
+        if played and len(own.split()) < sum(len(str(w["w"]).split()) for i, w in enumerate(words or []) if sid_of.get(i) == sid):
+            return own
+        return str(S[sid].get("text", ""))
+
     said = listed(heard) if words and sid_of else []
     for n, (p, raw) in enumerate(zip(pieces, edl["pieces"])):
         sids = [int(x) for x in raw.get("sids") or []]
@@ -367,7 +374,7 @@ def pack(
         if not sids and (reason := picture_reason(raw, edl.get("engine"))):
             e["reason"] = reason
         if S and sids:
-            e["text"] = " ".join(w["text"] for w in played) if played else " ".join(str(S[s].get("text", "")) for s in sids)
+            e["text"] = " ".join(spoken(s, played) for s in sids)
             # each sentence's take time: where a dragged edge must pass to keep or drop it (feedback ``edges``)
             # (a split sentence lists its whole time: the rule clips it to the piece); ``reasons``: the cut flags that
             # drop it when edits.json keep does not hold it (a drag back then only lets go of the keep)
