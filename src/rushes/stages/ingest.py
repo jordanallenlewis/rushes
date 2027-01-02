@@ -7,6 +7,7 @@ Invariants:
 - Every joined clip is heard on its own clock, however short its sound is. Test: tests/test_hard_recordings.py::test_forty_clips_with_short_sound_do_not_drift
 - Clips of different formats are joined on the first clip's size, rate and sound, each on whole frames. Test: tests/test_script_takes.py::test_clips_of_different_formats_are_conformed_to_the_first
 - Copy only matching stream clocks and check the joined picture and each sound track against the planned length. Test: tests/test_ingest_joins.py::test_join_keeps_picture_and_sound_on_time
+- Close and check the joined voice against the clip boundaries before replacing it. Test: tests/test_long_wav.py::test_short_join_keeps_the_previous_voice
 - Sound is read on the clock its picture is read on: silence where it starts late. Test: tests/test_hard_recordings.py::test_sound_that_starts_late_stays_with_the_picture
 - A recording no later step reads right (cut off, interlaced, stretched pixels) gets a plain copy, here. Test: tests/test_hard_recordings.py::test_an_interlaced_stretched_recording_gets_a_plain_copy
 - Record where each picture ends and warn when the sound runs past it (the render holds the last frame). Test: tests/test_render_timing.py::test_last_picture_held_while_the_sound_runs_past_the_video
@@ -29,6 +30,7 @@ from scipy.signal import fftconvolve
 
 from .. import sdr
 from ..artifacts import write_artifact
+from ..audio import wav
 from ..cache import atomic_write
 from ..contract import RushesError
 from ..media import (
@@ -888,24 +890,26 @@ def _voice_track(
         return
     # each clip on its own clock, for exactly as long as the joined file plays it: the sound of a clip is mostly some
     # milliseconds shorter or longer than its picture, and joined back to back those add up (#1145)
-    with atomic_write(ctx.w("voice.wav")) as tmp, sf.SoundFile(tmp, "w", 48000, 1, subtype="FLOAT", format="WAV") as voice:
+    lengths = [round(float(c["t1"]) * 48000) - round(float(c["t0"]) * 48000) for c in info["clips"]]
+    with wav.writer(ctx.w("voice.wav"), 48000, 1, sum(lengths)) as voice:
         one = ctx.w(CLIPS_DIR) / "voice.wav"
-        for path, c in zip(clips, info["clips"]):
-            left = round(float(c["t1"]) * 48000) - round(float(c["t0"]) * 48000)
+        for path, length in zip(clips, lengths, strict=True):
+            heard = 0
             if len(audio_streams(open_recording(path))) > track:
-                _sound_of(path, track, one)
-                for block in sf.blocks(one, blocksize=1 << 20, dtype="float32"):
-                    voice.write(block[:left])
-                    left -= min(left, len(block))
-            for n in range(left, 0, -(1 << 20)):
+                heard = min(length, _sound_of(path, track, one))
+                for block in sf.blocks(one, frames=heard, blocksize=1 << 20, dtype="float32"):
+                    voice.write(block)
+            # Pad a short track, never a short read. The writer checks the total.
+            for n in range(length - heard, 0, -(1 << 20)):
                 voice.write(np.zeros(min(n, 1 << 20), np.float32))
         one.unlink(missing_ok=True)
 
 
-def _sound_of(path: Path, track: int, wav: Path) -> None:
-    """One audio stream on the same clock as the storyboard."""
+def _sound_of(path: Path, track: int, dst: Path) -> int:
+    """Write one audio stream on the storyboard clock and return its frame count."""
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", path, "-map", f"0:a:{track}", "-af", voice_filter()]
-    run([*cmd, "-ac", "1", "-ar", "48000", "-c:a", "pcm_f32le", wav], capture_output=True)
+    run([*cmd, "-ac", "1", "-ar", "48000", *wav.FLOAT_WAV, dst], capture_output=True)
+    return wav.check(dst)
 
 
 @stage(
@@ -1060,8 +1064,10 @@ def ingest(ctx: Ctx) -> None:
         message = f"{name} has no sound track: it is edited as a silent video."
         log(f"ingest: {message} (a separate recording: set [ingest] audio)")
         ctx.events.notice("notice", message, fix="to use a separate sound recording, set [ingest] audio")
-        silence = ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", f"{info['duration']:.6f}"]
-        run(["ffmpeg", "-v", "error", "-y", *silence, "-c:a", "pcm_f32le", ctx.w("voice.wav")])
+        duration = f"{info['duration']:.6f}"
+        silence = ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", duration]
+        run(["ffmpeg", "-v", "error", "-y", *silence, *wav.FLOAT_WAV, ctx.w("voice.wav")])
+        wav.check(ctx.w("voice.wav"), round(float(duration) * 48000))
     log(
         f"ingest: main={name} {info['width']}x{info['height']}@{info['fps']:.2f} {info['duration']:.1f}s"
         + (f" cam={originals.get('cam', cam.name)}" if cam else "")

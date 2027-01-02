@@ -131,6 +131,7 @@ from .. import voice_lead as VL
 from ..artifacts import artifact_names, read_artifact, write_artifact
 from ..audio import beats as beatlib
 from ..audio import sfxfamily, soundrun
+from ..audio import wav as wav_io
 from ..audiolab import (
     BOOM_SOURCE_RISE,
     dynamics_gates,
@@ -745,7 +746,8 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
 def sound_gates(r: QARun) -> None:
     ctx, Q = r.ctx, r.Q
     wav = ctx.w("qa_audio.wav")
-    run(["ffmpeg", "-v", "error", "-y", "-i", r.master, "-map", "0:a:0", "-c:a", "pcm_f32le", wav])
+    run(["ffmpeg", "-v", "error", "-y", "-i", r.master, "-map", "0:a:0", *wav_io.FLOAT_WAV, wav])
+    wav_io.check(wav)
     words = r.word_times if r.word_times or r.no_speech else None
     loud = loud_spans(r.edl)
     if master_tail_s(r.edl, r.master_json) and "runtime" in r.edl:

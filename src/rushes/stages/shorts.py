@@ -60,6 +60,7 @@ from .. import exposure_match, made_facts, mezzanine, roles, sdr, shorts_choice
 from .. import overlays as overlays_mod
 from .. import redact as redact_mod
 from ..artifacts import read_artifact, write_artifact
+from ..audio import wav
 from ..cache import atomic_write
 from ..captions_place import BOX_PAD
 from ..contract import RushesError
@@ -206,7 +207,7 @@ def short_audio(mix: Path, t0: float, t1: float, dst: Path, target: float, tp: f
 
     sr = sf.info(str(mix)).samplerate
     a, b = max(0, round(t0 * sr)), max(0, round(t1 * sr))
-    x, _ = sf.read(str(mix), start=a, stop=b, dtype="float32")
+    x, _ = wav.read(mix, start=a, stop=b)
     if len(x) < b - a:  # the mix ends early: silence to the end, so the picture and the sound last as long
         x = np.concatenate([x, np.zeros((b - a - len(x), *x.shape[1:]), np.float32)])
     env = np.ones(len(x), np.float32)
@@ -219,7 +220,7 @@ def short_audio(mix: Path, t0: float, t1: float, dst: Path, target: float, tp: f
     g = solve_gain(x, sr, target, tp)
     y, _ = master_limit(x * np.float32(undb(g)), sr, tp)
     y = y.astype(np.float32)
-    sf.write(str(dst), y, sr, subtype="FLOAT")
+    wav.write(dst, y, sr)
     return {
         "target": target,
         "gain_db": round(float(g), 2),

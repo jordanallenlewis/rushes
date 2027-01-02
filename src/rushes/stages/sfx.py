@@ -50,7 +50,7 @@ import soundfile as sf
 
 from .. import generate
 from ..artifacts import artifact_names, read_artifact, write_artifact
-from ..audio import landing, sfxfamily, soundrun
+from ..audio import landing, sfxfamily, soundrun, wav
 from ..audio import soundscape as ss
 from ..audio.chain import master_limit
 from ..decision_id import assign_ids, ms, rev_of
@@ -281,7 +281,7 @@ def sfx(ctx: Ctx) -> None:
         write_artifact(ctx.w("sfx.json"), "sfx", doc)
         log(f"sfx: nothing placed ({doc['reason']})")
         return
-    mix, sr = sf.read(str(ctx.w("mix.wav")), dtype="float32", always_2d=True)
+    mix, sr = wav.read(ctx.w("mix.wav"), always_2d=True)
     aj = read_artifact(ctx.w("audio.json"), "audio") if ctx.w("audio.json").exists() else {}
     ref = ((aj.get("stages") or {}).get("voice_bus") or {}).get("M_p95")
     ref = float(ref) if ref is not None else float(np.percentile(ss.momentary(mix, sr), 95))
@@ -308,7 +308,7 @@ def sfx(ctx: Ctx) -> None:
     for rec in recs:
         rec["span"] = [round(v, 4) for v in ss.sfx_span(float(rec["t"]), sounds[rec["asset"]], sr)]
     y, gr = master_limit(out, sr, float(ctx.p("audio.true_peak", -1.5)))
-    sf.write(str(ctx.w(OUT)), y, sr, subtype="FLOAT")
+    wav.write(ctx.w(OUT), y, sr)
     for r in recs:
         ctx.events.decided(
             f"{r['asset']} on the {r['kind']} at {r['t']:.2f} s",
@@ -388,7 +388,7 @@ def _family_mix(
     def clean(es: list[dict]) -> list[dict]:
         return [{k: v for k, v in e.items() if k not in ("_ord", "rev")} for e in es]
 
-    mix, sr = sf.read(str(ctx.w("mix.wav")), dtype="float32", always_2d=True)
+    mix, sr = wav.read(ctx.w("mix.wav"), always_2d=True)
     said = [(a, b) for a, b, *_ in _words_out(ctx, edl["pieces"], set(edl.get("trimmed_words") or []))]
     main = _main_message(ctx, edl)
     for e in live:
@@ -404,7 +404,7 @@ def _family_mix(
     ref = ((aj.get("stages") or {}).get("voice_bus") or {}).get("M_p95")
     gain, keep = None, None
     if live and (bus := ctx.w("voice_bus.wav")).exists():
-        voice, vsr = sf.read(str(bus), dtype="float32", always_2d=True)
+        voice, vsr = wav.read(bus, always_2d=True)
         voice = voice.mean(1)
         if vsr == sr and (gain := sfxfamily.voice_gain(mix, voice, said, sr)) is not None:
             keep = voice * np.float32(gain)
@@ -435,12 +435,12 @@ def _family_mix(
         log(f"sfx: nothing placed ({doc['reason']})")
         return
     y, gr = master_limit(out, sr, float(ctx.p("audio.true_peak", -1.5)))
-    sf.write(str(ctx.w(OUT)), y, sr, subtype="FLOAT")
+    wav.write(ctx.w(OUT), y, sr)
     ctx.w(SOUNDS).mkdir(parents=True, exist_ok=True)
     for n, r in enumerate(recs, 1):
         r["file"] = f"{n:02d}-{r['asset']}.wav"  # the timeline export places it with its gain
         one, _ = sfxfamily.sound(family, r["role"], sr, r["lead_s"], r["tail_s"], r["semis"])
-        sf.write(str(ctx.w(SOUNDS) / r["file"]), one, sr, subtype="FLOAT")
+        wav.write(ctx.w(SOUNDS) / r["file"], one, sr)
         r["span"], r["t"], r["at"] = [round(v, 4) for v in r["span"]], round(r["t"], 4), round(r["at"], 4)
         if "quiet" in r:
             r["quiet"] = [round(v, 4) for v in r["quiet"]]
