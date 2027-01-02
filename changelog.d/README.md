@@ -17,7 +17,7 @@ Content: one line, what a user notices, written for users rather than for the co
 
 Preview the next section: `uvx --from towncrier==26.9.0 towncrier build --draft --version next`.
 
-At release (maintainers): a pull request labelled `release` runs
+At release (maintainers, [when](../docs/design/adr/0030-versions-and-releases.md)): a pull request labelled `release` runs
 `uvx --from towncrier==26.9.0 towncrier build --yes --version X.Y.Z`, which writes the section into `CHANGELOG.md` and
 deletes the fragments; it is merged before the tag is pushed, so the release notes come from that section.
 Run `python3 scripts/contributors.py --check` before you tag: the release stops while someone with merged work is

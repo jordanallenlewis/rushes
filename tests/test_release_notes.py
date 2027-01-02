@@ -1,6 +1,7 @@
 """scripts/release_notes.py: tag -> PEP 440 version, and the CHANGELOG section the GitHub Release uses."""
 
 import importlib.util
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -69,3 +70,42 @@ def test_real_changelog_has_current_version():
 
     version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
     assert rn.changelog_section((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), version)
+
+
+LOG = "## [{v}] - {d}\n\n{top}\n\n### {kind}\n\n- x\n\n## [0.4.7.1] - 2026-12-31\n\n- x\n\n## [0.4.0] - 2026-12-28\n\n- x\n"
+
+
+def _problems(version, day, kind="Fixed", top="Text.", candidates=()):
+    text = LOG.format(v=version, d=day, kind=kind, top=top)
+    return rn.release_problems(text, version, [date.fromisoformat(c) for c in candidates])
+
+
+@pytest.mark.parametrize(
+    ("version", "day", "more", "word"),
+    [
+        ("0.4.7.2", "2027-02-01", {}, "four numbers"),
+        ("0.4.8", "2027-02-01", {"kind": "Added"}, "fixes only"),
+        ("0.4.8", "2027-02-01", {"kind": "Changed"}, "fixes only"),
+        ("0.4.8", "2027-01-06", {}, "collect fixes"),
+        ("0.5.0", "2027-01-17", {"kind": "Added", "candidates": ["2027-01-10"]}, "wait until"),
+        ("0.5.0", "2027-02-01", {"kind": "Added"}, "no release candidate"),
+        ("0.5.0", "2027-02-01", {"kind": "Added", "candidates": ["2027-01-30"]}, "no release candidate"),
+    ],
+)
+def test_a_version_that_breaks_the_rules_is_refused(version, day, more, word):
+    (problem,) = _problems(version, day, **more)
+    assert word in problem
+
+
+@pytest.mark.parametrize(
+    ("version", "day", "more"),
+    [
+        ("0.4.8", "2027-01-07", {}),
+        ("0.4.8", "2027-01-01", {"top": "Urgent fix: projects did not open."}),
+        ("0.5.0", "2027-01-18", {"kind": "Added", "candidates": ["2027-01-15"]}),
+        ("0.5.0", "2027-01-05", {"kind": "Security", "candidates": ["2027-01-02"]}),
+        ("0.5.0rc1", "2027-01-02", {"kind": "Added"}),
+    ],
+)
+def test_a_version_within_the_rules_passes(version, day, more):
+    assert _problems(version, day, **more) == []
