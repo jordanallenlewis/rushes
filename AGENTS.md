@@ -75,3 +75,7 @@ scripts/check-fast.sh            # run before every push: lint, format, lock, sc
     studio pictures, the feature list. When your change makes a better one, or adds a feature or screen users will see,
     update the hub and every place it lists (README, docs, website) without being asked. `scripts/showcase_check.py`
     fails while a place in this repository is behind; `--site` also checks the website and lists what to look at again.
+11. New code that computes something goes into `blood/` from the start, as one whole block and not as one library call per
+    small function. Blood stays optional and off by default, and a complete Python version stays beside it with equal
+    results. Not for models, FFmpeg, the web interface or `stages/qa.py`. A pull request with new computing code outside
+    Blood says why in one line. How: [blood/README.md](blood/README.md).

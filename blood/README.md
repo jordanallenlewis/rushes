@@ -3,7 +3,7 @@
 Parts of Rushes written in [Blood](https://github.com/anomalyco/blood), built as a C library that Python loads: array
 maths and whole decisions: the automatic layout, the earned-value sections, the automatic Shorts windows, speech trims
 and the grouping of English captions. The smaller time and word functions are written and compared, but no step calls
-those yet.
+those: one call per word costs more than Python's answer.
 Python keeps its own version of everything here, and is what runs unless you ask for the library. The decision is in
 [ADR 0029](../docs/design/adr/0029-blood-behind-a-switch.md), the order of work in
 [the plan](../docs/design/plans/blood.md).
@@ -267,6 +267,17 @@ For composite renders a call returns window boundaries and active layer position
 and memory limits in Python. After those splits another call selects the stretches of each camera curve
 for the filter expressions. For layered exports one call samples moves across all clips. Python still
 formats the filters and writes OTIO, XMEML and FCPXML.
+
+## New code starts here
+
+New code that computes something goes into `blood/` from the start, as one whole block: one call with everything it needs, not
+one library call per small function. In a real edit, `words_in_pieces` called once per word took 180 ms in Python and
+1,415 ms through the library.
+
+- Blood stays optional and off by default. A complete Python version stays beside it, with equal results. The next two
+  sections say how to add both and compare them.
+- This does not apply to models, FFmpeg, the web interface or `stages/qa.py`.
+- A pull request with new computing code outside Blood says why in one line.
 
 ## Move a decision
 
