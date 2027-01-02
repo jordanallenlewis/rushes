@@ -1,6 +1,6 @@
 <p align="center">
-  <a href="https://rushes.cloud"><img src="docs/assets/readme/banner.webp" width="100%"
-    alt="Film clips circle a black hole. Meet Rushes, free and open source, an AI video editor."></a>
+  <a href="https://youtu.be/vLSzfy7CbiM"><img src="docs/assets/readme/launch-film.jpg" width="100%"
+    alt="Watch the launch film on YouTube. Rushes, the open source AI video editor, above the edge of the Earth."></a>
 </p>
 
 <h1 align="center">Rushes</h1>

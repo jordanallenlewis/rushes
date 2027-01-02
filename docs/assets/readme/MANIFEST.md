@@ -1,11 +1,10 @@
 # README loops
 
-The [README](../../../README.md) shows these ten loops without sound, in an endless loop. They are scenes of the
+The [README](../../../README.md) shows these nine loops without sound, in an endless loop. They are scenes of the
 Rushes launch film, drawn again in the shape each place on the page needs.
 
 | File | Pixels | Length | Size | Shows |
 |---|---|---:|---:|---|
-| `banner.webp` | 1280 × 478 | 4.84 s | 2,479,094 bytes | Film clips circle a black hole. Meet Rushes, an AI video editor. Top of the page. |
 | `made.webp` | 1280 × 592 | 5.16 s | 2,270,936 bytes | The plain interview, then the edit Rushes made of it. |
 | `plan.webp` | 1200 × 556 | 8.22 s | 3,595,396 bytes | A tangled line becomes a plan. One scene moves to the front. |
 | `um.webp` | 1280 × 592 | 3.84 s | 2,190,488 bytes | Filler words leave a sentence. |
@@ -15,6 +14,9 @@ Rushes launch film, drawn again in the shape each place on the page needs.
 | `computers.webp` | 1280 × 592 | 6.04 s | 3,624,654 bytes | Three paired computers share the work. |
 | `tools.webp` | 1280 × 592 | 5.28 s | 3,309,748 bytes | The open source tools behind Rushes. |
 | `community.webp` | 1280 × 282 | 6.00 s | 2,931,342 bytes | The way to Discord. |
+
+`launch-film.jpg` (2560 × 1440, 296,488 bytes) is the thumbnail of the launch film on YouTube. It is at the top of the page
+and opens the film.
 
 ## What is real and what is drawn
 
@@ -44,7 +46,7 @@ speaker out of link previews and social cards.
 ## SHA-256
 
 ```text
-bd851495b10e7e147a10b5e2a5986c5dafcfc29b1d9536eac556d75d81ebb53a  banner.webp
+58704ef56e3c08dc1d823f7d3e6743b6776fa9846ba6d13e821b37783dda2fe3  launch-film.jpg
 66079781fa5f7e92e91a72c5d54c49b6f2dacde41bd2b79054babda82aa0738b  made.webp
 44845fcce9863069cd7efcf5c93879cdb5912da7effe1395ffe8a30903003404  plan.webp
 9226ef54984177c184da51c1414f2de4e297b06cabbd202f1c40d0445a38a92a  um.webp
