@@ -1,0 +1,195 @@
+/// Search suggestions for bare minutes. Word spelling and Unicode tokenisation stay with Python.
+/// Rank only uninterrupted utterances, then pick a contiguous phrase within a single clause.
+namespace rushes_kernels.broll
+
+@derive(Copy)
+struct Token {
+    id: u64, low: u64, stem: u64, chars: u64, bits: u64
+    word: u64 = 0, group: u64 = 0, bonus: f64 = 0.0
+}
+
+priv fn Token.has(x: Token, flag: u64) -> bool { x.bits & flag != 0 }
+
+struct Lexeme { end: bool, tokens: Vec<Token> = [] }
+
+fn vocabulary(mut r: rushes_kernels.words.Reader) -> Vec<Lexeme> fails { std.json.Bad } {
+    let words: Vec<Lexeme> = []
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let x = Lexeme { end: r.flag()? }
+        while r.next()? {
+            r.p.enter_array()?
+            x.tokens.push(Token { id: r.count()?, low: r.count()?, stem: r.count()?, chars: r.count()?, bits: r.count()? })
+            r.end()?
+        }
+        words.push(x)
+    }
+    words
+}
+
+@derive(Copy)
+struct Utterance { first: u64, end: u64, distance: f64 }
+
+priv fn best(tokens: [Token], freq: Map<u64, u64>, top: u64, carry: bool, lo: u64, hi: u64) -> Option<(u64, u64)> {
+    let best = -1.0
+    let answer: Option<(u64, u64)> = .None
+    for i in 0..tokens.len() {
+        if tokens[i].has(1) { continue }
+        for j in i + lo..std.num.min(tokens.len(), i + hi) + 1 {
+            let last = tokens[j - 1]
+            if last.group != tokens[i].group || last.has(1 | 2) || (tokens[i].has(4) && tokens[i + 1].has(8)) { continue }
+            if j < tokens.len() && tokens[j].group == last.group && last.has(16) { continue }
+            let count: u64 = 0
+            let chars = j - i - 1
+            let date = false
+            let rest = false
+            let noun = false
+            let repeat = false
+            let sum = rushes_kernels.python.Sum { carry }
+            let peak = 0.0
+            for k in i..j {
+                let x = tokens[k]
+                chars += x.chars
+                if k > i && x.low == tokens[k - 1].low { repeat = true }
+                if x.has(1) { continue }
+                if x.has(32) { date = true }
+                else {
+                    rest = true
+                    if !x.has(64) { noun = true }
+                }
+                count += 1
+                let f = freq.lookup(x.stem) ?? 0
+                if f >= 2 {
+                    let part = f.to_f64() / top.to_f64()
+                    sum.add(part)
+                    peak = std.f64.max(peak, part)
+                }
+            }
+            if repeat || chars > 70 || count < 2 || 2 * count < j - i || !rest || (date && !noun) { continue }
+            let score = (sum.value() + peak) / std.f64.sqrt((j - i).to_f64())
+            score += 0.1 * count.to_f64() / (j - i).to_f64()
+            score += tokens[i].bonus
+            score += 0.1
+            if score > best + 1.0e-9 {
+                best = rushes_kernels.python.round6(score)
+                answer = .Some((i, j))
+            }
+        }
+    }
+    answer
+}
+
+priv fn query(t: Take, ids: [u64], run: Utterance, mut out: std.bytes.Bytes, mut budget: u64) -> bool fails { std.json.Bad } {
+    let seq: Vec<Token> = []
+    let freq = Map.new<u64, u64>()
+    let top: u64 = 1
+    let group: u64 = 0
+    let first = true
+    let filled = false
+    let prior = false
+    for i in run.first..run.end {
+        let k = ids[i]
+        for token in t.lex[t.words[k].lex].tokens {
+            if budget == 0 { fail bad() }
+            budget -= 1
+            if token.id == 0 {
+                if token.bits == 1 { filled = true }
+                else if token.bits != 2 || (i > run.first && i + 1 < run.end) {
+                    if filled { first = false }
+                    prior = false
+                    filled = false
+                    group += 1
+                }
+                continue
+            }
+            let x = token
+            x.word = k
+            if !x.has(1) && x.chars > 2 {
+                let f = (freq.lookup(x.stem) ?? 0) + 1
+                freq.insert(x.stem, f)
+                top = std.num.max(top, f)
+            }
+            if x.has(128) {
+                group += 1
+                x.group = group
+                group += 1
+            } else {
+                x.group = group
+                if !prior { x.bonus = if first { 0.25 } else { 0.15 } }
+                else if !seq.is_empty() && seq[seq.len() - 1].group == group && seq[seq.len() - 1].has(256) { x.bonus = 0.2 }
+                prior = true
+            }
+            seq.push(x)
+        }
+    }
+    for lo in [3u64, 2] {
+        let hi = if lo == 3 { 5u64 } else { 2 }
+        if best(seq, freq, top, t.carry, lo, hi) is .Some(pair) {
+            let a = pair.0
+            let n = pair.1 - a
+            for i in 0..a + 1 {
+                let equal = for j in 0..n { if seq[i + j].id != seq[a + j].id { break false } } else { true }
+                if !equal { continue }
+                rushes_kernels.text.number(mut out, t.words[seq[i].word].a)
+                out.push_str(",[")
+                for j in 0..n {
+                    if j > 0 { out.push_byte(',') }
+                    out.push_u64(seq[i + j].id)
+                }
+                out.push_byte(']')
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn suggestions(t: Take, spans: [Candidate], mut out: std.bytes.Bytes) fails { std.json.Bad } {
+    if t.total <= 0 || (t.inserts.is_empty() && t.runtime < 60.0) { return }
+    let start = 0.0
+    let budget = 50000000u64
+    for edge in 0..spans.len() + 1 {
+        let end = (if edge == spans.len() { t.total } else { spans[edge].a }).to_f64() / t.fps
+        let count = ((end - start + 1.0e-6) / 60.0).to_i64()
+        if count > 10000 { fail bad() }
+        for i in 0..count {
+            if t.words.len() > budget { fail bad() }
+            budget -= t.words.len()
+            let width = (end - start) / count.to_f64()
+            let a = start + i.to_f64() * width
+            let b = start + (i + 1).to_f64() * width
+            let mid = (a + b) / 2.0
+            let ids: Vec<u64> = []
+            let runs: Vec<Utterance> = []
+            for k in 0..t.words.len() {
+                let w = t.words[k]
+                if w.a < a || w.b > b { continue }
+                if w.lex >= t.lex.len() { fail bad() }
+                let split = ids.is_empty()
+                if !split {
+                    let prev = t.words[ids[ids.len() - 1]]
+                    split = w.source != prev.source + 1 || w.a - prev.b > 0.25 || t.lex[prev.lex].end
+                }
+                if split { runs.push(Utterance { first: ids.len(), end: 0, distance: 0.0 }) }
+                ids.push(k)
+                let last = runs.len() - 1
+                runs[last].end = ids.len()
+                runs[last].distance = std.f64.abs((t.words[ids[runs[last].first]].a + w.b) / 2.0 - mid)
+            }
+            runs.sort_by { x, y => if x.distance < y.distance { .Less } else if x.distance > y.distance { .Greater } else { .Equal } }
+            out.push_str(",[")
+            rushes_kernels.text.number(mut out, a)
+            out.push_byte(',')
+            rushes_kernels.text.number(mut out, b)
+            out.push_byte(',')
+            let picked = for run in runs { if query(t, ids, run, mut out, mut budget)? { break true } } else { false }
+            if !picked {
+                rushes_kernels.text.number(mut out, mid)
+                out.push_str(",[]")
+            }
+            out.push_byte(']')
+        }
+        if edge < spans.len() { start = std.f64.max(start, spans[edge].b.to_f64() / t.fps) }
+    }
+}

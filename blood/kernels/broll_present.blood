@@ -1,0 +1,156 @@
+/// Relative dates and words about the video itself. Group numbers follow _vocabulary in native/broll.py.
+namespace rushes_kernels.broll
+
+priv fn stretch(t: [Fact], i: u64) -> bool {
+    let k = i - 1
+    while t[k].is(16384) { k -= 1 }
+    if k <= FIRST || !t[k].has(8) { return false }
+    let j = k - 1
+    while t[j].is(16384) { j -= 1 }
+    let others: u64 = 0
+    let seen = false
+    while j >= FIRST && t[j].s != "between" && t[j].s != "from" {
+        if t[j].has(8) && !(t[j].s == "and" && (t[j - 1].has(51) || t[j - 1].has(53))) { return false }
+        if t[j].is(8192) { seen = true }
+        else if !t[j].has(12) && !t[j].has(24) && t[j].s != "ago" { others += 1 }
+        j -= 1
+    }
+    seen && others <= 2 && t[j].s == (if t[k].s == "and" { "between" } else { "from" })
+}
+
+priv fn world(t: [Fact], first: u64, end: u64) -> bool {
+    for j in first..end { if t[j].has(20) { return true } }
+    false
+}
+
+priv fn doing(t: [Fact], verb: u64, start: u64, end: u64) -> bool {
+    let v = t[verb]
+    if v.has(25) { return !world(t, start, end) }
+    v.has(21) || (v.s == "see" && t[start].has(26))
+}
+
+priv fn video(t: [Fact], i: u64, end: u64) -> bool {
+    let x = t[i + 1]
+    if x.has(27) { return doing(t, i + 1, i + 2, end) }
+    x.has(28) || ((x.s == "we" || x.s == "you") && doing(t, i + 2, i + 3, end))
+}
+
+priv fn about(t: [Fact], i: u64) -> bool {
+    let a = t[i + 1]
+    let b = t[i + 2].s
+    let c = t[i + 3].s
+    if t[i - 1].is(32768) || (a.s == "i'll" && b == "show") { return true }
+    if a.s == "i" && (b == "uploaded" || b == "filmed" || (b == "will" && c == "show")
+        || (b == "want" && c == "to" && t[i + 4].s == "show")
+        || (b == "am" && c == "going" && t[i + 4].s == "to" && t[i + 5].s == "show")) { return true }
+    (t[i - 1].s == "i" && a.has(29)) || (t[i - 2].has(30) && (t[i - 1].s == "this" || t[i - 1].s == "it"))
+}
+
+priv fn now(t: [Fact], i: u64, end: u64, dated: bool) -> bool {
+    let who = t[i - 2].s
+    let prev = t[i - 1]
+    let a = t[i + 1]
+    let b = t[i + 2]
+    if a.has(31) || a.has(22) || video(t, i, end) || prev.has(32) { return false }
+    if (a.s == "and" && (b.s == "then" || b.s == "again")) || (prev.s == "from" && a.s == "on") { return false }
+    if (who == "you" && prev.s == "see") || (prev.s == "we" && doing(t, i + 1, i + 2, end))
+        || (prev.s != "we" && prev.s.starts_with("we") && doing(t, i - 1, i + 1, end)) { return false }
+    if (who == "we" || who == "you") && (prev.has(33) || (!a.s.is_empty() && doing(t, i - 1, i + 1, end))) { return false }
+    if !prev.is(2) && !(dated && (prev.s == "but" || prev.s == "and")) {
+        for k in FIRST..i { if !t[k].has(23) { return true } }
+    }
+    if a.has(34) { return dated || world(t, i + 2, i + 8) }
+    if b.has(35) { return false }
+    for k in i + 2..i + 6 { if t[k].has(36) { return world(t, i + 3, i + 8) } }
+    false
+}
+
+priv fn ago(t: [Fact], i: u64) -> Option<(i64, i64)> {
+    if t[i - 1].unit == 0 { return .None } // "twenty days ago" says nothing about the years on a map
+    let k = i - 1
+    while k > FIRST && (t[k - 1].number >= 0 || (t[k - 1].s == "and" && t[k - 2].has(51))) { k -= 1 }
+    let n: i64 = 0
+    if !t[k - 1].is(65536) && t[k - 1].s != "and" {
+        for j in k..i - 1 {
+            if t[j].has(51) { n = std.num.max(1i64, n) * 100 }
+            else if t[j].s != "and" { n += t[j].number }
+            if n >= 2000 { return .None }
+        }
+    }
+    let unit = t[i - 1].unit
+    if n == 0 && (unit == 1 || t[i - 2].is(65536)) { return .None }
+    let back = (if n == 0 { 3i64 } else { n }) * unit / (if t[i - 3].s == "half" && t[i - 2].s == "a" { 2i64 } else { 1 })
+    if back < 1000 { .Some((NOW - back, NOW - back)) } else { .None }
+}
+
+priv fn lately(t: [Fact], i: u64) -> Option<(i64, i64)> {
+    let k = i + 1
+    while t[k].has(37) { k += 1 }
+    let n = t[k].number
+    if n >= 0 { k += 1 }
+    if !t[k].has(11) || t[k + 1].s == "of" { return .None }
+    let last = t[i].s == "last"
+    if t[k].s == "century" && n < 0 && last {
+        if t[i - 1].has(38) || t[i - 2].has(38) { return .Some((NOW - 100, NOW)) }
+        return .Some(qualifies(t, i, 1901, 2000, 0))
+    }
+    if t[k].unit == 0 && (t[k].s.starts_with("week") || about(t, i)) { return .None }
+    let prev = t[i - 1]
+    if (prev.has(39) || prev.s == "") && (last || n >= 0 || prev.s != "in") {
+        let back = (if n < 0 { 1i64 } else { n }) * t[k].unit
+        if back < 1000 { return .Some((NOW - back, NOW)) }
+    } else if last && !about(t, i) { return .Some((NOW, NOW)) }
+    .None
+}
+
+fn present(t: [Fact], i: u64, end: u64, dated: bool) -> Option<(i64, i64)> {
+    let x = t[i]
+    let y = t[i + 1]
+    let a = y.s
+    let p = t[i - 1]
+    let b = t[i + 2]
+    let here = Option.Some((NOW, NOW))
+    if dated && x.has(40) && stretch(t, i) { return here }
+    let yes = match x.s {
+        "today" => !video(t, i, end) && a != "about" && !(y.is(131072) && b.has(41)) && !(a == "is" && t[i + 3].s == "special") && !about(t, i)
+        "today's" => !y.is(262144)
+        "nowadays" => true
+        "currently" | "tonight" | "recently" | "lately" => !(x.s == "currently" && (p.s == "we're" || p.s == "you're")) && !about(t, i)
+        "now" => now(t, i, end, dated) && !about(t, i)
+        "this" => {
+            if y.is(524288) {
+                let pair = qualifies(t, i, 2001, 2100, 0)
+                if pair != (2001i64, 2100i64) { return .Some(pair) }
+                return here
+            }
+            y.is(1048576) || (y.is(2097152) && p.s == "to") || (y.is(4194304) && !about(t, i))
+        }
+        "current" | "present" => y.is(8388608) || (x.s == "present" && p.s == "the" && t[i - 2].has(42))
+        "these" => a == "days"
+        "at" | "until" => a == "present"
+        "to" => a == "date" && p.s != "up" && p.s != "date" && !about(t, i)
+        "than" => {
+            if a != "ever" || dated { return .None }
+            for v in t { if v.has(43) { return .None } }
+            true
+        }
+        "so" => a == "far" && !b.has(44) && !p.has(45) && !about(t, i)
+        "recent" | "latest" => y.is(16777216)
+        "the" => (a == "moment" && p.s == "at" && !b.has(46) && !about(t, i))
+            || (a == "century" && p.s == "of" && t[i - 2].s == "end" && t[i - 3].s == "the" && t[i - 4].s == "by")
+        "next" | "coming" => {
+            if !p.has(47) { return .None }
+            let k = i + 1
+            while t[k].has(37) || t[k].number >= 0 { k += 1 }
+            t[k].has(48) && !about(t, i)
+        }
+        "last" | "past" => return lately(t, i)
+        "century" => {
+            if p.s == "the" && t[i - 2].s == "of" && t[i - 3].s == "turn" { return .Some((2000, 2000)) }
+            false
+        }
+        "ago" => return ago(t, i)
+        _ => false
+    }
+    if yes { here } else { .None }
+}

@@ -1,0 +1,101 @@
+/// Decisions after sign recognition. A correction names a dictionary entry and a slice of the original spelling.
+/// Sentence ends, time labels and missing spaces suffice to assemble both public documents.
+namespace rushes_kernels.transcript
+
+priv fn checked(s: str) -> Vec<u32> fails { std.json.Bad } {
+    let cs = rushes_kernels.letters.of(s)
+    for c in cs { if rushes_kernels.letters.is_newer(c) { fail rushes_kernels.words.bad() } }
+    cs
+}
+
+priv fn correct(mut w: rushes_kernels.sentences.Word, i: u64, keys: Map<str, u64>, values: [str],
+                mut out: std.bytes.Bytes, mut size: u64) fails { std.json.Bad } {
+    let key = ""
+    let from = w.chars.len()
+    let to: u64 = 0
+    for j in 0..w.chars.len() {
+        let c = w.chars[j]
+        if !rushes_kernels.letters.is_word(c) { continue }
+        // Python replaces the entire stripped spelling. It cannot occur across internal punctuation.
+        if to != 0 && j != to { return }
+        if to == 0 { from = j }
+        to = j + 1
+        if c == rushes_kernels.letters.SIGMA { fail rushes_kernels.words.bad() }
+        key.push_scalar(rushes_kernels.letters.lower(c))
+        if c == 0x130 { key.push_scalar(0x307) }
+    }
+    let .Some(pos) = keys.lookup(key) else { return }
+    if to == 0 { fail rushes_kernels.words.bad() }
+    size += values[pos].len()
+    if size > 16777216 { fail rushes_kernels.words.bad() }
+    let text = ""
+    for j in 0..from { text.push_scalar(w.chars[j]) }
+    text.push(values[pos])
+    for j in to..w.chars.len() { text.push_scalar(w.chars[j]) }
+    w.chars = checked(text)?
+    w.w = text
+    if out.len() > 2 { out.push_byte(',') }
+    out.push_str("[$i,$pos,$from,$to]")
+}
+
+pub fn plan(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad, rushes_kernels.sentences.Left } {
+    let size = json.len()
+    if size > 16777216 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let lang = r.string()?
+    let ask = rushes_kernels.sentences.Ask { words: [], gap: r.number()?, end: .None, language: lang.clone() }
+    if r.p.next_elem_kind()? is .Some(.Null) { r.p.read_null()? } else { ask.end = .Some(r.p.read_f64()?) }
+    let keys = Map.new<str, u64>()
+    let values: Vec<str> = []
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        keys.insert(r.string()?, values.len())
+        values.push(r.string()?)
+        r.end()?
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("[[")
+    r.array()?
+    while r.next()? {
+        if ask.words.len() >= 200000 { fail rushes_kernels.words.bad() }
+        r.p.enter_array()?
+        let w = r.string()?
+        let t0 = r.number()?
+        let t1 = r.number()?
+        if std.f64.abs(t0) > 1000000000.0 || std.f64.abs(t1) > 1000000000.0 { fail rushes_kernels.words.bad() }
+        let breaks = lang != "en" && r.flag()?
+        let word = rushes_kernels.sentences.Word { w: w.clone(), chars: checked(w)?, t0, t1, breaks, sep: .None }
+        if lang != "en" && r.flag()? { word.sep = .Some("") }
+        r.end()?
+        if !values.is_empty() { correct(mut word, ask.words.len(), keys, values, mut out, mut size)? }
+        ask.words.push(word)
+    }
+    r.end()?
+    if !r.p.at_end() { fail rushes_kernels.words.bad() }
+    let spans = rushes_kernels.sentences.split(ask)?
+    out.push_str("],[")
+    let first = true
+    if lang != "en" {
+        for (a, b) in spans {
+            for k in a + 1..b + 1 {
+                if ask.words[k].sep.is_none() && rushes_kernels.sentences.spaced(ask.words[k - 1].chars, ask.words[k].chars, lang) {
+                    if !first { out.push_byte(',') }
+                    out.push_u64(k)
+                    first = false
+                }
+            }
+        }
+    }
+    out.push_str("],[")
+    for i in 0..spans.len() {
+        let (a, b) = spans[i]
+        if i > 0 { out.push_byte(',') }
+        let start = std.text.fmt_f64_fixed_ties_even(ask.words[a].t0, 1)
+        let end = std.text.fmt_f64_fixed_ties_even(ask.words[b].t1, 1)
+        out.push_str("[$b,\"[$i] $start-$end \"]")
+    }
+    out.push_str("]]")
+    out
+}

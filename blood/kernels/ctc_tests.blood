@@ -1,0 +1,27 @@
+namespace rushes_kernels.ctc
+
+test "on a tied path stay put, including repeated tokens" {
+    let out = Vec.filled(3, 0u32)
+    let lp = Vec.filled(32 * 8, 0.0f64)
+    search(lp, [0.0, 0.16], [2, 0], [5, 5], [0; 8], mut out)?
+    assert out[0] == 0 && out[1] == 2 && out[2] == 1
+}
+
+test "impossible dimensions and token ids leave the whole alignment to Python" {
+    let out = Vec.filled(3, 0u32)
+    let bad = try search([0.0; 32], [0.0, 0.02], [1, 0], [32], [0], mut out)
+    assert bad is .Err(_)
+    let short = try search([0.0; 31], [0.0, 0.02], [1, 0], [5], [0], mut out)
+    assert short is .Err(_)
+}
+
+test "path sums have NumPy float64 bits across lane and recursion boundaries" {
+    // np.sum(-1 / (np.arange(n, dtype=np.float64) + 1)).view(np.uint64)
+    let v: Vec<f64> = []
+    for i in 1..8193u64 { v.push(-1.0 / i.to_f64()) }
+    let lengths = [7u64, 8, 9, 127, 128, 129, 239, 265, 4096, 8192]
+    let bits = [13836393050885991394u64, 13836674525862702050, 13836924725842000411, 13841166438994549926,
+                13841175235087572135, 13841183962993826729, 13841876245945024049, 13841992282640175580,
+                13844569153234009131, 13844959326049378250]
+    for i in 0..lengths.len() { assert std.f64.to_bits(total(v.view_of()[0..lengths[i]])) == bits[i] }
+}

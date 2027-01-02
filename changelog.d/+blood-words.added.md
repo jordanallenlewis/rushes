@@ -1,0 +1,1 @@
+- The optional Blood library can group recognised words into a transcript and align them with the sound. It can also plan B-roll windows, focus moves and page crops. Rebuild the library for interface 22. Python remains the default.

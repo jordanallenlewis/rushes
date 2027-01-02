@@ -1,0 +1,195 @@
+/// Spoken time facts. Python supplies Unicode spelling, numeric forms, month and word lists.
+/// Sentence context, quantities, years, comparisons and playback are resolved on the kept words.
+namespace rushes_kernels.broll
+
+const GROUPS: u64 = 58
+const NOW: i64 = 9999
+
+struct Fact {
+    s: str = "", bits: u64 = 0, flags: u64 = 0, year: i64 = 0, last: i64 = 0, decade: i64 = 0, century: i64 = 0
+    number: i64 = -1, small: i64 = 0, unit: i64 = 0, head: i64 = 0, part: u64 = 0
+}
+
+fn fact(mut r: rushes_kernels.words.Reader, vocab: Map<str, u64>) -> Fact fails { std.json.Bad } {
+    let s = r.string()?
+    let bits = vocab.lookup(s) ?? 0
+    Fact { s, bits, flags: r.count()?, year: integer(mut r)?, last: integer(mut r)?, decade: integer(mut r)?,
+        century: integer(mut r)?, number: integer(mut r)?, small: integer(mut r)?, unit: integer(mut r)?, head: integer(mut r)?, part: r.count()? }
+}
+
+fn Fact.has(f: Fact, i: u64) -> bool { f.bits & (1u64 << i) != 0 }
+fn Fact.is(f: Fact, v: u64) -> bool { f.flags & v != 0 }
+
+@derive(Copy)
+struct Mark { i: u64, a: i64, b: i64, lo: f64 = 0.0, hi: f64 = 0.0 }
+
+/// Timing words are padded with empty neighbours, as with clip_time's at(k).
+const FIRST: u64 = 4
+fn times(w: [Word], sentences: bool, before: [Vec<str>]) -> Vec<Mark> fails { std.json.Bad } {
+    let out: Vec<Mark> = []
+    let start: u64 = 0
+    for i in 0..w.len() {
+        if i + 1 < w.len() && (if sentences { w[i].sentence == w[i + 1].sentence } else { !w[i].time.is(1) }) { continue }
+        if i - start > 4096 { fail bad() }
+        let line = Vec.filled(FIRST, Fact {})
+        for j in start..i + 1 { line.push(w[j].time.clone()) }
+        for _ in 0..9 { line.push(Fact {}) }
+        let end = FIRST + i + 1 - start
+        for j in FIRST..end {
+            for phrase in before {
+                if phrase.len() <= 1 || phrase.len() > j + 1 - FIRST { continue }
+                let start_at = j + 1 - phrase.len()
+                let same = for k in 0..phrase.len() { if line[start_at + k].s != phrase[k] { break false } } else { true }
+                if same { line[j].flags |= 32768 }
+            }
+        }
+        for m in named(line, end) {
+            out.push(Mark { i: start + m.i - FIRST, a: m.a, b: m.b, lo: w[start].a, hi: w[i].a })
+        }
+        start = i + 1
+    }
+    out
+}
+
+fn qualifies(t: [Fact], i: u64, a: i64, b: i64, part: u64) -> (i64, i64) {
+    let k = i - 1
+    let many: i64 = 1
+    let decades = false
+    let half = false
+    while k >= FIRST && (t[k].has(15) || t[k].has(13) || t[k].has(57)) {
+        if t[k].s == "last" && decades { break }
+        if t[k].has(13) { many = t[k].small }
+        if t[k].s == "decades" { decades = true }
+        if t[k].s == "half" { half = true }
+        k -= 1
+    }
+    let size = b - a + 1
+    let s = if part == 1 { "early" } else if part == 2 { "mid" } else if part == 3 { "late" } else { t[k].s }
+    if s == "decade" && k > FIRST {
+        if t[k - 1].has(56) { return (a, a + size / 10 - 1) }
+        if t[k - 1].s == "last" { return (b - size / 10 + 1, b) }
+    }
+    if s == "turn" || s == "before" || s == "until" || s == "till" || (s == "to" && t[k - 1].s == "up") { return (a - 1, a - 1) }
+    if (s == "early" || (part == 0 && t[k].has(56)) || s == "opening") && size > 10 {
+        let n = if part == 0 && half { size / 2 } else if part == 0 && decades && many > 1 { 10 * many } else { size * 3 / 10 }
+        return (a, a + n - 1)
+    }
+    if s == "beginning" || s == "start" || s == "dawn" { return (a, a + size / 10 - 1) }
+    if (s == "mid" || s == "middle") && size > 10 { return (a + size * 4 / 10 - 1, a + size * 6 / 10 - 1) }
+    (a, b)
+}
+
+priv fn century(t: [Fact], i: u64, end: u64) -> u64 {
+    let j = i
+    let first: u64 = 0
+    while j < end {
+        let pair = t[j].has(50) && t[j + 1].has(56)
+        if !pair && (t[j].century < 10 || t[j].century > 21) { return 0 }
+        let n = if pair { 2u64 } else { 1 }
+        let after = t[j + n].s
+        let joined = t[j].s.ends_with("-century")
+        if j == i { first = n + (if !joined && after.starts_with("centur") { 1u64 } else { 0 }) }
+        if joined || after.starts_with("centur") { return first }
+        if after != "and" && after != "to" && after != "or" && after != "through" { break }
+        j += n + 1
+    }
+    0
+}
+
+priv fn under(t: [Fact], i: u64) -> (i64, u64) {
+    if t[i].has(14) && t[i + 1].has(13) { return (t[i].small + t[i + 1].small, 2) }
+    (t[i].small, 1)
+}
+
+priv fn spelled(t: [Fact], i: u64) -> (i64, u64, bool) {
+    let head = t[i].head
+    if t[i].has(49) && t[i + 1].has(54) { return (2000, 2, true) }
+    if t[i].has(49) && t[i + 1].has(53) {
+        let k = if t[i + 2].s == "and" { 3u64 } else { 2 }
+        let (n, used) = under(t, i + k)
+        if n > 0 { return (2000 + n, k + used, false) }
+        return (2000, 2, false)
+    }
+    if head == 0 { return (0, 1, false) }
+    if head < 2000 && t[i + 1].has(52) { return (head, 2, true) }
+    if head < 2000 && t[i + 1].has(51) {
+        let (n, used) = under(t, i + 3)
+        if t[i + 2].s == "and" && n > 0 { return (head + n, 3 + used, false) }
+        return (head, 2, false)
+    }
+    if t[i + 1].has(55) && t[i + 2].has(13) { return (head + t[i + 2].small, 3, false) }
+    if t[i + 1].is(64) { return (head + t[i + 1].decade, 2, true) }
+    let (n, used) = under(t, i + 1)
+    if n >= 10 { (head + n, used + 1, false) } else { (0, 1, false) }
+}
+
+priv fn counts(t: [Fact], i: u64, n: u64, year: i64) -> bool {
+    let before = t[i - 1].s
+    let after = t[i + n].s
+    let then = t[i + n + 1].s
+    let whole = year % 100 == 0
+    if (after == "by" && t[i + n + 1].is(4)) || (before == "by" && t[i - 2].is(4)) { return true }
+    if before == "than" && t[i - 2].has(16) { return true }
+    if t[i + n - 1].is(2) { return false }
+    if t[i - 1].has(0) { return t[i + n].has(1) && whole }
+    if (before == "to" || before == "and" || before == "until" || before == "through") && t[i - 2].is(8) { return false }
+    if i == FIRST + 1 && t[i - 1].has(17) { return t[i + n].has(1) && whole }
+    if t[i + n].has(2) { return whole || !t[i - 1].has(3) }
+    let several = whole && t[i + n].is(16) && after.ends_with("s") && after != "this" && !t[i + n].has(4)
+        && !(t[i + n].has(5) && t[i - 1].has(6))
+    after == "of" || (several && !t[i - 1].has(3) && then != "a" && then != "an" && then != "the" && then != "its")
+}
+
+priv fn named(t: [Fact], end: u64) -> Vec<Mark> {
+    let found: Vec<Mark> = []
+    let warm = for x in t { if x.is(128) { break true } } else { false }
+    let i = FIRST
+    while i < end {
+        let f = t[i]
+        let y = f.year
+        let decade = f.is(32)
+        let n: u64 = 1
+        if f.is(256) {
+            if y >= 1000 && f.last > y && f.last <= 2199 { found.push(Mark { i, a: y, b: f.last }) }
+            y = 0
+        } else if y == 0 {
+            let used = century(t, i, end)
+            if used > 0 {
+                let c = if f.has(50) { 21i64 } else { f.century }
+                let (a, b) = qualifies(t, i, c * 100 - 99, c * 100, f.part)
+                found.push(Mark { i, a, b })
+                n = used
+            } else {
+                let spelled_year = spelled(t, i)
+                y = spelled_year.0
+                n = spelled_year.1
+                decade = spelled_year.2
+                if y == 0 && f.decade > 0 && !warm {
+                    let prev = t[i - 1].s
+                    let dated = prev == "the" || (t[i - 2].s == "the" && (prev == "early" || prev == "mid" || prev == "late"))
+                    let beside = for m in found { if i == m.i + 2 && m.b == m.a + 9 { break true } } else { false }
+                    if dated || (beside && (prev == "and" || prev == "to" || prev == "or")) || (f.is(512) && !t[i - 1].has(18)) {
+                        y = 1900 + f.decade
+                        decade = true
+                    }
+                }
+            }
+        }
+        if y >= 1000 && y <= 2199 {
+            if decade {
+                let b = y + (if y % 100 == 0 && y < 1900 { 99i64 } else { 9 })
+                let prev = t[i - 1].s
+                if y == 1900 {
+                    if f.part == 3 || (f.part != 2 && prev == "late") { b = 1999 }
+                    else if f.part == 2 || prev == "mid" { b = 1959 }
+                }
+                if prev == "before" || t[i - 2].s == "before" { b = y }
+                found.push(Mark { i, a: y, b })
+            } else if !counts(t, i, n, y) { found.push(Mark { i, a: y, b: y }) }
+        } else if y == 0 && present(t, i, end, !found.is_empty()) is .Some(pair) {
+            found.push(Mark { i, a: pair.0, b: pair.1 })
+        }
+        i += n
+    }
+    compared(t, found)
+}

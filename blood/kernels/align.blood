@@ -1,0 +1,129 @@
+/// A single search over the take, with overlapping tails and retries on progressively smaller windows.
+namespace rushes_kernels.ctc
+
+priv fn longest(words: [Word], lo: u64, hi: u64, middle: u64) -> u64 {
+    let best = -std.f64.INFINITY
+    let distance: u64 = 0
+    let at = lo
+    for k in lo..hi {
+        let gap = words[k].a - words[k - 1].b
+        let d = if middle == 0 { 0u64 } else { std.i64.abs((2 * k).to_i64() - middle.to_i64()).to_u64() }
+        if gap > best || (gap == best && d <= distance) {
+            at = k
+            best = gap
+            distance = d
+        }
+    }
+    at
+}
+
+priv fn chunks(words: [Word]) -> Vec<u64> {
+    let ends: Vec<u64> = []
+    let a: u64 = 0
+    while a < words.len() {
+        let b = a + 1
+        while b < words.len() && words[b].b - words[a].a <= 25.0 { b += 1 }
+        if b < words.len() && b > a + 1 { b = longest(words, a + (b - a) * 2 / 3, b, 0) }
+        ends.push(b)
+        a = b
+    }
+    ends.reverse()
+    ends
+}
+
+priv fn commit_end(words: [Word], a: u64, b: u64) -> u64 {
+    let end = words[b - 1].b - 2.5
+    for i in a + 1..b { if words[i].a >= end { return i } }
+    if b > a + 1 { b - 1 } else { b }
+}
+
+priv fn frame(t: f64, count: u64) -> u64 {
+    std.num.min(count, std.f64.max(0.0, std.f64.floor(t / STEP)).to_u64())
+}
+
+/// Per word: first frame, frame after the last, status (0 unaligned, 1 aligned, 2 unheard).
+pub fn search(lp: [f64], times: [f64], meta: [u32], labels: [u8], evidence: [u8], mut out: [u32]) fails { Unsupported } {
+    let n = times.len() / 2
+    let count = evidence.len()
+    if n > 200000 || count > 2000000 || labels.len() > 4000000 || lp.len() != count * WIDTH
+        || times.len() != n * 2 || meta.len() != n * 2 || out.len() != n * 3 { fail Unsupported {} }
+    for v in lp { if !(v >= -10000.0 && v <= 10000.0) { fail Unsupported {} } }
+    for t in times { if !(t >= -1000000000.0 && t <= 1000000000.0) { fail Unsupported {} } }
+    for t in labels { if t < 5 || t >= 32 { fail Unsupported {} } }
+    std.slice.fill(mut out, 0)
+    let words: Vec<Word> = []
+    let pos: u64 = 0
+    for i in 0..n {
+        let end = meta[2 * i].to_u64()
+        let flags = meta[2 * i + 1]
+        if end < pos || end > labels.len() || flags > 7 { fail Unsupported {} }
+        words.push(Word { a: times[i * 2], b: times[i * 2 + 1], start: pos, end, filler: flags & 1 != 0, fragment: flags & 2 != 0 })
+        if flags & 4 != 0 { out[i * 3 + 2] = 2 }
+        pos = end
+    }
+    if pos != labels.len() { fail Unsupported {} }
+    let todo = chunks(words)
+    let a: u64 = 0
+    let floor: u64 = 0
+    let pending = Vec.filled(n, Span {})
+    let tail = a
+    let budget: u64 = 1000000000
+    while !todo.is_empty() {
+        let b = todo.pop() ?? 0
+        if a >= b { continue }
+        if b - a > 4096 { fail Unsupported {} }
+        let commit = if todo.is_empty() { b } else { commit_end(words, a, b) }
+        let start = std.num.max(floor, frame(words[a].a - 2.5, count))
+        let end = std.num.max(start, std.num.min(count, std.f64.max(0.0, std.f64.ceil((words[b - 1].b + 2.5) / STEP)).to_u64()))
+        let offset = words[a].start
+        let w = Window { start, end, words: words.slice(a, b), labels: labels[offset..words[b - 1].end].to_vec(), skip: [] }
+        for j in 0..b - a {
+            w.words[j].start -= offset
+            w.words[j].end -= offset
+            w.skip.push(out[3 * (a + j) + 2] == 2)
+        }
+        let part = lp[start * WIDTH..end * WIDTH]
+        let path = force(w, part, mut budget)?
+        if !path.valid {
+            if b - a >= 8 {
+                let step = std.num.max(4u64, (b - a) / 3)
+                todo.push(b)
+                todo.push(longest(words, a + step, b - step + 1, a + b))
+                continue
+            }
+            for k in a..b {
+                if pending[k].ok {
+                    out[k * 3] = pending[k].first.to_u32()
+                    out[k * 3 + 1] = pending[k].end.to_u32()
+                    out[k * 3 + 2] = 1
+                    floor = std.num.max(floor, pending[k].end)
+                }
+            }
+            floor = std.num.max(floor, frame(words[b - 1].b - 1.4, count))
+            a = b
+            continue
+        }
+        // Broken-off words need a second acoustic witness (onset-dependent FFTs in align._room).
+        for j in 0..b - a { if !w.skip[j] && w.words[j].fragment { fail Unsupported {} } }
+        unheard(mut w, mut path, part, evidence[start..end], commit - a, mut budget)?
+        if tail > a { std.slice.fill(mut pending[a..tail], Span {}) }
+        tail = b
+        for j in 0..b - a {
+            let k = a + j
+            if w.skip[j] { out[k * 3 + 2] = 2 }
+            let span = path.spans[j]
+            if !span.ok { continue }
+            span.first += start
+            span.end += start
+            if k >= commit {
+                pending[k] = span
+            } else {
+                out[k * 3] = span.first.to_u32()
+                out[k * 3 + 1] = span.end.to_u32()
+                out[k * 3 + 2] = 1
+                floor = std.num.max(floor, span.end)
+            }
+        }
+        a = commit
+    }
+}

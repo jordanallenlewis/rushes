@@ -58,6 +58,9 @@ _CODE_FINGERPRINT_EXCLUDE = frozenset(
         "rushes.native.highlights",
         "rushes.native.exact",  # compiled functions with Python's own answers, to the last bit: who gave one changes nothing
         "rushes.native.v2",  # exact picture reconstruction
+        "rushes.native.transcript",
+        "rushes.native.broll",
+        "rushes.native.broll_picture",
         "rushes.agent_rights",  # who may sign: it holds a render back, and changes nothing in one
         # Setting up, updating and choosing on this computer. The answer is in the keys already: the model's name and revision
         # (model_decision.material, the engine's fingerprint) and the plugin's version (its engine's fingerprint).

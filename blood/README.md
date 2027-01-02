@@ -20,7 +20,7 @@ Every change is built and compared with Python on all three.
 blood/build.sh        # checks, tests, builds the library and prints its path
 export RUSHES_NATIVE_LIB="$PWD/blood/dist/librushes_kernels.so"
 export RUSHES_NATIVE=auto
-uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py
+uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py
 ```
 
 On Windows, run the script in Git Bash, with the Visual Studio Build Tools and the Windows SDK installed. The library is
@@ -204,6 +204,30 @@ grid to Python. Shots with picture signatures stay in Python because preparing t
 than the search saves. Storyboard edges use a separate call, limited to CPython's small sets of frame changes.
 The montage call uses the seeded draws from Python and returns tile and mark positions. Python checks the
 sources and measures coverage. See [measurements and checks](decisions.md).
+
+### Transcript and alignment
+
+Interface 22 takes the words after sign recognition in one document. `transcript.blood` applies the proper-name
+dictionary before calling `sentences.blood`. It returns spelling edits, spaces, sentence ends and time labels.
+Python builds the records with their original types. Inputs over 16 MiB or 200,000 words go to Python.
+
+`align.blood` and `ctc.blood` search all the windows of one recording in one call. Python supplies float64 log
+probabilities, token IDs, frame evidence and recogniser times. It fits the remaining words around the accepted
+frames and checks fillers. A broken word that needs a separate acoustic check, an uncertain score comparison or
+a trellis over 32 million cells leaves the search to Python. The recogniser and quality checks always run outside
+the library.
+
+### B-roll, spoken dates and pages
+
+The B-roll stage sends the whole edit once for placement, including the case with no inserts. Python supplies
+word lists, token spellings, clip measurements and late voice times. Blood returns anchors, changes in order,
+window and search choices. The stage builds the same records and reasons from those positions. A plan over
+16 MiB, 100,000 words, 1,024 inserts or 5,000 matches goes back to Python.
+
+After sampling the clips, a second call chooses moves for every focus track and page together. Python still
+reads files, measures bars, renders pages and draws the overlays. The separate fit and fade batch and the
+material seam batch were slower including packing, so the stage calls Python for those. Direct calls to the
+Python planners and independent checks never select a kernel.
 
 ## Move a decision
 

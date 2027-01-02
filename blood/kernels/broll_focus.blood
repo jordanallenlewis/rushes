@@ -1,0 +1,139 @@
+/// Resolve every focus change in output-frame order, including loops and a partial first push.
+namespace rushes_kernels.broll
+
+@derive(Copy)
+struct Lens { fps: f64, rows: Rows, fill: f64, scale: f64, speed: f64 }
+
+@derive(Copy)
+struct Point { t: f64, box: Box }
+
+fn focus(mut r: rushes_kernels.words.Reader, lens: Lens, n: i64, mut budget: u64, mut out: std.bytes.Bytes) needs { Math } fails { std.json.Bad } {
+    let fps = lens.fps
+    let from = integer(mut r)?
+    let limit = integer(mut r)?
+    let speed = num(mut r)?
+    let repeat = r.flag()?
+    let content = read_box(mut r)?
+    let entries: Vec<Point> = []
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        entries.push(Point { t: num(mut r)?, box: read_box(mut r)? })
+        r.end()?
+    }
+    if limit <= 0 || from < 0 || speed <= 0.0 || entries.len() > 10000 { fail bad() }
+    let work = n.to_u64() * entries.len()
+    if work > budget { fail bad() }
+    budget -= work
+    let cur = View {}
+    let at: i64 = 0
+    let previous = entries.len() + 1
+    for k in 0..n {
+        let frame = from.to_f64() + k.to_f64() * speed
+        let clip = if repeat && frame >= limit.to_f64() { Math.mod(frame - from.to_f64(), limit.to_f64()) }
+            else { std.f64.min(frame, (limit - 1).to_f64()) }
+        let i = entries.len()
+        for j in 0..entries.len() { if entries[j].t <= clip / fps + 1.0e-6 { i = j } }
+        if i == previous { continue }
+        previous = i
+        let b = if i < entries.len() { entries[i].box } else { Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+        let whole = b.w <= 0.0 || b.h <= 0.0
+        let (want, free) = if whole { (View {}, true) } else { target(b, content, lens.rows, lens.fill, lens.scale) }
+        let start = std.num.max(k, at)
+        let stop = start
+        let partial = -1.0
+        let reason: u64 = 0
+        if still(cur, want) {
+            if whole { continue }
+            want = cur
+        } else if start >= n - 1 { reason = 1 }
+        else {
+            stop += travel(cur, want, fps, lens.speed, mut budget)?
+            if stop > n {
+                if at > 0 || i == entries.len() { reason = 2 }
+                else {
+                    let lo = 0.0
+                    let hi = 1.0
+                    for _ in 0..20 {
+                        let mid = (lo + hi) / 2.0
+                        let step = mix(cur, want, mid)
+                        if start + travel(cur, step, fps, lens.speed, mut budget)? <= n { lo = mid } else { hi = mid }
+                    }
+                    partial = lo
+                    want = mix(cur, want, lo)
+                    stop = start + travel(cur, want, fps, lens.speed, mut budget)?
+                    free = clear(b, want, lens.rows)
+                    if lo < 0.001 { reason = 3 }
+                }
+            }
+            if reason == 0 {
+                cur = want
+                at = stop
+            }
+        }
+        out.push_str(",[$i,$k,$start,$stop,$reason,$free")
+        numbers(mut out, [partial, want.s, want.x, want.y])
+        out.push_byte(']')
+    }
+}
+
+/// Complete page selection, including subpixel areas and the reading pause.
+fn page(mut r: rushes_kernels.words.Reader, lens: Lens, n: i64, mut budget: u64, mut out: std.bytes.Bytes) needs { Math } fails { std.json.Bad } {
+    let width = integer(mut r)?
+    let height = integer(mut r)?
+    let shape = num(mut r)?
+    let a = read_box(mut r)?
+    let line = r.flag()?
+    let rows = lens.rows
+    if shape <= 0.0 || rows.bottom <= rows.top || a.w <= 0.0 || a.h <= 0.0 { fail bad() }
+    let middle = (rows.top + rows.bottom) / 2.0
+    let w = std.f64.max(a.w, a.h / (shape * (rows.bottom - rows.top)))
+    let h = w * shape
+    let sw = std.f64.max(w, std.f64.min(width.to_f64(), std.f64.min(height.to_f64() / shape, w * 2.5)))
+    let sh = sw * shape
+    let x = a.x + (a.w - w) / 2.0
+    let y = a.y + a.h / 2.0 - middle * h
+    let vx = a.x + (a.w - sw) / 2.0
+    let vy = a.y + a.h / 2.0 - middle * sh
+    let end = View { s: sw / w, y: (y + h / 2.0 - vy) / sh }
+    let want = if end.s < 1.0 + 1.0e-6 { View {} } else { end }
+    let rest = frame(0.4 * lens.fps)?
+    let mark = if line { frame(0.5 * lens.fps)? } else { 0i64 }
+    let stop = if still(View {}, want) { 0i64 } else { rest + travel(View {}, want, lens.fps, 0.55, mut budget)? }
+    if stop + mark + frame(0.5 * lens.fps)? > n { stop = 0 }
+    let when = std.num.min(n - 1, stop + (if stop > 0 { 2i64 } else { frame(0.2 * lens.fps)? }))
+    let left = std.num.max(0i64, std.f64.ceil(a.x).to_i64())
+    let top = std.num.max(0i64, std.f64.ceil(a.y).to_i64())
+    let right = std.num.min(width, std.f64.floor(a.x + a.w).to_i64())
+    let bottom = std.num.min(height, std.f64.floor(a.y + a.h).to_i64())
+    if left >= right || top >= bottom { fail bad() }
+    out.push_str(",[$left,$top,$right,$bottom,$rest,$stop,$when,$mark")
+    numbers(mut out, [vx, vy, sw, sh, x, y, w, h, want.s, want.y])
+    out.push_byte(']')
+}
+
+pub fn pictures(json: [u8]) -> std.bytes.Bytes needs { Math } fails { std.json.Bad } {
+    if json.len() > 16777216 { fail bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let lens = Lens { fps: num(mut r)?, rows: Rows { top: num(mut r)?, bottom: num(mut r)? }, fill: num(mut r)?, scale: num(mut r)?, speed: num(mut r)? }
+    if lens.speed < 0.001 || lens.fps < 1.0 || lens.fps > 1000.0 || lens.scale > 100.0 { fail bad() }
+    let budget = 50000000u64
+    let out = std.bytes.Bytes.new()
+    out.push_str("[[]")
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let n = integer(mut r)?
+        if n < 1 || n > 1000000 { fail bad() }
+        out.push_str(",[[]")
+        if r.flag()? { page(mut r, lens, n, mut budget, mut out)? }
+        if r.flag()? { focus(mut r, lens, n, mut budget, mut out)? }
+        out.push_byte(']')
+        r.end()?
+    }
+    r.end()?
+    if !r.p.at_end() { fail bad() }
+    out.push_byte(']')
+    out
+}

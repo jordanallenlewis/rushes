@@ -893,15 +893,26 @@ def align_words(
     if not words:
         return [], 0
     logp = emit(samples)
-    fs = HOP / RATE
-    T = logp.shape[0]
-    energy = np.zeros(T, dtype=np.float64)
-    n_energy = min(T, len(samples) // HOP)
+    return _align_python(samples, words, logp, check_fillers)
+
+
+def _energy(samples: np.ndarray, frames: int) -> tuple[np.ndarray, float]:
+    """Per-frame RMS and the take's quiet floor, computed by the installed NumPy for both searches."""
+    energy = np.zeros(frames, dtype=np.float64)
+    n_energy = min(frames, len(samples) // HOP)
     if n_energy:
         energy[:n_energy] = np.sqrt(
             np.mean(np.asarray(samples[: n_energy * HOP], dtype=np.float64).reshape(n_energy, HOP) ** 2, axis=1)
         )
     noise_floor = float(np.percentile(energy[:n_energy], 10)) if n_energy else 0.0
+    return energy, noise_floor
+
+
+def _align_python(samples: np.ndarray, words: list[dict], logp: np.ndarray, check_fillers: bool) -> tuple[list[dict], int]:
+    fs = HOP / RATE
+    T = logp.shape[0]
+    energy, noise_floor = _energy(samples, T)
+    n_energy = min(T, len(samples) // HOP)
     loud = float(np.percentile(energy[:n_energy], 95)) if n_energy else 0.0
     voiced = energy > max(noise_floor * MAX_UNHEARD_ENERGY_RATIO + ENERGY_EPS, VOICED_SHARE * loud)
     never: set[int] = set()  # broken-off words nobody said: they hold no place in the sound
@@ -974,6 +985,13 @@ def align_words(
             done[k] = out[k]["aligned"] = True
             floor_f = max(floor_f, fr[-1] + 1)
         start = commit
+    return _finish_alignment(out, done, never, logp, check_fillers)
+
+
+def _finish_alignment(
+    out: list[dict], done: list[bool], never: set[int], logp: np.ndarray, check_fillers: bool
+) -> tuple[list[dict], int]:
+    """Fit recogniser times around the search result and check the sound underneath fillers."""
     stay = [k for k in range(len(out)) if k not in never]
     heard, settled = [out[k] for k in stay], [done[k] for k in stay]
     _place_unaligned(heard, settled)

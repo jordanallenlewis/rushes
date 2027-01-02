@@ -1,0 +1,11 @@
+namespace rushes_kernels.transcript
+
+test "corrections precede sentence detection and ties round to even" {
+    let got = plan(r#"["en",1.6,null,[["ab","AB."]],[["ab",0.25,0.75],["x",1,2]]]"#)?
+    assert got.to_str()? == r#"[[[0,0,0,2]],[],[[0,"[0] 0.2-0.8 "],[1,"[1] 1.0-2.0 "]]]"#
+}
+
+test "a file boundary closes a sentence even with no final stop" {
+    let got = plan(r#"["zh",1.6,4,[],[["日",0,1,true,false],["a",1,2,false,false],["b",2,3,false,false]]]"#)?
+    assert got.to_str()? == r#"[[],[2],[[0,"[0] 0.0-1.0 "],[2,"[1] 1.0-3.0 "]]]"#
+}

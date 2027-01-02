@@ -59,7 +59,7 @@ fn Vocabulary.has(v: Vocabulary, s: str, group: u64) -> bool {
     ((v.sets.lookup(s) ?? 0) & (1u64 << group)) != 0
 }
 
-fn norm(lower: str) -> str {
+pub fn norm(lower: str) -> str {
     let s = ""
     let quotes: u64 = 0
     for c: u32 in lower.chars() {

@@ -78,7 +78,7 @@ __all__ = [
     "yuv_to_rgb",
 ]
 
-ABI = 21  # rushes_abi() in blood/kernels/abi.blood
+ABI = 22  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 DONE, SMALL, PYTHON, NONE = 1, 2, 3, 4  # what a call returns (blood/kernels/text.blood); 0 is a trap
 log = logging.getLogger(__name__)
@@ -116,6 +116,11 @@ _TEXT = (
     "package_copy",
     "opening",
     "board_beats",
+    "transcript",
+    "broll_plan",
+    "broll_pictures",
+    "broll_styles",
+    "broll_seams",
 )  # bytes in, bytes out
 
 
@@ -234,6 +239,8 @@ def _load(path: str) -> ctypes.CDLL | str:
         for name, args in audio.items():
             call = getattr(lib, f"rushes_audio_{name}")
             call.argtypes, call.restype = args, ctypes.c_int32
+        lib.rushes_align_words.argtypes = [_F64, _N] * 2 + [_U32, _N] + [_U8, _N] * 2 + [_U32, _N]
+        lib.rushes_align_words.restype = ctypes.c_int32
         lib.rushes_frame_pieces.argtypes = [_F64, _N, ctypes.c_double, _F64, _N, _I64, _N]
         lib.rushes_frame_pieces.restype = ctypes.c_int32
         for call in (lib.rushes_to_output, lib.rushes_to_take):
