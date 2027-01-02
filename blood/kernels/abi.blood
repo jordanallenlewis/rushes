@@ -391,6 +391,13 @@ pub fn c_caption_chunks(json: [u8], mut out: [u8], mut need: u64) -> i32 {
     rushes_kernels.text.hand_over(got, mut out, mut need)
 }
 
+/// Start, first number and exclusive end of each quantity in the edited words.
+@export("rushes_emphasis_quantities")
+pub fn c_emphasis_quantities(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.emphasis.quantities(json) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
 /// Correct a private copy of alpha and return one foreground range per soft edge pixel.
 @export("rushes_edge_u8")
 pub fn c_edge_u8(src: [u8], old: [u8], mut alpha: [f32], mut low: [f32], mut high: [f32], boxes: [u32], limits: [f32], w: u64, k: u64) -> i32 {

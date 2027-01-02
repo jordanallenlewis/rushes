@@ -56,9 +56,11 @@ markers, repeated content terms, the plan's topic keywords, and optional
 starts at least `captions.emphasis_min_gap` (20 s) apart, and leaves out graphics cards and B-roll unless
 `captions.emphasis_overlays` is true.
 
-Before selection, ASR variants `24 -7`, `24-7`, `24 7` and `twenty four seven` become the timed quantity `24/7`, and
-dangling punctuation is removed. Ordinary quantities such as `20 agents` stay intact; bare number fragments and text
-with no real word or quantity are lint-dropped with a reason in `captions.json`.
+Before selection, ASR variants `24 -7`, `24-7`, `24 7` and `twenty four seven` become the timed quantity `24/7`.
+Cleanup removes sentence punctuation but keeps signs, decimal places and units, as in `−10%`, `.50%` and `2.5 mW`.
+The card keeps a separate sign or unit with its number, including phrases like `minus five percent` and
+`10 degrees Fahrenheit`. If the whole quantity needs more than three words, Rushes skips it. Review text must
+also keep the quantity intact. See `captions.json` for the reasons Rushes skipped a phrase or a bare number.
 
 Each selected card is an exact consecutive spoken echo (normally 2-3 words; canonical `24/7` may stand alone). It
 starts on the first word, holds 1.0-2.8 s, and can reveal one word at a time with `captions.emphasis_build`. The look is

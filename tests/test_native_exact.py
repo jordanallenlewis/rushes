@@ -1574,11 +1574,13 @@ def test_trim_document_bounds_and_retry(monkeypatch):
     assert exact.trim_candidates(iter(words)) is None
 
 
-@pytest.mark.parametrize("name", ["trim_candidates", "caption_chunks"])
+@pytest.mark.parametrize("name", ["trim_candidates", "caption_chunks", "emphasis_quantities"])
 def test_speech_library_failures(monkeypatch, name):
     from types import SimpleNamespace
 
     def call():
+        if name == "emphasis_quantities":
+            return exact.emphasis_quantities([("−10%", True)])
         if name == "caption_chunks":
             return exact.caption_chunks([[0, 1, "um"]])
         return exact.trim_candidates(_take(["um"]))
@@ -1608,6 +1610,37 @@ def _compare_captions(words, width, lines, rules, cuts=(), runtime=None, starts=
     assert all(x is y for x, y in zip(itertools.chain.from_iterable(got), words, strict=True))
     same([c.split_lines(g, width, lines) for g in got], [c.split_lines(g, width, lines) for g in want])
     same(c.cue_frames(got, rules, runtime), c.cue_frames(want, rules, runtime))
+
+
+@built
+def test_emphasis_quantities(monkeypatch):
+    from rushes.stages import captions as c
+
+    phrases = [
+        "ROI −10% and ROI .5% then +3.25x speed or −$1,200.50 dollars",
+        "− 10 percent or minus .5 minutes and 10 °C or +2.50 %",
+        "two hundred thirty five percent and twenty five hours or about 10 degrees Fahrenheit",
+        "up to 10 dollars and at least 20 minutes or less than 2 seconds",
+        "five point six percent or 3 to 5 days and twenty four seven",
+        "one hundred and five hours or one and a half minutes or −10 dollars per hour",
+        "5 – 7 days and 1 . 5 percent or − $ 2.50 and 4.5 mW",
+    ]
+    words = [[i * 0.4, i * 0.4 + 0.3, w] for i, w in enumerate(" and ".join(phrases).split())]
+    calls = []
+
+    def recorded(name, data):
+        calls.append(name)
+        return native.text(name, data)
+
+    monkeypatch.setattr(exact, "text", recorded)
+    expected = c.emphasis_candidates(words)
+    assert expected and not calls
+    for mode in ("auto", "shadow", "only"):
+        calls.clear()
+        monkeypatch.setenv("RUSHES_NATIVE", mode)
+        same(c.emphasis_candidates(words), expected)
+        assert calls == ["emphasis_quantities"]
+    assert native.differences["emphasis_quantities"] == 0
 
 
 @built

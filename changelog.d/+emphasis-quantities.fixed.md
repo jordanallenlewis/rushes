@@ -1,0 +1,1 @@
+Emphasis cards keep signs and decimal places when trimming punctuation (`−10%`, `.5%`) and preserve unit symbols such as `mW` when capitalizing text. Rushes skips a number if its words, qualifier and unit need more than three words, and ignores review edits that change or split the quantity.

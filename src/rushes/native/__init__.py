@@ -124,6 +124,7 @@ _TEXT = (
     "short_windows",
     "trim_candidates",
     "caption_chunks",
+    "emphasis_quantities",
     "retake_flags",
     "plan_rules",
     "plan_proposal",

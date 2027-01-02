@@ -72,6 +72,7 @@ to another Clang.
 | `kernels/positions.blood` | Stable order by word position |
 | `kernels/trims.blood`, `kernels/broken_words.blood` | Fillers, repeats, broken words and restarts for the cut |
 | `kernels/caption_words.blood`, `kernels/captions.blood`, `kernels/caption_reading.blood` | Caption boundaries and reading time |
+| `kernels/emphasis.blood` | Whole quantities that emphasis cards must keep together |
 | `kernels/text.blood` | How text is handed back, and what a call returns |
 | `kernels/edge.blood` | Correct the matte at a soft edge and find the foreground luma bounds |
 | `kernels/*_tests.blood` | Blood's own tests |
@@ -155,7 +156,12 @@ candidates or over 16 million code points across spans (counting four per word r
 For speech trims and English captions, Python sends the word lists with each request. Non-ASCII words also carry
 Python’s lower-case spelling and character properties. The library returns positions and decisions. Python uses the
 original words to build trim records and caption chunks. With `only`, an eligible stage call that returns no answer
-raises an error. QA, international captions and the helpers called directly still use Python.
+raises an error. QA and international captions still use Python.
+
+For emphasis, Python sends the cleaned words, numeral matches and English word lists in one request.
+`rushes_emphasis_quantities` returns the start, first number and exclusive end of every quantity.
+Selection and review use those positions to keep signs and units with the right words. Requests over 16 MiB
+return status 3.
 
 ### CPU picture reconstruction
 

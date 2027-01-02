@@ -429,6 +429,22 @@ def _caption_vocabulary() -> list[str]:
     return [" ".join(sorted(g)) for g in groups]
 
 
+def emphasis_quantities(tokens: list[tuple[str, bool]]) -> list[list[int]] | None:
+    """All the number spans, including separate signs and units, in one transcript."""
+    from ..stages import captions as c
+
+    if library() is None:
+        return None
+    try:
+        groups = (c.NUMBER_WORDS, c._PREFIXES, c._UNITS, c._SCALES, c._NUMBER_JOINERS, c._MULTIPLES)
+        vocabulary = [" ".join(sorted(g)) for g in groups]
+        ask = json.dumps([vocabulary, tokens], ensure_ascii=False).encode()
+    except (TypeError, ValueError):
+        return None
+    got = text("emphasis_quantities", ask)
+    return None if got is None else json.loads(got)
+
+
 def caption_chunks(
     words: list[list],
     max_chars: int = 32,

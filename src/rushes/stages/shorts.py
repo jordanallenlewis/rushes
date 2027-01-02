@@ -91,6 +91,7 @@ from .captions import (
     caption_cfg,
     chunk_words,
     display_case,
+    emphasis_words,
     faces_in_output,
     reading_rules,
     row_width,
@@ -711,7 +712,7 @@ def short_caption_subs(
         fs = int(full.styles["Emphasis"].fontsize)
         placed = []
         for card in cards:
-            text = " ".join(str(w[2]).upper() for w in card["words"])
+            text = " ".join(emphasis_words(card["words"]))
             width = row_width(C, B, text, fs, bold=True) + 2 * EMPHASIS_BOX * fs
             # the soft edge keeps its size however small the card is drawn
             placed.append({"baseline": float(C["position"]), "scale": min(1.0, (safe_w - 4 - 2 * EMPHASIS_SOFT * fs) / width)})
