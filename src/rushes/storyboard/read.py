@@ -2,12 +2,13 @@
 
 Per file: probe and kind, a 24 kHz voice, the words as the full edit hears them, a small light copy in 30 s pieces, faces,
 shots and one still per shot. Nothing here is a pipeline stage and nothing here reaches the finished video. Results are
-kept per file in ``<take>/_rushes/.look/<file hash>/``, shared by all profiles, so a second read, another profile or one
-more clip only does what is new.
+kept per recording and voice in ``<take>/_rushes/.look/``, shared by all profiles, so a second read, another profile or
+one more clip only does what is new.
 
 Invariants:
 - Results arrive in order: every file, then words and pictures as they are ready, then the end. Test: tests/test_storyboard_read.py::test_partial_results_arrive_in_order
 - A saved recording list sets membership and order. Test: tests/test_sources.py::test_join_preserves_the_selected_order
+- Playback and recognition use the same saved track, even after a change. Test: tests/test_storyboard_voice.py::test_saved_voice_replaces_cached_playback_and_words
 - A selected main clip remains part of the talk when another has the same words. Test: tests/test_sources.py::test_selected_roles_win_over_globs_and_repeated_words
 - A file that does not open, or breaks half way, never stops the others. Test: tests/test_storyboard_read.py::test_a_damaged_file_does_not_stop_the_rest
 - A second read of the same files decodes and recognises nothing. Test: tests/test_storyboard_read.py::test_a_second_read_is_a_cache_hit
@@ -85,9 +86,14 @@ def _nothing(kind: str, **data: Any) -> None:
 
 def material(take: Path) -> list[Path]:
     """The selected files in order, or everything in the folder in natural name order."""
+    return list(recordings(take))
+
+
+def recordings(take: Path) -> dict[Path, dict]:
+    """The files and their saved choices in one read. Discovered files have no overrides."""
     if saved := sources.read(take):
-        return saved.files()
-    return _discovered(take)
+        return dict(zip(saved.files(), saved.rows, strict=True))
+    return {p: {} for p in _discovered(take)}
 
 
 def _discovered(take: Path) -> list[Path]:
@@ -118,15 +124,21 @@ def length_of(pr: dict, path: Path) -> float:
     return real_duration(pr, path)[0]
 
 
-def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
-    """Probe one file: ``{name, dir, kind, duration, width, height, fps, sound}``; a file that does not open comes back
-    as ``kind = "unreadable"`` with a plain ``problem``."""
+def check_voice(row: dict, source: dict) -> None:
+    """Older entries only say whether track zero exists. Only that track can use those entries."""
+    sources.check_track(source, row.get("audio_streams", int(row["sound"])))
+
+
+def look_at_file(path: Path, take: Path, memo: Path, root: Path, audio_track: int | None = None) -> dict:
+    """Probe one file: a file that does not open comes back as ``kind = "unreadable"`` with a plain ``problem``."""
     row: dict[str, Any] = {"name": path.name, "path": str(path), "duration": 0.0, "sound": False, "problem": None}
     try:
-        own = root / folder(path, take, memo).name
+        own = root / folder(path, take, memo, audio_track).name
         row["dir"] = str(own)
         if (old := _load(own / "file.json")) is not None:
             return {**old, "name": path.name, "path": str(path), "dir": str(own)}
+        if audio_track:
+            row["audio_track"] = audio_track
         pr = probe(path)
         vs = video_stream(pr)
         if path.suffix.lower() in STILL_EXT:
@@ -134,7 +146,8 @@ def look_at_file(path: Path, take: Path, memo: Path, root: Path) -> dict:
                 raise ValueError("no picture in it")
             row |= {"kind": "still", "width": int(vs["width"]), "height": int(vs["height"])}
         else:
-            row |= {"duration": round(length_of(pr, path), 3), "sound": bool(audio_streams(pr))}
+            streams = audio_streams(pr)
+            row |= {"duration": round(length_of(pr, path), 3), "sound": bool(streams), "audio_streams": len(streams)}
             if vs is None:
                 if not row["sound"]:
                     raise ValueError("neither picture nor sound in it")
@@ -164,7 +177,7 @@ def voice_files(row: dict) -> tuple[Path, Path]:
     if not play.is_file() or not hear.is_file():
         folder.mkdir(parents=True, exist_ok=True)
         with atomic_write(play) as a, atomic_write(hear) as b:
-            graph = f"[0:a:0]{voice_filter()},asplit[play][hear]"
+            graph = f"[0:a:{row.get('audio_track', 0)}]{voice_filter()},asplit[play][hear]"
             one = ["-c:a", "pcm_s16le", "-f", "wav"]
             cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", row["path"], "-filter_complex", graph]
             cmd += ["-map", "[play]", *one, "-ar", "24000", str(a), "-map", "[hear]", *one, "-ar", "16000", str(b)]
@@ -630,23 +643,24 @@ class Reader:
             self._tell(kind, at=round(time.monotonic() - self.started, 2), **data)
 
     def files(self) -> list[dict]:
-        saved = sources.read(self.take)
-        found = saved.files() if saved else _discovered(self.take)
+        selected = recordings(self.take)
+        found = list(selected)
         if not found:
             raise RushesError("bad_input", f"no recordings in {self.take}", fix="put your video, sound or picture files there")
         memo = self.take / "_rushes" / "hashes.json"
         remove_links_out(memo.parent)
         memo.parent.mkdir(parents=True, exist_ok=True)
         with ThreadPoolExecutor(min(4, self.threads)) as pool:
-            rows = list(pool.map(lambda p: look_at_file(p, self.take, memo, self.root), found))
+            rows = list(pool.map(lambda p: look_at_file(p, self.take, memo, self.root, selected[p].get("audio_track")), found))
         from ..speech_model import transcripts  # noqa: PLC0415
 
         sound = {p for p, r in zip(found, rows) if r["sound"] and r["kind"] in ("video", "sound")}
         sides = transcripts(self.take, found, sound)
-        for i, (path, r) in enumerate(zip(found, rows)):
-            if saved:
-                r["source_role"] = saved.rows[i]["role"]
-                r["audio_track"] = saved.rows[i]["audio_track"]
+        for path, r in zip(found, rows):
+            if source := selected[path]:
+                if r["kind"] != "unreadable":
+                    check_voice(r, source)
+                r.update(source_role=source["role"], audio_track=source["audio_track"])
             if side := sides.get(path):
                 r["sidecar"] = str(side)
             r |= {"words": [], "timing": "none", "shots": [], "copies": [], "bad": []}

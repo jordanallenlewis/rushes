@@ -3,6 +3,7 @@
 Invariants:
 - Only a missing record means automatic discovery. Test: tests/test_sources.py::test_unusable_selection_stops_the_edit
 - Save the resolved voice of each file, in selection order. Test: tests/test_sources.py::test_join_uses_each_recordings_microphone
+- The saved voice must exist before a storyboard uses the recording. Test: tests/test_storyboard_voice.py::test_an_unavailable_voice_cannot_reuse_the_mix
 """
 
 from __future__ import annotations
@@ -48,11 +49,16 @@ class Selection:
         found = {}
         for row, path in zip(self.rows, self.files(), strict=True):
             pr = _probe(row, path)
-            streams, track = audio_streams(pr), row["audio_track"]
-            if (track is None and streams) or (track is not None and track >= len(streams)):
-                raise _bad(f"{path.name} has no matching voice track.", "Choose an available track for this file.")
+            check_track(row, len(audio_streams(pr)))
             found[path] = pr
         return found
+
+
+def check_track(row: dict, count: int) -> None:
+    """A null selection is only valid for a recording with no audio streams."""
+    track = row["audio_track"]
+    if (track is None and count) or (track is not None and track >= count):
+        raise _bad(f"{row['file']} has no matching voice track.", "Choose an available track for this file.")
 
 
 def _probe(row: dict, path: Path) -> dict:

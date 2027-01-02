@@ -42,8 +42,9 @@ change the choices. The [saved list](../stages/ingest.md#saved-recordings) appli
 It takes priority over file patterns and the taste's track setting. Move `_rushes/sources.json` out
 of the project to go back to folder discovery.
 
-The storyboard lists the selected files in order. Its preview and speech recognition still use the
-first audio track. Listen to `work/voice.wav` after ingest to check the microphones used in the edit.
+The storyboard lists the files in your order and uses each saved track for playback and speech
+recognition. If you change a microphone, make the storyboard again to hear that track and see its
+words. A transcript you supply still takes priority over speech recognition.
 
 ## Choose the main file
 
