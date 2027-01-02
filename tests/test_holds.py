@@ -492,7 +492,7 @@ def test_qa_frozen_under_speech_gate_fails_the_690_master_and_passes_with_b_roll
     from rushes.stages import qa as qa_mod
 
     stderr = "freeze_start: 91.2912\nfreeze_duration: 1.568233\nfreeze_end: 92.8594\n"
-    monkeypatch.setattr(qa_mod, "_master_scan", lambda r: (stderr, None))
+    monkeypatch.setattr(qa_mod, "_master_scan", lambda r: (stderr, np.zeros((1, 2, 2), np.uint8)))
     monkeypatch.setattr(qa_mod, "insert_picture_gates", lambda *a, **k: None)
     broll: dict = {}
     # the camera fills the frame over edit frames 2600-2900 (86.8-96.8 s): a single-camera take, as in #690
