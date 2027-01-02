@@ -118,11 +118,23 @@ BOOM_SOURCE_RISE = 1.0  # dB: QA allows this much more sub-150 share than the or
 def band_ratio(sp: np.ndarray, sr: int, lo: float | None, hi: float | None, *, ref_lo: float = 0.0) -> float | None:
     """Energy between ``lo`` and ``hi`` Hz (None means open) relative to energy from ``ref_lo`` Hz up, in dB.
     Return None when the speech frames are too short or silent."""
+    return _ratio(_spectrum(sp, sr), lo, hi, ref_lo)
+
+
+def _spectrum(sp: np.ndarray, sr: int) -> tuple[np.ndarray, np.ndarray] | None:
     from scipy import signal  # noqa: PLC0415
 
     if sp.size < 4096:
         return None
-    f, p = signal.welch(sp.astype(np.float64), sr, nperseg=4096)
+    return signal.welch(sp.astype(np.float64), sr, nperseg=4096)
+
+
+def _ratio(
+    spectrum: tuple[np.ndarray, np.ndarray] | None, lo: float | None, hi: float | None, ref_lo: float = 0.0
+) -> float | None:
+    if spectrum is None:
+        return None
+    f, p = spectrum
     tot = float(p[f >= ref_lo].sum())
     if not np.isfinite(tot) or tot <= 0:
         return None
@@ -171,11 +183,16 @@ def tone_ratios(x: np.ndarray, sr: int, words: list[tuple[float, float]] | None 
     """Speech energy ratios in dB over the kept words when timed. Exclude rumble from the HF reference so
     high-pass filtering alone cannot raise the measured brightness. Low-mid and sub-150 shares use the whole band."""
     # Select before estimating speech levels. A loud passage without words can drown out the voice.
-    sp = speech_samples(x, sr, words)
+    return _ratios(speech_samples(x, sr, words), sr, hf_ref=BOOM_CUT)
+
+
+def _ratios(sp: np.ndarray, sr: int, *, hf_ref: float) -> dict[str, float | None]:
+    """All three ratios use the same float64 estimate. Band balance keeps its own float32 estimate."""
+    spectrum = _spectrum(sp, sr)
     return {
-        "hf_ratio": band_ratio(sp, sr, HF_CUT, None, ref_lo=BOOM_CUT),
-        "lowmid_ratio": band_ratio(sp, sr, *LOWMID),
-        "sub150_ratio": band_ratio(sp, sr, None, BOOM_CUT),
+        "hf_ratio": _ratio(spectrum, HF_CUT, None, hf_ref),
+        "lowmid_ratio": _ratio(spectrum, *LOWMID),
+        "sub150_ratio": _ratio(spectrum, None, BOOM_CUT),
     }
 
 
@@ -395,9 +412,7 @@ def measure(
         res["crest"] = round(db(np.abs(voice).max()) - db(rms_sp), 2)
         res["crest999"] = round(db(np.percentile(np.abs(sp), 99.9)) - db(rms_sp), 2)
     res["bands"] = band_balance(sp, sr)
-    res["hf_ratio"] = hf_ratio(sp, sr)
-    res["lowmid_ratio"] = band_ratio(sp, sr, *LOWMID)
-    res["sub150_ratio"] = band_ratio(sp, sr, None, BOOM_CUT)
+    res.update(_ratios(sp, sr, hf_ref=0.0))
     if words:
         pauses = pause_mask(len(frms), n, sr, [*words, *(loud or [])])
         pm = pauses & (frms > 1e-5)

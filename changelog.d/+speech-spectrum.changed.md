@@ -1,0 +1,1 @@
+- Voice processing and QA compute the three speech energy ratios from one spectrum per measurement.

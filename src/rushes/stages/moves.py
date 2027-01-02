@@ -16,6 +16,7 @@ A screen recording stays whole and still. ``screen_plan`` goes closer only when 
 to read, or when the person asks (``screen.reframe = "follow"``, a framing in edits.json), and says why.
 
 Invariants:
+- Preserve each piece's sampling phase and exclusions in shared activity reads. Test: tests/test_moves_activity.py::test_activity_matches_individual_reads
 - A screen with readable text gets no move at all, on any kind of screen. Test: tests/test_still_screen.py::test_a_readable_screen_stays_whole_and_still
 - Small text gets one held close-up, large enough to be worth it. Test: tests/test_still_screen.py::test_small_text_gets_a_close_up_that_stays
 - Classify and frame screen pieces in one pass. Test: tests/test_scan_one_pass.py::test_auto_classification_and_framing_share_a_pass
@@ -426,10 +427,14 @@ REGION_W = 160
 REGION_SHARE = (0.002, 0.2)  # a frame change over this share range is a local event (more is a pan, a cut or a fade)
 
 
+def _gray_filter(fps: float, width: int, src: tuple[int, int]) -> tuple[str, int]:
+    h = max(2, round(src[1] * width / max(1, src[0]) / 2) * 2)
+    return f"fps={fps:g},scale={width}:{h}:flags=area,format=gray", h
+
+
 def _gray_frames(path: Path, t0: float, dur: float, fps: float, width: int, src: tuple[int, int]) -> list[np.ndarray]:
     """Small gray frames of ``path`` from ``t0`` (seconds, file time) for ``dur`` seconds at ``fps``: one ffmpeg run."""
-    h = max(2, round(src[1] * width / max(1, src[0]) / 2) * 2)
-    vf = f"fps={fps:g},scale={width}:{h}:flags=area,format=gray"
+    vf, h = _gray_filter(fps, width, src)
     cmd = ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t0):.6f}", "-t", f"{dur:.6f}", "-i", path, "-map", "0:v:0", "-an"]
     try:
         raw = run([*cmd, "-vf", vf, "-f", "rawvideo", "-"], capture_output=True).stdout
@@ -438,6 +443,51 @@ def _gray_frames(path: Path, t0: float, dur: float, fps: float, width: int, src:
         return []
     n = len(raw) // (width * h)
     return list(np.frombuffer(raw[: n * width * h], np.uint8).reshape(n, h, width))
+
+
+def _gray_batch(path: Path, windows: list[tuple[float, float]], src: tuple[int, int]) -> list[list[np.ndarray]]:
+    """One decode, with a separate file clock, trim and fps filter per piece. Windows are (file start, duration)."""
+    vf, h = _gray_filter(REGION_FPS, REGION_W, src)
+    first = min(t for t, _ in windows)
+    end = max(t + d for t, d in windows)
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{first:.6f}", "-t", f"{end - first + 0.25:.6f}", "-i", path]
+    graph = [f"[0:v:0]split={len(windows)}" + "".join(f"[i{k}]" for k in range(len(windows)))]
+    # Each output can have a different number of samples, including at the end of a recording.
+    with tempfile.TemporaryDirectory() as tmp:
+        files = [Path(tmp) / f"{k}.gray" for k in range(len(windows))]
+        outputs = []
+        for k, (t, dur) in enumerate(windows):
+            # An input seek rounds to stream ticks. Rounding the difference can move the 4 Hz phase by a tick.
+            clock = f"setpts=PTS+round({first:.6f}/TB)-round({t:.6f}/TB)"
+            graph.append(f"[i{k}]{clock},trim=start=0:duration={dur:.6f},{vf}[o{k}]")
+            outputs += ["-map", f"[o{k}]", "-an", "-threads", "1", "-f", "rawvideo", files[k]]
+        run([*cmd, "-filter_complex_threads", "2", "-filter_complex", ";".join(graph), *outputs], capture_output=True)
+        return [list(np.frombuffer(p.read_bytes(), np.uint8).reshape(-1, h, REGION_W)) for p in files]
+
+
+def _region_reads(path: Path, windows: list[tuple[float, float]], src: tuple[int, int]) -> Iterator[list[np.ndarray]]:
+    """Group nearby requests in edit order. Bound the number of filter branches and the temporary gray data."""
+    pos = 0
+    while pos < len(windows):
+        first, dur = windows[pos]
+        end = first + dur
+        stop = pos + 1
+        while stop < min(len(windows), pos + 8):
+            t, d = windows[stop]
+            if t < first or t > end + 1.0 or dur + d > 60.0:
+                break
+            end, dur = max(end, t + d), dur + d
+            stop += 1
+        group = windows[pos:stop]
+        pos = stop
+        if len(group) > 1:
+            try:
+                yield from _gray_batch(path, group, src)
+                continue
+            except Exception:  # noqa: BLE001 - retry each piece so one bad read cannot suppress its neighbours
+                pass
+        for start, duration in group:
+            yield _gray_frames(path, start, duration, REGION_FPS, REGION_W, src)
 
 
 def region_events(ing: dict, pieces: list[dict], skip: set[int], src: tuple[int, int]) -> list[dict]:
@@ -451,12 +501,15 @@ def region_events(ing: dict, pieces: list[dict], skip: set[int], src: tuple[int,
     if not path.is_file() or not src[0] or not src[1]:
         return []
     off = video_offset_s(ing, "main")
-    out: list[dict] = []
+    eligible = []
     for k, p in enumerate(pieces):
         a, b = float(p["src0"]), float(p["src1"])
         if k in skip or str(p.get("rush", "main")) != "main" or b - a < 1.0:
             continue
-        frames = _gray_frames(path, a + off, b - a, REGION_FPS, REGION_W, src)
+        eligible.append((a, b - a))
+    windows = [(max(0.0, a + off), dur) for a, dur in eligible]
+    out: list[dict] = []
+    for (a, _), frames in zip(eligible, _region_reads(path, windows, src), strict=True):
         run_: list[tuple[float, list[float], float]] = []
         for j in range(1, len(frames) + 1):
             hit = None

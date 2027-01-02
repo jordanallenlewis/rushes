@@ -86,6 +86,7 @@ Invariants:
 
 
 - Measure caption contrast on every frame of a matched seam. Test: tests/test_transitions.py::test_qa_checks_each_caption_frame_of_a_seam
+- Read neighbouring seam frames on the delivered master's grid. Test: tests/test_transitions.py::test_seam_frames_match_individual_seeks
 
 
 - Keep all speech findings. Test: tests/test_master_speech.py::test_full_speech_report_over_fifty
@@ -1082,6 +1083,44 @@ def broll_seams_speech_gate(r: QARun) -> None:
         seam_caption_contrast(r, doc["spans"])
 
 
+def _seam_frames(r: QARun, indices: list[int]) -> Iterator[np.ndarray]:
+    """Read consecutive caption frames together. Keep individual seeks for any uncertain frame grid."""
+    if not indices:
+        return
+    stream = video_stream(r.probe) or {}
+    w, h = int(stream.get("width", 0)), int(stream.get("height", 0))
+    # An 8-bit YUV master goes through the same RGB24 conversion as the PNG grab. Bound the raw pipe buffer.
+    size = w * h * 3
+    limit = (48 << 20) // size if size and stream.get("pix_fmt") == "yuv420p" else 1
+    pos = 0
+    while pos < len(indices):
+        first = indices[pos]
+        count = 1
+        while count < limit and pos + count < len(indices) and indices[pos + count] == first + count:
+            count += 1
+        pos += count
+        # Seek just before the timestamp so microsecond rounding cannot skip the target frame.
+        start = max(0.0, (first - 0.1) / r.fps)
+        if count > 1:
+            cmd = ["ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-ss", f"{start:.6f}", "-i", str(r.master)]
+            cmd += ["-an", "-vf", "showinfo=checksum=0", "-frames:v", str(count), "-fps_mode", "passthrough"]
+            cmd += ["-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
+            p = subprocess.run(cmd, capture_output=True)
+            # showinfo times are relative to the seek. A gap, duplicate or truncated read must never
+            # silently shift a caption test onto its neighbour.
+            times = re.findall(rb"\] n:\s*\d+ .*?pts_time:\s*([-+.\deE]+)", p.stderr)
+            if (
+                p.returncode == 0
+                and len(p.stdout) == count * size
+                and len(times) >= count
+                and all(abs((float(times[j]) + start) * r.fps - (first + j)) < 0.05 for j in range(count))
+            ):
+                yield from np.frombuffer(p.stdout, np.uint8).reshape(count, h, w, 3)
+                continue
+        for i in range(first, first + count):
+            yield _master_frame(r.master, (i - 0.1) / r.fps)
+
+
 def seam_caption_contrast(r: QARun, spans: list[dict]) -> None:
     """Measure every matched frame with a burned caption in its rendered placement box."""
     from .broll import seam_range  # noqa: PLC0415
@@ -1095,20 +1134,21 @@ def seam_caption_contrast(r: QARun, spans: list[dict]) -> None:
     failed, samples, unmeasured = [], 0, 0
     for span in spans:
         for side in sorted(span.get("seams") or {}):
+            boxes: dict[int, list] = {}
             for i in seam_range(span, side):
-                frame = None
                 for first, stop, cue in windows:
                     if not first <= i < stop:
                         continue
                     if not cue.get("box"):  # its place is not known: nothing to measure, and no reason to fail
                         unmeasured += 1
                         continue
+                    boxes.setdefault(i, []).append(cue["box"])
+            frames = _seam_frames(r, [offset + i for i in boxes])
+            for i, frame in zip(boxes, frames, strict=True):
+                h, w = frame.shape[:2]
+                for box in boxes[i]:
                     samples += 1
-                    if frame is None:
-                        # Seek just before the timestamp so microsecond rounding cannot skip the target frame.
-                        frame = _master_frame(r.master, (offset + i - 0.1) / r.fps)
-                    h, w = frame.shape[:2]
-                    x, y, width, height = map(float, cue["box"])
+                    x, y, width, height = map(float, box)
                     crop = frame[max(0, round(y * h)) : round((y + height) * h), max(0, round(x * w)) : round((x + width) * w)]
                     ratio = caption_contrast_ratio(crop)
                     if ratio < minimum:

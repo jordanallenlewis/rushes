@@ -25,6 +25,7 @@ face track has no face, and pieces where the landmarker finds no face on any fra
 a face inside a processed piece are copied unchanged. Off in the base profile: then only an empty record is written.
 
 Invariants:
+- Check the closed lossless file against the first source read, in order. Test: tests/test_skin.py::test_skin_checks_original_samples_in_written_order
 - A weaker retry after a worker failure runs here. Test: tests/test_frames_remote.py::test_a_failing_worker_falls_back_here_and_says_so
 - Check cached and fresh blends before delivery. Test: tests/test_skin.py::test_skin_remeasures_weaker_pieces_even_from_cache
 - Disabled skin processing runs no landmark detection and writes no mezzanine. Test: tests/test_skin.py::test_skin_disabled_writes_an_empty_record
@@ -34,6 +35,7 @@ Invariants:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib
 import importlib.util
 import json
@@ -43,6 +45,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -622,6 +625,49 @@ def _splice_python(
     return (*out, ~reach, ~creach)
 
 
+def _protected_digest(planes: list[np.ndarray], keep: Keep | None) -> bytes:
+    """Consume a private snapshot, zeroing only the samples the splice was allowed to change."""
+    if keep is not None:
+        (x0, y0, x1, y1), ky, (cx0, cy0, cx1, cy1), kc = keep
+        planes[0][y0:y1, x0:x1] *= ky
+        for c in (1, 2):
+            planes[c][cy0:cy1, cx0:cx1] *= kc
+    digest = hashlib.sha256()
+    for plane in planes:
+        digest.update(plane)
+    return digest.digest()
+
+
+def _source_stamp(rush: Path) -> tuple[int, ...]:
+    st = rush.stat()
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _protected_match(
+    written: Path,
+    frames: int,
+    fmt: dict,
+    keeps: list[Keep | None],
+    digests: list[bytes],
+    threads_: int,
+) -> bool:
+    """Check every frame of the closed file against its protected source samples, in order."""
+    readback = _decode_yuv(written, 0, frames, None, fmt["colour"], fmt["ypix"], fmt["size"], threads_)
+    n = 0
+    same = True
+    for planes in readback:
+        if same and n < frames:
+            same = _protected_digest([p.copy() for p in planes], keeps[n]) == digests[n]
+        n += 1
+    if n != frames:
+        raise StageFailed(
+            f"skin: {written.name} decoded {n} frames for the outside check; the piece has {frames}",
+            detail="A processed clip no longer matches the length of the original.",
+            reportable=True,
+        )
+    return same
+
+
 def _outside_changed(
     written: Path,
     rush: Path,
@@ -629,7 +675,7 @@ def _outside_changed(
     frames: int,
     fps: float,
     fmt: dict,
-    keeps: list,
+    keeps: list[Keep | None],
     threads_: int = 1,
     tail_clone: int = TAIL_CLONE,
 ) -> int:
@@ -893,6 +939,9 @@ def _retouch_piece(
     full = 65535.0 if pix == "rgb48le" else 255.0
     tmp = dst.with_name(f".{dst.stem}.part{dst.suffix}")
     meter = _Meter(full)
+    source_stamp = _source_stamp(rush) if mezzanine_encoder(kind, ypix).lossless else None
+    originals: deque[list[np.ndarray]] = deque()
+    digests: list[bytes] = []
     keeps: list[Keep | None] = []
     mask_prev = seg = state = track_prev = carry_prev = None
     n = faces = 0
@@ -918,6 +967,10 @@ def _retouch_piece(
                 nonlocal mask_prev, seg, track_prev
                 extent = None
                 for i, ((frame, yuv), subject) in enumerate(frames_in):
+                    if source_stamp is not None:
+                        # Freeze the source before any processing. Only the bounded set of frames in flight
+                        # waits for the splice to tell us which luma and chroma samples to hash.
+                        originals.append([p.copy() for p in yuv])
                     work = frame if small is None else _downscale(frame, small)
                     pts = landmarker.detect(work if pix == "rgb24" else (work >> 8).astype(np.uint8), round(i * 1000 / fps))
                     mask = None
@@ -1002,7 +1055,9 @@ def _retouch_piece(
                     faces += 1
                 shown = frame if pts is None else out
                 tick(_i + 1, image=lambda s=shown: _as_rgb8(s, full))  # progress inside the piece (throttled)
-                keeps.append(keep)
+                if source_stamp is not None:
+                    digests.append(_protected_digest(originals.popleft(), keep))
+                    keeps.append(keep)
                 try:
                     for pl in planes:
                         proc.stdin.write(memoryview(np.ascontiguousarray(pl)).cast("B"))
@@ -1032,8 +1087,19 @@ def _retouch_piece(
             detail="A processed clip no longer matches the length of the original.",
             reportable=True,
         )
-    lossless = mezzanine_encoder(kind, ypix).lossless
-    outside = _outside_changed(tmp, rush, s0, frames, fps, fmt, keeps, budget, tail_clone) if lossless else None
+    outside = None
+    if source_stamp is not None:
+        same = _protected_match(tmp, frames, fmt, keeps, digests, budget)
+        outside = 0
+        if not same or _source_stamp(rush) != source_stamp:
+            # A mismatch needs an exact sample count. A changed recording needs a fresh source read too.
+            outside = _outside_changed(tmp, rush, s0, frames, fps, fmt, keeps, budget, tail_clone)
+            if not same and not outside:
+                raise StageFailed(
+                    f"skin: inconsistent read-back of {tmp.name} during the outside check",
+                    detail="The protected samples of a processed clip could not be verified.",
+                    reportable=True,
+                )
     put_in_place(tmp, dst)
     return {"face_frames": faces, "matte": matte is not None, **meter.result(), "outside_changed": outside}
 

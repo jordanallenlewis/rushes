@@ -690,6 +690,84 @@ def test_written_piece_is_source_bytes_outside_the_mask(ctx_factory, tmp_path, f
     assert (out != src).any()  # the face itself was retouched
 
 
+def test_skin_digest_keeps_high_bits_and_protected_cells_inside_the_box():
+    from rushes.stages.skin import _protected_digest
+
+    y = np.full((8, 8), 512, np.uint16)
+    c = np.full((4, 4), 512, np.uint16)
+    ky, kc = np.eye(4, dtype=bool), np.eye(2, dtype=bool)
+    keep = (2, 2, 6, 6), ky, (1, 1, 3, 3), kc
+    expected = _protected_digest([y.copy(), c.copy(), c.copy()], keep)
+    for i in range(3):
+        planes = [y.copy(), c.copy(), c.copy()]
+        start = 2 if i == 0 else 1
+        planes[i][start, start + 1] ^= 256
+        assert _protected_digest([p.copy() for p in planes], keep) == expected
+        planes[i][start, start] ^= 256
+        assert _protected_digest(planes, keep) != expected
+
+
+@ffmpeg_only
+@pytest.mark.parametrize("fault", ["none", "sample", "drop", "swap", "splice", "source"])
+def test_skin_checks_original_samples_in_written_order(tmp_path, monkeypatch, fault):
+    """Break the closed FFV1 file, or the working planes before the splice produces its keep maps."""
+    from rushes.stages import skin
+
+    main = _face_clip(tmp_path / "take.mkv", 6, blank_from=5)
+    dst = tmp_path / "out.mkv"
+    fmt = {
+        "size": (SIZE, SIZE),
+        "colour": skin.output_colour(skin.video_stream(skin.probe(main))),
+        "pix": "rgb24",
+        "ypix": "yuv420p",
+        "kind": "ffv1",
+    }
+    params = {"strength": 0.5, "redness": 0.7, "protect_beard": False, "feather": 0.015}
+    decode, splice = skin._decode_yuv, skin.splice
+    reads = []
+
+    def read(path, *args, **kwargs):
+        if path != main and path not in reads and fault == "source":
+            _face_clip(main, 6, blank_from=2)  # the recording was replaced while the piece was being written
+        if path != main and path not in reads and fault in {"sample", "drop", "swap"}:
+            frames = _yuv(path, 0, 5).copy()
+            if fault == "sample":
+                frames[-1, -1] ^= 1  # last chroma sample on a frame with no face
+            elif fault == "drop":
+                frames = frames[:-1]
+            else:
+                frames[[0, 1]] = frames[[1, 0]]
+            cmd = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{SIZE}x{SIZE}"]
+            subprocess.run([*cmd, "-r", "30", "-i", "-", "-c:v", "ffv1", path], input=frames.tobytes(), check=True)
+        reads.append(path)
+        for planes in decode(path, *args, **kwargs):
+            yield [p.copy() for p in planes] if fault == "splice" else planes
+
+    def damage(planes, *args):
+        planes[0][0, 0] ^= 1  # corrupt the input itself, before the encoder ever sees it
+        return splice(planes, *args)
+
+    monkeypatch.setattr(skin, "_decode_yuv", read)
+    if fault == "splice":
+        monkeypatch.setattr(skin, "splice", damage)
+
+    def process():
+        return skin._retouch_piece(main, 1, 5, 30.0, dst, (FakeLandmarker, None), params, fmt, workers=2)
+
+    if fault == "drop":
+        with pytest.raises(skin.StageFailed, match="decoded 4 frames"):
+            process()
+        return
+    changed = process()["outside_changed"]
+    if fault == "none":
+        assert changed == 0
+        assert len(reads) == 2 and reads[0] == main and reads[1] != main
+    elif fault in {"swap", "source"}:
+        assert changed > 1
+    else:
+        assert changed == (4 if fault == "splice" else 1)
+
+
 class DriftingLandmarker(FakeLandmarker):
     """A tracker with memory: its answer drifts with the frames it has seen since it was created."""
 

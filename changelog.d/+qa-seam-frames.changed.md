@@ -1,0 +1,1 @@
+- QA reads adjacent caption samples together from the finished master and retries individual seeks if the frame times cannot be verified.
