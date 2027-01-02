@@ -54,6 +54,10 @@ jobs:
         if: github.event_name == 'push'
         env: {TAG: "${{ github.ref_name }}"}
         run: python3 scripts/release_notes.py notes "$TAG" > /dev/null
+      - name: The version follows the release rules (docs/design/adr/0030-versions-and-releases.md)
+        if: github.event_name == 'push'
+        env: {TAG: "${{ github.ref_name }}"}
+        run: python3 scripts/release_notes.py check "$TAG"
       - name: Everyone whose change is merged is credited in the README
         if: github.repository_id == '1489458432'  # a fork has no merged pull requests of its own to compare with
         env: {GITHUB_TOKEN: "${{ github.token }}"}

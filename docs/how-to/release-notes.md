@@ -5,6 +5,13 @@ The GitHub Release for a tag shows that version's `CHANGELOG.md` section, word f
 `changelog.d/` fragments. Before it merges, add a short opening above the generated lists so the release reads well
 on its own: people see it in their GitHub feed, often before they ever open the README.
 
+## Is it time for a release?
+
+[ADR 0030](../design/adr/0030-versions-and-releases.md) decides. In short: new features about every four weeks as 0.X.0, after a
+release candidate. Fixes collected for a week as 0.x.Y. At once only for lost work, security or privacy, or a Rushes that does
+not install, start or finish a video. Before you tag, run `python3 scripts/release_notes.py check vX.Y.Z`. The release
+workflow runs the same check and stops when a rule is broken.
+
 ## Shape of a section
 
 ```markdown

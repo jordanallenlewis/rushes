@@ -1139,8 +1139,7 @@ documentation-and-adrs drift check (last commit touching a stage module vs its d
 - **Changelog:** Keep a Changelog, appended per change, never rewritten.
 - **Release workflow:** pushing a tag builds sdist and wheel, runs the full test suite and the golden take on CPU,
   publishes to PyPI with **trusted publishing** (OIDC, no long-lived token), attaches build provenance, creates a GitHub
-  Release from the changelog section. Cadence: every two weeks after v1.0, bundling component bumps ("this release's
-  tool updates").
+  Release from the changelog section. When a version comes out and which number it gets: [ADR 0030](adr/0030-versions-and-releases.md).
 - **Component updates:** nightly bump PRs (ADR 0015); a maintainer merges after reading the comparison summary.
 - **Supported platforms:** Linux x86_64 and arm64, macOS arm64, Windows x86_64; CPython from 3.11 to the newest
   stable release (CI tests the oldest and newest on Linux, newest on macOS and Windows).
