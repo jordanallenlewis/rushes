@@ -8,161 +8,86 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 ## P0: Broken or blocking. Fix now.
 
 - [#810](https://github.com/jordanallenlewis/rushes/issues/810) desktop: use the graphics card without a terminal step  
-  _0.4.5: Shared styles_  
+  _0.5: Shared styles_  
   The desktop app installs the engine for the processor only (EXTRAS = all, serve in scripts/desktop_stage.py).
 - [#815](https://github.com/jordanallenlewis/rushes/issues/815) The bundled editing skills guide every AI job, loaded by Rushes itself  
-  _0.4.5: Shared styles; enhancement_  
+  _0.5: Shared styles; enhancement_  
   Rushes ships editing skills (hooks, retention, titles, thumbnails, descriptions, motion, captions, cutting rules), but no AI job inside Rus…
 - [#816](https://github.com/jordanallenlewis/rushes/issues/816) A finished edit proves that the best tools were used, or says why not  
-  _0.4.5: Shared styles; enhancement; core: self-check_  
+  _0.5: Shared styles; enhancement; core: self-check_  
   After a run Rushes notes which tool did each job, but only for some jobs, and the note can never fail a run.
 - [#824](https://github.com/jordanallenlewis/rushes/issues/824) feat(profiles): a profile file that is safe to share and looks the same later  
-  _0.4.5: Shared styles; enhancement; area:profiles_  
+  _0.5: Shared styles; enhancement; area:profiles_  
   Work packages P1 to P3, on top of the export and import from #396.
 - [#825](https://github.com/jordanallenlewis/rushes/issues/825) feat(profiles): get, try, update and publish styles from rushes.cloud  
-  _0.4.5: Shared styles; enhancement; area:profiles_  
+  _0.5: Shared styles; enhancement; area:profiles_  
   Work packages P4 and P5.
 - [#826](https://github.com/jordanallenlewis/rushes/issues/826) feat(ui): browse styles, look at examples and get one in the studio  
-  _0.4.5: Shared styles; enhancement; area:ui_  
+  _0.5: Shared styles; enhancement; area:ui_  
   Work package P6.
 - [#827](https://github.com/jordanallenlewis/rushes/issues/827) feat(ui): ratings, comments and reports for shared styles  
-  _0.4.5: Shared styles; enhancement; area:ui_  
+  _0.5: Shared styles; enhancement; area:ui_  
   Work package P7.
 - [#829](https://github.com/jordanallenlewis/rushes/issues/829) docs: a starter set of polished styles for the first day  
-  _0.4.5: Shared styles; enhancement; area:profiles_  
+  _0.5: Shared styles; enhancement; area:profiles_  
   An empty gallery helps nobody.
 - [#849](https://github.com/jordanallenlewis/rushes/issues/849) storyboard: a playable sketch of the whole video before any heavy work  
-  _0.4.5: Shared styles; enhancement; core: story_  
+  _0.5: Shared styles; enhancement; core: story_  
   Before any heavy work, Rushes shows a rough, playable sketch of the finished video.
 - [#850](https://github.com/jordanallenlewis/rushes/issues/850) edits: undo anything, in any order, and remake only what changed  
-  _0.4.5: Shared styles; enhancement_  
+  _0.5: Shared styles; enhancement_  
   Every change in Rushes can be undone, at any time and in any order, and only the part it touches is made again.
 - [#1034](https://github.com/jordanallenlewis/rushes/issues/1034) Storyboard: a request in words changes the board (today: "There is no cut to edit")  
-  _0.4.5: Shared styles; enhancement; area:ui; core: story_  
+  _0.5: Shared styles; enhancement; area:ui; core: story_  
   On the storyboard the agent's box says "Ask or request a change".
 - [#1045](https://github.com/jordanallenlewis/rushes/issues/1045) An update during a sign-off makes a Hands-on edit start over  
-  _0.4.5: Shared styles_  
+  _0.5: Shared styles_  
   In Hands-on mode an edit stops for the storyboard and three sign-offs, often for hours.
 - [#1047](https://github.com/jordanallenlewis/rushes/issues/1047) Spoken words as large type beside the speaker  
-  _0.4.5: Shared styles; enhancement; core: picture_  
+  _0.5: Shared styles; enhancement; core: picture_  
   The words themselves carry the picture: the speaker on one side, the sentence building up beside them as it is spoken, with the word that m…
 - [#1048](https://github.com/jordanallenlewis/rushes/issues/1048) Explainer scenes drawn for the video, each picture growing out of the last  
-  _0.4.5: Shared styles; enhancement; core: picture_  
+  _0.5: Shared styles; enhancement; core: picture_  
   When someone explains something, Rushes draws it: one continuous scene made for these words, where each new thing grows out of the last one.
 - [#1049](https://github.com/jordanallenlewis/rushes/issues/1049) Copy the look of a video you like, not only its rhythm  
-  _0.4.5: Shared styles; enhancement_  
+  _0.5: Shared styles; enhancement_  
   Give Rushes one finished video whose look you want, and it edits your recording that way.
 - [#1099](https://github.com/jordanallenlewis/rushes/issues/1099) Make a clip or a picture for a storyboard part, inside the studio  
-  _0.4.5: Shared styles; enhancement; core: picture_  
+  _0.5: Shared styles; enhancement; core: picture_  
   On any part of the storyboard a person says what they want to see, and Rushes makes it: a clip, a still or a drawn picture.
 - [#1100](https://github.com/jordanallenlewis/rushes/issues/1100) Find free footage for a storyboard part, with its source and terms kept  
-  _0.4.5: Shared styles; enhancement; core: picture_  
+  _0.5: Shared styles; enhancement; core: picture_  
   For a part of the storyboard Rushes finds real footage or photos that may be used freely, shows them, and puts the chosen one in, with its…
 - [#1142](https://github.com/jordanallenlewis/rushes/issues/1142) Storyboard: several ideas, compared and improved over rounds until it is strong, before anyone is asked  
-  _0.4.5: Shared styles; enhancement; core: story_  
+  _0.5: Shared styles; enhancement; core: story_  
   Before a person sees a storyboard, Rushes has already made several, criticised them, thrown weak ones away and improved the best one over s…
 - [#1143](https://github.com/jordanallenlewis/rushes/issues/1143) Thumbnails: many ideas, looked at and improved over rounds, only strong ones shown  
-  _0.4.5: Shared styles; enhancement_  
+  _0.5: Shared styles; enhancement_  
   Three thumbnails somebody would click, each with its own idea, that look made by a professional.
 - [#1146](https://github.com/jordanallenlewis/rushes/issues/1146) The whole studio works like the Storyboard: one plan from four design reviews  
-  _0.4.5: Shared styles; enhancement; area:ui_  
+  _0.5: Shared styles; enhancement; area:ui_  
   Four independent design reviews used the studio as a person would: the first hour, the look, the behaviour, and steering an edit.
 - [#1147](https://github.com/jordanallenlewis/rushes/issues/1147) Studio 1: a change does exactly what was asked, and the result is what was approved  
-  _0.4.5: Shared styles; enhancement; area:ui_  
+  _0.5: Shared styles; enhancement; area:ui_  
   Part of #1146.
 - [#1148](https://github.com/jordanallenlewis/rushes/issues/1148) Studio 2: everything is saved at once, and one line says what is happening  
-  _0.4.5: Shared styles; enhancement; area:ui_  
+  _0.5: Shared styles; enhancement; area:ui_  
   Part of #1146.
 - [#1284](https://github.com/jordanallenlewis/rushes/issues/1284) A library of references that every edit and thumbnail uses, with proof  
-  _0.4.5: Shared styles; enhancement; area:profiles_  
+  _0.5: Shared styles; enhancement; area:profiles_  
   A library of references inside Rushes: editing styles, thumbnail styles, single shots and editing skills.
-- [#702](https://github.com/jordanallenlewis/rushes/issues/702) perf: skin, bokeh and thumbnail picture work on the GPU (local or remote), render on the fastest encoder  
-  _0.5: Short-form action reels_  
-  In the full-length interview run (8:19 master, 4K), the stages that use a GPU were fast and the stages on the CPU took most of the 6.5 hour…
 - [#61](https://github.com/jordanallenlewis/rushes/issues/61) Speed: thumbnails, skin evening and background blur dominate a CPU run  
   _0.7: Formats proven on a public benchmark; enhancement; area:workers_  
   On a CPU-only machine the thumbnails stage takes about 20 minutes; skin evening takes about 13 and background blur about 9 on a 60 second i…
+- [#702](https://github.com/jordanallenlewis/rushes/issues/702) perf: skin, bokeh and thumbnail picture work on the GPU (local or remote), render on the fastest encoder  
+  _Later: Short-form action reels_  
+  In the full-length interview run (8:19 master, 4K), the stages that use a GPU were fast and the stages on the CPU took most of the 6.5 hour…
 
 ## P1: Current milestone, next up. Pick these first.
 
 - [#383](https://github.com/jordanallenlewis/rushes/issues/383) Order of operations: keep a clean layered picture; derived outputs compose from layers, the master is a leaf  
   _0.3: Finish the first formats; enhancement_  
   Rushes should run its stages in an order that keeps every option open and every output at the best quality it can have.
-- [#828](https://github.com/jordanallenlewis/rushes/issues/828) feat(profiles): a signed list of shared styles that works when the site is down  
-  _0.4.5: Shared styles; enhancement; area:profiles_  
-  Work package P12.
-- [#864](https://github.com/jordanallenlewis/rushes/issues/864) studio: the right bar is one conversation with the agent  
-  _0.4.5: Shared styles_  
-  The right bar of the studio is one conversation with the agent.
-- [#866](https://github.com/jordanallenlewis/rushes/issues/866) perf: use a paired computer's processor and GPU for every heavy stage  
-  _0.4.5: Shared styles_  
-  With a second computer paired, only its GPU is used, only for transcription, matting, skin and background blur, and it often waits for the…
-- [#870](https://github.com/jordanallenlewis/rushes/issues/870) feat(ai): prove every AI step keeps its editing skills for the whole run  
-  _0.4.5: Shared styles_  
-  Every AI step must work with the editing skills meant for it, all the way through a run.
-- [#903](https://github.com/jordanallenlewis/rushes/issues/903) Device mesh: share every heavy step between all paired devices, the hardest work on the strongest  
-  _0.4.5: Shared styles; enhancement_  
-  Paired devices that share their compute are the device mesh.
-- [#904](https://github.com/jordanallenlewis/rushes/issues/904) Make a whole video from an idea: a director agent on top, one maker per piece  
-  _0.4.5: Shared styles; enhancement; core: story_  
-  Making a polished video that does not start from one long recording: a product film, an advert, a launch bundle.
-- [#905](https://github.com/jordanallenlewis/rushes/issues/905) Anonymous usage and speed reports, on by default, easy to see and switch off  
-  _0.4.5: Shared styles; enhancement_  
-  Rushes plans an edit from the speed of each device.
-- [#910](https://github.com/jordanallenlewis/rushes/issues/910) Device mesh: pairing works in both directions  
-  _0.4.5: Shared styles; enhancement_  
-  Pairing two devices joins them.
-- [#997](https://github.com/jordanallenlewis/rushes/issues/997) A broken-off sentence start stays in the video although the storyboard shows it clean  
-  _0.4.5: Shared styles; bug; core: story_  
-  The speaker starts a sentence, breaks off and starts again.
-- [#1019](https://github.com/jordanallenlewis/rushes/issues/1019) Storyboard: the loud moment nobody talks over is left out and cannot be brought back  
-  _0.4.5: Shared styles; bug; core: story_  
-  A recording with a short spoken countdown and then 36 s of something loud that nobody comments on (a launch, a goal, a jump) gets a storybo…
-- [#1031](https://github.com/jordanallenlewis/rushes/issues/1031) Profiles: allow an AI service for one profile only, from the studio  
-  _0.4.5: Shared styles; enhancement; area:ui_  
-  In a profile, the button AI services for this profile opens Settings, AI services.
-- [#1062](https://github.com/jordanallenlewis/rushes/issues/1062) Hands-on: ask for the cut before the slow steps, with a picture to judge it  
-  _0.4.5: Shared styles_  
-  With the cut, picture and package sign-offs on, a run does the cut-out and the background blur first and asks for the cut afterwards.
-- [#1069](https://github.com/jordanallenlewis/rushes/issues/1069) Live player: chat changes, camera moves, captions, and edits planned outside the studio  
-  _0.4.5: Shared styles; enhancement_  
-  1066 plays the planned edit before the render and shows most changes at once.
-- [#1073](https://github.com/jordanallenlewis/rushes/issues/1073) Thumbnails: never build one on a broken frame or on a moment the edit left out  
-  _0.4.5: Shared styles; bug_  
-  In a real edit one of the three thumbnails was built on a broken frame: the source recording has a short glitch effect between two of its s…
-- [#1101](https://github.com/jordanallenlewis/rushes/issues/1101) Light matching turns bright windows cyan and shifts a shirt's colour  
-  _0.4.5: Shared styles; bug; core: picture_  
-  In an interview whose first part was recorded darker, matching the light makes that part as bright as the rest, but its windows turn cyan a…
-- [#1104](https://github.com/jordanallenlewis/rushes/issues/1104) Live player: a part that was brought back plays without captions and framing until the update  
-  _0.4.5: Shared styles; enhancement_  
-  In Review on Live, "Bring it back" puts a left-out part back and Play starts with it at once (#1069).
-- [#1107](https://github.com/jordanallenlewis/rushes/issues/1107) Every cut says why in one plain sentence, everywhere the same  
-  _0.4.5: Shared styles; enhancement_  
-  Next to a cut inside a sentence, the studio shows the program's own word, for example Cut false_start: "and we are seeing the impacts of th…
-- [#1150](https://github.com/jordanallenlewis/rushes/issues/1150) Studio 4: one look, with a clear start on every page  
-  _0.4.5: Shared styles; enhancement; area:ui_  
-  Part of #1146.
-- [#1151](https://github.com/jordanallenlewis/rushes/issues/1151) Studio 5: one Edit page and one Export page  
-  _0.4.5: Shared styles; enhancement; area:ui_  
-  Part of #1146.
-- [#1152](https://github.com/jordanallenlewis/rushes/issues/1152) Words and captions: the small faults left after #1144  
-  _0.4.5: Shared styles; area:captions; core: understanding_  
-  Small faults that the independent checks of #1144 found.
-- [#1154](https://github.com/jordanallenlewis/rushes/issues/1154) The mark for generated media: a yes in meta.json must reach the upload, and other small faults  
-  _0.4.5: Shared styles_  
-  Small faults that the independent check of the generated-media mark (#1106, merged with #1144) found.
-- [#1156](https://github.com/jordanallenlewis/rushes/issues/1156) Whole edit through an assistant: hidden words that are patterns still show, and other small faults  
-  _0.4.5: Shared styles_  
-  Small faults the independent check of the whole edit through an assistant (#1033) found.
-- [#1169](https://github.com/jordanallenlewis/rushes/issues/1169) Continue in another editor: export the whole project from the studio, proven in Premiere, Resolve, Final Cut and Kdenlive  
-  _0.4.5: Shared styles; enhancement; area:ui_  
-  Someone finishes an edit in Rushes, presses one button, opens the project in the editor they know, and carries on by hand.
-- [#1178](https://github.com/jordanallenlewis/rushes/issues/1178) Report a problem from the studio, with everything needed to repeat it  
-  _0.4.5: Shared styles; enhancement_  
-  When something goes wrong, a person can tell us in under a minute, and we get what is needed to repeat the fault.
-- [#1206](https://github.com/jordanallenlewis/rushes/issues/1206) Graphics plugins that run as their own program fail after drawing  
-  _0.4.5: Shared styles; bug_  
-  A graphics plugin that runs as its own program (rushes-engine-<name> on PATH) draws its clip, and then the run fails:
 - [#1207](https://github.com/jordanallenlewis/rushes/issues/1207) **in progress, do not start** Learn a thumbnail style from example thumbnails  
   _0.4: Steer the edit; enhancement; area:profiles_  
   "Here are thumbnails I like.
@@ -172,51 +97,87 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#1274](https://github.com/jordanallenlewis/rushes/issues/1274) Thumbnails: never use a frame whose private text no crop can hide  
   _0.4: Steer the edit; bug_  
   A frame of a screen recording can show private text, such as a mail address, over its whole area.
-- [#147](https://github.com/jordanallenlewis/rushes/issues/147) Skin and background blur should use a free GPU worker instead of only the local CPU  
-  _0.5: Short-form action reels; enhancement_  
-  What happens
-- [#220](https://github.com/jordanallenlewis/rushes/issues/220) Signals-first highlight scoring  
-  _0.5: Short-form action reels; enhancement; help wanted; area:reels_  
-  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
-- [#221](https://github.com/jordanallenlewis/rushes/issues/221) Airtime and jump detection from accelerometer  
-  _0.5: Short-form action reels; enhancement; help wanted; area:reels_  
-  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
-- [#222](https://github.com/jordanallenlewis/rushes/issues/222) Beat, downbeat and section analysis of the music track  
-  _0.5: Short-form action reels; enhancement; area:reels; project; core: cut and sound_  
-  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
-- [#223](https://github.com/jordanallenlewis/rushes/issues/223) Beat-synced reel planner and cutter  
-  _0.5: Short-form action reels; enhancement; help wanted; area:reels_  
-  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
-- [#224](https://github.com/jordanallenlewis/rushes/issues/224) 9:16 subject-following reframe with smooth virtual camera  
-  _0.5: Short-form action reels; enhancement; area:reels; project_  
-  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
-- [#225](https://github.com/jordanallenlewis/rushes/issues/225) Per-platform export presets and safe-zone masks  
-  _0.5: Short-form action reels; enhancement; help wanted; area:reels_  
-  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
-- [#226](https://github.com/jordanallenlewis/rushes/issues/226) 30-second benchmark clip and QA gates for action reels  
-  _0.5: Short-form action reels; enhancement; help wanted; area:reels_  
-  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
-- [#228](https://github.com/jordanallenlewis/rushes/issues/228) Speed ramps and slow motion  
-  _0.5: Short-form action reels; enhancement; help wanted; area:reels_  
-  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
-- [#229](https://github.com/jordanallenlewis/rushes/issues/229) Action-friendly transitions and colour looks  
-  _0.5: Short-form action reels; enhancement; help wanted; area:reels_  
-  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
-- [#230](https://github.com/jordanallenlewis/rushes/issues/230) Telemetry overlays, hook text and cover frame  
-  _0.5: Short-form action reels; enhancement; help wanted; area:reels_  
-  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
-- [#298](https://github.com/jordanallenlewis/rushes/issues/298) graphics: animated spoken-phrase cards and grouped word entrances  
-  _0.5: Short-form action reels; enhancement; help wanted; area:profiles_  
-  Captions show every word the same way, and cards (lower third, title, stat, chapter) fade or slide in as a block.
-- [#315](https://github.com/jordanallenlewis/rushes/issues/315) perf(matte): overlap piece upload, GPU compute and download on a remote worker  
-  _0.5: Short-form action reels_  
-  On a long 4K take (10:31, about 18,900 frames) with matting on a remote GPU worker, the matte stage runs at roughly 1.1–2.4 frames/s and it…
-- [#411](https://github.com/jordanallenlewis/rushes/issues/411) parity: gameplay profile that edits the whole video around detected moments  
-  _0.5: Short-form action reels; enhancement_  
-  The built-in gameplay profile is still v0.1: silence tightening and captions.
-- [#784](https://github.com/jordanallenlewis/rushes/issues/784) copilot: a connected AI service directs the edit and sends helpers  
-  _0.5: Short-form action reels; enhancement_  
-  Rushes makes a finished video with local models alone, and that stays the default.
+- [#828](https://github.com/jordanallenlewis/rushes/issues/828) feat(profiles): a signed list of shared styles that works when the site is down  
+  _0.5: Shared styles; enhancement; area:profiles_  
+  Work package P12.
+- [#864](https://github.com/jordanallenlewis/rushes/issues/864) studio: the right bar is one conversation with the agent  
+  _0.5: Shared styles_  
+  The right bar of the studio is one conversation with the agent.
+- [#866](https://github.com/jordanallenlewis/rushes/issues/866) perf: use a paired computer's processor and GPU for every heavy stage  
+  _0.5: Shared styles_  
+  With a second computer paired, only its GPU is used, only for transcription, matting, skin and background blur, and it often waits for the…
+- [#870](https://github.com/jordanallenlewis/rushes/issues/870) feat(ai): prove every AI step keeps its editing skills for the whole run  
+  _0.5: Shared styles_  
+  Every AI step must work with the editing skills meant for it, all the way through a run.
+- [#903](https://github.com/jordanallenlewis/rushes/issues/903) Device mesh: share every heavy step between all paired devices, the hardest work on the strongest  
+  _0.5: Shared styles; enhancement_  
+  Paired devices that share their compute are the device mesh.
+- [#904](https://github.com/jordanallenlewis/rushes/issues/904) Make a whole video from an idea: a director agent on top, one maker per piece  
+  _0.5: Shared styles; enhancement; core: story_  
+  Making a polished video that does not start from one long recording: a product film, an advert, a launch bundle.
+- [#905](https://github.com/jordanallenlewis/rushes/issues/905) Anonymous usage and speed reports, on by default, easy to see and switch off  
+  _0.5: Shared styles; enhancement_  
+  Rushes plans an edit from the speed of each device.
+- [#910](https://github.com/jordanallenlewis/rushes/issues/910) Device mesh: pairing works in both directions  
+  _0.5: Shared styles; enhancement_  
+  Pairing two devices joins them.
+- [#997](https://github.com/jordanallenlewis/rushes/issues/997) A broken-off sentence start stays in the video although the storyboard shows it clean  
+  _0.5: Shared styles; bug; core: story_  
+  The speaker starts a sentence, breaks off and starts again.
+- [#1019](https://github.com/jordanallenlewis/rushes/issues/1019) Storyboard: the loud moment nobody talks over is left out and cannot be brought back  
+  _0.5: Shared styles; bug; core: story_  
+  A recording with a short spoken countdown and then 36 s of something loud that nobody comments on (a launch, a goal, a jump) gets a storybo…
+- [#1031](https://github.com/jordanallenlewis/rushes/issues/1031) Profiles: allow an AI service for one profile only, from the studio  
+  _0.5: Shared styles; enhancement; area:ui_  
+  In a profile, the button AI services for this profile opens Settings, AI services.
+- [#1062](https://github.com/jordanallenlewis/rushes/issues/1062) Hands-on: ask for the cut before the slow steps, with a picture to judge it  
+  _0.5: Shared styles_  
+  With the cut, picture and package sign-offs on, a run does the cut-out and the background blur first and asks for the cut afterwards.
+- [#1069](https://github.com/jordanallenlewis/rushes/issues/1069) Live player: chat changes, camera moves, captions, and edits planned outside the studio  
+  _0.5: Shared styles; enhancement_  
+  1066 plays the planned edit before the render and shows most changes at once.
+- [#1073](https://github.com/jordanallenlewis/rushes/issues/1073) Thumbnails: never build one on a broken frame or on a moment the edit left out  
+  _0.5: Shared styles; bug_  
+  In a real edit one of the three thumbnails was built on a broken frame: the source recording has a short glitch effect between two of its s…
+- [#1101](https://github.com/jordanallenlewis/rushes/issues/1101) Light matching turns bright windows cyan and shifts a shirt's colour  
+  _0.5: Shared styles; bug; core: picture_  
+  In an interview whose first part was recorded darker, matching the light makes that part as bright as the rest, but its windows turn cyan a…
+- [#1104](https://github.com/jordanallenlewis/rushes/issues/1104) Live player: a part that was brought back plays without captions and framing until the update  
+  _0.5: Shared styles; enhancement_  
+  In Review on Live, "Bring it back" puts a left-out part back and Play starts with it at once (#1069).
+- [#1107](https://github.com/jordanallenlewis/rushes/issues/1107) Every cut says why in one plain sentence, everywhere the same  
+  _0.5: Shared styles; enhancement_  
+  Next to a cut inside a sentence, the studio shows the program's own word, for example Cut false_start: "and we are seeing the impacts of th…
+- [#1150](https://github.com/jordanallenlewis/rushes/issues/1150) Studio 4: one look, with a clear start on every page  
+  _0.5: Shared styles; enhancement; area:ui_  
+  Part of #1146.
+- [#1151](https://github.com/jordanallenlewis/rushes/issues/1151) Studio 5: one Edit page and one Export page  
+  _0.5: Shared styles; enhancement; area:ui_  
+  Part of #1146.
+- [#1152](https://github.com/jordanallenlewis/rushes/issues/1152) Words and captions: the small faults left after #1144  
+  _0.5: Shared styles; area:captions; core: understanding_  
+  Small faults that the independent checks of #1144 found.
+- [#1154](https://github.com/jordanallenlewis/rushes/issues/1154) The mark for generated media: a yes in meta.json must reach the upload, and other small faults  
+  _0.5: Shared styles_  
+  Small faults that the independent check of the generated-media mark (#1106, merged with #1144) found.
+- [#1156](https://github.com/jordanallenlewis/rushes/issues/1156) Whole edit through an assistant: hidden words that are patterns still show, and other small faults  
+  _0.5: Shared styles_  
+  Small faults the independent check of the whole edit through an assistant (#1033) found.
+- [#1169](https://github.com/jordanallenlewis/rushes/issues/1169) Continue in another editor: export the whole project from the studio, proven in Premiere, Resolve, Final Cut and Kdenlive  
+  _0.5: Shared styles; enhancement; area:ui_  
+  Someone finishes an edit in Rushes, presses one button, opens the project in the editor they know, and carries on by hand.
+- [#1178](https://github.com/jordanallenlewis/rushes/issues/1178) Report a problem from the studio, with everything needed to repeat it  
+  _0.5: Shared styles; enhancement_  
+  When something goes wrong, a person can tell us in under a minute, and we get what is needed to repeat the fault.
+- [#1206](https://github.com/jordanallenlewis/rushes/issues/1206) Graphics plugins that run as their own program fail after drawing  
+  _0.5: Shared styles; bug_  
+  A graphics plugin that runs as its own program (rushes-engine-<name> on PATH) draws its clip, and then the run fails:
+- [#1408](https://github.com/jordanallenlewis/rushes/issues/1408) The 20 largest improvements to Rushes  
+  _0.5: Shared styles; enhancement_  
+  A review of the whole project found 20 areas where Rushes can improve the most.
+- [#1411](https://github.com/jordanallenlewis/rushes/issues/1411) Desktop app: a switch for nightly versions  
+  _0.5: Shared styles; enhancement; area:ui_  
+  People who want the newest work have to install the nightly wheel from a terminal.
 - [#86](https://github.com/jordanallenlewis/rushes/issues/86) feat(generate): vendor-neutral media generation (local models first, any API or subscription CLI opt-in)  
   _0.6: Edit anything; enhancement_  
   Context.
@@ -250,6 +211,51 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#101](https://github.com/jordanallenlewis/rushes/issues/101) macOS and Windows test suites must pass (nightly gate)  
   _0.9: Stable contract and trust; tests; platform:windows; platform:macos; ci_  
   The nightly build (#85, .github/workflows/nightly.yml) runs the full suite on ubuntu, macOS and Windows x Python 3.11 and 3.13.
+- [#147](https://github.com/jordanallenlewis/rushes/issues/147) Skin and background blur should use a free GPU worker instead of only the local CPU  
+  _Later: Short-form action reels; enhancement_  
+  What happens
+- [#220](https://github.com/jordanallenlewis/rushes/issues/220) Signals-first highlight scoring  
+  _Later: Short-form action reels; enhancement; help wanted; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#221](https://github.com/jordanallenlewis/rushes/issues/221) Airtime and jump detection from accelerometer  
+  _Later: Short-form action reels; enhancement; help wanted; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#222](https://github.com/jordanallenlewis/rushes/issues/222) Beat, downbeat and section analysis of the music track  
+  _Later: Short-form action reels; enhancement; area:reels; project; core: cut and sound_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#223](https://github.com/jordanallenlewis/rushes/issues/223) Beat-synced reel planner and cutter  
+  _Later: Short-form action reels; enhancement; help wanted; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#224](https://github.com/jordanallenlewis/rushes/issues/224) 9:16 subject-following reframe with smooth virtual camera  
+  _Later: Short-form action reels; enhancement; area:reels; project_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#225](https://github.com/jordanallenlewis/rushes/issues/225) Per-platform export presets and safe-zone masks  
+  _Later: Short-form action reels; enhancement; help wanted; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#226](https://github.com/jordanallenlewis/rushes/issues/226) 30-second benchmark clip and QA gates for action reels  
+  _Later: Short-form action reels; enhancement; help wanted; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#228](https://github.com/jordanallenlewis/rushes/issues/228) Speed ramps and slow motion  
+  _Later: Short-form action reels; enhancement; help wanted; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#229](https://github.com/jordanallenlewis/rushes/issues/229) Action-friendly transitions and colour looks  
+  _Later: Short-form action reels; enhancement; help wanted; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#230](https://github.com/jordanallenlewis/rushes/issues/230) Telemetry overlays, hook text and cover frame  
+  _Later: Short-form action reels; enhancement; help wanted; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#298](https://github.com/jordanallenlewis/rushes/issues/298) graphics: animated spoken-phrase cards and grouped word entrances  
+  _Later: Short-form action reels; enhancement; help wanted; area:profiles_  
+  Captions show every word the same way, and cards (lower third, title, stat, chapter) fade or slide in as a block.
+- [#315](https://github.com/jordanallenlewis/rushes/issues/315) perf(matte): overlap piece upload, GPU compute and download on a remote worker  
+  _Later: Short-form action reels_  
+  On a long 4K take (10:31, about 18,900 frames) with matting on a remote GPU worker, the matte stage runs at roughly 1.1–2.4 frames/s and it…
+- [#411](https://github.com/jordanallenlewis/rushes/issues/411) parity: gameplay profile that edits the whole video around detected moments  
+  _Later: Short-form action reels; enhancement_  
+  The built-in gameplay profile is still v0.1: silence tightening and captions.
+- [#784](https://github.com/jordanallenlewis/rushes/issues/784) copilot: a connected AI service directs the edit and sends helpers  
+  _Later: Short-form action reels; enhancement_  
+  Rushes makes a finished video with local models alone, and that stays the default.
 - [#1357](https://github.com/jordanallenlewis/rushes/issues/1357) **in progress, do not start** Move Rushes to Blood, behind a switch  
   _Later: Move to Blood; enhancement; core: picture_  
   Rushes moves to [Blood](https://github.com/anomalyco/blood), step by step, behind a switch that is off by default.
@@ -307,39 +313,6 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 
 ## P2: Planned for an upcoming milestone.
 
-- [#979](https://github.com/jordanallenlewis/rushes/issues/979) A run that waits for its storyboard is shown as failed  
-  _0.4.5: Shared styles; bug_  
-  A run whose style has review.storyboard = "ask" stops, as it should, before anything heavy starts: plan: held: There is no storyboard yet.
-- [#988](https://github.com/jordanallenlewis/rushes/issues/988) studio: a failed final check is called "failed" and "ready" on the same page  
-  _0.4.5: Shared styles; bug; area:ui_  
-  When the final check fails, the Run page says "6 checks failed" in the headline, "Failed · 6 checks" in the status bar, and "The video is r…
-- [#995](https://github.com/jordanallenlewis/rushes/issues/995) A word that sounds on over a scene cut in the recording loses its end  
-  _0.4.5: Shared styles; bug; core: cut and sound_  
-  A recording that is itself edited has a scene cut right at the end of a spoken word.
-- [#996](https://github.com/jordanallenlewis/rushes/issues/996) Light matching leaves a visible step between two differently graded stretches and does not say so  
-  _0.4.5: Shared styles; bug; core: picture_  
-  A recording in which one stretch is darker than the rest (another grade, other window light) keeps a visible step where the two meet, even…
-- [#1018](https://github.com/jordanallenlewis/rushes/issues/1018) Phone: a long project name breaks into one word per line and runs under the status label  
-  _0.4.5: Shared styles; bug_  
-  On a phone (393 px wide) a project with a longer name, such as "The countdown the camera watches", shows that name one word per line, five…
-- [#1075](https://github.com/jordanallenlewis/rushes/issues/1075) Thumbnails: change the words and the frame of each one in the studio  
-  _0.4.5: Shared styles; bug_  
-  What happens
-- [#1126](https://github.com/jordanallenlewis/rushes/issues/1126) Tests: whole-video tests should share one finished sample edit (3.7x the computing time since 21 December)  
-  _0.4.5: Shared styles; tests; ci_  
-  The test suite takes about 3.7 times as much computing time as on 21 December, mostly because many new tests each edit a whole sample video.
-- [#1128](https://github.com/jordanallenlewis/rushes/issues/1128) Render: one repeated picture in the crossfade from the intro (FFmpeg 6.1)  
-  _0.4.5: Shared styles_  
-  With FFmpeg 6.1.1, one picture is repeated in the crossfade from the intro into the first part of the video, and the picture that should fo…
-- [#1153](https://github.com/jordanallenlewis/rushes/issues/1153) Model server, styles and agent panel: the small faults left after #1144  
-  _0.4.5: Shared styles_  
-  Small faults that the independent checks of #1144 found.
-- [#1157](https://github.com/jordanallenlewis/rushes/issues/1157) Copy a look: vertical captions are missed, and other small faults  
-  _0.4.5: Shared styles_  
-  Small faults the independent check of copying a video's look (#1049) found.
-- [#1209](https://github.com/jordanallenlewis/rushes/issues/1209) Thumbnails: the face style stops when a video has a fixed headline but no title  
-  _0.4.5: Shared styles; bug_  
-  With the face thumbnail style, a video that has a fixed headline but no title and no words on screen stops at the thumbnails with a ZeroDiv…
 - [#1247](https://github.com/jordanallenlewis/rushes/issues/1247) **in progress, do not start** perf(render): too few parts of a long video run at once with FFmpeg 8.1 and newer  
   _0.4: Steer the edit; bug; platform:macos_  
   Rushes puts the parts of a long video together several at a time, as many as the free memory allows.
@@ -349,27 +322,39 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#1275](https://github.com/jordanallenlewis/rushes/issues/1275) Thumbnail headlines: four small gaps  
   _0.4: Steer the edit; bug_  
   Left over from #1229.
-- [#219](https://github.com/jordanallenlewis/rushes/issues/219) Action-footage ingest and telemetry extraction  
-  _0.5: Short-form action reels; enhancement; help wanted; area:reels_  
-  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
-- [#231](https://github.com/jordanallenlewis/rushes/issues/231) Mobile audio mix: music bed, ride sound, wind control  
-  _0.5: Short-form action reels; enhancement; help wanted; area:reels_  
-  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
-- [#232](https://github.com/jordanallenlewis/rushes/issues/232) Batch reels from a folder and seeded variants  
-  _0.5: Short-form action reels; enhancement; help wanted; area:reels_  
-  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
-- [#415](https://github.com/jordanallenlewis/rushes/issues/415) parity: emphasis effects catalogue (shake, flash, glow, callouts, title pops) placed on moments  
-  _0.5: Short-form action reels; enhancement_  
-  Energetic formats lean on short emphasis effects timed to a moment or a beat: a screen shake on an impact, a white flash on a cut, a glow o…
-- [#416](https://github.com/jordanallenlewis/rushes/issues/416) parity: music that follows the content's energy inside the body, not only intro/body/outro  
-  _0.5: Short-form action reels; enhancement; core: cut and sound_  
-  The soundscape picks music per section (intro / body / outro) by mood and tempo.
-- [#578](https://github.com/jordanallenlewis/rushes/issues/578) skills: SKILL.md to make Shorts from a long video  
-  _0.5: Short-form action reels; documentation; help wanted; area:agents; area:reels_  
-  People often ask for "the best 3 clips of this long video as vertical Shorts".
-- [#812](https://github.com/jordanallenlewis/rushes/issues/812) Zooms that react to detected moments, on-screen text changes and expressions  
-  _0.5: Short-form action reels; enhancement_  
-  Follow-up to #412.
+- [#979](https://github.com/jordanallenlewis/rushes/issues/979) A run that waits for its storyboard is shown as failed  
+  _0.5: Shared styles; bug_  
+  A run whose style has review.storyboard = "ask" stops, as it should, before anything heavy starts: plan: held: There is no storyboard yet.
+- [#988](https://github.com/jordanallenlewis/rushes/issues/988) studio: a failed final check is called "failed" and "ready" on the same page  
+  _0.5: Shared styles; bug; area:ui_  
+  When the final check fails, the Run page says "6 checks failed" in the headline, "Failed · 6 checks" in the status bar, and "The video is r…
+- [#995](https://github.com/jordanallenlewis/rushes/issues/995) A word that sounds on over a scene cut in the recording loses its end  
+  _0.5: Shared styles; bug; core: cut and sound_  
+  A recording that is itself edited has a scene cut right at the end of a spoken word.
+- [#996](https://github.com/jordanallenlewis/rushes/issues/996) Light matching leaves a visible step between two differently graded stretches and does not say so  
+  _0.5: Shared styles; bug; core: picture_  
+  A recording in which one stretch is darker than the rest (another grade, other window light) keeps a visible step where the two meet, even…
+- [#1018](https://github.com/jordanallenlewis/rushes/issues/1018) Phone: a long project name breaks into one word per line and runs under the status label  
+  _0.5: Shared styles; bug_  
+  On a phone (393 px wide) a project with a longer name, such as "The countdown the camera watches", shows that name one word per line, five…
+- [#1075](https://github.com/jordanallenlewis/rushes/issues/1075) Thumbnails: change the words and the frame of each one in the studio  
+  _0.5: Shared styles; bug_  
+  What happens
+- [#1126](https://github.com/jordanallenlewis/rushes/issues/1126) Tests: whole-video tests should share one finished sample edit (3.7x the computing time since 21 December)  
+  _0.5: Shared styles; tests; ci_  
+  The test suite takes about 3.7 times as much computing time as on 21 December, mostly because many new tests each edit a whole sample video.
+- [#1128](https://github.com/jordanallenlewis/rushes/issues/1128) Render: one repeated picture in the crossfade from the intro (FFmpeg 6.1)  
+  _0.5: Shared styles_  
+  With FFmpeg 6.1.1, one picture is repeated in the crossfade from the intro into the first part of the video, and the picture that should fo…
+- [#1153](https://github.com/jordanallenlewis/rushes/issues/1153) Model server, styles and agent panel: the small faults left after #1144  
+  _0.5: Shared styles_  
+  Small faults that the independent checks of #1144 found.
+- [#1157](https://github.com/jordanallenlewis/rushes/issues/1157) Copy a look: vertical captions are missed, and other small faults  
+  _0.5: Shared styles_  
+  Small faults the independent check of copying a video's look (#1049) found.
+- [#1209](https://github.com/jordanallenlewis/rushes/issues/1209) Thumbnails: the face style stops when a video has a fixed headline but no title  
+  _0.5: Shared styles; bug_  
+  With the face thumbnail style, a video that has a fixed headline but no title and no words on screen stops at the thumbnails with a ZeroDiv…
 - [#57](https://github.com/jordanallenlewis/rushes/issues/57) Timeline editor: every AI decision is an editable object  
   _0.6: Edit anything; enhancement; area:ui_  
   Show the cut as a timeline in the studio, like a classic editor.
@@ -457,6 +442,27 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#688](https://github.com/jordanallenlewis/rushes/issues/688) site: 'See it' package showcase from one passing run, media hosted outside git  
   _1.0: Launch; enhancement_  
   The website's "See it" section (site/index.html, switched off) is meant to show one real run's whole package: before/after, Shorts, thumbna…
+- [#219](https://github.com/jordanallenlewis/rushes/issues/219) Action-footage ingest and telemetry extraction  
+  _Later: Short-form action reels; enhancement; help wanted; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#231](https://github.com/jordanallenlewis/rushes/issues/231) Mobile audio mix: music bed, ride sound, wind control  
+  _Later: Short-form action reels; enhancement; help wanted; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#232](https://github.com/jordanallenlewis/rushes/issues/232) Batch reels from a folder and seeded variants  
+  _Later: Short-form action reels; enhancement; help wanted; area:reels_  
+  Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
+- [#415](https://github.com/jordanallenlewis/rushes/issues/415) parity: emphasis effects catalogue (shake, flash, glow, callouts, title pops) placed on moments  
+  _Later: Short-form action reels; enhancement_  
+  Energetic formats lean on short emphasis effects timed to a moment or a beat: a screen shake on an impact, a white flash on a cut, a glow o…
+- [#416](https://github.com/jordanallenlewis/rushes/issues/416) parity: music that follows the content's energy inside the body, not only intro/body/outro  
+  _Later: Short-form action reels; enhancement; core: cut and sound_  
+  The soundscape picks music per section (intro / body / outro) by mood and tempo.
+- [#578](https://github.com/jordanallenlewis/rushes/issues/578) skills: SKILL.md to make Shorts from a long video  
+  _Later: Short-form action reels; documentation; help wanted; area:agents; area:reels_  
+  People often ask for "the best 3 clips of this long video as vertical Shorts".
+- [#812](https://github.com/jordanallenlewis/rushes/issues/812) Zooms that react to detected moments, on-screen text changes and expressions  
+  _Later: Short-form action reels; enhancement_  
+  Follow-up to #412.
 - [#368](https://github.com/jordanallenlewis/rushes/issues/368) Install from git fails without Node: the UI build needs node at install time  
   _no milestone_  
   pip install from a git ref fails in an environment without Node, because the wheel build compiles the web UI.
@@ -484,18 +490,6 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 
 ## P3: Later, or nice to have.
 
-- [#22](https://github.com/jordanallenlewis/rushes/issues/22) Verify and cite the Instagram Reels and TikTok platform limits  
-  _0.5: Short-form action reels; documentation; good first issue; area:profiles_  
-  The platform presets say they are unverified: src/rushes/data/profiles/platforms/reels.toml ("max length unverified, 2026-12-08") and tikto…
-- [#242](https://github.com/jordanallenlewis/rushes/issues/242) docs: how-to for choosing and adding a platform spec (`platforms = [...]`)  
-  _0.5: Short-form action reels; documentation; good first issue; area:profiles_  
-  A profile can list platforms = ["youtube", "shorts"] to pull in that platform's limits, loudness and safe zones, but there is no page that…
-- [#566](https://github.com/jordanallenlewis/rushes/issues/566) graphics: show a product logo on the first spoken mention  
-  _0.5: Short-form action reels; enhancement_  
-  A card kind that places a user-supplied logo (from a folder with a licence note per file) beside the speaker the first time a registered na…
-- [#567](https://github.com/jordanallenlewis/rushes/issues/567) graphics: a social call-to-action card  
-  _0.5: Short-form action reels; enhancement_  
-  A card kind for a spoken "comment X" or "follow for more" line: a stylised comment or follow card that types and posts, timed to the phrase.
 - [#87](https://github.com/jordanallenlewis/rushes/issues/87) feat(ui): right-click context menus in the studio  
   _0.6: Edit anything; enhancement_  
   Context.
@@ -595,6 +589,18 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#54](https://github.com/jordanallenlewis/rushes/issues/54) Launch assets: repo card and README hero  
   _1.0: Launch; documentation_  
   Done when:
+- [#22](https://github.com/jordanallenlewis/rushes/issues/22) Verify and cite the Instagram Reels and TikTok platform limits  
+  _Later: Short-form action reels; documentation; good first issue; area:profiles_  
+  The platform presets say they are unverified: src/rushes/data/profiles/platforms/reels.toml ("max length unverified, 2026-12-08") and tikto…
+- [#242](https://github.com/jordanallenlewis/rushes/issues/242) docs: how-to for choosing and adding a platform spec (`platforms = [...]`)  
+  _Later: Short-form action reels; documentation; good first issue; area:profiles_  
+  A profile can list platforms = ["youtube", "shorts"] to pull in that platform's limits, loudness and safe zones, but there is no page that…
+- [#566](https://github.com/jordanallenlewis/rushes/issues/566) graphics: show a product logo on the first spoken mention  
+  _Later: Short-form action reels; enhancement_  
+  A card kind that places a user-supplied logo (from a folder with a licence note per file) beside the speaker the first time a registered na…
+- [#567](https://github.com/jordanallenlewis/rushes/issues/567) graphics: a social call-to-action card  
+  _Later: Short-form action reels; enhancement_  
+  A card kind for a spoken "comment X" or "follow for more" line: a stylised comment or follow card that types and posts, timed to the phrase.
 - [#227](https://github.com/jordanallenlewis/rushes/issues/227) Gyro-based stabilisation and horizon lock  
   _no milestone; enhancement; area:reels_  
   Part of the 0.5: Short-form action reels milestone: action footage (riding, sports, POV cameras) in, a vertical reel out.
@@ -616,18 +622,6 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 
 ## Not yet prioritised
 
-- [#969](https://github.com/jordanallenlewis/rushes/issues/969) Device mesh: every device sees the same devices and projects  
-  _0.4.5: Shared styles; enhancement_  
-  Joining a device mesh works like connecting to a server.
-- [#1121](https://github.com/jordanallenlewis/rushes/issues/1121) Say "style" everywhere people read "profile"  
-  _0.4.5: Shared styles_  
-  A profile is a style.
-- [#1159](https://github.com/jordanallenlewis/rushes/issues/1159) Run the page picture tests with a real browser in CI  
-  _0.4.5: Shared styles_  
-  The tests of the page pictures (tests/test_pages.py, tests/test_storyboard_pages.py) need a real browser for about 130 cases.
-- [#1162](https://github.com/jordanallenlewis/rushes/issues/1162) Publish, sound, picture and docs: the small faults left after #1161  
-  _0.4.5: Shared styles_  
-  Small things left from the changes merged in #1161.
 - [#1240](https://github.com/jordanallenlewis/rushes/issues/1240) Typed requests to a local model fail: incomplete changes and cut-off answers  
   _0.4: Steer the edit; P1_  
   With a local model (llama.cpp server, Qwen3.5-9B, 16k context) both of these typed requests failed, and nothing was changed:
@@ -640,18 +634,30 @@ milestone ([ROADMAP.md](../ROADMAP.md)), then issue number.
 - [#1282](https://github.com/jordanallenlewis/rushes/issues/1282) Final check: a kept loud passage without words makes the voice fail the tone check  
   _0.4: Steer the edit; bug; P1_  
   A run that keeps a long loud passage without words fails the final check on the voice's tone, although the spoken pieces are the same as in…
-- [#972](https://github.com/jordanallenlewis/rushes/issues/972) Upright crop: follow the body when no face is visible  
-  _0.5: Short-form action reels_  
-  The upright crop (shorts_reframe.crop_path) follows faces only.
-- [#1181](https://github.com/jordanallenlewis/rushes/issues/1181) Final listening check misses three narrow cases  
-  _0.5: Short-form action reels; P2_  
-  The final check listens to the finished video again and compares it with the plan.
-- [#1182](https://github.com/jordanallenlewis/rushes/issues/1182) Review preview drops a moved zoom when its first place is cut  
-  _0.5: Short-form action reels; P2_  
-  In Review, the picture shows your changes before the video is made again.
+- [#969](https://github.com/jordanallenlewis/rushes/issues/969) Device mesh: every device sees the same devices and projects  
+  _0.5: Shared styles; enhancement_  
+  Joining a device mesh works like connecting to a server.
+- [#1121](https://github.com/jordanallenlewis/rushes/issues/1121) Say "style" everywhere people read "profile"  
+  _0.5: Shared styles_  
+  A profile is a style.
+- [#1159](https://github.com/jordanallenlewis/rushes/issues/1159) Run the page picture tests with a real browser in CI  
+  _0.5: Shared styles_  
+  The tests of the page pictures (tests/test_pages.py, tests/test_storyboard_pages.py) need a real browser for about 130 cases.
+- [#1162](https://github.com/jordanallenlewis/rushes/issues/1162) Publish, sound, picture and docs: the small faults left after #1161  
+  _0.5: Shared styles_  
+  Small things left from the changes merged in #1161.
 - [#1255](https://github.com/jordanallenlewis/rushes/issues/1255) Subtitles on or off for one part of a video  
   _0.6: Edit anything; enhancement; area:captions; P3_  
   From 0.4.0 the subtitles can be automatic, on or off for each video (#1215).
+- [#972](https://github.com/jordanallenlewis/rushes/issues/972) Upright crop: follow the body when no face is visible  
+  _Later: Short-form action reels_  
+  The upright crop (shorts_reframe.crop_path) follows faces only.
+- [#1181](https://github.com/jordanallenlewis/rushes/issues/1181) Final listening check misses three narrow cases  
+  _Later: Short-form action reels; P2_  
+  The final check listens to the finished video again and compares it with the plan.
+- [#1182](https://github.com/jordanallenlewis/rushes/issues/1182) Review preview drops a moved zoom when its first place is cut  
+  _Later: Short-form action reels; P2_  
+  In Review, the picture shows your changes before the video is made again.
 - [#950](https://github.com/jordanallenlewis/rushes/issues/950) Storyboard player: after a jump the picture sometimes does not arrive  
   _no milestone; bug_  
   In about 1 of 12 tries, a paused player that jumps to a time where two videos overlap keeps saying that the picture is on its way, and the…

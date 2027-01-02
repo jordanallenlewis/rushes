@@ -294,9 +294,9 @@ The web studio lets you steer the edit by conversation or notes, see real progre
 - [x] [#1300](https://github.com/jordanallenlewis/rushes/issues/1300) The example project shows a real recording
 - [x] [#1303](https://github.com/jordanallenlewis/rushes/issues/1303) A held last picture is sometimes the one before it
 
-### 0.4.5: Shared styles
+### 0.5: Shared styles
 
-55 of 118 done
+55 of 120 done
 
 Browse styles other people made and use, look at examples, get one with a click, and rate or comment on it. Free, with no account needed to browse or download. Ships before the announcement.
 
@@ -348,6 +348,8 @@ Browse styles other people made and use, look at examples, get one with a click,
 - [ ] [#1169](https://github.com/jordanallenlewis/rushes/issues/1169) Continue in another editor: export the whole project from the studio, proven in Premiere, Resolve, Final Cut and Kdenlive (P1)
 - [ ] [#1178](https://github.com/jordanallenlewis/rushes/issues/1178) Report a problem from the studio, with everything needed to repeat it (P1)
 - [ ] [#1206](https://github.com/jordanallenlewis/rushes/issues/1206) Graphics plugins that run as their own program fail after drawing (P1)
+- [ ] [#1408](https://github.com/jordanallenlewis/rushes/issues/1408) The 20 largest improvements to Rushes (P1)
+- [ ] [#1411](https://github.com/jordanallenlewis/rushes/issues/1411) Desktop app: a switch for nightly versions (P1)
 - [ ] [#979](https://github.com/jordanallenlewis/rushes/issues/979) A run that waits for its storyboard is shown as failed (P2)
 - [ ] [#988](https://github.com/jordanallenlewis/rushes/issues/988) studio: a failed final check is called "failed" and "ready" on the same page (P2)
 - [ ] [#995](https://github.com/jordanallenlewis/rushes/issues/995) A word that sounds on over a scene cut in the recording loses its end (P2)
@@ -418,46 +420,6 @@ Browse styles other people made and use, look at examples, get one with a click,
 - [x] [#1108](https://github.com/jordanallenlewis/rushes/issues/1108) Making a picture with the local scene model fills the computer's memory
 - [x] [#1149](https://github.com/jordanallenlewis/rushes/issues/1149) Studio 3: from an empty start to a storyboard in two clicks
 - [x] [#1210](https://github.com/jordanallenlewis/rushes/issues/1210) Subtitles only where they help: choose Automatic, On or Off for each video
-
-### 0.5: Short-form action reels
-
-3 of 33 done
-
-Action footage (riding, sports, POV cameras) in, a vertical reel out: highlights from motion, telemetry and sound, cuts on the beat, a 9:16 crop that follows the subject, platform safe zones and export presets, measured by QA gates on a 30 s benchmark clip.
-
-- [ ] [#702](https://github.com/jordanallenlewis/rushes/issues/702) perf: skin, bokeh and thumbnail picture work on the GPU (local or remote), render on the fastest encoder (P0)
-- [ ] [#147](https://github.com/jordanallenlewis/rushes/issues/147) Skin and background blur should use a free GPU worker instead of only the local CPU (P1)
-- [ ] [#220](https://github.com/jordanallenlewis/rushes/issues/220) Signals-first highlight scoring (P1)
-- [ ] [#221](https://github.com/jordanallenlewis/rushes/issues/221) Airtime and jump detection from accelerometer (P1)
-- [ ] [#222](https://github.com/jordanallenlewis/rushes/issues/222) Beat, downbeat and section analysis of the music track (P1)
-- [ ] [#223](https://github.com/jordanallenlewis/rushes/issues/223) Beat-synced reel planner and cutter (P1)
-- [ ] [#224](https://github.com/jordanallenlewis/rushes/issues/224) 9:16 subject-following reframe with smooth virtual camera (P1)
-- [ ] [#225](https://github.com/jordanallenlewis/rushes/issues/225) Per-platform export presets and safe-zone masks (P1)
-- [ ] [#226](https://github.com/jordanallenlewis/rushes/issues/226) 30-second benchmark clip and QA gates for action reels (P1)
-- [ ] [#228](https://github.com/jordanallenlewis/rushes/issues/228) Speed ramps and slow motion (P1)
-- [ ] [#229](https://github.com/jordanallenlewis/rushes/issues/229) Action-friendly transitions and colour looks (P1)
-- [ ] [#230](https://github.com/jordanallenlewis/rushes/issues/230) Telemetry overlays, hook text and cover frame (P1)
-- [ ] [#298](https://github.com/jordanallenlewis/rushes/issues/298) graphics: animated spoken-phrase cards and grouped word entrances (P1)
-- [ ] [#315](https://github.com/jordanallenlewis/rushes/issues/315) perf(matte): overlap piece upload, GPU compute and download on a remote worker (P1)
-- [ ] [#411](https://github.com/jordanallenlewis/rushes/issues/411) parity: gameplay profile that edits the whole video around detected moments (P1)
-- [ ] [#784](https://github.com/jordanallenlewis/rushes/issues/784) copilot: a connected AI service directs the edit and sends helpers (P1)
-- [ ] [#219](https://github.com/jordanallenlewis/rushes/issues/219) Action-footage ingest and telemetry extraction (P2)
-- [ ] [#231](https://github.com/jordanallenlewis/rushes/issues/231) Mobile audio mix: music bed, ride sound, wind control (P2)
-- [ ] [#232](https://github.com/jordanallenlewis/rushes/issues/232) Batch reels from a folder and seeded variants (P2)
-- [ ] [#415](https://github.com/jordanallenlewis/rushes/issues/415) parity: emphasis effects catalogue (shake, flash, glow, callouts, title pops) placed on moments (P2)
-- [ ] [#416](https://github.com/jordanallenlewis/rushes/issues/416) parity: music that follows the content's energy inside the body, not only intro/body/outro (P2)
-- [ ] [#578](https://github.com/jordanallenlewis/rushes/issues/578) skills: SKILL.md to make Shorts from a long video (P2)
-- [ ] [#812](https://github.com/jordanallenlewis/rushes/issues/812) Zooms that react to detected moments, on-screen text changes and expressions (P2)
-- [ ] [#22](https://github.com/jordanallenlewis/rushes/issues/22) Verify and cite the Instagram Reels and TikTok platform limits (P3)
-- [ ] [#242](https://github.com/jordanallenlewis/rushes/issues/242) docs: how-to for choosing and adding a platform spec (`platforms = [...]`) (P3)
-- [ ] [#566](https://github.com/jordanallenlewis/rushes/issues/566) graphics: show a product logo on the first spoken mention (P3)
-- [ ] [#567](https://github.com/jordanallenlewis/rushes/issues/567) graphics: a social call-to-action card (P3)
-- [ ] [#972](https://github.com/jordanallenlewis/rushes/issues/972) Upright crop: follow the body when no face is visible
-- [ ] [#1181](https://github.com/jordanallenlewis/rushes/issues/1181) Final listening check misses three narrow cases
-- [ ] [#1182](https://github.com/jordanallenlewis/rushes/issues/1182) Review preview drops a moved zoom when its first place is cut
-- [x] [#241](https://github.com/jordanallenlewis/rushes/issues/241) tests: platform spec files stay consistent (name, dates, safe zones, limits)
-- [x] [#385](https://github.com/jordanallenlewis/rushes/issues/385) feat(shorts): pick the base layer per span (camera layer on screen+camera and PiP takes), not always the main rush
-- [x] [#890](https://github.com/jordanallenlewis/rushes/issues/890) feat(publish): test titles and thumbnails against each other on YouTube
 
 ### 0.6: Edit anything
 
@@ -589,6 +551,46 @@ The 1.0 contract is met, launch assets are ready and the project is announced.
 Rushes moves to the Blood language step by step, behind a switch that is off by default. Order of work: docs/design/plans/blood.md. No due date.
 
 - [ ] [#1357](https://github.com/jordanallenlewis/rushes/issues/1357) Move Rushes to Blood, behind a switch (P1) (in progress)
+
+### Later: Short-form action reels
+
+3 of 33 done
+
+Action footage (riding, sports, POV cameras) in, a vertical reel out: highlights from motion, telemetry and sound, cuts on the beat, a 9:16 crop that follows the subject, platform safe zones and export presets, measured by QA gates on a 30 s benchmark clip.
+
+- [ ] [#702](https://github.com/jordanallenlewis/rushes/issues/702) perf: skin, bokeh and thumbnail picture work on the GPU (local or remote), render on the fastest encoder (P0)
+- [ ] [#147](https://github.com/jordanallenlewis/rushes/issues/147) Skin and background blur should use a free GPU worker instead of only the local CPU (P1)
+- [ ] [#220](https://github.com/jordanallenlewis/rushes/issues/220) Signals-first highlight scoring (P1)
+- [ ] [#221](https://github.com/jordanallenlewis/rushes/issues/221) Airtime and jump detection from accelerometer (P1)
+- [ ] [#222](https://github.com/jordanallenlewis/rushes/issues/222) Beat, downbeat and section analysis of the music track (P1)
+- [ ] [#223](https://github.com/jordanallenlewis/rushes/issues/223) Beat-synced reel planner and cutter (P1)
+- [ ] [#224](https://github.com/jordanallenlewis/rushes/issues/224) 9:16 subject-following reframe with smooth virtual camera (P1)
+- [ ] [#225](https://github.com/jordanallenlewis/rushes/issues/225) Per-platform export presets and safe-zone masks (P1)
+- [ ] [#226](https://github.com/jordanallenlewis/rushes/issues/226) 30-second benchmark clip and QA gates for action reels (P1)
+- [ ] [#228](https://github.com/jordanallenlewis/rushes/issues/228) Speed ramps and slow motion (P1)
+- [ ] [#229](https://github.com/jordanallenlewis/rushes/issues/229) Action-friendly transitions and colour looks (P1)
+- [ ] [#230](https://github.com/jordanallenlewis/rushes/issues/230) Telemetry overlays, hook text and cover frame (P1)
+- [ ] [#298](https://github.com/jordanallenlewis/rushes/issues/298) graphics: animated spoken-phrase cards and grouped word entrances (P1)
+- [ ] [#315](https://github.com/jordanallenlewis/rushes/issues/315) perf(matte): overlap piece upload, GPU compute and download on a remote worker (P1)
+- [ ] [#411](https://github.com/jordanallenlewis/rushes/issues/411) parity: gameplay profile that edits the whole video around detected moments (P1)
+- [ ] [#784](https://github.com/jordanallenlewis/rushes/issues/784) copilot: a connected AI service directs the edit and sends helpers (P1)
+- [ ] [#219](https://github.com/jordanallenlewis/rushes/issues/219) Action-footage ingest and telemetry extraction (P2)
+- [ ] [#231](https://github.com/jordanallenlewis/rushes/issues/231) Mobile audio mix: music bed, ride sound, wind control (P2)
+- [ ] [#232](https://github.com/jordanallenlewis/rushes/issues/232) Batch reels from a folder and seeded variants (P2)
+- [ ] [#415](https://github.com/jordanallenlewis/rushes/issues/415) parity: emphasis effects catalogue (shake, flash, glow, callouts, title pops) placed on moments (P2)
+- [ ] [#416](https://github.com/jordanallenlewis/rushes/issues/416) parity: music that follows the content's energy inside the body, not only intro/body/outro (P2)
+- [ ] [#578](https://github.com/jordanallenlewis/rushes/issues/578) skills: SKILL.md to make Shorts from a long video (P2)
+- [ ] [#812](https://github.com/jordanallenlewis/rushes/issues/812) Zooms that react to detected moments, on-screen text changes and expressions (P2)
+- [ ] [#22](https://github.com/jordanallenlewis/rushes/issues/22) Verify and cite the Instagram Reels and TikTok platform limits (P3)
+- [ ] [#242](https://github.com/jordanallenlewis/rushes/issues/242) docs: how-to for choosing and adding a platform spec (`platforms = [...]`) (P3)
+- [ ] [#566](https://github.com/jordanallenlewis/rushes/issues/566) graphics: show a product logo on the first spoken mention (P3)
+- [ ] [#567](https://github.com/jordanallenlewis/rushes/issues/567) graphics: a social call-to-action card (P3)
+- [ ] [#972](https://github.com/jordanallenlewis/rushes/issues/972) Upright crop: follow the body when no face is visible
+- [ ] [#1181](https://github.com/jordanallenlewis/rushes/issues/1181) Final listening check misses three narrow cases
+- [ ] [#1182](https://github.com/jordanallenlewis/rushes/issues/1182) Review preview drops a moved zoom when its first place is cut
+- [x] [#241](https://github.com/jordanallenlewis/rushes/issues/241) tests: platform spec files stay consistent (name, dates, safe zones, limits)
+- [x] [#385](https://github.com/jordanallenlewis/rushes/issues/385) feat(shorts): pick the base layer per span (camera layer on screen+camera and PiP takes), not always the main rush
+- [x] [#890](https://github.com/jordanallenlewis/rushes/issues/890) feat(publish): test titles and thumbnails against each other on YouTube
 
 ### No milestone yet
 
