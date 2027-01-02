@@ -111,9 +111,10 @@ def _is_mp4(p: Path) -> bool:
 _ENDS_EARLY = (b"partial file", b"File ended prematurely")  # what FFmpeg says of a file that is shorter than it should be
 
 
-def _last_packet(p: str | Path, audio: dict[str, dict], start: float | None = None) -> tuple[float | None, bool]:
-    """When the last whole packet ends, on the file's own timestamps (read from ``start`` on; None when there is none), and
-    whether the file stops in the middle of one."""
+def _packet_ends(
+    p: str | Path, audio: dict[str, dict], start: float | None, video_frame: float = 0.0
+) -> tuple[dict[str, float], bool]:
+    """Last whole packet end per stream, on the file's timestamps, and whether the file stops mid-packet."""
     part = [] if start is None else ["-read_intervals", f"{max(0.0, start):.3f}%"]
     cmd = [
         "ffprobe",
@@ -126,7 +127,8 @@ def _last_packet(p: str | Path, audio: dict[str, dict], start: float | None = No
         "csv=p=0",
         str(p),
     ]
-    last, half = None, False
+    ends: dict[str, float] = {}
+    half = False
     with tempfile.TemporaryFile() as said:
         with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=said, text=True, encoding="utf-8", errors="replace") as proc:
             for line in proc.stdout or ():  # one line a packet: an hour of them is never held in memory
@@ -138,7 +140,9 @@ def _last_packet(p: str | Path, audio: dict[str, dict], start: float | None = No
                 if half:
                     continue
                 try:
-                    end = float(at if at not in ("", "N/A") else coded) + (float(lasts) if lasts not in ("", "N/A") else 0.0)
+                    # H.264 in Matroska may omit packet durations. A join knows how long a picture lasts.
+                    fallback = video_frame if kind == "video" else 0.0
+                    end = float(at if at not in ("", "N/A") else coded) + (float(lasts) if lasts not in ("", "N/A") else fallback)
                 except ValueError:
                     continue
                 if padding and (discard := _seconds(padding[0])) and (track := audio.get(stream)):
@@ -150,10 +154,30 @@ def _last_packet(p: str | Path, audio: dict[str, dict], start: float | None = No
                             declared = (_seconds(track.get("start_time")) or 0.0) + duration
                             trimmed = max(trimmed, declared)
                         end = min(end, trimmed)
-                last = end if last is None else max(last, end)
+                ends[stream] = max(ends.get(stream, end), end)
         said.seek(0)
         text = said.read(1 << 20)
-    return last, half or any(x in text for x in _ENDS_EARLY)
+    return ends, half or any(x in text for x in _ENDS_EARLY)
+
+
+def _last_packet(p: str | Path, audio: dict[str, dict], start: float | None = None) -> tuple[float | None, bool]:
+    ends, half = _packet_ends(p, audio, start)
+    return max(ends.values(), default=None), half
+
+
+def stream_durations(pr: dict, p: str | Path, expected: float, video_frame: float) -> dict[int, float]:
+    """Measure each joined stream from its own start. Matroska can report only the longest track's length.
+    A stream missing from the expected tail cannot establish a good join."""
+    zero = _seconds((pr.get("format") or {}).get("start_time")) or 0.0
+    audio = {str(s["index"]): s for s in audio_streams(pr)}
+    ends, cut_off = _packet_ends(p, audio, zero + expected - TAIL_LOOK_S, video_frame)
+    if cut_off:
+        return {}
+    return {
+        s["index"]: ends[str(s["index"])] - (_seconds(s.get("start_time")) or 0.0)
+        for s in pr["streams"]
+        if str(s["index"]) in ends
+    }
 
 
 def real_duration(pr: dict, p: str | Path) -> tuple[float, bool]:

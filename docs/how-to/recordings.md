@@ -47,7 +47,10 @@ rushes run my-take --taste talking-head --set 'ingest.clips=line*' --only ingest
 ingest: joined 2 clips (line2.mp4, line10.mp4)
 ```
 
-Rushes copies compatible clips. When they differ, it fits them to the first picture and fills gaps with black.
+Rushes copies compatible clips. When their formats or timing differ, it fits them to the first picture and fills
+gaps with black. Two clips can have the same frame rate and still count time in different units.
+Rushes checks the length of the joined picture and each sound track. If a copy fails this check, Rushes
+converts the clips and checks again.
 The joined picture uses lossless FFV1 unless a clip needs colour conversion. You can mix HDR and standard clips.
 Rushes then uses near-lossless H.264 in ordinary colours. Allow space for a large working file and a cached copy.
 

@@ -6,6 +6,7 @@ Invariants:
 - A recording in HDR or in more than 8 bits is converted once, here, to ordinary colours. Test: tests/test_sdr.py::test_a_recording_becomes_ordinary_once
 - Every joined clip is heard on its own clock, however short its sound is. Test: tests/test_hard_recordings.py::test_forty_clips_with_short_sound_do_not_drift
 - Clips of different formats are joined on the first clip's size, rate and sound, each on whole frames. Test: tests/test_script_takes.py::test_clips_of_different_formats_are_conformed_to_the_first
+- Copy only matching stream clocks and check the joined picture and each sound track against the planned length. Test: tests/test_ingest_joins.py::test_join_keeps_picture_and_sound_on_time
 - Sound is read on the clock its picture is read on: silence where it starts late. Test: tests/test_hard_recordings.py::test_sound_that_starts_late_stays_with_the_picture
 - A recording no later step reads right (cut off, interlaced, stretched pixels) gets a plain copy, here. Test: tests/test_hard_recordings.py::test_an_interlaced_stretched_recording_gets_a_plain_copy
 - Record where each picture ends and warn when the sound runs past it (the render holds the last frame). Test: tests/test_render_timing.py::test_last_picture_held_while_the_sound_runs_past_the_video
@@ -46,6 +47,7 @@ from ..media import (
     play_rate,
     probe_media,
     real_duration,
+    stream_durations,
     video_stream,
     voice_filter,
 )
@@ -515,7 +517,13 @@ def _format_of(pr: dict) -> dict:
         for k in ("codec_name", "profile", "width", "height", "pix_fmt", "r_frame_rate", "color_space", "color_transfer")
     }
     out["rotation"] = (v.get("tags") or {}).get("rotate") or [d.get("rotation") for d in v.get("side_data_list") or []]
-    out["audio"] = [(a.get("codec_name"), a.get("sample_rate"), a.get("channels")) for a in audio_streams(pr)]
+    audio = audio_streams(pr)
+    out["audio"] = [(a.get("codec_name"), a.get("sample_rate"), a.get("channels")) for a in audio]
+    # The concat demuxer reads each stream in the first clip's units at that index, even at the same frame rate.
+    streams = [v, *audio]
+    out["stream order"] = [s.get("index") for s in streams]
+    out["time base"] = [s.get("time_base") for s in streams]
+    out["start time"] = [s.get("start_time") for s in streams]
     return out
 
 
@@ -698,13 +706,41 @@ def conform_clips(clips: list[Path], probes: list[dict], dst: Path) -> list[floa
     return lengths
 
 
+def _join_problem(dst: Path, probes: list[dict], seconds: float) -> str | None:
+    """Check the file FFmpeg wrote against the plan, even when its frame count and total duration look right."""
+    pr = open_recording(dst)
+    picture, sound = video_stream(pr), audio_streams(pr)
+    if not picture:
+        return "the joined file has no picture"
+    if len(sound) != max(len(audio_streams(p)) for p in probes):
+        return "the joined file has the wrong number of sound tracks"
+    frame = 1 / fps_of(video_stream(probes[0]) or {})
+    lengths = stream_durations(pr, dst, seconds, frame)
+    for i, stream in enumerate([picture, *sound]):
+        name = f"sound track {i}" if i else "picture"
+        if (actual := lengths.get(stream["index"])) is None:
+            return f"could not check the length of the joined {name}"
+        tolerance = frame
+        if i:
+            # Matroska rounds packet start and duration to milliseconds. A copied AAC track can
+            # include one encoder priming packet at the start of the file.
+            tolerance = 2 * float(Fraction(stream["time_base"]))
+            if stream.get("codec_name") == "aac":
+                tolerance += 1024 / int(stream["sample_rate"])
+        if abs(actual - seconds) > tolerance:
+            return f"the joined {name} lasts {actual:.3f} s, expected {seconds:.3f} s"
+    return None
+
+
 def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
     """``clips`` one after the other in one file, and where each lies in it (``{file, t0, t1}``). Clips of one format
-    are joined with their streams copied; when any differs (size, frame rate, codecs, sound format, no sound) or has to be
+    are joined with their streams copied; when any differs (size, timing, codecs, sound format, no sound) or has to be
     made plain (`plain_filters`) they are conformed to the first clip and encoded instead (``conform_clips``)."""
     probes = [open_recording(c) for c in clips]
     first = _format_of(probes[0])
     differ = {}
+    if None in first["time base"] or None in first["start time"]:
+        differ[clips[0].name] = ["unknown timing"]
     for c, pr in zip(clips[1:], probes[1:]):
         if bad := [k for k, v in _format_of(pr).items() if v != first[k]]:
             differ[c.name] = bad
@@ -715,12 +751,26 @@ def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
     out_dir.mkdir(parents=True, exist_ok=True)
     if differ:
         why = "; ".join(f"{n}: {', '.join(bad)}" for n, bad in differ.items())
-        log(f"ingest: clips cannot be joined as they are ({why}); conforming them to {clips[0].name}")
-        dst = out_dir / "joined.mkv"
-        return dst, clip_spans(clips, conform_clips(clips, probes, dst))
-    listing, dst = out_dir / "clips.txt", out_dir / f"joined{clips[0].suffix.lower()}"
+    else:
+        dst = out_dir / f"joined{clips[0].suffix.lower()}"
+        durations = [seconds for seconds, _ in lengths]
+        _copy_clips(clips, durations, dst)
+        why = _join_problem(dst, probes, sum(durations))
+        if not why:
+            return dst, clip_spans(clips, durations)
+        dst.unlink()
+    log(f"ingest: fitting all clips to {clips[0].name} ({why})")
+    dst = out_dir / "joined.mkv"
+    durations = conform_clips(clips, probes, dst)
+    if problem := _join_problem(dst, probes, sum(durations)):
+        raise StageFailed(problem, kind="bad_input", fix="check that each clip plays to the end and export it again")
+    return dst, clip_spans(clips, durations)
+
+
+def _copy_clips(clips: list[Path], durations: list[float], dst: Path) -> None:
+    listing = dst.with_name("clips.txt")
     with listing.open("w", encoding="utf-8") as f:
-        for c, (seconds, _) in zip(clips, lengths):
+        for c, seconds in zip(clips, durations):
             name = str(c.resolve()).replace("'", "'\\''")
             f.write(f"file '{name}'\nduration {seconds:.6f}\n")
     run(
@@ -744,7 +794,6 @@ def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
             dst,
         ]
     )
-    return dst, clip_spans(clips, [seconds for seconds, _cut_off in lengths])
 
 
 def clip_spans(clips: list[Path], lengths: list[float]) -> list[dict]:
