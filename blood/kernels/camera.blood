@@ -1,0 +1,468 @@
+/// Resolve every framing on a proposed path together, then measure the visible steps and face matches.
+/// Return edits to the original moves, never review text or per-frame records.
+namespace rushes_kernels.camera
+
+@derive(Copy)
+struct Box { x: f64, y: f64, w: f64, h: f64 }
+@derive(Copy)
+struct Shot {
+    a: u64, b: u64, t: f64, end: f64, pair: u64, hidden: bool, jolt: bool, skip: bool, into: f64,
+    moved: bool, after: bool, match_face: bool, pushed: bool, left: Option<Box>, right: Option<Box>,
+}
+@derive(Copy)
+struct Move {
+    piece: u64, kind: u64, c: Curve, t: f64, end: f64,
+    close: bool = false, closer: bool = false, reviewed: bool = false, manual: bool = false,
+    start: u64 = 0, stop: u64 = 0, removed: bool = false, changed: bool = false,
+}
+@derive(Copy)
+struct Card { a: u64, b: u64 }
+
+fn read_box(mut r: rushes_kernels.words.Reader) -> Box fails { std.json.Bad } {
+    let b = Box { x: r.number()?, y: r.number()?, w: r.number()?, h: r.number()? }
+    for v in [b.x,b.y,b.w,b.h] { if std.f64.abs(v) > 10000.0 { fail rushes_kernels.words.bad() } }
+    b
+}
+
+fn zoom(b: Box, v: View) -> Box {
+    let w = 1.0 / std.num.max(1.0, v.s)
+    Box { x: (b.x - origin(v.x,w)) * v.s, y: (b.y - origin(v.y,w)) * v.s, w: b.w * v.s, h: b.h * v.s }
+}
+
+fn matches(a: Box, b: Box) -> bool {
+    std.f64.abs(a.x-b.x)*1920.0 <= 8.0 && std.f64.abs(a.y-b.y)*1080.0 <= 8.0 &&
+        std.f64.abs(a.x+a.w-b.x-b.w)*1920.0 <= 8.0 && std.f64.abs(a.y+a.h-b.y-b.h)*1080.0 <= 8.0
+}
+
+fn view(moves: [Move], paths: [Curve], f: u64, sorted: bool) -> View needs { rushes_kernels.layout.Math } {
+    let v = View {}
+    let last: u64 = 0
+    for m in moves {
+        if m.removed || (sorted && m.c.a < last) { continue }
+        if m.start < m.stop {
+            for c in paths[m.start..m.stop] {
+                if c.a <= f && f < c.b {
+                    v = at(c, f)
+                    last = m.c.a
+                }
+            }
+        } else if m.c.a <= f && f < m.c.b {
+            v = at(m.c, f)
+            last = m.c.a
+        }
+    }
+    v
+}
+
+fn fps(a: u64, b: u64, t: f64, end: f64) -> f64 {
+    if end-t > 1.0e-9 { (b-a).to_f64() / (end-t) } else { 30.0 }
+}
+
+fn slow(m: Move, rate: f64) -> bool {
+    m.kind > 1 || m.reviewed || std.f64.abs(m.c.q.s - m.c.p.s) * fps(m.c.a,m.c.b,m.t,m.end) /
+        (m.c.b-m.c.a).to_f64() <= rate + 1.0e-9
+}
+
+fn direction(c: Curve, kind: u64) -> u64 {
+    if std.f64.abs(c.q.s-c.p.s) <= 1.0e-9 { kind } else if c.q.s > c.p.s { 0 } else { 1 }
+}
+
+fn event(mut out: std.bytes.Bytes, k: u64, code: u64, index: u64, step: f64) {
+    out.push_str(",[")
+    out.push_u64(k)
+    out.push_byte(',')
+    out.push_u64(code)
+    out.push_byte(',')
+    out.push_u64(index)
+    out.push_byte(',')
+    rushes_kernels.text.number(mut out, step)
+}
+
+/// Up to three attempts. A removed static hold can uncover another move on the same cut.
+fn settle(mut moves: Vec<Move>, paths: [Curve], shots: [Shot], minimum: f64, rate: f64, mut out: std.bytes.Bytes)
+    needs { rushes_kernels.layout.Math } fails { std.json.Bad } {
+    for k in 1..shots.len() {
+        let p = shots[k]
+        if p.pair != 1 { continue }
+        let f = p.a
+        for attempt in 0..3 {
+            let left = view(moves, paths, f-1, false)
+            let right = view(moves, paths, f, false)
+            let step = std.f64.abs(right.s-left.s)
+            if step < 0.0001 || step >= minimum - 1.0e-9 { break }
+            let found = moves.len()
+            let dropped = false
+            let next = moves.len()
+            let start = p.b
+            for i in 0..moves.len() {
+                let m = moves[i]
+                if m.removed { continue }
+                if m.c.a == f {
+                    if found == moves.len() { found = i }
+                    if (m.kind == 3 || m.kind == 4) && m.c.ease == 0 && m.start == m.stop {
+                        moves[i].removed = true
+                        dropped = true
+                        event(mut out,k,0,i,step)
+                        out.push_byte(']')
+                    }
+                } else if f < m.c.a && m.c.a < start {
+                    next = i
+                    start = m.c.a
+                }
+            }
+            if dropped { continue }
+            if p.hidden { break }
+            let gap: Option<Move> = .None
+            if found == moves.len() {
+                let grid = fps(p.a,p.b,p.t,p.end)
+                let rest = std.f64.round_ties_even(0.5*grid)
+                let end = if next < moves.len() { start.to_f64()-rest } else { start.to_f64() }
+                let n = std.f64.ceil(std.num.max(1.5,step/rate)*grid-1.0e-9)
+                let kind: u64 = if left.s > right.s { 1 } else { 0 }
+                if f.to_f64()+n <= end {
+                    let c = Curve { a: f, b: f+n.to_u64(), p: rounded(left), q: rounded(right), ease: 4 }
+                    let g = Move { piece: k, kind: kind, c: c, t: rushes_kernels.python.round6(p.t),
+                        end: rushes_kernels.python.round6(p.t+n/grid) }
+                    if smooth(c) && slow(g,rate) { gap = .Some(g) }
+                }
+                if !gap.is_some() {
+                    found = next
+                    let incoming = if f > 1 { left.s - view(moves,paths,f-2,false).s } else { 0.0 }
+                    if found < moves.len() && incoming * (moves[found].c.q.s-left.s) < 0.0 {
+                        if rest > 20000000.0 { fail rushes_kernels.words.bad() }
+                        start = std.num.max(start,f+rest.to_u64())
+                        if start >= moves[found].c.b { break }
+                    }
+                    let c = Curve { a: f, b: start, p: rounded(left), q: rounded(left), ease: 0 }
+                    gap = .Some(Move { piece: k, kind: if found < moves.len() { moves[found].kind } else { kind },
+                        c: c, t: rushes_kernels.python.round6(p.t), end: rushes_kernels.python.round6(p.t+(start-f).to_f64()/grid) })
+                }
+            }
+            if found < moves.len() {
+                let m = moves[found]
+                if m.reviewed || m.start < m.stop || m.c.ease == 0 { break }
+                if gap is .Some(g) {
+                    m.c.a = g.c.b
+                    m.t = g.end
+                }
+                m.c.p = rounded(left)
+                m.kind = direction(m.c,m.kind)
+                let turns = false
+                for other in moves {
+                    if !other.removed && other.piece == k && other.c.a == m.c.b &&
+                        (other.c.q.s-other.c.p.s)*(m.c.q.s-m.c.p.s) < 0.0 { turns = true }
+                }
+                let code: u64 = if !smooth(m.c) { 1 } else if !slow(m,rate) || turns { 2 } else { 3 }
+                event(mut out,k,code,found,step)
+                out.push_byte(',')
+                out.push_u64(m.c.a)
+                write(mut out,left)
+                out.push_byte(']')
+                if code != 3 { break }
+                moves[found] = m
+            }
+            if gap is .Some(g) {
+                if g.kind > 4 { fail rushes_kernels.words.bad() }
+                event(mut out,k,if g.c.ease == 0 { 4 } else { 5 },g.kind,step)
+                out.push_byte(',')
+                out.push_u64(g.c.b)
+                write(mut out,left)
+                write(mut out,if g.c.ease == 0 { left } else { right })
+                out.push_byte(']')
+                moves.push(g)
+            }
+            break
+        }
+    }
+}
+
+fn closer(moves: [Move], f: u64, only_close: bool) -> bool {
+    for m in moves {
+        if !m.removed && (m.close || (!only_close && m.closer)) && (m.c.a == f || m.c.b == f) { return true }
+    }
+    false
+}
+
+fn between(m: Move, p: View, q: View) -> Move needs { rushes_kernels.layout.Math } {
+    let got = m
+    got.c.p = p
+    got.c.q = q
+    got.kind = direction(got.c,m.kind)
+    got.changed = true
+    got.stop = got.start
+    if p.s == q.s && p.x == q.x && p.y == q.y { got.c.ease = 0 }
+    else if m.start < m.stop || m.c.ease == 0 || !smooth(got.c) {
+        got.c.ease = 2
+        if !smooth(got.c) { got.c.ease = 1 }
+    }
+    got
+}
+
+priv fn let_out(mut moves: Vec<Move>, shots: [Shot], cards: [Card], k: u64, backwards: bool, most: f64,
+    across: bool, rate: f64, sorted: bool) -> bool needs { rushes_kernels.layout.Math } {
+    let p = shots[k]
+    let cursor = if backwards { p.b } else { p.a }
+    let limit = most
+    while cursor >= p.a && cursor <= p.b {
+        if (backwards && cursor == p.a) || (!backwards && cursor == p.b) { break }
+        let f = if backwards { cursor-1 } else { cursor }
+        let i = moves.len()
+        for j in 0..moves.len() {
+            let m = moves[j]
+            if !m.removed && m.c.a <= f && f < m.c.b && (!sorted || i == moves.len() || m.c.a >= moves[i].c.a) { i = j }
+        }
+        if i == moves.len() {
+            if !across { return true }
+            let old = cursor
+            for card in cards {
+                if card.a <= f && f < card.b {
+                    cursor = if backwards { card.a } else { card.b }
+                    break
+                }
+            }
+            if old == cursor { return true }
+            continue
+        }
+        let m = moves[i]
+        let near = if backwards { m.c.q } else { m.c.p }
+        let far = if backwards { m.c.p } else { m.c.q }
+        if near.s <= limit + 1.0e-9 { return true }
+        if m.manual || m.close || m.closer || m.kind > 2 || cursor != (if backwards { m.c.b } else { m.c.a }) { return false }
+        let room = std.f64.floor(rate*(m.c.b-m.c.a).to_f64()/fps(m.c.a,m.c.b,m.t,m.end)*1.0e6)/1.0e6
+        let goes = m.c.q.s-m.c.p.s
+        let into = shots[m.piece].into
+        let push = into >= 0.0 && goes > 1.0e-6
+        let won = false
+        let tries = [far.s, std.num.min(far.s,limit+room), std.num.min(far.s,limit), std.num.max(into,limit-goes)]
+        for j in 0..4 {
+            if j == 3 && !(push && backwards) { break }
+            let reach = tries[j]
+            let a = clamped(near,limit)
+            let b = clamped(far,reach)
+            let got = if backwards { between(m,b,a) } else { between(m,a,b) }
+            if push && got.c.q.s-got.c.p.s < std.num.min(0.01,goes)-2.0e-6 { continue }
+            if smooth(got.c) && slow(got,rate) {
+                moves[i] = got
+                if reach == far.s { return true }
+                limit = b.s
+                cursor = if backwards { m.c.a } else { m.c.b }
+                won = true
+                break
+            }
+        }
+        if !won { return false }
+    }
+    true
+}
+
+fn repair(mut moves: Vec<Move>, paths: [Curve], shots: [Shot], cards: [Card], clear: f64, rate: f64, sorted: bool)
+    needs { rushes_kernels.layout.Math } fails { std.json.Bad } {
+    let skip = Vec.filled(shots.len(),false)
+    let work: u64 = 0
+    for iteration in 0..(4*shots.len()+4) {
+        let tried = for k in 1..shots.len() {
+            let p = shots[k]
+            if skip[k] || p.skip || p.pair == 2 || (!p.jolt && p.hidden) { continue }
+            work += moves.len()+paths.len()
+            if work > 50000000 { fail rushes_kernels.words.bad() }
+            let x = view(moves,paths,p.a-1,sorted).s
+            let y = view(moves,paths,p.a,sorted).s
+            let step = std.f64.abs(y-x)
+            let deliberate = closer(moves,p.a,false)
+            if step <= 0.07+1.0e-9 || (deliberate && step >= std.num.max(clear,0.07)-1.0e-6) { continue }
+            let hi = std.num.max(x,y)
+            let lo = std.num.min(x,y)
+            let won = false
+            for j in 0..4 {
+                if j >= 2 && (!deliberate || hi-clear < 1.0-1.0e-9) { break }
+                let backwards = (x>y) == (j<2)
+                let most = if j < 2 { lo+0.06 } else { hi-clear }
+                let trial = moves.clone()
+                if let_out(mut trial,shots,cards,if backwards { k-1 } else { k },backwards,most,j%2 == 0,rate,sorted) {
+                    moves = trial
+                    won = true
+                    break
+                }
+            }
+            if !won { skip[k] = true }
+            break true
+        } else { false }
+        if !tried { break }
+    }
+}
+
+fn jump(a: Box, b: Box) -> f64 {
+    let dx = std.f64.abs((a.x+a.w/2.0)-(b.x+b.w/2.0))*1920.0
+    let dy = std.f64.abs((a.y+0.4*a.h)-(b.y+0.4*b.h))*1080.0
+    std.num.max(std.num.max(dx,dy),std.f64.abs(a.w-b.w)*1920.0)
+}
+
+/// Screen moves go on after editorial moves. An approved push replaces the view on its piece.
+fn overlay(moves: [Move], screens: [Move], shots: [Shot]) -> Vec<Move> {
+    let shown: Vec<Move> = []
+    if screens.is_empty() { return shown }
+    let pushed = Vec.filled(shots.len(),false)
+    for m in moves {
+        if m.removed { continue }
+        if shots[m.piece].pushed { pushed[m.piece] = true }
+        shown.push(m)
+    }
+    for m in screens { if !pushed[m.piece] { shown.push(m) } }
+    shown.sort_by { a,b =>
+        if a.c.a != b.c.a { rushes_kernels.stable.compare(a.c.a.to_f64(),b.c.a.to_f64()) }
+        else { rushes_kernels.stable.compare(a.c.b.to_f64(),b.c.b.to_f64()) }
+    }
+    shown
+}
+
+pub fn plan(json: [u8]) -> std.bytes.Bytes needs { rushes_kernels.layout.Math } fails { std.json.Bad } {
+    if json.len() > 67108864 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.new(json) }
+    r.p.enter_array()?
+    let minimum = r.number()?
+    let clear = r.number()?
+    let rate = r.number()?
+    let fix = r.flag()?
+    let trace = r.flag()?
+    let shots: Vec<Shot> = []
+    let paths: Vec<Curve> = []
+    let moves: Vec<Move> = []
+    let cards: Vec<Card> = []
+    let screens: Vec<Move> = []
+    let frames: u64 = 0
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let p = Shot { a: r.count()?, b: r.count()?, t: r.number()?, end: r.number()?, pair: r.count()?, hidden: r.flag()?,
+            jolt: r.flag()?, skip: r.flag()?, into: r.number()?, moved: r.flag()?, after: r.flag()?, match_face: r.flag()?, pushed: r.flag()?, left: .None, right: .None }
+        if p.pair == 1 {
+            p.left = .Some(read_box(mut r)?)
+            p.right = .Some(read_box(mut r)?)
+        }
+        r.end()?
+        if p.pair > 2 || std.f64.abs(p.t) > 1.0e10 || std.f64.abs(p.end) > 1.0e10 || p.a != frames || p.b <= p.a || p.b > 20000000 || p.end - p.t <= 1.0e-9 || shots.len() >= 100000 {
+            fail rushes_kernels.words.bad()
+        }
+        frames = p.b
+        shots.push(p)
+    }
+    if shots.is_empty() || rate <= 0.0 || (trace && frames > 100000) { fail rushes_kernels.words.bad() }
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let piece = r.count()?
+        let kind = r.count()?
+        let close = r.flag()?
+        let extra = r.flag()?
+        let reviewed = r.flag()?
+        let manual = r.flag()?
+        let t = r.number()?
+        let end = r.number()?
+        if !r.next()? { fail rushes_kernels.words.bad() }
+        let c = read_curve(mut r)?
+        let start = paths.len()
+        while r.next()? {
+            paths.push(read_curve(mut r)?)
+            if paths.len() > 1000000 { fail rushes_kernels.words.bad() }
+        }
+        if piece >= shots.len() || kind > 5 || moves.len() >= 100000 { fail rushes_kernels.words.bad() }
+        moves.push(Move { piece: piece, kind: kind, close: close, closer: extra, reviewed: reviewed, manual: manual,
+            c: c, t: t, end: end, start: start, stop: paths.len() })
+    }
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        cards.push(Card { a: r.count()?, b: r.count()? })
+        r.end()?
+        if cards.len() > 100000 { fail rushes_kernels.words.bad() }
+    }
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let k = r.count()?
+        if k >= shots.len() || !r.next()? || screens.len() >= 100000 { fail rushes_kernels.words.bad() }
+        let c = read_curve(mut r)?
+        screens.push(Move { piece: k, c: c, kind: 6, t: 0.0, end: 0.0 })
+        r.end()?
+    }
+    r.end()?
+    if !r.p.at_end() || (shots.len() + if trace { frames } else { 0 }) *
+        (moves.len()+paths.len()+cards.len()+shots.len()+screens.len()) > 100000000 { fail rushes_kernels.words.bad() }
+    let out = std.bytes.Bytes.with_capacity(512)
+    out.push_str("[[0")
+    if minimum > 0.0 { settle(mut moves,paths,shots,minimum,rate,mut out)? }
+    out.push_str("],[0")
+    for k in 1..shots.len() {
+        let p = shots[k]
+        if !p.hidden && closer(moves,p.a,true) &&
+            std.f64.abs(view(moves,paths,p.a-1,minimum>0.0).s-view(moves,paths,p.a,minimum>0.0).s) < clear-1.0e-6 {
+            out.push_byte(',')
+            out.push_u64(p.a)
+        }
+    }
+    if fix {
+        let active = Vec.filled(shots.len(),false)
+        for m in moves { if !m.removed { active[m.piece] = true } }
+        for v in screens {
+            if active[v.piece] { continue }
+            for k in 1..shots.len() {
+                if v.c.a <= shots[k].a && shots[k].a <= v.c.b { shots[k].skip = true }
+            }
+        }
+        repair(mut moves,paths,shots,cards,clear,rate,minimum>0.0)?
+    }
+    let shown = overlay(moves,screens,shots)
+    out.push_str("],[0")
+    for i in 0..moves.len() {
+        let m = moves[i]
+        if !m.changed { continue }
+        out.push_str(",[")
+        out.push_u64(i)
+        out.push_byte(',')
+        out.push_u64(m.kind)
+        out.push_byte(',')
+        out.push_u64(m.c.ease)
+        write(mut out,m.c.p)
+        write(mut out,m.c.q)
+        out.push_byte(']')
+    }
+    out.push_str("],[0")
+    for k in 1..shots.len() {
+        let p = shots[k]
+        let l = view(moves,paths,p.a-1,minimum>0.0)
+        let h = view(moves,paths,p.a,minimum>0.0)
+        let clean = p.moved || (p.pair == 1 && closer(moves,p.a,true))
+        let delta = 0.0
+        if p.left is .Some(a) {
+            let b = p.right ?? a
+            delta = jump(a,b)
+            clean = clean || (p.match_face && (!matches(a,b) || !matches(zoom(a,l),zoom(b,h))))
+        }
+        out.push_str(",[")
+        let step = std.f64.abs(h.s-l.s)
+        let room = std.num.min(p.a-shots[k-1].a,p.b-p.a)
+        // -1 is a visible jump without room. Pose and hand vetoes still get recorded before the length check.
+        let morph: i64 = if p.pair != 1 || p.hidden || step >= minimum-1.0e-9 || (delta < 6.0 && !p.after) { 0 }
+            else if room < 6 { -1 } else { std.num.min(4u64,room/3).to_i64() }
+        let soft: u64 = if p.hidden || step < 0.055-1.0e-9 || room < 3 { 0 } else if room >= 6 { 2 } else { 1 }
+        let changed = !shown.is_empty() && p.pair == 2 &&
+            std.f64.abs(view(shown,paths,p.a,false).s-view(shown,paths,p.a-1,false).s) >= 0.04-1.0e-9
+        rushes_kernels.text.number(mut out,step)
+        out.push_str(if clean { ",1," } else { ",0," })
+        rushes_kernels.text.number(mut out,delta)
+        out.push_byte(',')
+        out.push_i64(morph)
+        out.push_byte(',')
+        out.push_u64(soft)
+        out.push_str(if changed { ",1]" } else { ",0]" })
+    }
+    out.push_str("],[0")
+    if trace {
+        for f in 0..frames {
+            let v = if shown.is_empty() { view(moves,paths,f,minimum>0.0) } else { view(shown,paths,f,false) }
+            write(mut out,v)
+        }
+    }
+    out.push_str("]]")
+    out
+}

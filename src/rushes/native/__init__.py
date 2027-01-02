@@ -78,7 +78,7 @@ __all__ = [
     "yuv_to_rgb",
 ]
 
-ABI = 23  # rushes_abi() in blood/kernels/abi.blood
+ABI = 24  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 DONE, SMALL, PYTHON, NONE = 1, 2, 3, 4  # what a call returns (blood/kernels/text.blood); 0 is a trap
 log = logging.getLogger(__name__)
@@ -95,6 +95,9 @@ _F64 = ctypes.POINTER(ctypes.c_double)
 _I64 = ctypes.POINTER(ctypes.c_int64)
 _N = ctypes.c_size_t
 _SAMPLED = (
+    "presenter_corners",
+    "analysis_role",
+    "sync_lags",
     "script_attempts",
     "highlight_shots",
     "beat_edits",
@@ -103,6 +106,7 @@ _SAMPLED = (
     "speech_pieces",
 )  # bytes and a contiguous float64 array in, bytes out
 _TEXT = (
+    "camera_path",
     "words_in_pieces",
     "sentences",
     "layout_auto",
@@ -242,6 +246,10 @@ def _load(path: str) -> ctypes.CDLL | str:
             call.argtypes, call.restype = args, ctypes.c_int32
         lib.rushes_align_words.argtypes = [_F64, _N] * 2 + [_U32, _N] + [_U8, _N] * 2 + [_U32, _N]
         lib.rushes_align_words.restype = ctypes.c_int32
+        lib.rushes_damage_scan.argtypes = [_U8, _N, _U8, _N, _U32, _N, ctypes.c_uint8]
+        lib.rushes_damage_scan.restype = ctypes.c_int32
+        lib.rushes_proxy_light.argtypes = [_U8, _N, _I64, _N, _U8, _N, _F32, _N, _F64, _N] + [ctypes.c_uint64] * 2
+        lib.rushes_proxy_light.restype = ctypes.c_int32
         lib.rushes_frame_pieces.argtypes = [_F64, _N, ctypes.c_double, _F64, _N, _I64, _N]
         lib.rushes_frame_pieces.restype = ctypes.c_int32
         for call in (lib.rushes_to_output, lib.rushes_to_take):

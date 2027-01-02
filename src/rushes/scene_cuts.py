@@ -25,7 +25,11 @@ def frame_diffs(frames, skip: frozenset[int] | set[int] = frozenset()) -> np.nda
             out.append(0.0)
             continue
         f = g.astype(np.int16)
-        out.append(0.0 if prev is None else float(np.abs(f - prev).mean()) / 255.0)
+        if prev is None:
+            out.append(0.0)
+        else:
+            np.subtract(f, prev, out=prev)
+            out.append(float(np.abs(prev, out=prev).mean()) / 255.0)
         prev = f
     return np.array(out, float)
 
@@ -34,6 +38,8 @@ def cut_samples(diffs: np.ndarray) -> list[int]:
     """Sample indices that start a new scene (hard cuts)."""
     cuts = []
     for i in range(1, len(diffs)):
+        if diffs[i] < SCENE_MIN:
+            continue
         ctxv = np.concatenate([diffs[max(1, i - SCENE_CONTEXT) : i], diffs[i + 1 : i + 1 + SCENE_CONTEXT]])
         base = float(np.median(ctxv)) if len(ctxv) else 0.0
         if diffs[i] >= SCENE_MIN and diffs[i] >= SCENE_RATIO * base:

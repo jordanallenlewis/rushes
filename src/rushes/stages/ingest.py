@@ -193,12 +193,19 @@ def xcorr_offset(a: np.ndarray, b: np.ndarray, sr: int, max_lag_s: float = 10.0)
     a = (a - a.mean()) / (a.std() + 1e-9)
     b = (b - b.mean()) / (b.std() + 1e-9)
     c = fftconvolve(b, a[::-1], mode="full")
-    lags = np.arange(-len(a) + 1, len(b))
-    win = np.abs(lags) <= max_lag_s * sr
-    k = int(np.argmax(np.where(win, c, -np.inf)))
-    bg = np.sort(np.abs(c[win]))
-    conf = float(c[k] / (bg[max(0, len(bg) - 200)] + 1e-9))
-    return float(lags[k] / sr), conf
+    # The eligible lags are contiguous. Keep argmax's first tie and select only the one background rank we use.
+    centre = len(a) - 1
+    limit = max_lag_s * sr
+    if not limit >= 0:
+        raise IndexError("empty correlation window")
+    radius = int(min(len(c), limit))
+    window = c[max(0, centre - radius) : centre + radius + 1]
+    k = int(np.argmax(window))
+    bg = np.abs(window)
+    rank = max(0, len(bg) - 200)
+    bg.partition(rank)
+    conf = float(window[k] / (bg[rank] + 1e-9))
+    return float((k - min(centre, radius)) / sr), conf
 
 
 def _load8k(p: Path, seconds: int = 180) -> np.ndarray:
@@ -416,7 +423,7 @@ def delay_record(
     from ..sync_probe import measure, measurement_summary, suggested_delay_ms, video_delay_ms  # noqa: PLC0415
 
     try:
-        result = measure(rush, start=1.0, windows=6, window=12.0, landmarker=landmarker, allow_fallback=False)
+        result = measure(rush, start=1.0, windows=6, window=12.0, landmarker=landmarker, allow_fallback=False, ingest=True)
     except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
         return _no_delay(f"face-landmarker probe unavailable: {e}")
     summary = measurement_summary(result)

@@ -105,6 +105,13 @@ does not change together with what it checks.
       the proposal and retries rejected edits. Five minutes of speech took 4.53 ms in Python and 1.00 ms through
       the library including conversion (median of five).
 - Placement was written, compared and removed because it took 1,329 ms instead of 312 ms on a 30-minute take with measured mouth positions.
+
+- [x] Recording analysis, sync lags and light measurements. The proxy scan can rule out damage.
+      Python checks possible damage, plans exposure and chooses the audio track.
+      See [recording checks](../../../blood/recording.md).
+- [x] Resolve proposed camera paths and screen changes in one pass, with another pass if the
+      independent check asks for a repair. Place the presenter by gaze across each variant.
+      See [camera checks](../../../blood/camera.md).
 - [ ] Cut and retake planning
 - [ ] Schemas and profiles
 

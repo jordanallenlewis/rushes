@@ -288,6 +288,8 @@ def plan(
     cut_sids: list[int] | None = None,
     salience: list[dict] | None = None,
     prosody: dict | None = None,
+    _compiled: bool = False,
+    screen_moves: list[dict] | None = None,
 ) -> Plan:
     """Plan the moves of one edit. ``cfg``: ``style``, ``max_per_min`` (0 = style), ``max_upscale`` (0 = style),
     ``over_headroom``, ``headroom``, ``min_gap_s`` / ``min_salience`` (None = style), ``screen_views`` (``[f0, f1, piece]``
@@ -691,12 +693,44 @@ def plan(
         out.considered.append(_skip(pieces[m["piece"]], m["kind"], f"vetoed in review ({m['id']})"))
         if m["kind"] in ("punch-in", "cut-cover"):  # the vetoed piece shows wide, and so does the next: no cut reframes
             vetoed_punch.add(m["piece"])
-    moves = kept
-    if min_step > 0:  # moves.min_cut_step: 0 keeps the small hard punches
-        moves = _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of, ms, min_step, S.slow_rate)
+    # Both face medians have already been measured. Only a missing median needs a fresh look at the join.
+    shown_as_screen = {i["k"] for i in info if i["kind"] == "screen"}
+    twice = set()
+    for k in range(1, len(pieces)):
+        if info[k]["kind"] == info[k - 1]["kind"] == "face":
+            if all(str(p.get("rush", "main")) == "main" for p in pieces[k - 1 : k + 1]):
+                twice.add(k)
+        elif person_on_both_sides(pieces, faces, k, shown_as_screen):
+            twice.add(k)
+    path = Framing(
+        pieces,
+        info,
+        kept,
+        fps,
+        frames,
+        opaque,
+        head,
+        min_step,
+        S.slow_rate,
+        close_step if close else DELIBERATE_STEP,
+        twice,
+        framings,
+        cfg,
+        screen_moves or [],
+    )
+    if _compiled and (kept or screen_moves):
+        from ..native.camera import camera_path
+        from ..native.exact import pick
+
+        result = pick("camera_path", lambda: camera_path(path), path.solve, strict=path.supported())
+    else:
+        result = path.solve()
+    moves, notes, unclear, renamed, steps, clean_frames, choices, screen_changes = result
+    clean = set(clean_frames)
+    out.considered.extend(notes)
     if close:
         gone = {m["piece"] for m in kept if m.get("close")} - {m["piece"] for m in moves if m.get("close")}
-        unclear = _unclear(pieces, moves, frames, opaque, close_step) | {k: NO_CLEAR_STEP for k in gone}
+        unclear = unclear | {k: NO_CLEAR_STEP for k in gone}
         for j in (cfg.get("asked_push") or {}).values():  # an approved move is never given up for a close-up
             if j + 1 in {m["piece"] for m in moves if m.get("close")} and not any(
                 m["piece"] == j and m["scale1"] > m["scale0"] + 1e-6 for m in moves
@@ -712,45 +746,16 @@ def plan(
         if unclear or full:  # plan the edit without these close-ups, so what is beside them gets its ordinary framing
             again = {**cfg, "_unclear": (cfg.get("_unclear") or {}) | unclear, "_full": (cfg.get("_full") or {}) | full}
             return plan(pieces, words, faces, fps, again, chapters=chapters, flags=flags, sentences=sentences,
-                        cut_sids=cut_sids, salience=salience, prosody=prosody)  # fmt: skip
+                        cut_sids=cut_sids, salience=salience, prosody=prosody, _compiled=_compiled, screen_moves=screen_moves)  # fmt: skip
     if cfg.get("_jolts"):  # this plan had a step too big for a cut: see the end of this function
-        views = [v for v in cfg.get("screen_views") or [] if v[2] not in {m["piece"] for m in moves}]
-        unmeasured = {int(p["f0"]) for p in pieces if any(a <= int(p["f0"]) <= b for a, b, _k in views)}
-        view = cfg.get("asked_view") or {}
-        into = {k: float(view[k][0]) if k in view else 1.0 for k in (cfg.get("asked_push") or {}).values()}
-        clear = close_step if close else DELIBERATE_STEP
-        moves, renamed = _calm(pieces, info, moves, frames, opaque, set(cfg["_jolts"]), unmeasured, framings, into, clear,
-                               head, S.slow_rate, fps, rev_of, ms)  # fmt: skip
         known = cfg.get("vetoes") or []
         aka = [{"kind": was, "t": t, "hide": True} for was, now, t in renamed if vetoed(now, t) and not vetoed(was, t)]
         if aka:  # a reviewer turned down a move under the name the repair gave it
             return plan(pieces, words, faces, fps, {**cfg, "vetoes": [*known, *aka]}, chapters=chapters, flags=flags,
-                        sentences=sentences, cut_sids=cut_sids, salience=salience, prosody=prosody)  # fmt: skip
+                        sentences=sentences, cut_sids=cut_sids, salience=salience, prosody=prosody, _compiled=_compiled, screen_moves=screen_moves)  # fmt: skip
     close_cuts = {f for m in moves if m.get("close") for f in (int(m["f0"]), int(m["f1"]))}
     opaque_cut = lambda f: hidden_cut(opaque, f)  # noqa: E731
-    # Check the final camera path, including review edits. Cards show the unscaled source.
-    total = max([frames, *(g.f1 for g in segments(moves))])
-    sc, cx, cy = sample(segments(moves), total)
-    clean = set()
-    shown_as_screen = {i["k"] for i in info if i["kind"] == "screen"}
-    twice = {k for k in range(1, len(pieces)) if person_on_both_sides(pieces, faces, k, shown_as_screen)}
-    for k in range(1, len(pieces)):
-        f = int(pieces[k]["f0"])
-        a, b = info[k - 1]["edge1"], info[k]["edge0"]
-        if k not in twice:
-            continue
-        if info[k - 1]["kind"] != "face" or info[k]["kind"] != "face":
-            if _moved(info, k):  # the speaker shows only near the cut, on both sides of it
-                clean.add(f)
-            continue
-        if pieces[k - 1].get("rush", "main") != pieces[k].get("rush", "main"):
-            continue
-        left = zoom_box(a, sc[f - 1], cx[f - 1], cy[f - 1])
-        right = zoom_box(b, sc[f], cx[f], cy[f])
-        if not (_boxes_match(a, b) and _boxes_match(left, right)) or _moved(info, k):
-            clean.add(f)  # displaced faces, or a moved body (#695): no dissolve of any kind mixes the two
     face_cuts = {int(pieces[k]["f0"]) for k in range(1, len(pieces)) if info[k]["kind"] == info[k - 1]["kind"] == "face"}
-    clean |= close_cuts & face_cuts  # a close-up lands as a cut, however small the face is
     requested = set((cfg.get("asked_dissolve") or {}).values()) - {None}
     kept_d = []
     for d in dissolves:
@@ -773,13 +778,11 @@ def plan(
     dissolves = kept_d + _asked_dissolves(out, pieces, cfg, clean, opaque, fps, close_cuts & face_cuts, unread)
     vetoed_dissolve.update(k for key, k in (cfg.get("asked_dissolve") or {}).items() if key in out.off)
     if min_step > 0:
-        dissolves += _morph_cuts(
-            out, pieces, info, tracks, moves, dissolves, fps, frames, opaque, vetoed, vetoed_dissolve, rev_of, ms, min_step
-        )
+        dissolves += _morph_cuts(out, pieces, info, tracks, dissolves, fps, vetoed, vetoed_dissolve, rev_of, ms, choices)
     dis_at = {d["f"] for d in dissolves}
     screen_cuts = {int(pieces[k]["f0"]) for k in range(1, len(pieces)) if info[k]["kind"] == info[k - 1]["kind"] == "screen"}
     skip = dis_at | screen_cuts | clean | {int(pieces[k]["f0"]) for k in vetoed_dissolve}
-    soft = _soften(out, pieces, tracks, moves, skip, fps, frames, opaque, vetoed, rev_of, ms)
+    soft = _soften(out, pieces, tracks, moves, skip, fps, frames, opaque, vetoed, rev_of, ms, steps=steps, choices=choices)
     soft_at = {d["f"]: d["frames"] for d in soft}
     dissolves += soft
 
@@ -788,7 +791,7 @@ def plan(
     starts = {int(m["f0"]) for m in moves if m["kind"] == "punch-in"}
     for k in range(1, len(pieces)):
         i, prev, f = info[k], info[k - 1], int(pieces[k]["f0"])
-        step = abs(sc[f] - sc[f - 1]) if sc and 0 < f < len(sc) else 0.0
+        step = steps[k]
         why = None
         screen_cut = i["kind"] == "screen" and prev["kind"] == "screen"
         hidden = hidden_cut(opaque, f)
@@ -823,7 +826,7 @@ def plan(
             why = seen.get(k) or (f"clean cut: {moved}; no room for a clearly closer picture" if moved else NO_COVER)
         cut = {"f": f, "out": _round(pieces[k]["out0"]), "exempt": why, **({"screen": True} if screen_cut else {})}
         if i["kind"] == "face" and prev["kind"] == "face":
-            cut["jump_px"] = round(_face_jump(prev["edge1"], i["edge0"]), 1)
+            cut["jump_px"] = round(choices[k][0], 1)
             if _body(info, k) is not None:
                 cut["pose"] = round(float(_body(info, k)), 4)  # the measured body move that picked the treatment
             if info[k]["hands"] is not None:
@@ -926,13 +929,28 @@ def plan(
     # edit is planned once more, with the closer side of those cuts let out; every other plan stays as it is.
     tried = set(cfg.get("_jolts") or ())
     jolts: set[int] = set()
-    if any(abs(sc[f] - sc[f - 1]) > MAX_CUT_STEP + 1e-9 for p in pieces[1:] if 0 < (f := int(p["f0"])) < len(sc)):
+    if any(step > MAX_CUT_STEP + 1e-9 for step in steps):
         jolts = set(gates(out.doc())[1]["moves"]["jarring_cuts"])
         views = [v for v in cfg.get("screen_views") or [] if v[2] not in {m["piece"] for m in moves}]
         jolts = {f for f in jolts if not any(a <= f <= b for a, b, _k in views)}
     if jolts - tried:
         return plan(pieces, words, faces, fps, {**cfg, "_jolts": sorted(jolts | tried)}, chapters=chapters, flags=flags,
-                    sentences=sentences, cut_sids=cut_sids, salience=salience, prosody=prosody)  # fmt: skip
+                    sentences=sentences, cut_sids=cut_sids, salience=salience, prosody=prosody, _compiled=_compiled, screen_moves=screen_moves)  # fmt: skip
+    # Screen views are added after the independent gate. A soft cut alone does not cover a screen join.
+    if screen_moves:
+        pushed = {m["piece"] for m in moves if m["piece"] in (cfg.get("asked_view") or {})}
+        if any(m["piece"] not in pushed for m in screen_moves):
+            dissolved = {int(d["f"]) for d in dissolves if not d.get("soften")}
+            changed = set(screen_changes)
+            for cut in out.cuts:
+                if not cut.get("screen") or cut["f"] in dissolved:
+                    continue
+                if cut["f"] in changed:
+                    cut["exempt"] = None
+                    cut["coverage"] = "screen-reframe"
+                else:
+                    cut["exempt"] = cut["exempt"] or "the screen keeps the same view across this cut"
+                    cut.pop("coverage", None)
     return out
 
 
@@ -1356,7 +1374,13 @@ def _stroke_moves(st, parts, pieces, info, fps, head, idle, S_of) -> list[dict]:
     return out
 
 
-def _soften(out, pieces, tracks, moves, skip, fps, frames, opaque, vetoed, rev_of, ms) -> list[dict]:  # noqa: ANN001, PLR0913
+def _soft_side(step: float, room: int) -> int:
+    if step < SOFT_FROM - 1e-9:
+        return 0
+    return SOFT_FRAMES // 2 if room >= 3 * (SOFT_FRAMES // 2) else 1 if room >= 3 else 0
+
+
+def _soften(out, pieces, tracks, moves, skip, fps, frames, opaque, vetoed, rev_of, ms, *, steps=None, choices=None) -> list[dict]:  # noqa: ANN001, PLR0913
     """Soft cuts: a cut whose framing steps ``SOFT_FROM`` or more (a hard punch in or back out, a static cut cover)
     gets a short dissolve (``SOFT_FRAMES``, 2 beside a short piece) so the scale change mixes over a few frames instead
     of landing on one. The framing change still covers the jump cut; the dissolve only softens it, so a review veto
@@ -1366,21 +1390,22 @@ def _soften(out, pieces, tracks, moves, skip, fps, frames, opaque, vetoed, rev_o
     (measured within ``SOFT_EDGE_S`` of the join, the way ``_morph_cuts`` gates on a match) the scale change lands as a
     clean hard cut and the reason goes in ``considered``. A kept dissolve records ``pose_px`` (qa's ``moves_soft_pose``
     re-checks it)."""
-    total = max([frames, *(g.f1 for g in segments(moves))]) if moves else frames
-    if not moves or not total:
+    if not moves:
         return []
-    sc, _, _ = sample(segments(moves), total)
+    if steps is None:
+        steps = _cut_steps(pieces, moves, frames)
     have = set(skip)
     soft: list[dict] = []
     for k in range(1, len(pieces)):
         f = int(pieces[k]["f0"])
-        if f in have or not 0 < f < len(sc) or hidden_cut(opaque, f) is not None:
+        if f in have or hidden_cut(opaque, f) is not None:
             continue
-        step = abs(sc[f] - sc[f - 1])
-        if step < SOFT_FROM - 1e-9:
-            continue
-        room = min(f - int(pieces[k - 1]["f0"]), int(pieces[k]["f1"]) - f)
-        side = SOFT_FRAMES // 2 if room >= 3 * (SOFT_FRAMES // 2) else 1 if room >= 3 else 0
+        step = steps[k]
+        if choices is None:
+            room = min(f - int(pieces[k - 1]["f0"]), int(pieces[k]["f1"]) - f)
+            side = _soft_side(step, room)
+        else:
+            side = choices[k][2]
         if not side:
             continue
         gap = _join_gap(pieces, tracks, k)
@@ -1590,6 +1615,137 @@ def _slow_rate(m: dict) -> float:
     return abs(delta) * fps_of(m) / max(1, m["f1"] - m["f0"])
 
 
+def _cut_steps(pieces: list[dict], moves: list[dict], frames: int) -> list[float]:
+    curves = segments(moves)
+    sc = sample(curves, max([frames, *(g.f1 for g in curves)]))[0]
+    return [abs(sc[f] - sc[f - 1]) if 0 < (f := int(p["f0"])) < len(sc) else 0.0 for p in pieces]
+
+
+@dataclass
+class Framing:
+    """One take after editorial proposals, opaque spans and review vetoes, before the independent gates."""
+
+    pieces: list[dict]
+    info: list[dict]
+    moves: list[dict]
+    fps: float
+    frames: int
+    opaque: list
+    head: float
+    minimum: float
+    rate: float
+    clear: float
+    twice: set[int]
+    framings: list
+    cfg: dict
+    screens: list[dict] = field(default_factory=list)
+
+    def supported(self) -> bool:
+        return (
+            len(self.pieces) <= 10000
+            and self.frames <= 20000000
+            and len(self.moves) <= 100000
+            and len(self.screens) <= 100000
+            and (
+                len(self.moves)
+                + len(self.screens)
+                + len(self.pieces)
+                + len(self.opaque)
+                + sum(len(m.get("path") or ()) for m in self.moves)
+            )
+            * len(self.pieces)
+            <= 100000000
+            and all(p["f1"] > p["f0"] and float(p["out1"]) - float(p["out0"]) > 1e-9 for p in self.pieces)
+        )
+
+    def repairs(self, moves: list[dict]) -> tuple[set[int], dict]:
+        active = {m["piece"] for m in moves}
+        views = [v for v in self.cfg.get("screen_views") or [] if v[2] not in active]
+        skip = {int(p["f0"]) for p in self.pieces if any(a <= int(p["f0"]) <= b for a, b, _ in views)}
+        view = self.cfg.get("asked_view") or {}
+        into = {k: float(view[k][0]) if k in view else 1.0 for k in (self.cfg.get("asked_push") or {}).values()}
+        return skip, into
+
+    def shown(self, moves: list[dict]) -> list[dict]:
+        if not self.screens:
+            return moves
+        pushed = {m["piece"] for m in moves if m["piece"] in (self.cfg.get("asked_view") or {})}
+        shown = moves + [m for m in self.screens if m["piece"] not in pushed]
+        return sorted(shown, key=lambda m: (int(m["f0"]), int(m["f1"]), str(m["kind"])))
+
+    def solve(self) -> tuple:
+        from ..review_pack import ms, rev_of
+
+        out = Plan("", {}, self.fps, self.frames)
+        moves = [dict(m) for m in self.moves]
+        if self.minimum > 0:
+            moves = _no_small_steps(
+                out,
+                self.pieces,
+                self.info,
+                moves,
+                self.fps,
+                self.frames,
+                self.opaque,
+                self.head,
+                rev_of,
+                ms,
+                self.minimum,
+                self.rate,
+            )
+        unclear = _unclear(self.pieces, moves, self.frames, self.opaque, self.clear) if any(m.get("close") for m in moves) else {}
+        renamed = []
+        if self.cfg.get("_jolts"):
+            skip, into = self.repairs(moves)
+            moves, renamed = _calm(
+                self.pieces,
+                self.info,
+                moves,
+                self.frames,
+                self.opaque,
+                set(self.cfg["_jolts"]),
+                skip,
+                self.framings,
+                into,
+                self.clear,
+                self.head,
+                self.rate,
+                self.fps,
+                rev_of,
+                ms,
+            )
+        curves = segments(moves)
+        sc, cx, cy = sample(curves, max([self.frames, *(g.f1 for g in curves)]))
+        close_cuts = {f for m in moves if m.get("close") for f in (m["f0"], m["f1"])}
+        clean, screen = [], []
+        choices = [(0.0, 0, 0)]
+        screen_steps = _cut_steps(self.pieces, self.shown(moves), self.frames) if self.screens else []
+        steps = [0.0]
+        for k in range(1, len(self.pieces)):
+            f = int(self.pieces[k]["f0"])
+            steps.append(abs(sc[f] - sc[f - 1]) if 0 < f < len(sc) else 0.0)
+            prev, cur = self.info[k - 1], self.info[k]
+            face = prev["kind"] == cur["kind"] == "face"
+            hidden = hidden_cut(self.opaque, f) is not None
+            room = min(f - int(self.pieces[k - 1]["f0"]), int(self.pieces[k]["f1"]) - f)
+            delta = _face_jump(prev["edge1"], cur["edge0"]) if face else 0.0
+            morph = 0
+            if face and not hidden and steps[k] < self.minimum - 1e-9 and (delta >= SEE_PX or cur.get("after")):
+                morph = min(MORPH_FRAMES // 2, room // 3) if room >= 6 else -1
+            choices.append((delta, morph, 0 if hidden else _soft_side(steps[k], room)))
+            if screen_steps and prev["kind"] == cur["kind"] == "screen" and screen_steps[k] >= MIN_STEP - 1e-9:
+                screen.append(f)
+            if (face and f in close_cuts) or (k in self.twice and _moved(self.info, k)):
+                clean.append(f)
+            elif k in self.twice and face:
+                a, b = prev["edge1"], cur["edge0"]
+                left = zoom_box(a, sc[f - 1], cx[f - 1], cy[f - 1])
+                right = zoom_box(b, sc[f], cx[f], cy[f])
+                if not (_boxes_match(a, b) and _boxes_match(left, right)):
+                    clean.append(f)
+        return moves, out.considered, unclear, renamed, steps, clean, choices, screen
+
+
 def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of, ms, min_step, rate) -> list[dict]:  # noqa: ANN001, PLR0913
     """No framing step too small to read as deliberate (#195): an instant scale change at a face cut under
     ``min_step`` (``moves.min_cut_step``; the 4-6% hard punches, a push-in's reset to wide) reads as an accident, not a new shot. Such a
@@ -1610,9 +1766,11 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
         f = int(pieces[k]["f0"])
         hidden = hidden_cut(opaque, f) is not None  # a punch held past the B-roll still steps where the speaker returns
         for _ in range(3):  # leaving a hold out can expose the step of what lies under it
-            total = max([frames, f + 1, *(g.f1 for g in segments(moves))])
-            sc, cx, cy = sample(segments(moves), total)
-            step = abs(sc[f] - sc[f - 1])
+            # Only these three frames matter to the cut. Later edits may change them on the next pass.
+            curves = segments(moves)
+            left, x, y = transform_at(curves, f - 1)
+            right, rx, ry = transform_at(curves, f)
+            step = abs(right - left)
             if step < 1e-4 or step >= min_step - 1e-9:
                 break
             at = [m for m in moves if int(m["f0"]) == f]
@@ -1636,20 +1794,20 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
                 rest = round(TURN_HOLD_S * grid)
                 end = start - rest if nxt else start
                 length = math.ceil(max(MIN_GLIDE_S, step / rate) * grid - 1e-9)
-                centre = (cx[f - 1], cy[f - 1])
-                kind = "pull-out" if sc[f - 1] > sc[f] else "push-in"
+                centre = (x, y)
+                kind = "pull-out" if left > right else "push-in"
                 if f + length <= end:
-                    gap = _move(kind, k, p, f, f + length, sc[f - 1], sc[f], centre, (cx[f], cy[f]),
+                    gap = _move(kind, k, p, f, f + length, left, right, centre, (rx, ry),
                                 "ease-out", f"slow {kind} back to the piece's framing ({why})", FLOW_SCORE, head)  # fmt: skip
                 if not gap or not smoothness(gap)[0] or _slow_rate(gap) > rate + 1e-9:
                     # A rushed glide would recreate the step. Carry the framing into the next move.
                     move = nxt
-                    incoming = sc[f - 1] - sc[f - 2] if f > 1 else 0.0
-                    if move and incoming * (move["scale1"] - sc[f - 1]) < 0:
+                    incoming = left - transform_at(curves, f - 2)[0] if f > 1 else 0.0
+                    if move and incoming * (move["scale1"] - left) < 0:
                         start = max(start, f + rest)
                         if start >= move["f1"]:
                             break
-                    gap = _move(move["kind"] if move else kind, k, p, f, start, sc[f - 1], sc[f - 1], centre, centre,
+                    gap = _move(move["kind"] if move else kind, k, p, f, start, left, left, centre, centre,
                                 "hold", f"hold the framing before the cut ({why})", FLOW_SCORE, head)  # fmt: skip
             if move:
                 m = move.copy()
@@ -1658,7 +1816,7 @@ def _no_small_steps(out, pieces, info, moves, fps, frames, opaque, head, rev_of,
                 if gap:
                     # Keep the original review anchor when the rest delays the zoom.
                     m["f0"], m["out0"] = gap["f1"], gap["out1"]
-                m["scale0"], m["centre"] = _round(sc[f - 1]), [[_round(cx[f - 1]), _round(cy[f - 1])], m["centre"][1]]
+                m["scale0"], m["centre"] = _round(left), [[_round(x), _round(y)], m["centre"][1]]
                 if abs(m["scale1"] - m["scale0"]) > 1e-9:
                     m["kind"] = "push-in" if m["scale1"] > m["scale0"] else "pull-out"
                 m["upscale"] = _round(max(m["scale0"], m["scale1"]) / head)
@@ -1813,9 +1971,7 @@ def _between(m: dict, scales: list[float], centres: list, head: float) -> dict:
     return got
 
 
-def _morph_cuts(
-    out, pieces, info, tracks, moves, dissolves, fps, frames, opaque, vetoed, vetoed_dissolve, rev_of, ms, min_step
-) -> list[dict]:  # noqa: ANN001, PLR0913
+def _morph_cuts(out, pieces, info, tracks, dissolves, fps, vetoed, vetoed_dissolve, rev_of, ms, choices) -> list[dict]:  # noqa: ANN001, PLR0913
     """Morph cuts (#195): a same-angle cut where the face visibly jumps (at least ``SEE_PX``, or a retake / filler /
     false start was cut there) and nothing else covers it (no B-roll or card hides it, no dissolve already, the framing
     does not change by ``DELIBERATE_STEP``: a chapter start or a clean cut kept to avoid mixing displaced faces
@@ -1823,19 +1979,12 @@ def _morph_cuts(
     jump. A jump over ``MORPH_MAX_PX`` (a crossfade would show two faces) or a minute already holding ``MORPH_PER_MIN``
     morph cuts leaves the cut clean, with the reason in ``considered`` (#426). No frame is added or lost and the audio is untouched; a piece too short for it gets a shorter one (at least 4
     frames) or none. A review veto removes it like any dissolve."""
-    total = max([frames, *(g.f1 for g in segments(moves))]) if moves else frames
-    sc = sample(segments(moves), total)[0] if moves and total else [1.0] * max(1, total)
     have = {int(d["f"]) for d in dissolves}
     got: list[dict] = []
     for k in range(1, len(pieces)):
-        i, prev = info[k], info[k - 1]
         f = int(pieces[k]["f0"])
-        if i["kind"] != "face" or prev["kind"] != "face" or f in have or hidden_cut(opaque, f) is not None:
-            continue
-        if k in vetoed_dissolve or (0 < f < len(sc) and abs(sc[f] - sc[f - 1]) >= min_step - 1e-9):
-            continue
-        delta = _face_jump(prev["edge1"], i["edge0"])
-        if delta < SEE_PX and not i["after"]:
+        delta, side, _ = choices[k]
+        if not side or f in have or k in vetoed_dissolve:
             continue
         gap = _join_gap(pieces, tracks, k)  # the largest move of any face-box edge, as the soft cuts measure it
         if why := _moved(info, k):
@@ -1849,8 +1998,6 @@ def _morph_cuts(
             )  # fmt: skip
             out.considered.append(_skip(pieces[k], "dissolve", f"no morph cut: {why}; the cut stays clean"))
             continue
-        room = min(f - int(pieces[k - 1]["f0"]), int(pieces[k]["f1"]) - f)
-        side = min(MORPH_FRAMES // 2, room // 3)
         if side < 2:
             continue
         o_now = float(pieces[k]["out0"])

@@ -20,7 +20,7 @@ from itertools import groupby
 
 import numpy as np
 
-from .exposure import _crop, _luma, apply_lut, clip_table, filter_for, headroom
+from .exposure import _crop, _luma, apply_lut, brightest, clip_table, filter_for, headroom
 from .holds import split
 from .media import fps_rational
 from .timeline import Piece
@@ -60,7 +60,7 @@ def _subject(y: np.ndarray, box: list) -> tuple[float, float, float]:
     return 0.8 * f + 0.2 * s, f, s
 
 
-def _measure(rgb: np.ndarray, y: np.ndarray, box: list | None) -> list[float]:
+def _measure(rgb: np.ndarray, y: np.ndarray, box: list | None, stats: np.ndarray | None = None) -> list[float]:
     w = y.shape[1]
     # Side strips keep head movement out of the background measurement.
     sides = np.r_[: max(1, w // 5), w - max(1, w // 5) : w]
@@ -73,8 +73,8 @@ def _measure(rgb: np.ndarray, y: np.ndarray, box: list | None) -> list[float]:
         float(np.median((rgb[:, sides, channel] - bg)[valid])) * factor if valid.any() else 0
         for channel, factor in ((2, 0.473), (0, 0.558))
     )
-    spread = 16 + 219 * np.percentile(rgb.max(axis=2), SPREAD) / 255
-    light = (subject, b, u, v, float((y >= 253).mean()), f, s, headroom(rgb, y, box, _table()), *spread)
+    clipped, room, *spread = _light_stats(rgb, y, box) if stats is None else stats
+    light = (subject, b, u, v, clipped, f, s, room, *spread)
     return [round(float(value), 3) for value in light]
 
 
@@ -150,17 +150,40 @@ def _still(features: np.ndarray, ids: list[int]) -> list[int]:
     return [names.get(setup, 0) for setup in ids]
 
 
-def samples(frames: Iterable[np.ndarray], faces: list[dict], fps: float, offset: float) -> list[list[float]]:
+def _light_stats(rgb: np.ndarray, y: np.ndarray, box: list | None) -> tuple:
+    peak = brightest(rgb)
+    spread = 16 + 219 * np.percentile(peak, SPREAD) / 255
+    return float((y >= 253).mean()), headroom(rgb, y, box, _table(), peak=peak), *spread
+
+
+def _light_python(batch: list[np.ndarray], boxes: list) -> tuple[np.ndarray, np.ndarray]:
+    luma = np.stack([_luma(frame) for frame in batch])
+    stats = [_light_stats(frame, y, box) for frame, y, box in zip(batch, luma, boxes, strict=True)]
+    return luma, np.asarray(stats)
+
+
+def _light_frames(frames: Iterable[np.ndarray], boxes: dict, compiled: bool):
+    if compiled:
+        from .native.recording import light_batches
+
+        yield from light_batches(frames, boxes)
+    else:
+        for frame in frames:
+            yield frame, _luma(frame), None
+
+
+def samples(
+    frames: Iterable[np.ndarray], faces: list[dict], fps: float, offset: float, *, compiled: bool = False
+) -> list[list[float]]:
     """Append a take-local setup number (zero for uncertain or moving views)."""
     boxes = {round((r["t"] + offset) * fps): r["box"] for r in faces if r.get("box")}
     features, out = [], []
     # Only missing detections need a second look. Bound RAM even for long gaps
     # and one-shot proxy iterators, retaining just the luma plane for those frames.
     with tempfile.SpooledTemporaryFile(max_size=8 << 20) as missing:
-        for i, frame in enumerate(frames):
-            y = _luma(frame)
+        for i, (frame, y, stats) in enumerate(_light_frames(frames, boxes, compiled)):
             features.append(_structure(y))
-            out.append([round(i / fps - offset, 5), *_measure(frame, y, boxes.get(i))])
+            out.append([round(i / fps - offset, 5), *_measure(frame, y, boxes.get(i), stats)])
             if boxes and i not in boxes:
                 np.save(missing, y)
         ids = _setups(np.asarray(features), fps)

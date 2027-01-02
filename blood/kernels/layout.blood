@@ -4,6 +4,7 @@ namespace rushes_kernels.layout
 /// NumPy scalar ** in _gap_cost and the hold cost uses the system pow. Even x ** 2 can differ from x * x.
 pub extern service Math {
     fn power(x: f64, exponent: f64) -> f64 = "pow"
+    fn cosine(x: f64) -> f64 = "cos"
 }
 
 @derive(Copy)

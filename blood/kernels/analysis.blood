@@ -1,0 +1,170 @@
+/// Whole-role decisions following picture measurements.
+namespace rushes_kernels.analysis
+
+fn agree(a: [f64], b: [f64]) -> bool fails { std.json.Bad } {
+    let x = (a[0] + a[2] / 2.0) - (b[0] + b[2] / 2.0)
+    let y = (a[1] + a[3] / 2.0) - (b[1] + b[3] / 2.0)
+    let gate = 0.5 * std.num.max(std.num.max(a[2], a[3]), std.num.max(b[2], b[3]))
+    let dist = std.f64.sqrt(x * x + y * y)
+    // A BLAS dot can contract one multiply and add. Do not settle a two-axis borderline case here.
+    if x != 0.0 && y != 0.0 && std.f64.abs(dist - gate) <= 1.0e-14 { fail rushes_kernels.words.bad() }
+    dist <= gate
+}
+
+fn track(mut out: std.bytes.Bytes, data: [f64], cuts: [u64], k: u64) fails { std.json.Bad } {
+    let n = data.len() / 7
+    let lo: u64 = 0
+    let c: u64 = 0
+    for i in 0..n {
+        if i > 0 { out.push_byte(',') }
+        while c < cuts.len() && cuts[c] <= i {
+            lo = cuts[c]
+            c += 1
+        }
+        let hi = if c < cuts.len() { std.num.min(n, cuts[c]) } else { n }
+        let a = std.num.max(lo, i.saturating_sub(k))
+        let b = std.num.min(hi, i + k + 1)
+        let hits: Vec<u64> = []
+        for j in a..b { if data[7 * j + 2] >= 0.0 { hits.push(j) } }
+        if 2 * hits.len() <= b - a {
+            out.push_str("null")
+            continue
+        }
+        let best: u64 = 0
+        let votes: u64 = 0
+        let gap = n
+        for j in hits {
+            let support: u64 = 0
+            for h in hits {
+                if agree(data[j * 7..j * 7 + 4], data[h * 7..h * 7 + 4])? { support += 1 }
+            }
+            let d = std.num.max(i, j) - std.num.min(i, j)
+            if support > votes || (support == votes && d < gap) {
+                votes = support
+                gap = d
+                best = j
+            }
+        }
+        let keep: Vec<u64> = []
+        for j in hits {
+            if agree(data[best * 7..best * 7 + 4], data[j * 7..j * 7 + 4])? { keep.push(j) }
+        }
+        out.push_byte('[')
+        for col in 0..7 {
+            if col > 0 { out.push_byte(',') }
+            let vals: Vec<f64> = []
+            for j in keep {
+                let v = data[7 * j + col]
+                if col < 5 || v != 2.0 { vals.push(v) }
+            }
+            if vals.is_empty() { out.push_str("null") }
+            else { rushes_kernels.text.number(mut out, rushes_kernels.statistics.median(mut vals)) }
+        }
+        out.push_byte(']')
+    }
+}
+
+pub fn role(json: [u8], samples: [f64]) -> std.bytes.Bytes fails { std.json.Bad } {
+    if json.len() > 16777216 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.new(json) }
+    r.p.enter_array()?
+    let fps = r.number()?
+    let k = r.count()?
+    let n = r.count()?
+    if n > samples.len() || n > 1000000 || (samples.len() - n) % 7 != 0 || fps < 0.1 || fps > 120.0 || k > 60
+        || (samples.len() - n) / 7 * (k * 2 + 1) * (k * 2 + 1) > 100000000 { fail rushes_kernels.words.bad() }
+    for x in samples { if !std.f64.is_finite(x) || std.f64.abs(x) > 2.0 { fail rushes_kernels.words.bad() } }
+    let joined = Vec.filled(n + 1, false)
+    r.array()?
+    while r.next()? {
+        let j = r.p.read_u64()?
+        if j == 0 || j >= n { fail rushes_kernels.words.bad() }
+        joined[j] = true
+    }
+    r.end()?
+    if !r.p.at_end() { fail rushes_kernels.words.bad() }
+    let out = std.bytes.Bytes.with_capacity(128 + samples.len() * 12)
+    out.push_str("[[")
+    let cuts: Vec<u64> = []
+    for i in 1..n {
+        if !joined[i] {
+            if samples[i] < 0.08 || joined[i - 1] || joined[i + 1] { continue }
+            let context: Vec<f64> = []
+            for j in std.num.max(1u64, i.saturating_sub(5))..std.num.min(n, i + 6) {
+                if i != j { context.push(samples[j]) }
+            }
+            if !context.is_empty() && samples[i] < 3.0 * rushes_kernels.statistics.median(mut context) { continue }
+        }
+        if !cuts.is_empty() { out.push_byte(',') }
+        cuts.push(i)
+        out.push_u64(i)
+    }
+    out.push_str("],[")
+    let i: u64 = 0
+    let second: u64 = 0
+    while i < n {
+        if second > 0 { out.push_byte(',') }
+        let start = i
+        let sum = 0.0
+        while i < n && (i.to_f64() / fps).to_u64() == second {
+            sum += samples[i]
+            i += 1
+        }
+        rushes_kernels.text.number(mut out, sum / std.num.max(1u64, i - start).to_f64())
+        second += 1
+    }
+    out.push_str("],[")
+    track(mut out, samples[n..samples.len()], cuts, k)?
+    out.push_str("]]")
+    out
+}
+
+/// The two FFT-filtered, normalized streams per window. First maximum wins even for silence.
+pub fn lags(json: [u8], samples: [f64]) -> std.bytes.Bytes fails { std.json.Bad } {
+    if json.len() > 1048576 || samples.len() > 2000000 { fail rushes_kernels.words.bad() }
+    for x in samples { if !std.f64.is_finite(x) || std.f64.abs(x) > 10000.0 { fail rushes_kernels.words.bad() } }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.new(json) }
+    r.p.enter_array()?
+    let radius = r.count()?
+    if radius == 0 || radius > 120 || radius * samples.len() > 50000000 { fail rushes_kernels.words.bad() }
+    let out = std.bytes.Bytes.with_capacity(128)
+    out.push_byte('[')
+    let start: u64 = 0
+    while r.next()? {
+        let n = r.p.read_u64()?
+        if n > 8192 || (n > 0 && n < 3 * radius) || start + 2 * n > samples.len() { fail rushes_kernels.words.bad() }
+        if out.len() > 1 { out.push_byte(',') }
+        if n == 0 {
+            out.push_str("[0,0.0,0.0]")
+            continue
+        }
+        let products = Vec.filled(n, 0.0f64)
+        let scores: Vec<f64> = []
+        let best: u64 = 0
+        let peak = -std.f64.INFINITY
+        for j in 0..2 * radius + 1 {
+            let a = j.saturating_sub(radius)
+            let b = radius.saturating_sub(j)
+            let count = n - a - b
+            for i in 0..count { products[i] = samples[start + a + i] * samples[start + n + b + i] }
+            let score = rushes_kernels.statistics.total(products.view_of()[0..count]) / count.to_f64()
+            scores.push(std.f64.abs(score))
+            if score > peak {
+                peak = score
+                best = j
+            }
+        }
+        let med = rushes_kernels.statistics.median(mut scores) + 1.0e-9
+        out.push_byte('[')
+        out.push_i64(best.to_i64() - radius.to_i64())
+        out.push_byte(',')
+        rushes_kernels.text.number(mut out, peak)
+        out.push_byte(',')
+        rushes_kernels.text.number(mut out, peak / med)
+        out.push_byte(']')
+        start += 2 * n
+    }
+    if start != samples.len() || !r.p.at_end() { fail rushes_kernels.words.bad() }
+    out.push_byte(']')
+    out
+}

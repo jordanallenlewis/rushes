@@ -20,7 +20,7 @@ Every change is built and compared with Python on all three.
 blood/build.sh        # checks, tests, builds the library and prints its path
 export RUSHES_NATIVE_LIB="$PWD/blood/dist/librushes_kernels.so"
 export RUSHES_NATIVE=auto
-uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py tests/test_native_edl.py
+uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py tests/test_native_edl.py tests/test_native_camera.py tests/test_native_recording.py
 ```
 
 On Windows, run the script in Git Bash, with the Visual Studio Build Tools and the Windows SDK installed. The library is
@@ -237,6 +237,19 @@ Blood checks the measurement window and returns source spans, sentence positions
 reasons. Python builds the records, checks the proposal and retries a rejected cut. Reordered scripts, storyboards
 and other languages use Python. A changed measurement window, more than 30,000 words, 2,048 trims, four million
 levels or 16 MiB of JSON gives no proposal. Interface 23.
+
+### Recording analysis and camera plans
+
+Interface 24 takes one lag search per recording and one track and activity decision per role.
+The grey damage scan and RGB light measurements take decoded arrays. Python handles
+models, exact frame clocks, checks and curve fitting.
+See [recording checks](recording.md) for the measurements and limits.
+
+The moves stage sends the proposed curves, face boxes, screen views and cuts together.
+Blood returns changes to the framing and the choices at each cut. Python checks the result
+and supplies any cuts that need repair on the next pass. Automatic placement by gaze takes
+the whole presenter track in one call per variant. A still take and score-only placements
+stay in Python. See [camera checks](camera.md) for the frame comparisons and timings.
 
 ## Move a decision
 

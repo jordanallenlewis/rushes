@@ -734,21 +734,26 @@ def select_salient_region(
     xs = np.linspace(cx, max(cx, cx + cw - tw), GRID[0]).round().astype(int)
     ys = np.linspace(cy, max(cy, cy + ch - th), GRID[1]).round().astype(int)
 
+    matches = [
+        (word["box"], re.sub(r"\W+", "", str(word.get("text") or "")).casefold() in wanted)
+        for word in boxes
+        if word not in forbidden
+    ]
     best: tuple[float, int, int] | None = None
     for y in sorted(set(ys)):
         for x in sorted(set(xs)):
             score = window_sum(ii, x, y, tw, th) / max(1, tw * th)
-            inside = [w for w in boxes if w not in forbidden and contains(w["box"], [x, y, tw, th])]
+            inside = [(box, hit) for box, hit in matches if contains(box, [x, y, tw, th])]
             score += min(len(inside), 12) * 1.8
             score -= sum(contains(w["box"], [x, y, tw, th]) for w in forbidden) * 60.0
-            matched = sum(re.sub(r"\W+", "", str(w.get("text") or "")).casefold() in wanted for w in inside)
+            matched = sum(hit for _, hit in inside)
             score += matched * 18.0
             if overlay_box:
                 ox, oy, ow, oh = (float(v) for v in overlay_box)
                 sx, sy, sw, sh = x + ox * tw, y + oy * th, ow * tw, oh * th
                 covered = window_sum(ii, round(sx), round(sy), max(1, round(sw)), max(1, round(sh))) / max(1, sw * sh)
                 score -= max(0.0, covered) * 0.65
-                score -= 25.0 * sum(contains(w["box"], [sx, sy, sw, sh]) for w in inside)
+                score -= 25.0 * sum(contains(box, [sx, sy, sw, sh]) for box, _ in inside)
             key = (score, -y, -x)
             if best is None or key > (best[0], -best[2], -best[1]):
                 best = (score, x, y)
@@ -799,13 +804,14 @@ def _region_scorer(
         lift = 125 if token in wanted else 55
         sal[max(0, y - 3) : min(frame.height, y + h + 3), max(0, x - 3) : min(frame.width, x + w + 3)] += lift
     ii = integral(sal)
-    detail_ii = integral(_detail_coverage(edge)) if nested else None
+    detail = _detail_coverage(edge) if nested else None
+    detail_ii = integral(detail) if detail is not None else None
     border_maps = (edge > 40.0, np.empty((0, 0), np.int32))
-    if nested:
+    if detail is not None:
         # Broad edge coverage joins the internal marks of a card/avatar into one object. If that component has pixels
         # immediately inside and outside a crop edge, the crop is cutting the object even when the exact border falls
         # through its low-texture fill rather than a strong outline pixel.
-        components = ndi.binary_fill_holes(ndi.binary_closing(_detail_coverage(edge) > 0, iterations=2))
+        components = ndi.binary_fill_holes(ndi.binary_closing(detail > 0, iterations=2))
         border_maps = (border_maps[0], ndi.label(components)[0])
 
     n_labels = int(border_maps[1].max(initial=0)) + 1
@@ -856,9 +862,7 @@ def _select_nested_region(
     zoom: float,
     *,
     boxes: list[dict],
-    terms: Sequence[str],
-    changed: np.ndarray | None,
-    overlay_box: Sequence[float] | None,
+    scorer: tuple[np.ndarray, Callable, Callable, Callable],
     aspect: float,
 ) -> dict[str, Any]:
     """Select a tighter crop inside the first pick, with only the final shift allowed 8% beyond it."""
@@ -870,7 +874,7 @@ def _select_nested_region(
         tw = min(fw, max(8, int(np.ceil(th * aspect))))
     xs = np.linspace(fx, max(fx, fx + fw - tw), GRID[0]).round().astype(int)
     ys = np.linspace(fy, max(fy, fy + fh - th), GRID[1]).round().astype(int)
-    edge, score_region, border_share, overlay_share = _region_scorer(frame, boxes, terms, changed, overlay_box, nested=True)
+    edge, score_region, border_share, overlay_share = scorer
 
     def nested_score(region: Sequence[int]) -> float:
         x, y, w, h = (int(v) for v in region)
@@ -970,6 +974,7 @@ def select_readable_region(
     changed = kwargs.get("changed")
     overlay_box = kwargs.get("overlay_box")
     aspect = float(kwargs.get("aspect") or frame.width / max(1, frame.height))
+    scorer = None
     for evaluation in range(MAX_ZOOM_EVALUATIONS):
         if evaluation == 0:
             pick_scale = min(1.0, INITIAL_PICK_W / frame.width)
@@ -1014,16 +1019,10 @@ def select_readable_region(
             first = list(result["region"])
         else:
             assert first is not None
-            result = _select_nested_region(
-                frame,
-                first,
-                current,
-                boxes=boxes,
-                terms=terms,
-                changed=changed,
-                overlay_box=overlay_box,
-                aspect=aspect,
-            )
+            # A tighter zoom changes the rectangles, never the edges, labels or integral images.
+            if scorer is None:
+                scorer = _region_scorer(frame, boxes, terms, changed, overlay_box, nested=True)
+            result = _select_nested_region(frame, first, current, boxes=boxes, scorer=scorer, aspect=aspect)
         crop, crop_boxes = _rendered_crop(frame, result["region"], output_size, boxes)
         share, method = _content_text_height(crop, crop_boxes)
         result.update(

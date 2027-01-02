@@ -60,22 +60,37 @@ def on_grid(first: int, end: int, src_fps: float, fps: float) -> tuple[int, int]
     return near(first * q), near(end * q)
 
 
-def _features(frames: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Per frame: mean level, near black, the typical step from each row to the next, the coarse picture."""
+def _features(frames: np.ndarray, camera: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per frame: mean level, near black, and for a camera the typical step between rows."""
     n, h, w = frames.shape
     mean, black = np.zeros(n, np.float32), np.zeros(n, bool)
-    rows, view = np.zeros((n, h - 1), np.uint8), np.zeros((n, 96), np.float32)
-    ys, xs = np.linspace(0, h, 13, dtype=int), np.linspace(0, w, 9, dtype=int)
+    rows = np.empty((n, h - 1 if camera else 0), np.uint8)
     for i in range(0, n, CHUNK):
         f = np.asarray(frames[i : i + CHUNK])
         s = slice(i, i + len(f))
         mean[s] = f.mean(axis=(1, 2))
-        black[s] = (mean[s] <= BLACK_MEAN) & ((f > BLACK_PIXEL).mean(axis=(1, 2)) <= BLACK_SHARE)
-        step = np.abs(np.diff(f.astype(np.int16), axis=1)).astype(np.uint8)
-        rows[s] = np.partition(step, w // 2, axis=2)[:, :, w // 2]
+        dark = mean[s] <= BLACK_MEAN
+        if dark.any():
+            black[s][dark] = (f[dark] > BLACK_PIXEL).mean(axis=(1, 2)) <= BLACK_SHARE
+        if camera:
+            step = np.subtract(f[:, 1:], f[:, :-1], dtype=np.int16)
+            step = np.abs(step, out=step).astype(np.uint8)
+            step.partition(w // 2, axis=2)
+            rows[s] = step[:, :, w // 2]
+    return mean, black, rows
+
+
+def _views(frames: np.ndarray) -> np.ndarray:
+    """Coarse pictures are needed only if a damaged stretch might have begun."""
+    n, h, w = frames.shape
+    view = np.empty((n, 96), np.float32)
+    ys, xs = np.linspace(0, h, 13, dtype=int), np.linspace(0, w, 9, dtype=int)
+    for i in range(0, n, CHUNK):
+        f = np.asarray(frames[i : i + CHUNK])
+        s = slice(i, i + len(f))
         v = np.add.reduceat(np.add.reduceat(f.astype(np.float32), ys[:-1], axis=1), xs[:-1], axis=2)
         view[s] = (v / np.diff(ys)[:, None] / np.diff(xs)).reshape(len(f), -1)
-    return mean, black, rows, view
+    return view
 
 
 def _banded(rows: np.ndarray, ref: np.ndarray) -> np.ndarray:
@@ -109,7 +124,7 @@ def detect(frames: np.ndarray, fps: float, camera: bool = True) -> list[dict]:
     n = len(frames)
     if n < 3:
         return []
-    mean, black, rows, view = _features(frames)
+    mean, black, rows = _features(frames, camera)
     onset = black.copy()
     onset[0] = False
     onset[1:] &= ~black[:-1]
@@ -117,6 +132,9 @@ def detect(frames: np.ndarray, fps: float, camera: bool = True) -> list[dict]:
         for i in range(1, n, CHUNK):
             j = min(n, i + CHUNK)
             onset[i:j] |= _banded(rows[i:j], rows[i - 1 : j - 1])
+    if not onset.any():
+        return []
+    view = _views(frames)
     longest = max(1, round((MAX_S if camera else HOLD_S) * fps))
     found: list[dict] = []
     at = 0

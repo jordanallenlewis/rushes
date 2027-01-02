@@ -126,9 +126,16 @@ def clip_table(curve: Callable[[np.ndarray, float], np.ndarray], limit: float) -
     return table
 
 
-def headroom(rgb: np.ndarray, y: np.ndarray, box: Sequence[float] | None, table: np.ndarray) -> float:
+def brightest(rgb: np.ndarray) -> np.ndarray:
+    """Maximum of the three channels, without one reduction per pixel."""
+    return np.maximum(np.maximum(rgb[..., 0], rgb[..., 1]), rgb[..., 2])
+
+
+def headroom(
+    rgb: np.ndarray, y: np.ndarray, box: Sequence[float] | None, table: np.ndarray, *, peak: np.ndarray | None = None
+) -> float:
     """The largest lift (stops) that clips almost no new pixel of the frame (sky, walls) or of the face."""
-    room = table[np.clip(np.rint(y), 0, 255).astype(np.uint8), rgb.max(axis=2)]
+    room = table[np.clip(np.rint(y), 0, 255).astype(np.uint8), brightest(rgb) if peak is None else peak]
     areas = [(room, MAX_NEW_CLIP)]
     if box is not None:
         h, w = y.shape
