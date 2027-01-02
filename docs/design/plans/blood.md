@@ -64,15 +64,15 @@ does not change together with what it checks.
 
 - [x] How text and JSON cross: UTF-8 bytes in, a buffer from Python out, a status and the needed length
       ([blood/README.md](../../../blood/README.md#text-and-json))
-- [ ] Time and clips: `frame_pieces`, `words_in_pieces`, `to_output` and `to_take` (`timeline.py`). Written and compared, but
-      Python still answers. An edit asks for one word or one instant at a time, and a call into the library costs more than
-      that answer in Python: with `words_in_pieces` in the library, a real edit spent 1.4 s there instead of 0.2 s. They move
-      with the code that calls them
+- Time and clips (`timeline.py`) and spoken times (`clip_time.py`) stay in Python as public functions. On a real edit of
+  10 minutes, with 284 s of computing, the two modules together are 0.1 percent. An edit asks for one word or one instant at a
+  time, and a call into the library costs more than that answer in Python: all calls of `words_in_pieces` in a real edit took
+  180 ms in Python and 1,415 ms through the library. Their logic moves only inside one whole block, as it did for cards and
+  B-roll. `frame_pieces`, `words_in_pieces`, `to_output` and `to_take` stay written and compared in Blood.
 - [ ] Words to sentences: `sentences_from_words` (`stages/transcribe.py`), with the fillers it looks past, the space between
       two words and the split of an open last sentence. Written and compared, but Python still answers: with the words
       crossing as JSON, English takes 1.4 to 3.3 times as long through the library. It moves with the code that calls it
-- [ ] The other word functions: `join_words`, the rest of `timeline.py`, which reads the edit's rows, and `clip_time.py`, which
-      reads words
+- [ ] The other word function: `join_words`
 - [x] English caption grouping in one call from `stages/captions.py`, including reading time and trial splits.
       Python slices the original word list at the returned positions. International captions stay in Python.
 - [ ] Caption text and files
@@ -112,6 +112,11 @@ does not change together with what it checks.
 - [x] Resolve proposed camera paths and screen changes in one pass, with another pass if the
       independent check asks for a repair. Place the presenter by gaze across each variant.
       See [camera checks](../../../blood/camera.md).
+
+- [x] Source triggers, cue timing, logo mentions, phrase choices and face samples for cards. Spoken type
+      batches repetitions, grouping, emphasis and measured line breaks. The chapter strip stays in Python.
+- [x] Render windows, visible camera curves and camera keys on the layered cut. Resource checks and
+      filter and export text stay in Python.
 - [ ] Cut and retake planning
 - [ ] Schemas and profiles
 

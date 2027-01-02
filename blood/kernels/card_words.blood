@@ -1,0 +1,142 @@
+/// The heard runs, all requested mentions, sentence positions and gaps before speech resumes.
+/// Source triggers compare the original words. Graphics compare the tokens in playback order.
+namespace rushes_kernels.card_words
+
+priv fn tokens(mut p: std.json.Pull) -> Vec<u64> fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    let row: Vec<u64> = []
+    while p.next_elem_kind()?.is_some() {
+        if row.len() >= 100000 { fail rushes_kernels.reader.Unsupported {} }
+        row.push(p.read_u64()?)
+    }
+    row
+}
+
+priv fn mentions(mut p: std.json.Pull, ids: [u64], which: [u64], mut out: std.bytes.Bytes) fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    let work: u64 = 0
+    rushes_kernels.reader.array(mut p)?
+    let first = true
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        let want = tokens(mut p)?
+        if !first { out.push_byte(',') }
+        first = false
+        out.push_byte('[')
+        let empty = true
+        if !want.is_empty() && want.len() <= ids.len() {
+            work += ids.len() * want.len()
+            if work > 100000000 { fail rushes_kernels.reader.Unsupported {} }
+            for i in 0..=ids.len() - want.len() {
+                if ids[i] == want[0] && ids[i..i + want.len()] == want.view_of() {
+                    if !empty { out.push_byte(',') }
+                    out.push_u64(which[i])
+                    empty = false
+                }
+            }
+        }
+        if out.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+        out.push_byte(']')
+    }
+}
+
+pub fn plan(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    if json.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+    let p = std.json.Pull.with_surrogates(json, .Reject)
+    p.enter_array()?
+    let source = rushes_kernels.fields.flag(mut p)?
+    let carry = rushes_kernels.fields.flag(mut p)?
+    let logos = rushes_kernels.fields.flag(mut p)?
+    let ask = rushes_kernels.timeline.Ask { pieces: [], ends: [], words: [], share: 0.5, carry }
+    let heard: Vec<rushes_kernels.timeline.Piece> = []
+    let work: u64 = 0
+    rushes_kernels.reader.array(mut p)?
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        let piece = rushes_kernels.timeline.read_piece(mut p)?
+        ask.pieces.push(piece)
+        heard.push(rushes_kernels.timeline.heard(piece))
+        let ends: Vec<rushes_kernels.timeline.End> = []
+        rushes_kernels.reader.array(mut p)?
+        while p.next_elem_kind()?.is_some() {
+            p.enter_array()?
+            let t0 = rushes_kernels.reader.seconds(mut p)?
+            let t1 = rushes_kernels.reader.seconds(mut p)?
+            let end = rushes_kernels.reader.seconds(mut p)?
+            rushes_kernels.reader.end(mut p)?
+            ends.push(rushes_kernels.timeline.End { t0, t1, end })
+        }
+        work += 1 + ends.len()
+        ask.ends.push(ends)
+        rushes_kernels.reader.end(mut p)?
+    }
+    let parts: Vec<Vec<u64>> = []
+    rushes_kernels.reader.array(mut p)?
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        let t0 = rushes_kernels.reader.seconds(mut p)?
+        let t1 = rushes_kernels.reader.seconds(mut p)?
+        rushes_kernels.reader.array(mut p)?
+        parts.push(tokens(mut p)?)
+        rushes_kernels.reader.end(mut p)?
+        ask.words.push(rushes_kernels.timeline.Word { t0, t1, w: "" })
+        if ask.words.len() > 200000 || ask.words.len() * work > 100000000 { fail rushes_kernels.reader.Unsupported {} }
+    }
+    let .Some(rows) = rushes_kernels.timeline.landings(ask, 250000) else { fail rushes_kernels.reader.Unsupported {} }
+    let out = std.bytes.Bytes.with_capacity(rows.len() * 30 + 32)
+    out.push_str("[[")
+    for i in 0..rows.len() {
+        if i > 0 { out.push_byte(',') }
+        let w = rows[i]
+        out.push_byte('[')
+        out.push_u64(w.index)
+        out.push_byte(',')
+        rushes_kernels.text.number(mut out, w.start)
+        out.push_byte(',')
+        rushes_kernels.text.number(mut out, w.end)
+        out.push_byte(']')
+    }
+    out.push_str("],[")
+    let ids: Vec<u64> = []
+    let which: Vec<u64> = []
+    let n = if source { parts.len() } else { rows.len() }
+    for i in 0..n {
+        let index = if source { i } else { rows[i].index }
+        for id in parts[index] {
+            if ids.len() >= 1000000 { fail rushes_kernels.reader.Unsupported {} }
+            ids.push(id)
+            which.push(if logos { ids.len() - 1 } else { i })
+        }
+    }
+    mentions(mut p, ids, which, mut out)?
+    out.push_str("],[")
+    rushes_kernels.reader.array(mut p)?
+    let first = true
+    work = 0
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        work += 1 + 2 * heard.len() + rows.len()
+        if work > 100000000 { fail rushes_kernels.reader.Unsupported {} }
+        let a = rushes_kernels.timeline.placed(heard, rushes_kernels.reader.seconds(mut p)?)
+        let b = rushes_kernels.timeline.placed(heard, rushes_kernels.reader.seconds(mut p)?)
+        rushes_kernels.reader.end(mut p)?
+        if !first { out.push_byte(',') }
+        first = false
+        out.push_byte('[')
+        if a is .Some(x) { rushes_kernels.text.number(mut out, x) } else { out.push_str("null") }
+        out.push_byte(',')
+        let pause = true
+        if b is .Some(y) {
+            rushes_kernels.text.number(mut out, y)
+            for w in rows {
+                if w.start >= y - 0.000000001 {
+                    pause = w.start - y >= 0.35
+                    break
+                }
+            }
+        } else { out.push_str("null") }
+        out.push_str(if pause { ",true]" } else { ",false]" })
+    }
+    rushes_kernels.reader.end(mut p)?
+    if !p.at_end() || out.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+    out.push_str("]]")
+    out
+}

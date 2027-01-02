@@ -217,17 +217,23 @@ def cards(ctx: Ctx) -> None:
     ) or []
     sources = _sources(ctx, edit_cards)
     fps = output_fps(edl)
-    p = C.plan(
+    from ..native.cards import source_cards
+    from ..native.exact import pick
+
+    args = (
         words,
         sentences,
         from_dicts(edl["pieces"], fps),
         float(edl["runtime"]),
         fps,
         sources,
+    )
+    settings = dict(
         min_s=float(ctx.p("cards.min_s", 3.0)),
         max_s=float(ctx.p("cards.max_s", 6.0)),
         vetoes=[c for c in edit_cards if "t" in c],
     )
+    p = pick("source_cards", lambda: source_cards(*args, **settings), lambda: C.plan(*args, **settings), strict=True)
     if not p.cards:
         _events(ctx, p.considered)
         _record(ctx, "no source trigger placed a card", dropped=p.dropped)

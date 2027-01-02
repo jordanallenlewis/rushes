@@ -133,7 +133,7 @@ fn consider(words: [Token], si: u64, position: u64, i: u64, counts: Map<str, u64
             high = rushes_kernels.python.larger(high, share)
         }
         let size = j + 1 - i
-        if size < minimum || content < 2 || 2 * content < size || w.hanging || (dates > 0 && !subject) { continue }
+        if size < minimum || content < std.num.min(2u64, size) || 2 * content < size || w.hanging || (dates > 0 && !subject) { continue }
         if w.adverb && j + 1 < words.len() && words[j + 1].clause == w.clause && !words[j + 1].split { continue }
         let score = (rec.value() + high) / std.f64.sqrt(size.to_f64())
         score += 0.1 * content.to_f64() / size.to_f64()

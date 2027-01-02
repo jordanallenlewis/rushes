@@ -35,6 +35,13 @@ T = TypeVar("T")
 CARRY = sys.version_info >= (3, 12)  # from there on ``sum`` carries what each addition of floats loses
 
 
+def _positions(name: str, data: list) -> list | None:
+    """Pass a positional document and read the decisions without copying the source records."""
+    packed = json.dumps(data, allow_nan=False, ensure_ascii=False, separators=(",", ":")).encode()
+    answer = text(name, packed)
+    return None if answer is None else json.loads(answer)
+
+
 def _listed(*inputs: object) -> bool:
     """Whether Python can still read them after the library did, which an iterator does not allow."""
     return all(isinstance(x, (list, tuple)) for x in inputs)

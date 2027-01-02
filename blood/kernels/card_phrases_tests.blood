@@ -1,0 +1,6 @@
+namespace rushes_kernels.planning
+
+test "single word cards survive when no pair fits" {
+    let ask = r#"[true,["","","","","","","",""],36,[[[[["tide",4]]]]]]"#
+    assert card_phrases(ask)?.to_str()?.starts_with("[[0,0,1,")
+}

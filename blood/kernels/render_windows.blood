@@ -1,0 +1,133 @@
+/// Composite edges in frame time. Python has put the overlay rows in (z, id) order.
+namespace rushes_kernels.render_windows
+
+priv fn span(mut p: std.json.Pull) -> (u64, u64) fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    p.enter_array()?
+    let a = rushes_kernels.reader.index(mut p, 1000000000)?
+    let b = rushes_kernels.reader.index(mut p, 1000000000)?
+    rushes_kernels.reader.end(mut p)?
+    if b <= a { fail rushes_kernels.reader.Unsupported {} }
+    (a, b)
+}
+
+pub fn split(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    if json.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+    let p = std.json.Pull.new(json)
+    p.enter_array()?
+    let n = rushes_kernels.reader.index(mut p, 1000000000)?
+    let intro = rushes_kernels.reader.index(mut p, 1000000000)?
+    let end = rushes_kernels.reader.index(mut p, 1000000000)?
+    let limit = rushes_kernels.reader.index(mut p, 1000000000)?
+    if end < intro || limit == 0 { fail rushes_kernels.reader.Unsupported {} }
+    let edges: Vec<u64> = [0u64, n, std.num.min(n, intro), std.num.min(n, end)]
+    let layers: Vec<(u64, u64)> = []
+    rushes_kernels.reader.array(mut p)?
+    while p.next_elem_kind()?.is_some() {
+        let (a, b) = span(mut p)?
+        if b > n || layers.len() >= 6000 { fail rushes_kernels.reader.Unsupported {} }
+        layers.push((a, b))
+        edges.push(a)
+        edges.push(b)
+    }
+    edges.sort()
+    let cuts: Vec<u64> = []
+    rushes_kernels.reader.array(mut p)?
+    while p.next_elem_kind()?.is_some() {
+        let cut = p.read_u64()?
+        if !cuts.is_empty() && cut <= cuts[cuts.len() - 1] { fail rushes_kernels.reader.Unsupported {} }
+        cuts.push(cut)
+    }
+    rushes_kernels.reader.end(mut p)?
+    if !p.at_end() { fail rushes_kernels.reader.Unsupported {} }
+    let out = std.bytes.Bytes.with_capacity(256)
+    out.push_byte('[')
+    let j: u64 = 0
+    let work: u64 = 0
+    for i in 1..edges.len() {
+        let a = edges[i - 1]
+        let b = edges[i]
+        if a == b || (intro <= a && b <= end) { continue }
+        while j < cuts.len() && cuts[j] <= a { j += 1 }
+        while a < b {
+            let stop = if j + limit <= cuts.len() { std.num.min(cuts[j + limit - 1], b) } else { b }
+            if out.len() > 1 { out.push_byte(',') }
+            out.push_byte('[')
+            out.push_u64(a)
+            out.push_byte(',')
+            out.push_u64(stop)
+            work += 1 + layers.len()
+            if work > 100000000 || out.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+            for k in 0..layers.len() {
+                if layers[k].0 <= a && stop <= layers[k].1 {
+                    out.push_byte(',')
+                    out.push_u64(k)
+                }
+            }
+            out.push_byte(']')
+            if stop < b { j += limit }
+            a = stop
+        }
+    }
+    out.push_byte(']')
+    out
+}
+
+/// Visible stretches of each camera curve, relative to the source runs read for each window.
+/// Keep the segment end beyond the window for the final branch of the perspective expression.
+pub fn camera(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    if json.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+    let p = std.json.Pull.new(json)
+    p.enter_array()?
+    let runs: Vec<(u64, u64)> = []
+    let moves: Vec<(u64, u64)> = []
+    rushes_kernels.reader.array(mut p)?
+    while p.next_elem_kind()?.is_some() { runs.push(span(mut p)?) }
+    rushes_kernels.reader.array(mut p)?
+    while p.next_elem_kind()?.is_some() {
+        let g = span(mut p)?
+        if !moves.is_empty() && moves[moves.len() - 1].0 > g.0 { fail rushes_kernels.reader.Unsupported {} }
+        moves.push(g)
+    }
+    let out = std.bytes.Bytes.with_capacity(256)
+    out.push_byte('[')
+    let work: u64 = 0
+    rushes_kernels.reader.array(mut p)?
+    while p.next_elem_kind()?.is_some() {
+        let (lo, hi) = span(mut p)?
+        let at = lo
+        work += runs.len()
+        if work > 100000000 { fail rushes_kernels.reader.Unsupported {} }
+        for (a, b) in runs {
+            if a >= hi || b <= lo { continue }
+            let frames = std.num.min(b, hi) - std.num.max(a, lo)
+            if out.len() > 1 { out.push_byte(',') }
+            out.push_byte('[')
+            out.push_u64(at)
+            out.push_byte(',')
+            out.push_u64(frames)
+            let end = at
+            work += moves.len()
+            if work > 100000000 { fail rushes_kernels.reader.Unsupported {} }
+            for k in 0..moves.len() {
+                let (x, y) = moves[k]
+                if x >= at + frames { break }
+                if y <= end { continue }
+                out.push_byte(',')
+                out.push_u64(k)
+                out.push_byte(',')
+                out.push_u64(std.num.max(end, x) - at)
+                out.push_byte(',')
+                out.push_u64(y - at)
+                end = y
+            }
+            out.push_byte(']')
+            at += frames
+            if at > hi || out.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+        }
+        if at != hi { fail rushes_kernels.reader.Unsupported {} }
+    }
+    rushes_kernels.reader.end(mut p)?
+    if !p.at_end() { fail rushes_kernels.reader.Unsupported {} }
+    out.push_byte(']')
+    out
+}

@@ -1,0 +1,65 @@
+/// Face samples for all the graphics on the output, or for all the shots in the recording.
+/// In the latter case use the nearest observation when none lands inside, keeping the first tie.
+namespace rushes_kernels.face_windows
+
+pub fn find(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    if json.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+    let p = std.json.Pull.with_surrogates(json, .Reject)
+    p.enter_array()?
+    let shots = rushes_kernels.fields.flag(mut p)?
+    let pieces: Vec<rushes_kernels.timeline.Piece> = []
+    rushes_kernels.reader.array(mut p)?
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        pieces.push(rushes_kernels.timeline.heard(rushes_kernels.timeline.read_piece(mut p)?))
+        rushes_kernels.reader.end(mut p)?
+    }
+    let times: Vec<(u64, f64)> = []
+    let work: u64 = 0
+    let index: u64 = 0
+    rushes_kernels.reader.array(mut p)?
+    while p.next_elem_kind()?.is_some() {
+        let t = p.read_f64()?
+        work += pieces.len()
+        if !std.f64.is_finite(t) || std.f64.abs(t) > 1000000000.0 || work > 200000000 { fail rushes_kernels.reader.Unsupported {} }
+        if shots { times.push((index, t)) }
+        else if rushes_kernels.timeline.placed(pieces, t) is .Some(at) { times.push((index, at)) }
+        index += 1
+    }
+    let out = std.bytes.Bytes.with_capacity(256)
+    out.push_byte('[')
+    rushes_kernels.reader.array(mut p)?
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        let a = rushes_kernels.reader.seconds(mut p)?
+        let b = rushes_kernels.reader.seconds(mut p)?
+        rushes_kernels.reader.end(mut p)?
+        work += times.len()
+        if work > 200000000 || out.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+        if out.len() > 1 { out.push_byte(',') }
+        out.push_byte('[')
+        let empty = true
+        let gap = 1e20
+        let nearest: u64 = 0
+        let pad = if shots { 0.1 } else { 0.5 }
+        for (i, t) in times {
+            if a - pad <= t && t <= b + pad {
+                if !empty { out.push_byte(',') }
+                out.push_u64(i)
+                empty = false
+            } else if shots && empty {
+                let d = std.f64.abs(t - (a + b) / 2.0)
+                if d < gap {
+                    gap = d
+                    nearest = i
+                }
+            }
+        }
+        if shots && empty && !times.is_empty() { out.push_u64(nearest) }
+        out.push_byte(']')
+    }
+    rushes_kernels.reader.end(mut p)?
+    if !p.at_end() || out.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+    out.push_byte(']')
+    out
+}

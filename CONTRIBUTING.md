@@ -23,6 +23,10 @@ ways to help without code and where to ask questions. Then:
   footage of identifiable people without a written release.
 - **No secrets, personal paths or hostnames** in code, docs, tests or fixtures. `scripts/scrub_check.sh` runs in CI.
 - **Publishing stays safe.** Anything that uploads defaults to private and reads the privacy back.
+- **New computing code is written in Blood.** It goes into `blood/` from the start, as one whole block and not as one
+  library call per small function. Blood stays optional and off by default, and a complete Python version stays beside it
+  with equal results. This is not for models, FFmpeg, the web interface or `stages/qa.py`. If your pull request adds
+  computing code outside Blood, say why in one line. How to build and compare it: [blood/README.md](blood/README.md).
 
 ## Testing the latest main
 

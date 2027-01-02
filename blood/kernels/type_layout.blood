@@ -1,0 +1,179 @@
+/// Line breaks and clear positions for the measured groups of a take. The font and picture probes stay in Python.
+namespace rushes_kernels.type_layout
+
+pub extern service Math {
+    fn logarithm(x: f64) -> f64 = "log"
+}
+
+@derive(Copy)
+struct Word {
+    width: f64, size: f64, gap: f64, tied: bool, big: bool, quiet: bool, strong: bool, penalty: f64, comma: bool
+}
+
+@derive(Copy)
+struct Lines {
+    ends: [u64; 4] = [0; 4], wide: f64 = 0.0, high: f64 = 0.0, base: f64 = 0.0, cost: f64 = 1e100
+}
+
+@derive(Copy)
+struct Room { w: f64, h: f64, large: f64 }
+
+/// The order is itertools.combinations, fewest breaks first. Keep the running sums for the widths and gaps separate.
+priv fn evaluate(ws: [Word], ends: [u64; 4], count: u64, carry: bool, rooms: [Room], mut choices: Vec<Lines>) needs { Math } {
+    let width: f64 = 0.0
+    let down: f64 = 0.0
+    let height: f64 = 0.0
+    let first: f64 = 0.0
+    let lo: f64 = 1e100
+    let hi: f64 = 0.0
+    let penalties: [f64; 16] = [0.0; 16]
+    let terms: u64 = 0
+    let a: u64 = 0
+    for q in 0..count {
+        let b = ends[q]
+        let wide = rushes_kernels.python.Sum { carry }
+        let spaces = rushes_kernels.python.Sum { carry }
+        let size: f64 = 0.0
+        let big = b
+        for i in a..b {
+            wide.add(ws[i].width)
+            if i + 1 < b { spaces.add(ws[i].gap) }
+            if ws[i].size > size { size = ws[i].size }
+            if big == b && ws[i].big { big = i }
+        }
+        if q == 0 { first = size } else { down = down + 0.27 * height + 0.80 * size }
+        height = size
+        let w = wide.value() + spaces.value()
+        if w > width { width = w }
+        if size < 2.4 {
+            if w < lo { lo = w }
+            if w > hi { hi = w }
+        }
+        if big < b {
+            let extra = if big == a || ws[a].quiet { 0.0 } else { 0.3 }
+            penalties[terms] = 0.7 * (b - 1 - big).to_f64() + 0.45 * (big - a).saturating_sub(1).to_f64() + extra
+            terms += 1
+        }
+        if q + 1 < count {
+            penalties[terms] = ws[b - 1].penalty
+            terms += 1
+            if ws[b - 1].comma {
+                penalties[terms] = -0.25
+                terms += 1
+            }
+        }
+        if b - a == 1 && big == b && ws.len() > 2 {
+            penalties[terms] = if ws[a].strong { 0.5 } else { 0.9 }
+            terms += 1
+        }
+        a = b
+    }
+    let high = 0.76 * first + down + 0.24 * height
+    let ideal = std.f64.min(3.0, std.f64.max(1.0, std.f64.round_ties_even(ws.len().to_f64() / 2.6)))
+    for i in 0..rooms.len() {
+        let r = rooms[i]
+        let base = std.f64.min(r.large, std.f64.min(r.w / width, r.h / high))
+        let cost = -3.2 * Math.logarithm(base / r.large)
+        if hi > lo { cost += 0.5 * (hi - lo) / std.f64.max(width, 0.000001) }
+        cost += 0.12 * std.f64.abs(count.to_f64() - ideal)
+        for j in 0..terms { cost += penalties[j] }
+        if cost < choices[i].cost - 0.000000001 {
+            choices[i] = Lines { ends, wide: width, high, base, cost }
+        }
+    }
+}
+
+priv fn search(ws: [Word], carry: bool, rooms: [Room]) -> Vec<Lines> needs { Math } {
+    let choices = Vec.filled(rooms.len(), Lines {})
+    let n = ws.len()
+    for k in 0..n {
+        if k == 4 { break }
+        let ends: [u64; 4] = [0; 4]
+        ends[k] = n
+        let depth: u64 = 0
+        while true {
+            if depth == k {
+                evaluate(ws, ends, k + 1, carry, rooms, mut choices)
+            } else {
+                ends[depth] += 1
+                if ends[depth] < n {
+                    if ws[ends[depth] - 1].tied { continue }
+                    depth += 1
+                    if depth < k { ends[depth] = ends[depth - 1] }
+                    continue
+                }
+            }
+            if depth == 0 { break }
+            depth -= 1
+        }
+    }
+    choices
+}
+
+pub fn layouts(json: [u8]) -> std.bytes.Bytes needs { Math } fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    if json.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+    let p = std.json.Pull.new(json)
+    p.enter_array()?
+    let carry = rushes_kernels.fields.flag(mut p)?
+    let out = std.bytes.Bytes.with_capacity(256)
+    out.push_byte('[')
+    let work: u64 = 0
+    rushes_kernels.reader.array(mut p)?
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        let ws: Vec<Word> = []
+        rushes_kernels.reader.array(mut p)?
+        while p.next_elem_kind()?.is_some() {
+            p.enter_array()?
+            let width = rushes_kernels.reader.seconds(mut p)?
+            let size = rushes_kernels.reader.seconds(mut p)?
+            let gap = rushes_kernels.reader.seconds(mut p)?
+            let tied = rushes_kernels.fields.flag(mut p)?
+            let penalty = rushes_kernels.reader.seconds(mut p)?
+            let comma = rushes_kernels.fields.flag(mut p)?
+            rushes_kernels.reader.end(mut p)?
+            if width < 1e-10 || size <= 0.0 || gap < 0.0 || ws.len() >= 16 { fail rushes_kernels.reader.Unsupported {} }
+            ws.push(Word { width, size, gap, tied, big: size == 2.4, quiet: size == 0.86, strong: size == 1.18, penalty, comma })
+        }
+        if ws.is_empty() { fail rushes_kernels.reader.Unsupported {} }
+        let rooms: Vec<Room> = []
+        rushes_kernels.reader.array(mut p)?
+        while p.next_elem_kind()?.is_some() {
+            p.enter_array()?
+            let w = rushes_kernels.reader.seconds(mut p)?
+            let h = rushes_kernels.reader.seconds(mut p)?
+            let large = rushes_kernels.reader.seconds(mut p)?
+            rushes_kernels.reader.end(mut p)?
+            if w < 1e-8 || h < 1e-8 || large < 1e-8 || rooms.len() >= 12 { fail rushes_kernels.reader.Unsupported {} }
+            rooms.push(Room { w, h, large })
+        }
+        rushes_kernels.reader.end(mut p)?
+        let n = ws.len()
+        work += n * n * n * (1 + rooms.len())
+        if work > 100000000 || out.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+        let best = search(ws, carry, rooms)
+        if out.len() > 1 { out.push_byte(',') }
+        out.push_byte('[')
+        for i in 0..best.len() {
+            let l = best[i]
+            if i > 0 { out.push_byte(',') }
+            out.push_byte('[')
+            rushes_kernels.text.number(mut out, l.base)
+            out.push_byte(',')
+            rushes_kernels.text.number(mut out, l.wide)
+            out.push_byte(',')
+            rushes_kernels.text.number(mut out, l.high)
+            for j in 0..4 {
+                if l.ends[j] == 0 { break }
+                out.push_byte(',')
+                out.push_u64(l.ends[j])
+            }
+            out.push_byte(']')
+        }
+        out.push_byte(']')
+    }
+    rushes_kernels.reader.end(mut p)?
+    if !p.at_end() { fail rushes_kernels.reader.Unsupported {} }
+    out.push_byte(']')
+    out
+}

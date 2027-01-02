@@ -1,0 +1,11 @@
+namespace rushes_kernels.type_words
+
+test "restart after removing a repeated pair" {
+    let got = plan("[0,0,[[[8,4],[8,4],[2,0],[8,4],[2,0]]]]")?
+    assert got.to_str()? == "[[3,4]]"
+}
+
+test "a long pause can separate groups" {
+    let got = plan("[10,5.5,[[[0,1,0],[12,13,0]]],[[[4,0,0.1,0],[3,8,0.1,0]]]]")?
+    assert got.to_str()? == "[[1,2],[0.59,0.0]]"
+}

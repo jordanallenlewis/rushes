@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 24 }
+pub fn c_abi() -> u32 { 25 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -627,5 +627,69 @@ pub fn c_presenter_corners(json: [u8], mut out: [u8], mut need: u64, samples: [f
 @export("rushes_camera_path")
 pub fn c_camera_path(json: [u8], mut out: [u8], mut need: u64) -> i32 needs { rushes_kernels.layout.Math } {
     let got = rushes_kernels.camera.plan(json) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_face_windows")
+pub fn c_face_windows(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.face_windows.find(json) catch {
+        std.json.Bad { .. } | rushes_kernels.reader.Unsupported {} => return rushes_kernels.text.PYTHON
+    }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_type_layout")
+pub fn c_type_layout(json: [u8], mut out: [u8], mut need: u64) -> i32 needs { rushes_kernels.type_layout.Math } {
+    let got = rushes_kernels.type_layout.layouts(json) catch {
+        std.json.Bad { .. } | rushes_kernels.reader.Unsupported {} => return rushes_kernels.text.PYTHON
+    }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_card_words")
+pub fn c_card_words(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.card_words.plan(json) catch {
+        std.json.Bad { .. } | rushes_kernels.reader.Unsupported {} => return rushes_kernels.text.PYTHON
+    }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_type_words")
+pub fn c_type_words(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.type_words.plan(json) catch {
+        std.json.Bad { .. } | rushes_kernels.reader.Unsupported {} => return rushes_kernels.text.PYTHON
+    }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_card_phrases")
+pub fn c_card_phrases(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.planning.card_phrases(json) catch {
+        std.json.Bad { .. } | rushes_kernels.reader.Unsupported {} => return rushes_kernels.text.PYTHON
+    }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_nle_keys")
+pub fn c_nle_keys(json: [u8], mut out: [u8], mut need: u64) -> i32 needs { rushes_kernels.nle.Trig, rushes_kernels.layout.Math } {
+    let got = rushes_kernels.nle.keys(json) catch {
+        std.json.Bad { .. } | rushes_kernels.reader.Unsupported {} => return rushes_kernels.text.PYTHON
+    }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_render_windows")
+pub fn c_render_windows(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.render_windows.split(json) catch {
+        std.json.Bad { .. } | rushes_kernels.reader.Unsupported {} => return rushes_kernels.text.PYTHON
+    }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_camera_runs")
+pub fn c_camera_runs(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.render_windows.camera(json) catch {
+        std.json.Bad { .. } | rushes_kernels.reader.Unsupported {} => return rushes_kernels.text.PYTHON
+    }
     rushes_kernels.text.hand_over(got, mut out, mut need)
 }

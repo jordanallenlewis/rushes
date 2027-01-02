@@ -14,14 +14,8 @@ priv fn pieces(mut p: std.json.Pull, mut ask: Ask) fails { std.json.Bad, rushes_
     rushes_kernels.reader.array(mut p)?
     while p.next_elem_kind()?.is_some() {
         p.enter_array()?
-        let v: [f64; 6] = [0.0; 6]
-        for k in 0..6 { v[k] = rushes_kernels.reader.seconds(mut p)? }
-        rushes_kernels.reader.field(mut p)?
-        let copy = p.read_bool()?
+        let piece = rushes_kernels.timeline.read_piece(mut p)?
         rushes_kernels.reader.end(mut p)?
-        let piece = rushes_kernels.timeline.Piece {
-            src0: v[0], src1: v[1], out0: v[2], out1: v[3], sound0: v[4], sound1: v[5], copy,
-        }
         ask.pieces.push(rushes_kernels.timeline.heard(piece))
     }
 }

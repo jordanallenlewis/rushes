@@ -3,7 +3,7 @@
 Parts of Rushes written in [Blood](https://github.com/anomalyco/blood), built as a C library that Python loads: array
 maths and whole decisions: the automatic layout, the earned-value sections, the automatic Shorts windows, speech trims
 and the grouping of English captions. The smaller time and word functions are written and compared, but no step calls
-those yet.
+those: one call per word costs more than Python's answer.
 Python keeps its own version of everything here, and is what runs unless you ask for the library. The decision is in
 [ADR 0029](../docs/design/adr/0029-blood-behind-a-switch.md), the order of work in
 [the plan](../docs/design/plans/blood.md).
@@ -20,7 +20,7 @@ Every change is built and compared with Python on all three.
 blood/build.sh        # checks, tests, builds the library and prints its path
 export RUSHES_NATIVE_LIB="$PWD/blood/dist/librushes_kernels.so"
 export RUSHES_NATIVE=auto
-uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py tests/test_native_edl.py tests/test_native_camera.py tests/test_native_recording.py
+uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py tests/test_native_edl.py tests/test_native_camera.py tests/test_native_recording.py tests/test_native_cards.py tests/test_native_render.py
 ```
 
 On Windows, run the script in Git Bash, with the Visual Studio Build Tools and the Windows SDK installed. The library is
@@ -250,6 +250,34 @@ Blood returns changes to the framing and the choices at each cut. Python checks 
 and supplies any cuts that need repair on the next pass. Automatic placement by gaze takes
 the whole presenter track in one call per variant. A still take and score-only placements
 stay in Python. See [camera checks](camera.md) for the frame comparisons and timings.
+
+### Cards, spoken type and render planning
+
+Interface 25 takes the words, edit and triggers together for source cards, graphics cues or logo mentions.
+Python supplies spelling, dates and the source records. Blood returns positions, times and pauses. A separate
+phrase search picks the first label per sentence. Python measures it and retries shorter labels as needed.
+Face samples are selected together for the graphic windows or the speaker shots.
+
+Spoken type drops repetitions before selection. For automatic scenes the next call scores whole sentences
+and groups words between camera turns. Python measures the words and asks for line breaks across all scenes,
+then repeats for scenes that need a common size. Picture masks, placement checks, manual changes, rejected
+layouts and final glyphs stay in Python. See [measurements and checks](cards-render.md).
+
+For composite renders a call returns window boundaries and active layer positions, leaving the thread
+and memory limits in Python. After those splits another call selects the stretches of each camera curve
+for the filter expressions. For layered exports one call samples moves across all clips. Python still
+formats the filters and writes OTIO, XMEML and FCPXML.
+
+## New code starts here
+
+New code that computes something goes into `blood/` from the start, as one whole block: one call with everything it needs, not
+one library call per small function. In a real edit, `words_in_pieces` called once per word took 180 ms in Python and
+1,415 ms through the library.
+
+- Blood stays optional and off by default. A complete Python version stays beside it, with equal results. The next two
+  sections say how to add both and compare them.
+- This does not apply to models, FFmpeg, the web interface or `stages/qa.py`.
+- A pull request with new computing code outside Blood says why in one line.
 
 ## Move a decision
 

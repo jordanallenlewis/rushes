@@ -202,6 +202,10 @@ def _param_expr(segs: list[Seg], at: int, which: str) -> str:
         end = g.f1 - at
     parts.append((end, base))
 
+    return _branches(parts)
+
+
+def _branches(parts: list[tuple[int, str]]) -> str:
     def find(lo: int, hi: int) -> str:
         if hi - lo == 1:
             return parts[lo][1]
@@ -247,5 +251,37 @@ def move_filter(segs: list[Seg], at: int, frames: int) -> str:
             spans[-1][1] = max(spans[-1][1], f1)
         else:
             spans.append([f0, f1])
+    return _perspective(opts, spans)
+
+
+def _perspective(opts: str, spans: list[list[int]]) -> str:
     on = any_of([f"between(n,{f0},{f1 - 1})" for f0, f1 in spans])
     return f"perspective={opts}:interpolation=cubic:sense=source:eval=frame:enable='{on}'"
+
+
+def _selected_filter(visible: list[tuple[Seg, int, int]], at: int, frames: int) -> str:
+    """Write already resolved stretches. Each of the four different values occurs on two corners."""
+    values = {}
+    for key, base in (("x0", "0"), ("y0", "0"), ("x1", "W"), ("y2", "H")):
+        parts = []
+        end = 0
+        for g, a, b in visible:
+            if a > end or not parts:
+                parts.append((end, base))
+            parts.append((a, _corner_expr(g, at, key, a, b)))
+            end = b
+        parts.append((end, base))
+        values[key] = _branches(parts)
+    opts = ":".join(
+        f"{key}='{values[v]}'"
+        for key, v in zip(("x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3"), ("x0", "y0", "x1", "y0", "x0", "y2", "x1", "y2"))
+    )
+    spans: list[list[int]] = []
+    for _, a, b in visible:
+        if a >= frames:
+            break
+        if spans and a == spans[-1][1]:
+            spans[-1][1] = min(frames, b)
+        else:
+            spans.append([a, min(frames, b)])
+    return _perspective(opts, spans)

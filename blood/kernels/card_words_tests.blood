@@ -1,0 +1,6 @@
+namespace rushes_kernels.card_words
+
+test "source triggers match in take order even across cuts" {
+    let got = plan("[true,false,false,[[1,4,0,3,0,0,false,[]]],[[0,1,[9]],[1,2,[8]]],[[9,8]],[]]")?
+    assert got.to_str()? == "[[[1,0.0,1.0]],[[0]],[]]"
+}

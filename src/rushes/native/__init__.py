@@ -78,7 +78,7 @@ __all__ = [
     "yuv_to_rgb",
 ]
 
-ABI = 24  # rushes_abi() in blood/kernels/abi.blood
+ABI = 25  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 DONE, SMALL, PYTHON, NONE = 1, 2, 3, 4  # what a call returns (blood/kernels/text.blood); 0 is a trap
 log = logging.getLogger(__name__)
@@ -107,6 +107,14 @@ _SAMPLED = (
 )  # bytes and a contiguous float64 array in, bytes out
 _TEXT = (
     "camera_path",
+    "camera_runs",
+    "render_windows",
+    "nle_keys",
+    "card_phrases",
+    "type_words",
+    "card_words",
+    "type_layout",
+    "face_windows",
     "words_in_pieces",
     "sentences",
     "layout_auto",

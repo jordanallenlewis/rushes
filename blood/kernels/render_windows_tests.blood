@@ -1,0 +1,11 @@
+namespace rushes_kernels.render_windows
+
+test "an intro gap resets the decoder count" {
+    let got = split("[20,2,5,2,[[1,19]],[0,2,6,7]]")?
+    assert got.to_str()? == "[[0,1],[1,2,0],[5,7,0],[7,19,0],[19,20]]"
+}
+
+test "an earlier curve wins the overlap and extends past the end of a run" {
+    let got = camera("[[[0,5],[5,9]],[[1,6],[2,4],[3,8]],[[2,9]]]")?
+    assert got.to_str()? == "[[2,3,0,0,4,2,4,6],[5,4,0,0,1,2,1,3]]"
+}

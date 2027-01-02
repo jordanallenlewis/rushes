@@ -1,0 +1,58 @@
+/// Emphasis over a sentence, including the words on the other side of a shot boundary.
+/// Python supplies the spelling tests and the pairs set against each other.
+namespace rushes_kernels.type_words
+
+@derive(Copy)
+struct Stress { length: u64, flags: u64, pace: f64, contrast: f64 }
+
+fn weights(mut p: std.json.Pull, mut out: std.bytes.Bytes) fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    let row: Vec<Stress> = []
+    let pace: Vec<f64> = []
+    let last: u64 = 0
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        let length = rushes_kernels.fields.count(mut p)?
+        let flags = rushes_kernels.fields.count(mut p)?
+        let rate = rushes_kernels.reader.seconds(mut p)?
+        let contrast = rushes_kernels.reader.seconds(mut p)?
+        rushes_kernels.reader.end(mut p)?
+        if row.len() >= 512 || flags > 255 || contrast < 0.0 || contrast > 1.0 { fail rushes_kernels.reader.Unsupported {} }
+        if flags & 12 == 0 { last = row.len() }
+        row.push(Stress { length, flags, pace: rate, contrast })
+        let i = pace.len()
+        pace.push(rate)
+        while i > 0 && pace[i - 1] > rate {
+            pace[i] = pace[i - 1]
+            i -= 1
+        }
+        pace[i] = rate
+    }
+    out.push_byte('[')
+    let m = pace.len() / 2
+    let usual = if pace.is_empty() { 0.0 } else if pace.len() % 2 == 1 { pace[m] } else { (pace[m - 1] + pace[m]) / 2.0 }
+    for i in 0..row.len() {
+        if i > 0 { out.push_byte(',') }
+        let w = row[i]
+        let weak = w.flags & 4 != 0
+        let negative = w.flags & 16 != 0
+        let absolute = w.flags & 32 != 0
+        let s: f64 = 0.0
+        if w.flags & 1 != 0 { s = if w.flags & 2 != 0 { 0.2 } else { 0.75 } }
+        else if w.length == 0 || (w.flags & 8 != 0 && !negative && !absolute && w.contrast == 0.0) {
+            out.push_str("0.0")
+            continue
+        } else if weak && w.contrast == 0.0 { s = 0.08 }
+        else { s = 0.25 + 0.03 * std.num.min(w.length, 10).to_f64() }
+        if absolute { s += 0.12 }
+        if negative { s += 0.1 }
+        s += w.contrast
+        if w.flags & 64 != 0 { s += 0.2 }
+        else if w.flags & 128 != 0 { s += 0.25 }
+        if i >= last { s += if weak { 0.05 } else { 0.22 } }
+        if usual > 0.0 && w.length > 3 {
+            s += 0.18 * std.f64.min(1.0, std.f64.max(0.0, w.pace / usual - 1.25))
+        }
+        rushes_kernels.text.number(mut out, rushes_kernels.python.rounded(s, 4))
+    }
+    out.push_byte(']')
+}

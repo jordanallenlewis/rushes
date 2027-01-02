@@ -1,0 +1,103 @@
+/// Sample each move on the clips of the master cut. A key just outside a move prevents a held transform.
+namespace rushes_kernels.nle
+
+pub extern service Trig {
+    fn cosine(x: f64) -> f64 = "cos"
+}
+
+@derive(Copy)
+struct Move { a: u64, b: u64, s: f64, t: f64, x: f64, y: f64, u: f64, v: f64, ease: u64 }
+
+priv fn sample(g: Move, f: u64) -> (f64, f64, f64) needs { Trig, rushes_kernels.layout.Math } {
+    let q = (f - g.a).to_f64() / std.num.max(1, g.b - g.a - 1).to_f64()
+    let e: f64 = if g.ease == 0 { q }
+        else if g.ease == 1 { 0.5 - 0.5 * Trig.cosine(3.141592653589793 * q) }
+        else if g.ease == 2 { q * q }
+        else if g.ease == 3 { 1.0 - rushes_kernels.layout.Math.power(1.0 - q, 2.0) }
+        else { 0.0 }
+    let s = g.s + (g.t - g.s) * e
+    let d = 1.0 / g.s - 1.0 / g.t
+    let v = if std.f64.abs(d) < 1e-12 { e } else { (1.0 / g.s - 1.0 / s) / d }
+    (s, g.x + (g.u - g.x) * v, g.y + (g.v - g.y) * v)
+}
+
+priv fn key(clips: [(u64, u64)], f: u64, value: (f64, f64, f64), mut out: std.bytes.Bytes) {
+    for i in 0..clips.len() {
+        let (a, b) = clips[i]
+        if a <= f && f < b {
+            if out.len() > 1 { out.push_byte(',') }
+            out.push_byte('[')
+            out.push_u64(i)
+            out.push_byte(',')
+            out.push_u64(f - a)
+            for x in [value.0, value.1, value.2] {
+                out.push_byte(',')
+                rushes_kernels.text.number(mut out, rushes_kernels.python.rounded(x, 5))
+            }
+            out.push_byte(']')
+            break
+        }
+    }
+}
+
+pub fn keys(json: [u8]) -> std.bytes.Bytes needs { Trig, rushes_kernels.layout.Math } fails { std.json.Bad, rushes_kernels.reader.Unsupported } {
+    if json.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+    let p = std.json.Pull.new(json)
+    p.enter_array()?
+    let step = rushes_kernels.reader.index(mut p, 1000000)?
+    let off = rushes_kernels.reader.index(mut p, 1000000000)?
+    if step == 0 { fail rushes_kernels.reader.Unsupported {} }
+    let clips: Vec<(u64, u64)> = []
+    rushes_kernels.reader.array(mut p)?
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        let a = rushes_kernels.reader.index(mut p, 1000000000)?
+        let b = rushes_kernels.reader.index(mut p, 1000000000)?
+        rushes_kernels.reader.end(mut p)?
+        clips.push((a, b))
+    }
+    let moves: Vec<Move> = []
+    let work: u64 = 0
+    rushes_kernels.reader.array(mut p)?
+    while p.next_elem_kind()?.is_some() {
+        p.enter_array()?
+        let a = rushes_kernels.reader.index(mut p, 1000000000)?
+        let b = rushes_kernels.reader.index(mut p, 1000000000)?
+        let s = rushes_kernels.reader.seconds(mut p)?
+        let t = rushes_kernels.reader.seconds(mut p)?
+        let x = rushes_kernels.reader.seconds(mut p)?
+        let y = rushes_kernels.reader.seconds(mut p)?
+        let u = rushes_kernels.reader.seconds(mut p)?
+        let v = rushes_kernels.reader.seconds(mut p)?
+        let ease = rushes_kernels.reader.index(mut p, 5)?
+        rushes_kernels.reader.end(mut p)?
+        if a >= b || s < 0.001 || t < 0.001 || s > 1000.0 || t > 1000.0 { fail rushes_kernels.reader.Unsupported {} }
+        moves.push(Move { a, b, s, t, x, y, u, v, ease })
+        work += (4 + (b - a) / step) * (1 + clips.len()) + 4 * moves.len()
+        if work > 100000000 { fail rushes_kernels.reader.Unsupported {} }
+    }
+    rushes_kernels.reader.end(mut p)?
+    if !p.at_end() { fail rushes_kernels.reader.Unsupported {} }
+    let out = std.bytes.Bytes.with_capacity(256)
+    out.push_byte('[')
+    for g in moves {
+        let f = g.a
+        while true {
+            if out.len() > 16777216 { fail rushes_kernels.reader.Unsupported {} }
+            key(clips, off + f, sample(g, f), mut out)
+            if f == g.b - 1 { break }
+            f = std.num.min(g.b - 1, f + step)
+        }
+        for j in 0..2 {
+            if j == 0 && g.a == 0 { continue }
+            let edge = if j == 0 { g.a - 1 } else { g.b }
+            let rest = true
+            for other in moves {
+                if other.a <= edge && edge < other.b { rest = false; break }
+            }
+            if rest { key(clips, off + edge, (1.0, 0.5, 0.5), mut out) }
+        }
+    }
+    out.push_byte(']')
+    out
+}
