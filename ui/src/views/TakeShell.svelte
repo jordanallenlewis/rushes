@@ -248,7 +248,7 @@
   async function makeVideo() {
     if (!hasRun && app.caps.storyboard && app.caps.storyboard_approval && autonomy.of(profile) !== 'hands-off') {
       const board = await app.client.storyboard(take, profile).catch(() => null);
-      if (board && board.approval?.state !== 'approved') return app.go({ view: 'storyboard', section: undefined });
+      if (board?.approval?.state !== 'approved') return app.go({ view: 'storyboard', section: undefined });
     }
     await startFromHeader();
   }

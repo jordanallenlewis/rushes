@@ -72,6 +72,8 @@ export class BoardSession {
   readonly strategy = $derived(this.answer?.strategy ?? null);
   /** Whether the server has answered to every change: until then its options are those from before it. */
   readonly settled = $derived(this.answer?.log?.operations.length === this.operations.length);
+  readonly approvalHold = $derived(this.refused !== null ? 'Your last change was not saved. Try it again or reload the page.'
+    : this.draft || !this.settled ? 'Wait for Rushes to save your changes.' : null);
   readonly busy = $derived(this.making?.state === 'running');
   /** A better version waits: the page never changes under a person's hands. */
   readonly newer = $derived(!!this.answer && this.answer.state === 'ready' && this.answer.newest !== this.answer.rev && !this.busy);
@@ -159,20 +161,28 @@ export class BoardSession {
     this.making = (await this.client.storyboardMake(this.take, this.profile, { stop: true })).making;
   }
 
-  /** Approve what the page shows: every edit is sent first, and the server is asked what it adds up to there. */
-  async approve(): Promise<void> {
-    this.settle();
-    while (this.sending) await new Promise((done) => setTimeout(done, 50));
-    if (this.refused) return;
+  /** Only the version on screen when approval was requested can start a build. */
+  async approve(): Promise<boolean> {
+    if (this.approvalHold || this.busy) return false;
+    const seen = this.answer?.approval?.seen;
+    if (!seen) throw new Error('Reload the storyboard and check it before approving.');
     const shown = () => JSON.stringify([this.answer?.rev, this.operations.map((r) => r.op)]);
     const before = shown();
-    this.answer = this.answer && { ...this.answer, stamp: '' };
+    await this.again();
+    if (!this.open_ || this.approvalHold) return false;
+    if (this.failed !== null) throw new Error('Rushes could not check the storyboard. Try again.');
+    if (this.busy || shown() !== before || this.answer?.approval?.seen !== seen) {
+      throw new Error('The storyboard changed. Review it before approving.');
+    }
+    const reply = await this.client.storyboardApprove(this.take, this.profile, seen);
+    if (reply?.approved !== true) throw new Error('Rushes did not confirm approval. Check the storyboard and try again.');
+    // Accepting an outstanding question can change "seen". Check that the approval still stands.
     await this.refresh();
-    if (shown() !== before) throw new Error('The storyboard was changed somewhere else. Look at it again, then approve it.');
-    const seen = this.answer?.approval?.seen;
-    if (!seen) throw new Error(this.failed ?? 'The storyboard could not be read.');
-    await this.client.storyboardApprove(this.take, this.profile, seen);
-    await this.refresh();
+    if (!this.open_ || this.approvalHold) return false;
+    if (this.failed !== null || this.busy || shown() !== before || this.answer?.approval?.state !== 'approved') {
+      throw new Error('Rushes could not confirm the current storyboard is approved. Reload the page and check it.');
+    }
+    return true;
   }
   async withdraw(): Promise<void> {
     await this.client.storyboardApprove(this.take, this.profile, null);
@@ -271,7 +281,7 @@ export class BoardSession {
       }
     }
     this.sending = false;
-    if (switched || this.strategy || this.answer?.type || this.answer?.numbers || this.answer?.plugins) await this.refresh();
+    if (switched || this.strategy || this.answer?.approval || this.answer?.type || this.answer?.numbers || this.answer?.plugins) await this.refresh();
   }
   private touchesVersion(row: Operation): boolean {
     if ('set' in row) return row.set.some((c) => c.entry.startsWith('storyboard/')) && !!row.say;

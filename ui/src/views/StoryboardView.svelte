@@ -214,11 +214,16 @@
 
   // ---- the approval ----
   const approval = $derived(app.caps.storyboard_approval ? b.answer?.approval : undefined);
+  const approved = $derived(approval?.state === 'approved' && b.settled && !b.draft);
   let deciding = $state(false);
-  const deciding_ = $derived(!!approval && approval.state !== 'approved' && !b.busy && !readOnly);
+  const deciding_ = $derived(!!approval && !approved && !b.busy && !readOnly);
+  const canApprove = $derived(deciding_ && !deciding && !s?.active && !b.approvalHold);
   async function approve() {
+    if (!canApprove) return;
     deciding = true;
-    try { await b.approve(); await onbuild?.(); } catch (e) { app.error(e, 'Not approved'); } finally { deciding = false; }
+    try {
+      if (await b.approve() === true) await onbuild?.();
+    } catch (e) { app.error(e, 'Build did not start'); } finally { deciding = false; }
   }
   async function takeBack() { try { await b.withdraw(); } catch (e) { app.error(e, 'Could not take it back'); } }
 
@@ -289,7 +294,7 @@
       { id: 'board.undo', title: 'Undo', group: 'Storyboard', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', hint: true, when: () => !!b.steps.undo || !!b.draft, run: () => undo() },
       { id: 'board.redo', title: 'Redo', group: 'Storyboard', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => !!b.steps.redo, run: redo },
       { id: 'board.history', title: 'Show or hide the history', group: 'Storyboard', keys: 'H', icon: 'clock', aliases: ['changes'], when: ready, run: () => (pane = pane === 'history' ? 'part' : 'history') },
-      { id: 'board.approve', title: 'Approve the storyboard and build', group: 'Storyboard', icon: 'check', aliases: ['render', 'accept'], when: () => deciding_ && !deciding && !s?.active, run: () => void approve() },
+      { id: 'board.approve', title: 'Approve the storyboard and build', group: 'Storyboard', icon: 'check', aliases: ['render', 'accept'], when: () => canApprove, run: () => void approve() },
       { id: 'board.make', get title() { return b.doc ? 'Make the storyboard again' : 'Make the storyboard'; }, group: 'Storyboard', icon: 'spark', when: () => !b.busy && !readOnly, run: () => void make() },
     ], 'view');
     return () => { unbind(); window.removeEventListener('pagehide', settle); b.settle(); b.close(); player?.destroy(); };
@@ -315,8 +320,14 @@
 {#snippet decision()}
   {#if approval && deciding_}
     <div class="decide">
-      <button class="btn primary" data-command="board.approve" disabled={deciding || !!s?.active} onclick={approve}>{approveLabel(approval)}</button>
-      <p class="muted">{s?.active ? 'A run is going. Approve when it is done, or stop it first.' : approval.state === 'changed' ? whyAgain(approval) : Object.keys(b.answer?.plugins ?? {}).length ? 'Choosing a plugin makes a preview. Rushes makes the full video once you approve these parts.' : 'Rushes makes the full video from these parts. Nothing is rendered before you approve them.'}</p>
+      <button class="btn primary" data-command="board.approve" disabled={!canApprove} onclick={approve}>{approveLabel(approval)}</button>
+      <p class="muted">
+        {#if b.approvalHold}{b.approvalHold}
+        {:else if s?.active}A run is going. Approve when it is done, or stop it first.
+        {:else if approval.state === 'changed'}{whyAgain(approval)}
+        {:else if Object.keys(b.answer?.plugins ?? {}).length}Choosing a plugin makes a preview. Rushes makes the full video once you approve these parts.
+        {:else}Rushes makes the full video from these parts. Nothing is rendered before you approve them.{/if}
+      </p>
       {#if b.settled && b.answer?.board.adapted?.length}
         <details class="adapted" open={b.answer.board.adapted.length < 5}>
           <summary>What changes so that Rushes can make it</summary>
@@ -324,8 +335,9 @@
         </details>
       {/if}
     </div>
-  {:else if approval?.state === 'approved'}
+  {:else if approval && approved}
     <div class="decide"><p class="approved"><Icon name="check" />{approval.by === 'profile' ? 'Approved by your taste' : approval.by === 'agent' ? 'Approved by your AI agent' : 'Approved'}{#if !readOnly}<button class="btn sm ghost" disabled={!!s?.active} onclick={takeBack}>Take it back</button>{/if}</p></div>
+    {#if b.approvalHold}<p class="decide muted">{b.approvalHold}</p>{/if}
   {/if}
 {/snippet}
 {#snippet wish()}
@@ -461,7 +473,7 @@
     {#if !shell.phone}
       <BoardStrip {b} selected={part?.id ?? null} {time} onselect={select} onmove={moveTo} ontrim={trimTo} onseek={(t) => { cued = null; player?.seek(t); }} onout={(ids) => { if (ids.length === 1) { selected = ids[0]; pane = 'part'; } else { selected = ids[0]; pane = 'out'; } }} />
     {/if}
-    <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approval.state === 'approved' ? 'The full edit follows the parts you approved.' : 'The full edit follows these parts once you approve them.'}{/if} <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={() => make()}>make the storyboard again</button>{/if}</p>
+    <p class="honest">{play_?.music ? 'A quick sketch. The full edit mixes the music.' : 'A quick sketch without music.'}{#if approval}{' '}{approved ? 'The full edit follows the parts you approved.' : 'The full edit follows these parts once you approve them.'}{/if} <button class="link" onclick={() => app.go({ view: 'run' })}>Go to the full edit</button>{#if shell.phone && !readOnly && !b.busy}&nbsp;or <button class="link" onclick={() => make()}>make the storyboard again</button>{/if}</p>
   </div>
 {/if}
 {#if finding && b.now?.parts.some((p) => p.id === finding)}{#key finding}<FindFootage {b} id={finding} onclose={() => (finding = null)} />{/key}{/if}

@@ -376,8 +376,13 @@ export class Client {
   signoff(take: string, profile: string): Promise<SignoffStatus> {
     return this.get<SignoffStatus>(`api/takes/${enc(take)}/signoff`, { profile });
   }
-  sign(take: string, profile: string, group: SignoffGroupName, note = ''): Promise<SignoffStatus> {
-    return this.post<SignoffStatus>(`api/takes/${enc(take)}/signoff/${group}`, { profile, note });
+  async sign(take: string, profile: string, group: SignoffGroupName, note = ''): Promise<SignoffStatus> {
+    const status = await this.post<SignoffStatus>(`api/takes/${enc(take)}/signoff/${group}`, { profile, note });
+    if (!Array.isArray(status?.groups) || status.groups.find(g => g?.group === group)?.state !== 'signed'
+      || (status.signed != null && status.signed !== group)) {
+      throw new Error(`Rushes did not confirm the ${group} sign-off. Check it and try again.`);
+    }
+    return status;
   }
   qa(take: string, profile: string): Promise<Record<string, unknown>> {
     return this.get(`api/takes/${enc(take)}/qa`, { profile });
