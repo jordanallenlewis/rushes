@@ -444,7 +444,8 @@ def assemble(creative: dict[str, Any], inputs: AssembleInputs) -> AssembleResult
     if plate_id not in inputs.plates:
         raise ValueError(f"unknown plate id: {plate_id}")
 
-    mask_y, mask_x = np.where(alpha > 0.05)
+    solid = alpha > 0.05
+    mask_y, mask_x = np.flatnonzero(solid.any(axis=1)), np.flatnonzero(solid.any(axis=0))
     if not len(mask_x):
         raise ValueError("alpha contains no subject")
     notes: list[str] = []
@@ -545,8 +546,8 @@ def assemble(creative: dict[str, Any], inputs: AssembleInputs) -> AssembleResult
         return eye_target, eye_target + (head_y - eye_y) * value
 
     target_eye_y, target_head_y = vertical_placement(scale)
-    alpha_rows = np.where(crop_alpha > 0.05)[0]
-    subject_bottom = float(alpha_rows.max() + 1)
+    # The crop contains the entire matte width and its last row extends to the frame bottom.
+    subject_bottom = float(crop_alpha.shape[0])
     if source_crops_hair:
         scale = max(scale, canvas_height * 1.02 / max(subject_bottom, 1))
         target_head_y = head_y * scale

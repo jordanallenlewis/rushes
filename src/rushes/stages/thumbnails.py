@@ -29,6 +29,7 @@ import json
 import shutil
 import threading
 import time
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
@@ -94,6 +95,7 @@ from ..thumbs.pick import (
     default_measure,
     expression_distance,
     frame_flattering,
+    in_windows,
     pick_frame_scores,
     pick_frames,
     presenter_faces,
@@ -307,13 +309,16 @@ def _peaks(pieces: list[dict], rush: dict) -> list[tuple[float, float]]:
     """Take-time spans where the most happens: the loud moments the cut kept, and in each piece the second with the most
     movement when that is far over the usual. A camera cut is a change of picture, not movement."""
     spans = [(float(p["src0"]), float(p["src1"])) for p in pieces if p.get("loud")]
-    cuts = [float(scene["t"]) for scene in rush.get("scenes") or []]
-    moves = [
-        (float(a["value"] or 0.0), float(a["t"]))
-        for a in rush.get("activity") or []
-        if not any(abs(float(a["t"]) - cut) <= 1.0 for cut in cuts)
-    ]
-    inside = [[m for m in moves if p["src0"] <= m[1] <= p["src1"]] for p in pieces]
+    cuts = sorted(float(scene["t"]) for scene in rush.get("scenes") or [])
+
+    def at_cut(t: float) -> bool:
+        i = bisect_left(cuts, t)
+        return (i > 0 and abs(t - cuts[i - 1]) <= 1.0) or (i < len(cuts) and abs(t - cuts[i]) <= 1.0)
+
+    moves = [(float(a["value"] or 0.0), float(a["t"])) for a in rush.get("activity") or [] if not at_cut(float(a["t"]))]
+    moves.sort(key=lambda m: m[1])
+    times = [t for _, t in moves]
+    inside = [moves[bisect_left(times, p["src0"]) : bisect_right(times, p["src1"])] for p in pieces]
     usual = float(np.median([value for part in inside for value, _t in part] or [0.0]))
     for part in inside:
         if part and (most := max(part))[0] > max(PEAK_OVER * usual, 0.01):
@@ -373,11 +378,12 @@ def candidate_analysis(
             "activity": activity,
             "face_reason": "no analysis",
         }
-    allowed = (
-        (lambda t: not any(start - 0.2 <= t <= end + 0.2 for start, end in redacted))
-        if whole_take
-        else (lambda t: usable(t, pieces, redacted))
-    )
+    private = in_windows([(start - 0.2, end + 0.2) for start, end in redacted])
+    kept = in_windows([(p["src0"] + 0.2, p["src1"] - 0.2) for p in pieces])
+
+    def allowed(t: float) -> bool:
+        return (whole_take or kept(t)) and not private(t)
+
     bad = take_spans(rush, pad=0.2)  # damaged source frames make no picture
     for key in ("faces", "activity"):
         rush[key] = [s for s in rush.get(key) or [] if allowed(float(s["t"])) and not hits(bad, float(s["t"]), float(s["t"]))]
@@ -2111,6 +2117,7 @@ def thumbnails(ctx: Ctx) -> None:
             words=words,
             limits=limits,
             need=frames_wanted,
+            compiled=True,
             steps_s=steps_s,
             threads=threads,
             on_progress=lambda fraction, message: report(PICK_SHARE * fraction, message),
@@ -2150,6 +2157,7 @@ def thumbnails(ctx: Ctx) -> None:
             {"rushes": {role: {**presenter, "faces": []}}},
             rush,
             wanted,
+            compiled=True,
             threads=threads,
             max_candidates=int(settings.get("max_candidates", 120)),
             decode_args=decoder_args(str(ctx.p("hardware.accel", "auto")), ctx.caps),
@@ -2595,7 +2603,7 @@ def thumbnails(ctx: Ctx) -> None:
             if not fixed_text and title_works and fits_plain(title):
                 headline = title
             assembled = plain_brief(headline, inputs)
-        rendered = render_brief(assembled.brief, base_dir=candidate_work, strict=False)
+        rendered = render_brief(assembled.brief, base_dir=candidate_work, strict=False, compiled=True)
         composed = time.monotonic()
         brief_file = work / f"brief_{index}.json"
         brief_file.write_text(json.dumps(assembled.brief, indent=2, sort_keys=True) + "\n", encoding="utf-8")

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -539,6 +540,21 @@ def duck_env(act: np.ndarray, duck_db: float, attack: float, release: float, hol
     return ballistics(np.concatenate([warm, g]), STEP_S, attack, release)[k + 1 :]
 
 
+def _duck_samples(
+    act: np.ndarray, db: float, attack: float, release: float, hold: int, n: int, step: int, compiled: bool
+) -> tuple[np.ndarray, np.ndarray]:
+    def python() -> tuple[np.ndarray, np.ndarray]:
+        env = duck_env(act, db, attack, release, hold)
+        return env, to_samples(env, n, step)
+
+    if not compiled or not len(act):
+        return python()
+    from ..native.exact import pick_arrays
+    from ..native.music import bed_duck
+
+    return pick_arrays("bed_duck", lambda: bed_duck(act, db, attack, release, hold, n, step), python)
+
+
 LOOP_XFADE = 0.1  # s: equal-power crossfade at the loop seam of a track not made to loop (library, path)
 
 
@@ -558,13 +574,39 @@ def _loop_to(y: np.ndarray, n: int, offset: int = 0) -> np.ndarray:
     """``y`` looped to ``n`` samples from ``offset``: a plain tile (``seam_cycle`` first for a track not made to loop)."""
     if len(y) == 0 or n <= 0:
         return np.zeros((max(n, 0), y.shape[1] if y.ndim > 1 else 2), np.float32)
-    k = -(-(n + offset) // len(y)) + 1
+    if offset >= 0 and y.ndim == 2:
+        offset %= len(y)
+        if n + offset <= len(y):
+            return y[offset : offset + n]
+    k = -(-(n + offset) // len(y)) + (y.ndim == 1 or offset < 0)
     return np.tile(y, (k, 1))[offset : offset + n]
 
 
 def _ramp(n: int, up: bool) -> np.ndarray:
     t = (np.arange(n) + 0.5) / max(n, 1) * (np.pi / 2)
     return np.sin(t) if up else np.cos(t)
+
+
+def _music_lanes_python(n: int, lanes: list[tuple]) -> np.ndarray:
+    """Mix the runs in section order. Multiply in double precision, then add each run in single precision."""
+    bed = np.zeros((n, 2), np.float32)
+    for y, start, stop, off, gain, up, down in lanes:
+        for i in range(start, stop, 65536):
+            j = min(i + 65536, stop)
+            pos = (off + i - start) % max(1, len(y))
+            lane = _loop_to(y, j - i, pos)
+            part = np.multiply(lane, gain, dtype=np.float64)
+            if i < start + len(up) or j > stop - len(down):
+                g = np.ones(j - i)
+                if i < start + len(up):
+                    ramp = up[i - start : j - start]
+                    g[: len(ramp)] *= ramp
+                if j > stop - len(down):
+                    ramp = down[max(0, i - stop + len(down)) : j - stop + len(down)]
+                    g[len(g) - len(ramp) :] *= ramp
+                part *= g[:, None]
+            bed[i:j] += part.astype(np.float32)
+    return bed
 
 
 def music_bed(
@@ -586,6 +628,7 @@ def music_bed(
     start_s: float = 0.0,
     head_s: float | None = None,
     ref: float | None = None,
+    compiled: bool = False,
 ) -> tuple[np.ndarray, dict]:
     """The stereo bed ``(n, 2)``: each section's track looped, levelled to ``gap_db`` under the voice's integrated
     loudness, equal-power crossfades inside the word gaps at section changes (consecutive sections with one track
@@ -595,7 +638,7 @@ def music_bed(
     fade (None: up to the first word). ``ref``: the loudness to sit under instead of the voice's (an edit without speech)."""
     n = len(voice)
     runtime = n / sr
-    bed = np.zeros((n, 2), np.float32)
+    lanes = []
     iv = integrated_loudness(voice, sr) if ref is None else ref
     want = iv - gap_db
     # runs of sections that share a track
@@ -636,17 +679,18 @@ def music_bed(
                 c = (fin[0] + fin[1]) / 2 - a  # crossfade centre in the lane's own time
                 off = round(((bt[1] - c) % per) * sr) % max(1, len(y))
                 rec |= {"bpm": bt[0], "beat0": bt[1], "beats_from": bt[2], "beat_at": round((fin[0] + fin[1]) / 2, 4)}
-        lane = _loop_to(y, s1 - s0, off).astype(np.float64) * undb(gains[r["chosen"]])
-        g = np.ones(s1 - s0)
-        if fin:
-            k = min(len(g), round((fin[1] - fin[0]) * sr))
-            g[:k] *= _ramp(k, True)
-        if nxt:
-            k = min(len(g), round((nxt[1] - nxt[0]) * sr))
-            g[len(g) - k :] *= _ramp(k, False)
-        bed[s0:s1] += (lane * g[:, None]).astype(np.float32)
+        up = min(s1 - s0, round((fin[1] - fin[0]) * sr)) if fin else 0
+        down = min(s1 - s0, round((nxt[1] - nxt[0]) * sr)) if nxt else 0
+        lanes.append((y, s0, s1, off, float(undb(gains[r["chosen"]])), _ramp(up, True), _ramp(down, False)))
         rec["gain_db"] = round(gains[r["chosen"]], 2)
         info["runs"].append(rec)
+    if compiled and len(lanes) <= 3 and all(y.dtype == np.float32 and y.size for y, *_ in lanes):
+        from ..native.exact import pick_arrays
+        from ..native.music import bed_mix
+
+        bed = pick_arrays("bed_mix", lambda: bed_mix(n, lanes), lambda: _music_lanes_python(n, lanes))
+    else:
+        bed = _music_lanes_python(n, lanes)
     # the head fade ends at the first word, the tail fade starts after the last (from the words themselves: an edit
     # that opens or closes on a word has no gap there)
     first = min((float(a) for a, _ in words), default=1.5)
@@ -660,8 +704,9 @@ def music_bed(
         *([{"kind": "out", "t0": round(tail[0], 4), "t1": tail[1]}] if runs and runs[-1]["chosen"] else []),
     ]
     duck = max(0.0, under_db - gap_db)
-    env = duck_env(act, duck, attack, release, round(max(0.0, hold - 2 * pad) / STEP_S) - 1)
-    bed *= undb(to_samples(env, n, max(1, round(sr * STEP_S))))[:, None].astype(np.float32)
+    blocks = round(max(0.0, hold - 2 * pad) / STEP_S) - 1
+    env, samples = _duck_samples(act, duck, attack, release, blocks, n, step_of(sr), compiled)
+    bed *= undb(samples).astype(np.float32)[:, None]
     info["ducked_pct"] = round(float((env < -duck / 2).mean() * 100), 1)
     return bed, info
 
@@ -698,6 +743,8 @@ def _median_db(x: np.ndarray, sr: int, a: float, b: float) -> float | None:
     """The median 50 ms RMS level of ``x`` (mono) over [a, b]; None when the span holds no whole block."""
     w = round(0.05 * sr)
     seg = x[max(0, round(a * sr)) : max(0, round(b * sr))]
+    if seg.ndim > 1:
+        seg = seg.mean(1)
     k = len(seg) // w
     if k == 0:
         return None
@@ -708,10 +755,9 @@ def dip_measure(bed: np.ndarray, sr: int, t: float) -> dict:
     """What the bed did around the moment at ``t`` (median 50 ms levels): ``measured_db``, how much lower it sat in the
     ``DIP_S`` before ``t`` than in the ``DIP_REF_S`` before that; ``recovered_db``, its level 1-2 s after ``t`` against
     that reference (0: fully back; speech under the moment ducks it, so it is a fact, not a target)."""
-    x = bed.mean(1) if bed.ndim > 1 else bed
-    ref = _median_db(x, sr, t - DIP_S - DIP_REF_S, t - DIP_S)
-    dip = _median_db(x, sr, t - DIP_S, t)
-    after = _median_db(x, sr, t + 1.0, t + 2.0)
+    ref = _median_db(bed, sr, t - DIP_S - DIP_REF_S, t - DIP_S)
+    dip = _median_db(bed, sr, t - DIP_S, t)
+    after = _median_db(bed, sr, t + 1.0, t + 2.0)
     return {
         "measured_db": None if ref is None or dip is None else round(ref - dip, 2),
         "recovered_db": None if ref is None or after is None else round(after - ref, 2),
@@ -723,17 +769,21 @@ def peak_dip(bed: np.ndarray, sr: int, t: float, db: float) -> tuple[np.ndarray,
     back over ``DIP_RELEASE`` after ``t``), then measured (``dip_measure``). ``db`` 0 leaves the bed as it is."""
     out = bed
     if db > 0:
-        n = len(bed)
-        s = np.arange(n) / sr
+        # Outside the two ramps the gain is exactly one. Keep the original sample numbers.
+        lo = max(0, round((t - DIP_S - DIP_FADE) * sr) - 1)
+        hi = min(len(bed), round((t + DIP_RELEASE) * sr) + 2)
+        out = bed.astype(np.float32)
+        lo, hi = min(lo, len(bed)), max(0, hi)
+        s = np.arange(lo, hi) / sr
         down = np.clip((s - (t - DIP_S - DIP_FADE)) / DIP_FADE, 0.0, 1.0)
         up = np.clip((t + DIP_RELEASE - s) / DIP_RELEASE, 0.0, 1.0)
         g = undb(-db * np.minimum(down, up)).astype(np.float32)
-        out = (bed * (g[:, None] if bed.ndim > 1 else g)).astype(np.float32)
+        out[lo:hi] = bed[lo:hi] * (g[:, None] if bed.ndim > 1 else g)
     return out, {"t": round(float(t), 4), "db": float(db), "s": DIP_S, **dip_measure(out, sr, t)}
 
 
 def rms_db(y: np.ndarray) -> float:
-    p = float(np.mean(np.asarray(y, np.float64) ** 2))
+    p = float(np.mean(np.square(y, dtype=np.float64)))
     return 10 * np.log10(p + 1e-20)
 
 
@@ -749,6 +799,7 @@ def ambience_bed(
     attack: float = 0.05,
     release: float = 0.05,
     hold: float = 0.0,
+    compiled: bool = False,
 ) -> tuple[np.ndarray | None, dict]:
     """The ambience bed at ``level_db`` dBFS RMS in gaps, ducked 24 dB under speech. ``auto`` uses the voice's own
     room tone when ROOMTONE_MAX_GAIN dB reaches the level, else the pack's; ``roomtone`` / ``pack`` force one."""
@@ -762,15 +813,19 @@ def ambience_bed(
     if mode in ("auto", "roomtone"):
         pool: dict = {}
         seed = int(hashlib.sha256(np.ascontiguousarray(voice[::997]).tobytes()).hexdigest()[:8], 16)  # the take's own
-        rt = room_tone(voice, sr, words or None, seconds=n / sr, seed=seed, info=pool, exclude=exclude)
+        rt = room_tone(voice, sr, words or None, seconds=n / sr, seed=seed, info=pool, exclude=exclude, compiled=compiled)
         lv = rms_db(rt) if rt.any() else -120.0
         gain = level_db - lv
         info |= {"roomtone_dbfs": round(lv, 1), "roomtone_gain_db": round(gain, 1), "roomtone_pool_s": pool.get("unique_s", 0.0)}
         small = pool.get("unique_s", 0.0) < ROOMTONE_MIN_POOL
         if mode == "roomtone" or (gain <= ROOMTONE_MAX_GAIN and not small):
             g = min(gain, ROOMTONE_MAX_GAIN) if mode == "roomtone" else gain
-            r = np.roll(rt, len(rt) // 2) if len(rt) > 1 else rt
-            src = np.stack([rt, r], 1) * undb(g)
+            scaled = rt * undb(g)
+            src = np.empty((len(rt), 2), scaled.dtype)
+            src[:, 0] = scaled
+            mid = len(rt) // 2
+            src[:mid, 1] = scaled[len(rt) - mid :]
+            src[mid:, 1] = scaled[: len(rt) - mid]
             info["source"] = "roomtone"
             if g < gain:
                 info["short_db"] = round(gain - g, 1)
@@ -787,6 +842,7 @@ def ambience_bed(
             return None, info
         y = _loop_to(pack_ambience, n)
         src = y * undb(level_db - rms_db(y))
+        del y
         info["source"] = "pack"
     k = min(n, round(0.05 * sr))
     src = np.asarray(src, np.float64)
@@ -795,10 +851,22 @@ def ambience_bed(
     info["measured_db"] = round(rms_db(src), 2)
     act = speech_activity(voice, sr, words)
     mono = np.asarray(voice).mean(1) if np.asarray(voice).ndim > 1 else np.asarray(voice)
-    lv = ctrl(rms_env_db(mono, round(0.05 * sr)), step_of(sr))
+    width = max(1, round(0.05 * sr))
+    if compiled and mono.dtype == np.float32:
+        from ..native.exact import pick_arrays
+        from ..native.music import bed_power
+        from .dsp import mean_square
+
+        power = pick_arrays("bed_power", lambda: bed_power(mono, width), lambda: mean_square(mono, width))
+        lv = ctrl(10 * np.log10(power + 1e-24), step_of(sr))
+        del power
+    else:
+        lv = ctrl(rms_env_db(mono, width), step_of(sr))
     act &= lv > np.percentile(lv, 95) - 30  # a digital hole inside a word is a gap, not speech to duck under
-    env = duck_env(act, AMBIENCE_DUCK_DB, attack, release, round(max(0.0, hold) / STEP_S) - 1)
-    src *= undb(to_samples(env, n, max(1, round(sr * STEP_S))))[:, None]
+    blocks = round(max(0.0, hold) / STEP_S) - 1
+    env, samples = _duck_samples(act, AMBIENCE_DUCK_DB, attack, release, blocks, n, step_of(sr), compiled)
+    src *= undb(samples)[:, None]
+    del samples
     info["duck_db"] = AMBIENCE_DUCK_DB
     info["ducked_pct"] = round(float((env < -AMBIENCE_DUCK_DB / 2).mean() * 100), 1)
     info["mixed_db"] = round(rms_db(src), 2)
@@ -854,14 +922,17 @@ def cap_events(
     the reason)."""
     kept: list[dict] = []
     dropped: list[dict] = []
+    times: list[float] = []
     for e in sorted(events, key=lambda e: (PRIORITY[e["kind"]], e["t"], e["ref"])):
         t = e["t"]
-        if any(abs(k["t"] - t) < spacing for k in kept):
+        i = bisect_left(times, t)
+        if any(abs(x - t) < spacing for x in times[max(0, i - 1) : i + 1]):
             dropped.append({**e, "reason": f"within {spacing:g} s of another sound"})
             continue
-        times = sorted([k["t"] for k in kept] + [t])
-        starts = [s for s in times if t - window < s <= t]
-        if any(sum(1 for x in times if s <= x < s + window) > cap for s in starts):
+        times.insert(i, t)
+        starts = times[bisect_right(times, t - window) : bisect_right(times, t)]
+        if any(bisect_left(times, s + window) - bisect_left(times, s) > cap for s in starts):
+            times.pop(i)
             dropped.append({**e, "reason": f"over the cap of {cap} per {window:g} s"})
             continue
         kept.append(e)
@@ -937,21 +1008,44 @@ def clear_of_speech(
     ``(t0, t1)``, padded by ``guard``) moves to the nearest time within ``slide`` of its event where it lands in a pause,
     else it is dropped with the reason, as is one that would run past the edit's audio (``end``) or start before it.
     Returns (kept, each with ``t`` moved and ``moved_s`` when it moved; dropped)."""
+    from itertools import accumulate
+
     busy = sorted((a - guard, b + guard) for a, b in words)
+    starts = [a for a, _ in busy]
+    stops = sorted(b for _, b in busy)
+    latest = list(accumulate((b for _, b in busy), max))
+    peaks = {}
     kept: list[dict] = []
     dropped: list[dict] = []
     for e in placed:
-        y = np.asarray(sounds[e["asset"]], np.float32)
-        a0, b0 = sfx_span(float(e["t"]), y, sr)
+        key = e["asset"]
+        if key not in peaks:
+            y = np.asarray(sounds[key], np.float32)
+            peaks[key] = accent_peak(y.mean(1) if y.ndim > 1 else y, sr) / sr, len(y) / sr
+        delay, duration = peaks[key]
+        a0 = float(e["t"]) - delay
+        b0 = a0 + duration
         length, lead = b0 - a0, float(e["t"]) - a0
 
         def clear(a: float, length: float = length) -> bool:
             # 1 us slack: a sound fitted flush to a pause (``fit_length``, ``place_in``) is whole samples long
-            return a >= -1e-6 and a + length <= end + 1e-6 and not any(x < a + length - 1e-6 and a + 1e-6 < y_ for x, y_ in busy)
+            i = bisect_left(starts, a + length - 1e-6)
+            return a >= -1e-6 and a + length <= end + 1e-6 and (not i or a + 1e-6 >= latest[i - 1])
 
         limit = 0.0 if e["kind"] in MOMENT_SOUNDS else slide
-        starts = [a0] + [y_ for _, y_ in busy] + [x - length for x, _ in busy]  # flush against a word, either side
-        ok = sorted((abs(a - a0), a) for a in starts if abs(a - a0) <= limit + 1e-9 and clear(a))
+
+        # Only try word edges within sliding distance. Test the original subtraction at the boundary.
+        def nearby(edges, offset, at=a0, reach=limit):
+            j = bisect_left(edges, at, key=lambda v: v - offset)
+            for indices in (range(j - 1, -1, -1), range(j, len(edges))):
+                for k in indices:
+                    a = edges[k] - offset
+                    if abs(a - at) > reach + 1e-9:
+                        break
+                    yield a
+
+        options = [a0, *nearby(stops, 0.0), *nearby(starts, length)]
+        ok = sorted((abs(a - a0), a) for a in options if clear(a))
         if not ok:
             why = "would land on speech" if a0 >= 0.0 and b0 <= end + 1e-9 else "would run outside the edit's audio"
             dropped.append({**e, "reason": f"{why} (no pause within {limit:g} s of the event)"})
@@ -979,14 +1073,24 @@ def mix_sfx(
     n = len(out)
     recs = []
     counts: dict[str, int] = {}
+    measured = {}
+    spans = sorted((a * sr, b * sr) for a, b in words or [])
+    from itertools import accumulate
+
+    starts = [a for a, _ in spans]
+    latest = list(accumulate((b for _, b in spans), max))
     for e in placed:
-        y = np.asarray(sounds[e["asset"]], np.float32)
-        y = y.mean(1) if y.ndim > 1 else y
-        mm = momentary(np.pad(y, (0, max(0, round(0.4 * sr) - len(y)))), sr)
-        mx = float(mm.max()) if mm.size else -70.0
-        i = round(e["t"] * sr) - accent_peak(y, sr)
+        key = e["asset"]
+        if key not in measured:
+            y = np.asarray(sounds[key], np.float32)
+            y = y.mean(1) if y.ndim > 1 else y
+            mm = momentary(np.pad(y, (0, max(0, round(0.4 * sr) - len(y)))), sr)
+            measured[key] = y, float(mm.max()) if mm.size else -70.0, accent_peak(y, sr)
+        y, mx, peak = measured[key]
+        i = round(e["t"] * sr) - peak
         # Duck the entire effect on any overlap so gain modulation cannot move its peak.
-        overlap = any(a * sr < i + len(y) and b * sr > i for a, b in words or [])
+        j = bisect_left(starts, i + len(y))
+        overlap = j > 0 and latest[j - 1] > i
         count = counts.get(e["asset"], 0)
         counts[e["asset"]] = count + 1
         g = ref_m - under_db - mx - (6 if overlap else 0) - (0, 2, 1, 3)[count % 4]

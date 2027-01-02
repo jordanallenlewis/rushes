@@ -85,6 +85,18 @@ on:
       - "src/rushes/stages/graphics.py"
       - "src/rushes/stages/spokentype.py"
       - "src/rushes/bigtype/**"
+      - "src/rushes/audio/chain.py"
+      - "src/rushes/audio/dsp.py"
+      - "src/rushes/audio/sfxfamily.py"
+      - "src/rushes/audio/soundrun.py"
+      - "src/rushes/audio/soundscape.py"
+      - "src/rushes/audiolab.py"
+      - "src/rushes/stages/audio.py"
+      - "src/rushes/stages/sfx.py"
+      - "tests/test_native_music.py"
+      - "src/rushes/stages/thumbnails.py"
+      - "src/rushes/thumbs/**"
+      - "tests/test_native_thumbnails.py"
       - "tests/test_native_exact.py"
       - "tests/test_native_v2.py"
       - "tests/test_native_audio.py"
@@ -157,7 +169,7 @@ jobs:
         run: command -v ffmpeg > /dev/null || { .github/scripts/apt-install.sh ffmpeg; }
       - name: Python and Blood compared (every call goes to the library)
         env: {RUSHES_NATIVE: only}
-        run: RUSHES_NATIVE_LIB="$PWD/blood/dist/${{ matrix.library }}" uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_alpha.py tests/test_timeline.py tests/test_native_v2.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py tests/test_native_edl.py tests/test_native_camera.py tests/test_native_recording.py tests/test_native_cards.py tests/test_native_render.py
+        run: RUSHES_NATIVE_LIB="$PWD/blood/dist/${{ matrix.library }}" uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_alpha.py tests/test_timeline.py tests/test_native_v2.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py tests/test_native_edl.py tests/test_native_camera.py tests/test_native_recording.py tests/test_native_cards.py tests/test_native_render.py tests/test_native_music.py tests/test_native_thumbnails.py
       - name: The engines against Python's
         run: |
           ls blood/dist/rushes-engine-screen-blood*  # without it the tests would skip

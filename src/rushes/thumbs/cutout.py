@@ -110,7 +110,7 @@ def choke(a: np.ndarray, px: float) -> np.ndarray:
     return feather(out, max(0.35, px * FEATHER_PX_AT_2160P / CHOKE_PX_AT_2160P))
 
 
-def decontaminate(rgb: np.ndarray, a: np.ndarray, band: float) -> np.ndarray:
+def decontaminate(rgb: np.ndarray, a: np.ndarray, band: float, *, compiled: bool = False) -> np.ndarray:
     """Estimate foreground colour in the soft alpha band from the nearest inner subject and outside background.
 
     This is a compact multilevel foreground estimate: alpha >= .9 supplies local subject colour, alpha <= .01 supplies
@@ -122,7 +122,7 @@ def decontaminate(rgb: np.ndarray, a: np.ndarray, band: float) -> np.ndarray:
     # The ML solver scales superlinearly and can take several minutes on a
     # multi-megapixel still. The deterministic multilevel solver is the quality
     # path at that size; small crops may use PyMatting directly.
-    estimated, _method = estimate_foreground(rgb, a, prefer_pymatting=a.size <= 900_000)
+    estimated, _method = estimate_foreground(rgb, a, prefer_pymatting=a.size <= 900_000, compiled=compiled)
     return np.rint(estimated * 255).astype(np.uint8)
 
 
@@ -414,7 +414,7 @@ def _finish_cutout(
 
         a = refine_alpha(rgb, a, pull_px=0, face=face_box)
     k = H / 2160.0
-    clean = decontaminate(rgb, a, CORE_BAND_AT_1080P * (H / 1080.0))
+    clean = decontaminate(rgb, a, CORE_BAND_AT_1080P * (H / 1080.0), compiled=True)
     clean, a = suppress_rim(clean, a, float(defringe_px) * k)
     a = choke(a, CHOKE_PX_AT_2160P * k)
     clean, a, finish = finish_subject(clean, a, face_box, skin_strength, accent)

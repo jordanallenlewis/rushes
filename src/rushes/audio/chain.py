@@ -231,6 +231,8 @@ def room_tone(
     seed: int | None = None,
     info: dict | None = None,
     exclude: list[tuple[float, float]] | None = None,
+    *,
+    compiled: bool = False,
 ) -> np.ndarray:
     """``seconds`` of the take's own room tone: its quietest pause frames (``frame_ms``, at least 120 ms from any word;
     the quietest live frames of the take without words), at or under the ``quiet_pct`` percentile of the pause level,
@@ -246,7 +248,11 @@ def room_tone(
     fr, n = frames(x, sr, frame_ms)
     if out_n == 0 or len(fr) == 0:
         return np.zeros(out_n, np.float32)
-    rms = np.sqrt((fr.astype(np.float64) ** 2).mean(1)) + 1e-12
+    rms = np.empty(len(fr))
+    chunk = max(1, 262144 // n)
+    for i in range(0, len(fr), chunk):
+        rms[i : i + chunk] = np.square(fr[i : i + chunk], dtype=np.float64).mean(1)
+    rms = np.sqrt(rms) + 1e-12
     live = rms > 1e-5
     for a, b in exclude or ():  # a frame overlapping a prohibited span is never a donor
         live[max(0, int(np.floor(a * sr / n))) : max(0, int(np.ceil(b * sr / n)))] = False
@@ -262,16 +268,26 @@ def room_tone(
     hop = n // 2
     w = np.sin(np.pi * (np.arange(n) + 0.5) / n).astype(np.float32)  # sine window: w^2 sums to 1 at 50 % overlap
     grains = -(-(out_n + n) // hop) + 1
-    y = np.zeros(grains * hop + n, np.float32)
     if seed is not None and len(idx) > 1:
         rng = np.random.default_rng(seed)
         step = rng.integers(1, len(idx), grains)  # a non-zero jump: never the same grain twice in a row
         order = idx[np.cumsum(step) % len(idx)]
     else:
         order = idx[np.arange(grains) % len(idx)]
-    for g in range(grains):
-        y[g * hop : g * hop + n] += fr[order[g]] * w
-    return y[hop : hop + out_n].astype(np.float32)  # skip the first half-grain (its fade-in)
+    if compiled and fr.dtype == np.float32:
+        from ..native.exact import pick_arrays
+        from ..native.music import bed_grains
+
+        return pick_arrays("bed_grains", lambda: bed_grains(fr, order, w, out_n), lambda: _grains_python(fr, order, w, out_n))
+    return _grains_python(fr, order, w, out_n)
+
+
+def _grains_python(fr: np.ndarray, order: np.ndarray, w: np.ndarray, out_n: int) -> np.ndarray:
+    n, hop = len(w), len(w) // 2
+    y = np.zeros(len(order) * hop + n, np.float32)
+    for g, row in enumerate(order):
+        y[g * hop : g * hop + n] += fr[row] * w
+    return y[hop : hop + out_n]  # skip the first half-grain (its fade-in)
 
 
 # ---- voice bus stages -------------------------------------------------------------------------------------------------
@@ -1133,11 +1149,19 @@ def speech_activity(x: np.ndarray, sr: int, words: Words | None, pad: float = SP
     """Per control block: words widened by ``pad``, empty for confirmed no speech. Only None uses the level fallback."""
     step = step_of(sr)
     nb = -(-len(x) // step)
-    t = (np.arange(nb) + 0.5) * STEP_S
     if words is not None:
         act = np.zeros(nb, bool)
-        for a, b in words:
-            act |= (t >= a - pad) & (t <= b + pad)
+        if words:
+            # Search the original block centres, including both ends even at a floating-point tie.
+            # The block containing each edge is the only one whose centre needs testing.
+            edges = np.array([(a - pad, b + pad) for a, b in words])
+            edges[np.isnan(edges).any(axis=1)] = 0
+            blocks = np.clip(edges / STEP_S, 0, nb).astype(np.intp)
+            t = (blocks + 0.5) * STEP_S
+            starts = blocks[:, 0] + (t[:, 0] < edges[:, 0])
+            stops = blocks[:, 1] + (t[:, 1] <= edges[:, 1])
+            for i, j in zip(starts, stops, strict=True):
+                act[i:j] = True
         return act
     lv = ctrl(rms_env_db(x, round(0.05 * sr)), step)
     return lv > np.percentile(lv, 95) - 30

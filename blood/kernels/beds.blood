@@ -1,0 +1,120 @@
+/// Sample operations for the audio stage. Python supplies the ramps, filter coefficients and seeded grain order.
+namespace rushes_kernels.beds
+
+/// Hold short gaps, look ahead and smooth the control curve. Interpolate between block centres as np.interp does.
+pub fn duck(act: [u8], mut env: [f64], mut samples: [f64], step: u64, hold: u64, ahead: u64, db: f64, attack: f64, release: f64, fused: bool) -> bool {
+    let n = act.len()
+    if n == 0 || env.len() != n || step == 0 || step > 1000000 || ahead > 1000000 { return false }
+    if !std.f64.is_finite(db) || !(attack >= 0.0 && attack <= 1.0 && release >= 0.0 && release <= 1.0) { return false }
+    // A gap gains the lookahead only on its right. Never hold the opening or the trailing silence.
+    let i: u64 = 0
+    while i < n {
+        let start = i
+        while i < n && act[i] == 0 { i += 1 }
+        let split = i
+        if i < n {
+            split = if start > 0 && i - start <= hold { start } else { std.num.max(start, i.saturating_sub(ahead)) }
+        }
+        for j in start..split { env[j] = 0.0 }
+        while i < n && act[i] != 0 { i += 1 }
+        for j in split..i { env[j] = -db }
+    }
+    let s: f64 = 0.0
+    for j in 0..ahead + 1 {
+        let c = if env[0] < s { attack } else { release }
+        s = c * s + (1.0 - c) * env[0]
+    }
+    for j in 0..n {
+        let c = if env[j] < s { attack } else { release }
+        s = c * s + (1.0 - c) * env[j]
+        env[j] = s
+    }
+    let at: u64 = 0
+    for j in 0..n {
+        let centre = (j.to_f64() + 0.5) * step.to_f64()
+        let stop = std.num.min(samples.len(), j * step + (step + 1) / 2)
+        if j == 0 {
+            for k in at..stop { samples[k] = env[0] }
+        } else {
+            let left = centre - step.to_f64()
+            let slope = (env[j] - env[j - 1]) / step.to_f64()
+            for k in at..stop {
+                let d = k.to_f64() - left
+                samples[k] = if d == 0.0 { env[j - 1] } else { rushes_kernels.envelopes.line(slope, d, env[j - 1], fused) }
+            }
+        }
+        at = stop
+        if at == samples.len() { break }
+    }
+    for k in at..samples.len() { samples[k] = env[n - 1] }
+    true
+}
+
+/// The running sum used by scipy.ndimage.uniform_filter1d with a centred window and constant zero padding.
+pub fn power(voice: [f32], mut out: [f64], width: u64) -> bool {
+    if voice.len() != out.len() || width == 0 || width > 1000000 { return false }
+    let right = (width - 1) / 2
+    let sum: f64 = 0.0
+    for i in 0..std.num.min(voice.len(), right + 1) {
+        let x = voice[i].to_f64()
+        sum += x * x
+    }
+    for i in 0..voice.len() {
+        if i > 0 {
+            let x: f64 = if i + right < voice.len() { voice[i + right].to_f64() } else { 0.0 }
+            let y: f64 = if i > width / 2 { voice[i - width / 2 - 1].to_f64() } else { 0.0 }
+            sum += x * x - y * y
+        }
+        if !std.f64.is_finite(sum) { return false }
+        out[i] = std.f64.max(sum / width.to_f64(), 0.0)
+    }
+    true
+}
+
+/// The result starts half a grain in. Odd grain lengths can overlap three ways.
+pub fn grains(source: [f32], order: [i64], window: [f32], mut out: [f32]) -> bool {
+    let width = window.len()
+    let hop = width / 2
+    if hop == 0 || width > 1000000 || source.len() % width != 0 { return false }
+    if order.len() != (out.len() + width + hop - 1) / hop + 1 { return false }
+    for i in 0..order.len() {
+        let k = order[i]
+        if k < 0 || k.to_u64() >= source.len() / width { return false }
+        let start = k.to_u64() * width
+        let offset = i.saturating_sub(1) * hop
+        let skip: u64 = if i == 0 { hop } else { 0 }
+        let count = std.num.min(width - skip, out.len().saturating_sub(offset))
+        for j in 0..count { out[offset + j] += source[start + skip + j] * window[skip + j] }
+    }
+    true
+}
+
+/// Each lane has start, stop, offset, length of fade in and out. Gains and ramps follow the same lane order.
+pub fn mix(a: [f32], b: [f32], c: [f32], runs: [i64], levels: [f64], mut out: [f32]) -> bool {
+    if runs.len() % 5 != 0 || runs.len() > 15 || out.len() % 2 != 0 { return false }
+    for x in runs { if x < 0 || x > 1000000000 { return false } }
+    let pos: u64 = 0
+    for k in 0..runs.len() / 5 {
+        let track = if k == 0 { a } else if k == 1 { b } else { c }
+        let start = runs[k * 5].to_u64()
+        let end = runs[k * 5 + 1].to_u64()
+        let off = runs[k * 5 + 2].to_u64()
+        let up = runs[k * 5 + 3].to_u64()
+        let down = runs[k * 5 + 4].to_u64()
+        if end < start || end > out.len() / 2 || up > end - start || down > end - start { return false }
+        if pos + 1 + up + down > levels.len() || track.len() % 2 != 0 || off >= track.len() / 2 { return false }
+        let gain = levels[pos]
+        if !std.f64.is_finite(gain) { return false }
+        pos += 1
+        let src = off * 2
+        for i in start..end {
+            let fade: f64 = if i < start + up { levels[pos + i - start] } else { 1.0 }
+            if i >= end - down { fade *= levels[pos + up + i - (end - down)] }
+            for j in 0..2 { out[i * 2 + j] += (track[src + j].to_f64() * gain * fade).to_f32() }
+            src += 2
+            if src == track.len() { src = 0 }
+        }
+        pos += up + down
+    }
+    pos == levels.len()
+}

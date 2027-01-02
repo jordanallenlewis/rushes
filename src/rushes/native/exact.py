@@ -480,3 +480,22 @@ def caption_chunks(
         chunks.append(words[a:b])
         a = b
     return chunks if a == len(words) else None
+
+
+def pick_arrays(name: str, compiled: Callable[[], T | None], python: Callable[[], T]) -> T:
+    """Like pick with strict=True, comparing every byte in shadow, including the sign of zero."""
+    m = mode()
+    got = None if m == "off" else compiled()
+    if got is not None and m != "shadow":
+        return got
+    if m == "only":
+        raise RushesError("internal", f"compiled {name} cannot handle this input")
+    want = python()
+    if got is not None:
+        pairs = zip(got, want, strict=True) if isinstance(got, tuple) else [(got, want)]
+        same = all(
+            a.dtype == b.dtype and a.shape == b.shape and np.array_equal(a.view(np.uint8), b.view(np.uint8)) for a, b in pairs
+        )
+        with _lock:
+            differences[name] = max(differences.get(name, 0.0), float(not same))
+    return want

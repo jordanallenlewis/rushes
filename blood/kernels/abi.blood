@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 25 }
+pub fn c_abi() -> u32 { 26 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -692,4 +692,75 @@ pub fn c_camera_runs(json: [u8], mut out: [u8], mut need: u64) -> i32 {
         std.json.Bad { .. } | rushes_kernels.reader.Unsupported {} => return rushes_kernels.text.PYTHON
     }
     rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_bed_duck")
+pub fn c_bed_duck(act: [u8], mut env: [f64], mut samples: [f64], step: u64, hold: u64, ahead: u64, db: f64, attack: f64, release: f64, fused: u32) -> i32 {
+    if rushes_kernels.beds.duck(act, mut env, mut samples, step, hold, ahead, db, attack, release, fused != 0) { 1 } else { 3 }
+}
+
+@export("rushes_bed_power")
+pub fn c_bed_power(voice: [f32], mut out: [f64], width: u64) -> i32 {
+    if rushes_kernels.beds.power(voice, mut out, width) { 1 } else { 3 }
+}
+
+@export("rushes_bed_grains")
+pub fn c_bed_grains(source: [f32], order: [i64], window: [f32], mut out: [f32]) -> i32 {
+    if rushes_kernels.beds.grains(source, order, window, mut out) { 1 } else { 3 }
+}
+
+@export("rushes_bed_mix")
+pub fn c_bed_mix(a: [f32], b: [f32], c: [f32], runs: [i64], levels: [f64], mut out: [f32]) -> i32 {
+    if rushes_kernels.beds.mix(a, b, c, runs, levels, mut out) { 1 } else { 3 }
+}
+
+@export("rushes_sfx_arrange")
+pub fn c_sfx_arrange(json: [u8], mut out: [u8], mut need: u64, words: [f64]) -> i32 {
+    let got = rushes_kernels.effects.arrange(json, words) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_sfx_tops")
+pub fn c_sfx_tops(sound: [f32], spans: [i64], width: u64, mut out: [f64]) -> i32 {
+    if rushes_kernels.effects.tops(sound, spans, width, mut out) { 1 } else { 3 }
+}
+
+@export("rushes_thumb_measure")
+pub fn c_thumb_measure(frames: [f32], width: u64, height: u64, mut out: [f64]) -> i32 {
+    if rushes_kernels.thumbnails.measure(frames, width, height, mut out) { 1 } else { 3 }
+}
+
+@export("rushes_thumb_estimates")
+pub fn c_thumb_estimates(src: [f32], width: u64, edge: [i64], taps: [f64], mut out: [f32]) -> i32 {
+    if rushes_kernels.foreground.estimates(src, width, edge, taps, mut out) { 1 } else { 3 }
+}
+
+@export("rushes_thumb_light")
+pub fn c_thumb_light(rgb: [f32], head: [f32], hot: [f32], cool: [f32], bounce: [f32], wrap: [f32], background: [f32], band: [f32], p: [f32], mut out: [f32]) -> i32 {
+    if rushes_kernels.thumbnails.light(rgb, head, hot, cool, bounce, wrap, background, band, p, mut out) { 1 } else { 3 }
+}
+
+@export("rushes_thumb_grade")
+pub fn c_thumb_grade(lab: [f32], face: [f32], weight: [f32], p: [f32], mut out: [f32]) -> i32 {
+    if rushes_kernels.thumbnails.grade(lab, face, weight, p, mut out) { 1 } else { 3 }
+}
+
+@export("rushes_thumb_over")
+pub fn c_thumb_over(plate: [f32], rgb: [f32], alpha: [f32], mut out: [f32]) -> i32 {
+    if rushes_kernels.thumbnails.over(plate, rgb, alpha, mut out) { 1 } else { 3 }
+}
+
+@export("rushes_thumb_pool")
+pub fn c_thumb_pool(metrics: [f64], rows: [f64], limit: u64, gap: f64, mut out: [i64]) -> i32 {
+    if rushes_kernels.thumbnail_pool.pool(metrics, rows, limit, gap, mut out) { 1 } else { 3 }
+}
+
+@export("rushes_thumb_plate")
+pub fn c_thumb_plate(rgb: [f32], vignette: [f32], first: [f32], second: [f32], p: [f32], mut out: [f32]) -> i32 {
+    if rushes_kernels.thumbnails.plate(rgb, vignette, first, second, p, mut out) { 1 } else { 3 }
+}
+
+@export("rushes_thumb_glyphs")
+pub fn c_thumb_glyphs(mut canvas: [f32], width: u64, boxes: [i64], rgba: [u8]) -> i32 {
+    if rushes_kernels.thumbnails.glyphs(mut canvas, width, boxes, rgba) { 1 } else { 3 }
 }

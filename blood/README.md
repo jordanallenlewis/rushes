@@ -20,7 +20,7 @@ Every change is built and compared with Python on all three.
 blood/build.sh        # checks, tests, builds the library and prints its path
 export RUSHES_NATIVE_LIB="$PWD/blood/dist/librushes_kernels.so"
 export RUSHES_NATIVE=auto
-uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py tests/test_native_edl.py tests/test_native_camera.py tests/test_native_recording.py tests/test_native_cards.py tests/test_native_render.py
+uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py tests/test_native_edl.py tests/test_native_camera.py tests/test_native_recording.py tests/test_native_cards.py tests/test_native_render.py tests/test_native_music.py tests/test_native_thumbnails.py
 ```
 
 On Windows, run the script in Git Bash, with the Visual Studio Build Tools and the Windows SDK installed. The library is
@@ -267,6 +267,25 @@ For composite renders a call returns window boundaries and active layer position
 and memory limits in Python. After those splits another call selects the stretches of each camera curve
 for the filter expressions. For layered exports one call samples moves across all clips. Python still
 formats the filters and writes OTIO, XMEML and FCPXML.
+
+### Sound and thumbnails
+
+Interface 26 takes a whole pass of sound effects in one call. Python supplies the frame times and speech
+measurements. Blood returns the event and word positions, timing and reasons for each omission. Fewer than
+eight events stay in Python. A new pass after mixing can leave out sounds that would drown out a word.
+The limit is 4,096 events, 200,000 words and 50 million event and word pairs.
+
+For beds, the library can mix the three sections, smooth and interpolate a ducking curve, measure the voice
+power and overlap the grains of room tone. Each operation takes the whole array. Python chooses the music,
+draws the grain order, computes the gains and checks the sound.
+
+For thumbnails, one call measures the grayscale previews and one orders the whole pool, including the
+spares for relaxed face limits. Python measures incomplete batches and ranks fewer than 32 previews.
+The limits are 500 million preview pixels, 200,000 candidates, a pool of 4,096 and 50 million candidate
+and pool pairs. The cut-out can use all three blur scales in one pass over a narrow edge. Separate calls
+shade the plate, apply the edge lights, adjust the subject colours, blend the subject onto its plate
+and draw the cropped text layers together. The judge and
+rendered-picture scores use Python. See the [interface 26 measurements and checks](music-thumbnails.md).
 
 ## New code starts here
 

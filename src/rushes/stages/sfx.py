@@ -408,7 +408,13 @@ def _family_mix(
         voice = voice.mean(1)
         if vsr == sr and (gain := sfxfamily.voice_gain(mix, voice, said, sr)) is not None:
             keep = voice * np.float32(gain)
-    stress = sfxfamily.stressed(said, keep, sr) if keep is not None else [False] * len(said)
+    stress = [False] * len(said)
+    if keep is not None:
+        from ..native.exact import pick_arrays
+        from ..native.music import sfx_tops
+
+        power = pick_arrays("sfx_tops", lambda: sfx_tops(said, keep, sr), lambda: sfxfamily._tops_python(said, keep, sr))
+        stress = sfxfamily._stress(said, power)
     words = [(*w, s) for w, s in zip(said, stress, strict=True)]
     if ref is None:
         ref = np.percentile(ss.momentary(keep if keep is not None else mix, sr), 95)
@@ -417,7 +423,9 @@ def _family_mix(
     dropped = []
     if ref < SILENT_LUFS:  # no voice and no sound to lie under
         dropped, live = [{**e, "reason": "the video is silent there"} for e in live], []
-    out, recs, hushes, left = sfxfamily.compose(clean(live), words, fps, cap, gap, main, mix, sr, family, ref, under, keep, mute)
+    out, recs, hushes, left = sfxfamily.compose(
+        clean(live), words, fps, cap, gap, main, mix, sr, family, ref, under, keep, mute, compiled=True
+    )
     doc["skipped"] = sorted([*clean(dropped), *left], key=lambda e: e["t"])
     if not recs:
         doc["reason"] = "no picture event to sound" if not live and not dropped else "no event has room for a sound"
@@ -475,6 +483,10 @@ def _generated(ctx: Ctx, placed: list[dict], sounds: dict, sr: int, words: list[
     if not any(p.available() for p in generate.sound_providers(source, generate.profile_settings(ctx))):
         return {}
     character = str(ctx.p("sound.sfx_character", "neutral") or "neutral")
+    from bisect import bisect_left, bisect_right
+
+    starts, ends = [a for a, _ in words], [b for _, b in words]
+    ordered = starts == sorted(starts) and ends == sorted(ends)
     made: dict[str, dict] = {}
     for e in placed:
         aid = e["asset"]
@@ -483,8 +495,14 @@ def _generated(ctx: Ctx, placed: list[dict], sounds: dict, sr: int, words: list[
             continue
         pack = sounds[aid]
         native = len(pack) / sr
-        on_speech = ss.sound_on_speech(float(e["t"]), pack, sr, words)
-        length, gap = ss.fit_length(float(e["t"]), native, words, end) if on_speech else (native, None)
+        t = float(e["t"])
+        nearby = words
+        if ordered:
+            # Include the nearest word on either side of the entire possible span for pause_at.
+            reach = native + ss.SFX_SPEECH_GUARD_S
+            nearby = words[max(0, bisect_left(ends, t - reach) - 1) : bisect_right(starts, t + reach) + 1]
+        on_speech = ss.sound_on_speech(t, pack, sr, nearby)
+        length, gap = ss.fit_length(t, native, nearby, end) if on_speech else (native, None)
         res = generate.sound(prompt, length, ctx=ctx, seed=_seed(e["id"]), provider=source, character=character, sample_rate=sr)
         for notice in res.notices:
             log(f"sfx: {notice}")

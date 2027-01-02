@@ -1,0 +1,268 @@
+/// The placement pass of sfxfamily.arrange. Positions refer to Python's event and word lists.
+namespace rushes_kernels.effects
+
+@derive(Copy)
+struct Span { a: f64, b: f64 }
+
+@derive(Copy)
+struct Event {
+    index: u64, frame: i64, weight: f64, hit: bool, pause: bool, tail: f64, list: u64, step: bool, muted: bool, main: bool
+}
+
+struct Sound {
+    event: Event, frame: i64 = 0, peak: f64 = 0.0, lead: f64 = 0.0, tail: f64 = 0.0, left: f64 = 0.0,
+    under: bool = false, more: bool = false, reason: u64 = 0, other: u64 = 0
+}
+
+@derive(Copy)
+struct Edit { fps: f64, end: f64, gap: f64, cap: u64, main: bool, last: f64, stress: f64 }
+
+/// Merge only open overlaps. A peak exactly at a shared endpoint is in neither interval.
+fn merged(mut taken: Vec<Span>) {
+    taken.sort_by { a, b => rushes_kernels.stable.compare(a.a, b.a) }
+    let n: u64 = 0
+    for i in 0..taken.len() {
+        let s = taken[i]
+        if n > 0 && s.a < taken[n - 1].b {
+            if s.b > taken[n - 1].b { taken[n - 1].b = s.b }
+        } else {
+            taken[n] = s
+            n += 1
+        }
+    }
+    while taken.len() > n { taken.pop() ?? Span { a: 0.0, b: 0.0 } }
+}
+
+fn room(taken: [Span], peak: f64, end: f64, silence: Option<Span>) -> Option<Span> {
+    let i: u64 = 0
+    let j = taken.len()
+    while i < j {
+        let k = (i + j) / 2
+        if taken[k].a < peak { i = k + 1 } else { j = k }
+    }
+    if i > 0 && taken[i - 1].b > peak { return .None }
+    let a: f64 = if i == 0 { 0.0 } else { taken[i - 1].b }
+    let b = if i < taken.len() { taken[i].a } else { end }
+    if silence is .Some(s) {
+        if s.a < peak && peak < s.b { return .None }
+        if s.b <= peak && (i == 0 || s.b > a) { a = s.b }
+        if s.a >= peak && (i == taken.len() || s.a < b) { b = s.a }
+    }
+    .Some(Span { a, b })
+}
+
+fn place(e: Event, edit: Edit, pauses: [Span], onsets: [Span], silence: Option<Span>) -> Option<Sound> {
+    let fps = edit.fps
+    let lead = if e.hit { 0.003 * fps } else { 4.0 + std.f64.round_ties_even(4.0 * e.weight) }
+    let least: f64 = if e.hit { lead } else { 4.0 }
+    let minimum: f64 = if e.hit { e.tail } else { 0.015 }
+    for under in [false, true] {
+        if under && e.pause { break }
+        let taken = if under { onsets } else { pauses }
+        let offsets: [i64; 5] = [0, -1, 1, -2, 2]
+        for d in offsets {
+            if e.hit && d == -2 { break }
+            let frame = e.frame + d
+            let peak = frame.to_f64() / fps
+            let .Some(free) = room(taken, peak, edit.end, silence) else { continue }
+            if peak - least / fps < free.a - 1.0e-6 { continue }
+            let tail = rushes_kernels.python.smaller(e.tail, free.b - peak)
+            if tail < minimum - 1.0e-6 { continue }
+            let before = rushes_kernels.python.smaller(lead / fps, peak - free.a)
+            if !e.hit { before = (before * fps + 1.0e-6).to_i64().to_f64() / fps }
+            return .Some(Sound { event: e, frame, peak, lead: before, tail, left: free.a, under })
+        }
+    }
+    .None
+}
+
+/// 1 merged, 2 no room, 3 post-message quiet, 4 spacing, 5 collision, 6 minute cap, 7 mute, 8 muted list step.
+fn choose(events: [Event], edit: Edit, pauses: [Span], onsets: [Span], mut left: Vec<Sound>) -> Vec<Sound> {
+    let fit: Vec<Sound> = []
+    let i: u64 = 0
+    while i < events.len() {
+        let j = i + 1
+        let best = events[i]
+        while j < events.len() && events[j].frame - events[j - 1].frame < 3 {
+            let e = events[j]
+            if e.weight > best.weight || (e.weight == best.weight && best.hit && !e.hit) { best = e }
+            j += 1
+        }
+        for k in i..j {
+            if events[k].index != best.index { left.push(Sound { event: events[k], reason: 1, other: best.index }) }
+        }
+        i = j
+        let .Some(p) = place(best, edit, pauses, onsets, .None) else {
+            left.push(Sound { event: best, reason: 2 })
+            continue
+        }
+        if edit.main && !best.main && p.peak > edit.last {
+            let quiet: f64 = if best.weight >= 0.6 { 0.6 } else { 1.5 }
+            let silence = Span { a: edit.last - 0.1, b: edit.last + quiet }
+            if place(best, edit, pauses, onsets, .Some(silence)) is .Some(q) { fit.push(q) }
+            else { left.push(Sound { event: best, reason: 3 }) }
+        } else { fit.push(p) }
+    }
+    fit.sort_by { a, b =>
+        if a.event.weight == b.event.weight { rushes_kernels.stable.compare(a.peak, b.peak) }
+        else { rushes_kernels.stable.compare(b.event.weight, a.event.weight) }
+    }
+    let kept: Vec<Sound> = []
+    let times: Vec<f64> = []
+    for p in fit {
+        let q = p.clone()
+        for k in kept {
+            if p.event.step && k.event.list == p.event.list { q.more = true }
+            else if std.f64.abs(k.peak - p.peak) < edit.gap {
+                q.reason = 4
+                break
+            }
+            if q.reason == 0 && ((p.frame - k.frame).abs() < 3
+                || (k.peak - k.lead < p.peak + p.tail && p.peak - p.lead < k.peak + k.tail)) {
+                q.reason = 5
+                q.other = k.event.index
+            }
+        }
+        if q.reason == 0 && !q.more {
+            let pos = times.len()
+            times.push(p.peak)
+            while pos > 0 && times[pos - 1] > p.peak {
+                times[pos] = times[pos - 1]
+                pos -= 1
+            }
+            times[pos] = p.peak
+            for k in pos.saturating_sub(edit.cap)..pos + 1 {
+                if k + edit.cap < times.len() && times[k + edit.cap] < times[k] + 60.0 {
+                    q.reason = 6
+                    for a in pos..times.len() - 1 { times[a] = times[a + 1] }
+                    times.pop() ?? 0.0
+                    break
+                }
+            }
+        }
+        if q.reason == 0 { kept.push(q) } else { left.push(q) }
+    }
+    let audible: Vec<Sound> = []
+    for k in kept {
+        if k.event.muted {
+            let q = k.clone()
+            q.reason = if q.more { 8 } else { 7 }
+            left.push(q)
+        } else { audible.push(k.clone()) }
+    }
+    audible.sort_by { a, b => rushes_kernels.stable.compare(a.peak, b.peak) }
+    audible
+}
+
+fn write(mut out: std.bytes.Bytes, s: Sound, words: [f64]) fails { std.json.Bad } {
+    if out.len() > 1 { out.push_byte(',') }
+    out.push_str("[${s.event.index},${s.reason},${s.other}")
+    if s.lead > 0.0 {
+        out.push_str(",${s.frame}")
+        for x in [s.lead, s.tail, s.left] {
+            out.push_byte(',')
+            rushes_kernels.text.number(mut out, x)
+        }
+        let a = s.peak - s.lead
+        let b = s.peak + s.tail
+        out.push_str(if s.under { ",[" } else { ",null" })
+        if s.under {
+            let first = true
+            for i in 0..words.len() / 3 {
+                if words[i * 3] < b && words[i * 3 + 1] > a {
+                    if !first { out.push_byte(',') }
+                    out.push_u64(i)
+                    first = false
+                }
+            }
+            out.push_byte(']')
+        }
+        out.push_str(",[")
+        let first = true
+        for i in 0..words.len() / 3 {
+            let t = words[3 * i]
+            if words[3 * i + 2] != 0.0 && a - 1.0 < t && t < b + 1.0 {
+                if !first { out.push_byte(',') }
+                out.push_u64(i)
+                first = false
+            }
+        }
+        out.push_byte(']')
+    }
+    out.push_byte(']')
+    if out.len() > 16777216 { fail rushes_kernels.words.bad() }
+}
+
+pub fn arrange(json: [u8], words: [f64]) -> std.bytes.Bytes fails { std.json.Bad } {
+    if json.len() > 16777216 || words.len() % 3 != 0 || words.len() > 600000 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let edit = Edit { fps: r.number()?, end: r.number()?, gap: r.number()?, cap: r.count()?, main: r.flag()?, last: r.number()?, stress: r.number()? }
+    if edit.fps < 0.001 || edit.fps > 1000.0 || edit.end < 0.0 || edit.end > 1.0e9 || edit.stress <= 0.0 || edit.stress > 3000.0
+        || std.f64.abs(edit.last) > 1.0e9 { fail rushes_kernels.words.bad() }
+    let events: Vec<Event> = []
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let .Some(frame) = rushes_kernels.python.round_whole(r.number()? * edit.fps) else { fail rushes_kernels.words.bad() }
+        let e = Event { index: events.len(), frame, weight: r.number()?, hit: r.flag()?, pause: r.flag()?, tail: r.number()?,
+            list: r.count()?, step: r.flag()?, muted: r.flag()?, main: r.flag()? }
+        r.end()?
+        if events.len() >= 4096 || frame.abs() > 1000000000000 || e.weight < 0.0 || e.weight > 1.0 || e.tail < 0.001 || e.tail > 1.0 {
+            fail rushes_kernels.words.bad()
+        }
+        events.push(e)
+    }
+    r.end()?
+    if !r.p.at_end() || events.len() * (words.len() / 3) > 50000000 { fail rushes_kernels.words.bad() }
+    events.sort_by { a, b => a.frame.cmp(b.frame) }
+    let pauses: Vec<Span> = []
+    let onsets: Vec<Span> = []
+    for i in 0..words.len() / 3 {
+        let a = words[i * 3]
+        let b = words[i * 3 + 1]
+        let stress = words[i * 3 + 2]
+        if !(std.f64.abs(a) <= 1.0e9 && std.f64.abs(b) <= 1.0e9 && a <= b && (stress == 0.0 || stress == 1.0)) {
+            fail rushes_kernels.words.bad()
+        }
+        pauses.push(Span { a: a - 0.05, b: b + 0.05 })
+        if stress == 1.0 { onsets.push(Span { a: a - 1.0 / edit.fps, b: a + edit.stress }) }
+    }
+    merged(mut pauses)
+    merged(mut onsets)
+    let left: Vec<Sound> = []
+    let kept = choose(events, edit, pauses, onsets, mut left)
+    let out = std.bytes.Bytes.with_capacity(events.len() * 96)
+    out.push_byte('[')
+    for s in kept { write(mut out, s, words)? }
+    for s in left { write(mut out, s, words)? }
+    out.push_byte(']')
+    out
+}
+
+/// Maximum 20 ms mean square per word, -1 without a complete frame. Keep NumPy's reduction order.
+pub fn tops(sound: [f32], spans: [i64], width: u64, mut out: [f64]) -> bool {
+    if width == 0 || width > 8192 || spans.len() != out.len() * 2 { return false }
+    let squares = Vec.filled(width, 0.0f64)
+    let work: u64 = 0
+    for i in 0..out.len() {
+        let a = spans[2 * i]
+        let b = spans[2 * i + 1]
+        if a < 0 || b < a || b.to_u64() > sound.len() { return false }
+        work += (b - a).to_u64()
+        if work > 500000000 { return false }
+        let best: f64 = -1.0
+        for k in 0..(b - a).to_u64() / width {
+            let start = a.to_u64() + k * width
+            for j in 0..width {
+                let x = sound[start + j].to_f64()
+                squares[j] = x * x
+            }
+            let energy = rushes_kernels.statistics.total(squares)
+            if !std.f64.is_finite(energy) { return false }
+            if energy > best { best = energy }
+        }
+        out[i] = if best < 0.0 { -1.0 } else { best / width.to_f64() }
+    }
+    true
+}

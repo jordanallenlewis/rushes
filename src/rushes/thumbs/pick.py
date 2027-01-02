@@ -54,6 +54,7 @@ import math
 import os
 import subprocess
 import time
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterator
 from fractions import Fraction
@@ -509,7 +510,7 @@ def _sentence_spans(words: list[dict] | None) -> list[tuple[float, float]]:
 
 
 def _group_at(t: float, boundaries: list[float]) -> int:
-    return int(np.searchsorted(np.asarray(boundaries, dtype=float), t, side="right"))
+    return bisect_right(boundaries, t)
 
 
 def _by_rank(rows: list[dict], ranked: list[dict]) -> list[dict]:
@@ -532,18 +533,24 @@ def select_cheap_candidates(rows: list[dict], max_candidates: int, per_group: in
             float(r["t"]),
         ),
     )
+    return _select_ranked(ranked, max_candidates, per_group)
+
+
+def _select_ranked(ranked: list[dict], max_candidates: int, per_group: int) -> list[dict]:
+    if max_candidates <= 0:
+        return []
     out: list[dict] = []
     shot_counts: dict[int, int] = {}
     sentence_counts: dict[int, int] = {}
     # the cap spreads the pool over the take's shots and sentences; a take with one shot (an interview) or few
     # sentences must still fill the pool, or only ``per_group`` frames would ever be looked at
-    shots = {int(r.get("shot", 0)) for r in rows} or {0}
-    sentences = {int(r.get("sentence", 0)) for r in rows} or {0}
+    shots = {int(r.get("shot", 0)) for r in ranked} or {0}
+    sentences = {int(r.get("sentence", 0)) for r in ranked} or {0}
     shot_cap = max(per_group, -(-max_candidates // len(shots)))
     sentence_cap = max(per_group, -(-max_candidates // len(sentences)))
     # first the sharpest frame of every equal slice of the take, so a brief expression (a smile lasts a second or
     # two) is never outside the pool just because the sharpest frames of the take were elsewhere
-    ts = [float(r["t"]) for r in rows]
+    ts = [float(r["t"]) for r in ranked]
     if ts and max_candidates > 1 and max(ts) > min(ts):
         lo, width = min(ts), (max(ts) - min(ts)) / max_candidates
         best: dict[int, dict] = {}
@@ -573,6 +580,58 @@ def select_cheap_candidates(rows: list[dict], max_candidates: int, per_group: in
     return _by_rank(out, ranked)
 
 
+def _measure_python(greys: list[np.ndarray | None]) -> np.ndarray:
+    """Luma, clipping, motion from the previous frame and Laplacian variance for the pass."""
+    out = np.zeros((len(greys), 4))
+    previous = None
+    luma = np.array([0.299, 0.587, 0.114], np.float32)
+    for i, g in enumerate(greys):
+        if g is not None:
+            if g.ndim == 3:
+                g = g.astype(np.float32) @ luma
+            if previous is not None and previous.shape == g.shape:
+                out[i, 2] = float(np.mean(np.abs(g - previous)))
+            lap = g[1:-1, 1:-1] * 4 - g[:-2, 1:-1] - g[2:, 1:-1] - g[1:-1, :-2] - g[1:-1, 2:]
+            out[i, 0] = float(g.mean())
+            out[i, 1] = float(np.mean((g <= 8) | (g >= 247)))
+            out[i, 3] = float(lap.var())
+        previous = g
+    return out
+
+
+def _pool_python(
+    times: list[float],
+    metrics: np.ndarray,
+    shots: list[float],
+    sentences: list[float] | None,
+    present: list[int],
+    paused: Callable[[float], bool],
+    limit: int,
+) -> tuple[list[int], list[int]]:
+    """Rank all candidates once. The second group is used if the expression gates have to relax."""
+    rows = []
+    for i, t in enumerate(times):
+        mean, clipped, motion, sharpness = map(float, metrics[i])
+        exposure = max(0.05, 1.0 - abs(mean - 120.0) / 120.0) * max(0.05, 1.0 - clipped)
+        # A pause outranks a mid-word frame with otherwise identical measurements.
+        score = np.log1p(sharpness) * exposure / (1 + motion / 32) * (PAUSE_BONUS if paused(t) else 1.0)
+        rows.append(
+            dict(
+                index=i,
+                t=t,
+                shot=_group_at(t, shots),
+                sentence=_group_at(t, sentences) if sentences is not None else present[i],
+                sharpness=sharpness,
+                motion=motion,
+                cheap_score=float(score),
+            )
+        )
+    rows.sort(key=lambda r: (-r["cheap_score"], -r["sharpness"], r["motion"], r["t"]))
+    first = [r["index"] for r in _select_ranked(rows, limit, 3)]
+    chosen = set(first)
+    return first, [r["index"] for r in rows if r["index"] not in chosen]
+
+
 def cheap_preselect(
     rush: Path,
     candidates: list[tuple[float, float]],
@@ -585,6 +644,7 @@ def cheap_preselect(
     decode_args: list[str] | None = None,
     on_progress: Callable[[float, str], None] | None = None,
     work_height: int = 0,
+    compiled: bool = False,
 ) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
     """Low-resolution sharpness, neighbour motion and exposure pre-selection.
 
@@ -596,7 +656,15 @@ def cheap_preselect(
         key = round(float(t), 3)
         by_time[key] = max(by_time.get(key, 0.0), float(look))
     times = sorted(by_time)
-    decoded: dict[float, np.ndarray] = {}
+    slots = {t: i for i, t in enumerate(times)}
+    greys: list[np.ndarray | None] = [None] * len(times)
+    packed = None
+    luma = np.array([0.299, 0.587, 0.114], np.float32)
+    read = 0
+    if compiled:
+        from ..native.thumbnails import active
+
+        compiled = active()
     decode = (
         grab_many(rush, [round(t + offset, 3) for t in times], PRESELECT_W, threads, decode_args, work_height)
         if decode_args
@@ -605,56 +673,68 @@ def cheap_preselect(
     for keys, rgb in decode:
         if rgb is None:
             continue
+        # Convert on arrival. Native passes share one allocation, with no second copy of the decoded frames.
+        if not read and compiled:
+            h, w = rgb.shape[:2]
+            from ..native.thumbnails import can_measure
+
+            if can_measure(h, w, len(times)):
+                packed = np.empty((len(times), h, w), np.float32)
         for key in keys:
-            decoded[round(key - offset, 3)] = rgb
+            index = slots.get(round(key - offset, 3))
+            if index is None:
+                continue
+            read += int(greys[index] is None)
+            if packed is not None and packed.shape[1:] != rgb.shape[:2]:
+                packed = None
+            if packed is None:
+                greys[index] = rgb
+            else:
+                greys[index] = np.matmul(rgb.astype(np.float32), luma, out=packed[index])
         if on_progress is not None:
-            on_progress(0.35 * len(decoded) / max(1, len(times)), f"cheap metrics {len(decoded)} of {len(times)} frames")
+            on_progress(0.35 * read / max(1, len(times)), f"cheap metrics {read} of {len(times)} frames")
+    if packed is not None and read == len(times):
+        from ..native.exact import pick_arrays
+        from ..native.thumbnails import measure
+
+        metrics = pick_arrays("thumb_measure", lambda: measure(packed), lambda: _measure_python(greys))
+    else:
+        metrics = _measure_python(greys)
     sentence_spans = _sentence_spans(words)
     sentence_bounds = [b for _a, b in sentence_spans[:-1]]
     shot_bounds = sorted(float(x.get("t", 0.0)) for x in scenes or [])
-    rows = []
-    for i, t in enumerate(times):
-        rgb = decoded.get(t)
-        if rgb is None:
+    paused = _pause_test(words)
+    present = []
+    for i in range(len(times)):
+        g = greys[i]
+        if g is None:
             continue
-        g = rgb.astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
-        lap = g[1:-1, 1:-1] * 4 - g[:-2, 1:-1] - g[2:, 1:-1] - g[1:-1, :-2] - g[1:-1, 2:]
-        neighbours = [decoded.get(times[j]) for j in (i - 1, i + 1) if 0 <= j < len(times)]
-        motion = [
-            float(np.mean(np.abs(g - (n.astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)))))
-            for n in neighbours
-            if n is not None and n.shape == rgb.shape
-        ]
-        motion_v = float(np.mean(motion)) if motion else 0.0
-        mean = float(g.mean())
-        clipped = float(np.mean((g <= 8) | (g >= 247)))
-        exposure = max(0.05, 1.0 - abs(mean - 120.0) / 120.0) * max(0.05, 1.0 - clipped)
-        sharpness = float(lap.var())
-        rows.append(
-            {
-                "t": t,
-                "look": by_time[t],
-                "shot": _group_at(t, shot_bounds),
-                "sentence": _group_at(t, sentence_bounds) if sentence_spans else i,
-                "sharpness": sharpness,
-                "motion": motion_v,
-                "luma": mean,
-                "clipped": clipped,
-                # a frame in a pause ranks ahead of an equally sharp one mid-word, as in the final score; without it
-                # equal rows (a still picture) were ordered by encoder noise and the pause could miss the pool
-                "cheap_score": np.log1p(sharpness)
-                * exposure
-                / (1.0 + motion_v / 32.0)
-                * (PAUSE_BONUS if pause_at(t, words) else 1.0),
-            }
-        )
-    initial_rows = select_cheap_candidates(rows, max_candidates)
-    chosen = {float(r["t"]) for r in initial_rows}
-    ranked = sorted(rows, key=lambda r: (-float(r["cheap_score"]), -float(r["sharpness"]), float(r["motion"]), float(r["t"])))
-    initial = [(float(r["look"]), float(r["t"])) for r in initial_rows]
-    remaining = [(float(r["look"]), float(r["t"])) for r in ranked if float(r["t"]) not in chosen]
+        present.append(i)
+        if i + 1 < len(times) and (following := greys[i + 1]) is not None and following.shape[:2] == g.shape[:2]:
+            metrics[i, 2] += metrics[i + 1, 2]
+            if i and (previous := greys[i - 1]) is not None and previous.shape[:2] == g.shape[:2]:
+                metrics[i, 2] /= 2
+    if len(present) != len(times):
+        times = [times[i] for i in present]
+        metrics = metrics[present]
+    args = (times, metrics, shot_bounds, sentence_bounds if sentence_spans else None, present, paused, max_candidates)
+    if (
+        compiled
+        and 32 <= len(times) <= 200000
+        and 0 < max_candidates <= 4096
+        and len(times) * max_candidates <= 50_000_000
+        and max(len(shot_bounds), len(sentence_bounds), len(greys)) <= 200000
+    ):
+        from ..native.exact import pick
+        from ..native.thumbnails import pool
+
+        first, rest = pick("thumb_pool", lambda: pool(*args), lambda: _pool_python(*args), strict=True)
+    else:
+        first, rest = _pool_python(*args)
+    initial = [(by_time[times[i]], times[i]) for i in first]
+    remaining = [(by_time[times[i]], times[i]) for i in rest]
     if on_progress is not None:
-        on_progress(0.4, f"preselected {len(initial)} of {len(rows)} candidate frames")
+        on_progress(0.4, f"preselected {len(initial)} of {len(times)} candidate frames")
     return initial, remaining
 
 
@@ -935,6 +1015,50 @@ def _neutral_stats(v: list[float]) -> tuple[float, float] | None:
 
 
 # ------------------------------------------------------------------------------------------------- pauses
+def in_windows(windows: list[tuple[float, float]], *, closed: bool = True) -> Callable[[float], bool]:
+    """Count spans started and not yet ended, even for overlapping edits and words."""
+    valid = [(a, b) for a, b in windows if a <= b]
+    starts = sorted(a for a, _ in valid)
+    ends = sorted(b for _, b in valid)
+    ended = bisect_left if closed else bisect_right
+    return lambda t: bisect_right(starts, t) > ended(ends, t)
+
+
+def _pause_test(words: list[dict] | None) -> Callable[[float], bool]:
+    """Index pause_at's inclusive boundaries once per pass. Speech overrides every gap or tail."""
+    if not words:
+        return lambda _t: False
+    spans = [(float(w["t0"]), float(w["t1"])) for w in words]
+    speaking = in_windows(spans)
+    gaps = [(a, b) for (_, a), (b, _) in zip(spans, spans[1:]) if b - a >= GAP_MIN_S]
+    gaps.extend(
+        (end, end + SENTENCE_TAIL_S)
+        for w, (_, end) in zip(words, spans)
+        if str(w.get("w", "")).rstrip().endswith((".", "?", "!"))
+    )
+    pause = in_windows(gaps)
+    return lambda t: not speaking(t) and (pause(t) or t > spans[-1][1] or t < spans[0][0])
+
+
+def _nearest_face(faces: list[dict]) -> Callable[[float], int]:
+    """Index the first sample at each time. Equidistant faces keep input order."""
+    first: dict[float, int] = {}
+    for i, row in enumerate(faces):
+        first.setdefault(float(row["t"]), i)
+    times = sorted(first)
+
+    def nearest(t: float) -> int:
+        j = bisect_left(times, t)
+        if j == 0 or j == len(times):
+            return first[times[0 if j == 0 else -1]]
+        a, b = times[j - 1], times[j]
+        if t - a == b - t:
+            return min(first[a], first[b])
+        return first[a if t - a < b - t else b]
+
+    return nearest
+
+
 def pause_at(t: float, words: list[dict] | None) -> bool:
     """True when take time ``t`` falls in a pause between words or just after a sentence end."""
     if not words:
@@ -1262,7 +1386,8 @@ def presenter_faces(rush: dict, windows: list[tuple[float, float]] | None, spoke
     if not boxes:
         return []
     if windows is not None:
-        edit = [sample for sample in track if any(start <= sample["t"] < end for start, end in windows)]
+        inside = in_windows(windows, closed=False)
+        edit = [sample for sample in track if inside(sample["t"])]
         seen = [sample for sample in edit if sample.get("box")]
         if not seen:
             return []
@@ -1313,6 +1438,7 @@ def pick_frame_scores(
     unusable: list[dict] | None = None,
     loud: list[tuple[float, float]] | None = None,
     private_lines: dict[float, Counter[str]] | None = None,
+    compiled: bool = False,
 ) -> list[dict]:
     """The same picks as :func:`pick_frames`, with the auditable components used to rank every returned frame.
     For pictures, ``windows`` (edit shots), ``moments`` (story beats) and ``excluded`` (privacy) are take-time spans.
@@ -1354,6 +1480,7 @@ def pick_frame_scores(
                 decode_args,
                 work_height,
                 steps_s,
+                compiled=compiled,
             )
             summary = ", ".join(f"{float(row['t']):.3f}s={float(row['total']):.4f}" for row in picked[:6])
             if summary:
@@ -1416,12 +1543,13 @@ def pick_frame_scores(
                 if closer:
                     crops.add(closer)
         framings: dict[bool, tuple[dict, np.ndarray]] = {}  # the best wide view and the best close one
+        frame_quality = quality(rgb)
         for x, y, w, h in sorted(crops, reverse=True):  # the whole view, and closer on the person
             part = np.ascontiguousarray(rgb[y : y + h, x : x + w])
             inside_part = [{**face, "box": [face["box"][0] - x, face["box"][1] - y, *face["box"][2:]]} for face in people]
             scored, preview = pictures.picture(
                 part,
-                quality(rgb),
+                frame_quality,
                 position,
                 inside_part,
                 looks,
@@ -1553,6 +1681,8 @@ def _pick_faces(
     decode_args: list[str] | None = None,
     work_height: int = 0,
     steps_s: dict[str, float] | None = None,
+    *,
+    compiled: bool = False,
 ) -> list[dict]:
     all_faces = faces
     whole_head_faces = whole_head_filter(all_faces)
@@ -1572,8 +1702,10 @@ def _pick_faces(
     looks = look_scores(faces)
     t0, t1 = float(faces[0]["t"]), float(faces[-1]["t"])
     all_cand = [(lk, float(s["t"])) for lk, s in zip(looks, faces)]
+    nearest_index = _nearest_face(faces)
+    paused = _pause_test(words)
     for t in pause_candidates(words, t0, t1):
-        j = min(range(len(faces)), key=lambda i: abs(float(faces[i]["t"]) - t))
+        j = nearest_index(t)
         all_cand.append((looks[j], t))
     started = time.monotonic()
     initial, remaining = cheap_preselect(
@@ -1586,6 +1718,7 @@ def _pick_faces(
         threads=threads,
         decode_args=decode_args,
         on_progress=on_progress,
+        compiled=compiled,
         work_height=work_height,
     )
     if steps_s is not None:
@@ -1601,7 +1734,7 @@ def _pick_faces(
     per_frame = bool(getattr(meas, "per_frame", False))  # the measure ignores the time: one call per decoded frame
 
     def track_box(t: float, rgb: np.ndarray) -> list[float]:
-        s = min(faces, key=lambda f: abs(float(f["t"]) - t))
+        s = faces[nearest_index(t)]
         x, y, w, h = (float(v) for v in s["box"][:4])
         H, W = rgb.shape[:2]
         return [x * W, y * H, (x + w) * W, (y + h) * H]
@@ -1687,10 +1820,11 @@ def _pick_faces(
             key: _neutral_stats([m[key] for m in ms if m and m.get(key) is not None]) for key in ("brow_distance", "brow_height")
         }
 
+    @functools.cache
     def scored(t: float, lk: float, *, closed_mouth_fallback: bool = False) -> tuple[float, dict, dict | None]:
         m = m_at(t)
         contact = eye_contact(m, lk)
-        pause = pause_at(t, words)
+        pause = paused(t)
         expr = expression_score(
             m,
             ear,
@@ -1748,12 +1882,11 @@ def _pick_faces(
     fallback0 = list(fallback_cand)
     want = min(n, need or n)
     for step_i, lim in enumerate(steps):  # noqa: B007 - ``scored`` reads ``lim`` from this scope
+        scored.cache_clear()
         extra = remaining[: step_i * max(1, int(max_candidates))]
         cand = [*cand0, *((lk, t) for lk, t in extra if lk >= MIN_LOOK)]
         fallback_cand = [*fallback0, *extra]
         prefetch([t for _, t in extra])
-        if meas and ear:
-            cand = list(cand)
         probe_ranked = []
         for lk, t in cand:
             total, _record, measured_at = scored(t, lk)
@@ -1794,10 +1927,10 @@ def _pick_faces(
         for _score, t, m, record, lk in ranked:
             if meas and not m:
                 continue
+            if any(abs(t - old[0]) < MIN_GAP_S for old in picks):
+                continue
             distances = [expression_distance(m, old) for old in picked_m]
-            if all(abs(t - old[0]) >= MIN_GAP_S for old in picks) and all(
-                d is None or d >= EXPRESSION_DISTANCE for d in distances
-            ):
+            if all(d is None or d >= EXPRESSION_DISTANCE for d in distances):
                 picks.append((t, record, lk))
                 picked_m.append(m)
                 proven.append(bool(meas) and bool(m) and all(d is not None for d in distances))

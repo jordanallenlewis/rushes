@@ -1,0 +1,21 @@
+namespace rushes_kernels.beds
+
+test "hold internal gaps but leave the trailing gap alone" {
+    let env = Vec.filled(6, 0.0f64)
+    let out = Vec.filled(11, 0.0f64)
+    assert duck([0, 0, 1, 0, 1, 0], mut env, mut out, 2, 1, 1, 8.0, 0.0, 0.0, false)
+    assert env[0] == 0.0 && env[1] == -8.0 && env[3] == -8.0 && env[5] == 0.0
+    assert out[2] == -4.0 && out[10] == -4.0
+}
+
+test "the running power has zero padding" {
+    let out = Vec.filled(3, 0.0f64)
+    assert power([2.0, 1.0, 0.0], mut out, 2)
+    assert out[0] == 2.0 && out[1] == 2.5 && out[2] == 0.5
+}
+
+test "reject a bad grain or truncated ramp" {
+    let out = Vec.filled(2, 0.0f32)
+    assert !grains([1.0, 1.0], [0, 0, -1, 0, 0], [0.5, 0.5], mut out)
+    assert !mix([1.0, 1.0], [], [], [0, 1, 0, 1, 1], [1.0, 0.5], mut out)
+}
