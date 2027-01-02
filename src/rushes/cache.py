@@ -53,6 +53,9 @@ _CODE_FINGERPRINT_EXCLUDE = frozenset(
         "rushes.wake",
         "rushes.generated_media",  # the upload detail, from what the stages noted (made_facts): no stage reads its answer
         "rushes.native.audio",  # PCM and control curves match Python byte for byte
+        "rushes.native.retakes",
+        "rushes.native.planning",
+        "rushes.native.highlights",
         "rushes.native.exact",  # compiled functions with Python's own answers, to the last bit: who gave one changes nothing
         "rushes.native.v2",  # exact picture reconstruction
         "rushes.agent_rights",  # who may sign: it holds a render back, and changes nothing in one

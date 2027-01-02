@@ -78,7 +78,7 @@ __all__ = [
     "yuv_to_rgb",
 ]
 
-ABI = 20  # rushes_abi() in blood/kernels/abi.blood
+ABI = 21  # rushes_abi() in blood/kernels/abi.blood
 MODES = ("off", "auto", "shadow", "only")
 DONE, SMALL, PYTHON, NONE = 1, 2, 3, 4  # what a call returns (blood/kernels/text.blood); 0 is a trap
 log = logging.getLogger(__name__)
@@ -94,6 +94,13 @@ _F32 = ctypes.POINTER(ctypes.c_float)
 _F64 = ctypes.POINTER(ctypes.c_double)
 _I64 = ctypes.POINTER(ctypes.c_int64)
 _N = ctypes.c_size_t
+_SAMPLED = (
+    "script_attempts",
+    "highlight_shots",
+    "beat_edits",
+    "montage_plan",
+    "highlight_reasons",
+)  # bytes and a contiguous float64 array in, bytes out
 _TEXT = (
     "words_in_pieces",
     "sentences",
@@ -102,6 +109,13 @@ _TEXT = (
     "short_windows",
     "trim_candidates",
     "caption_chunks",
+    "retake_flags",
+    "plan_rules",
+    "plan_proposal",
+    "package_phrase",
+    "package_copy",
+    "opening",
+    "board_beats",
 )  # bytes in, bytes out
 
 
@@ -224,9 +238,11 @@ def _load(path: str) -> ctypes.CDLL | str:
         lib.rushes_frame_pieces.restype = ctypes.c_int32
         for call in (lib.rushes_to_output, lib.rushes_to_take):
             call.argtypes, call.restype = [_F64, _N, ctypes.c_double, _F64], ctypes.c_int32
-        for name in _TEXT:
+        for name in (*_TEXT, *_SAMPLED):
             call = getattr(lib, f"rushes_{name}")
             call.argtypes = [ctypes.c_char_p, _N, _U8, _N, ctypes.POINTER(ctypes.c_uint64)]
+            if name in _SAMPLED:
+                call.argtypes = [*call.argtypes, _F64, _N]
             call.restype = ctypes.c_int32
     except (OSError, AttributeError) as e:
         return str(e)
@@ -810,17 +826,20 @@ def _gap(got: np.ndarray, want: np.ndarray) -> float:
     return float("inf") if np.isnan(gap) else gap
 
 
-def text(name: str, data: bytes, room: int = 0) -> bytes | None:
+def text(name: str, data: bytes, room: int = 0, *, samples: np.ndarray | None = None) -> bytes | None:
     """The answer of the text function ``name`` to ``data``, both UTF-8 (JSON where it has structure). ``room`` is the
     first buffer's length, by default a little more than ``data``. None when Python has to do it."""
     lib = library()
     if lib is None:
         return None
     call, need, status = getattr(lib, f"rushes_{name}"), ctypes.c_uint64(0), SMALL
+    if (name in _SAMPLED) != (samples is not None):
+        return None
+    extra = () if samples is None else _view(np.ascontiguousarray(samples, np.float64), _F64)
     room = room or len(data) + 256
     for _ in range(2):  # the second time with the length the first one asked for
         out = np.empty(room, np.uint8)
-        status = call(data, len(data), *_view(out, _U8), ctypes.byref(need))
+        status = call(data, len(data), *_view(out, _U8), ctypes.byref(need), *extra)
         if status != SMALL or need.value <= room:
             break
         room = need.value

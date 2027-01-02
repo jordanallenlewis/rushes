@@ -1,0 +1,12 @@
+namespace rushes_kernels.planning
+
+test "a checked pick wins and an unlisted punchline is capped" {
+    let ask = r#"[true,[[true,true,0.149,0.25],[true,false,0.35,0.6]]]"#
+    assert proposal(ask)?.to_str()? == "[[false,0.149,true],[true,0.4,false]]"
+}
+
+test "stem a possessive before the plural" {
+    assert root("lakes's") == "lake"
+    assert root("class") == "class"
+    assert date("١٢th") && !date("٣٢١st")
+}

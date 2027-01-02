@@ -1,0 +1,43 @@
+/// SequenceMatcher(None, a, b, autojunk=False). Only the positions in b are needed.
+/// An explicit stack keeps a long sequence of one-word matches off the call stack.
+namespace rushes_kernels.sequence
+
+@derive(Copy)
+pub struct Hits { count: u64 = 0, first: u64 = std.u64.MAX, last: u64 = 0 }
+
+pub fn hits(a: [u64], b: [u64], mut work: u64) -> Hits fails { std.json.Bad } {
+    let result = Hits {}
+    let stack: Vec<(u64, u64, u64, u64)> = [(0u64, a.len(), 0u64, b.len())]
+    let lengths = Vec.filled(b.len() + 1, 0u64)
+    while !stack.is_empty() {
+        let (lo, hi, start, end) = stack.pop() catch { std.NotFound {} => fail rushes_kernels.words.bad() }
+        work += 1 + (hi - lo) * (end - start)
+        if work > 500000000 { fail rushes_kernels.words.bad() }
+        for j in start..end + 1 { lengths[j] = 0 }
+        let x: u64 = 0
+        let y: u64 = 0
+        let size: u64 = 0
+        // Scan endpoints in increasing order. A tie can never replace the earliest a, then b.
+        for i in lo..hi {
+            let previous: u64 = 0
+            for j in start..end {
+                let next = lengths[j + 1]
+                let n = if a[i] == b[j] { previous + 1 } else { 0 }
+                lengths[j + 1] = n
+                previous = next
+                if n > size {
+                    size = n
+                    x = i + 1 - n
+                    y = j + 1 - n
+                }
+            }
+        }
+        if size == 0 { continue }
+        result.first = std.num.min(result.first, y)
+        result.last = std.num.max(result.last, y + size - 1)
+        result.count += size
+        if x > lo && y > start { stack.push((lo, x, start, y)) }
+        if x + size < hi && y + size < end { stack.push((x + size, hi, y + size, end)) }
+    }
+    result
+}

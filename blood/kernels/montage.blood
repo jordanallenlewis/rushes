@@ -1,0 +1,160 @@
+/// Grid cells, protected bands, neighbouring files and the final mark.
+namespace rushes_kernels.montage
+
+@derive(Copy)
+struct Box { x: f64, y: f64, w: f64, h: f64 }
+
+fn clear(cell: Box, protect: [Box]) -> Option<Box> {
+    let b = cell
+    for p in protect {
+        if std.num.min(b.x + b.w, p.x + p.w) - std.num.max(b.x, p.x) <= 1.0e-9
+            || std.num.min(b.y + b.h, p.y + p.h) - std.num.max(b.y, p.y) <= 1.0e-9 { continue }
+        let parts = [
+            Box { x: b.x, y: b.y, w: b.w, h: p.y - b.y },
+            Box { x: b.x, y: p.y + p.h, w: b.w, h: b.y + b.h - (p.y + p.h) },
+            Box { x: b.x, y: b.y, w: p.x - b.x, h: b.h },
+            Box { x: p.x + p.w, y: b.y, w: b.x + b.w - (p.x + p.w), h: b.h }
+        ]
+        let area: f64 = 0.0
+        for q in parts {
+            if q.w * q.h > area {
+                area = q.w * q.h
+                b = q
+            }
+        }
+        if area == 0.0 { return .None }
+    }
+    if b.w * b.h < 0.5 * cell.w * cell.h - 1.0e-12 { return .None }
+    .Some(b)
+}
+
+@derive(Copy)
+struct Image { file: u64, key: u64 }
+
+fn deal(mut out: std.bytes.Bytes, side: u64, protect: [Box], pool: [Image], samples: [f64], mut cursor: u64) -> Vec<u64> {
+    let size = 1.0 / side.to_f64()
+    let used = Vec.filled(pool.len(), 0u64)
+    // A blank row above and a blank column on each side avoid wrapping at the edges.
+    let stride = side + 2
+    let at = Vec.filled((side + 1) * stride, std.u64.MAX)
+    let free: Vec<u64> = []
+    for i in 0..side * side {
+        let c = i % side
+        let r = i / side
+        let cell = Box { x: c.to_f64() * size, y: r.to_f64() * size, w: size, h: size }
+        let .Some(b) = clear(cell, protect) else { continue }
+        let j = (r + 1) * stride + c + 1
+        let which: u64 = 0
+        let best = std.u64.MAX
+        let tie: f64 = 0.0
+        for k in 0..pool.len() {
+            let q = pool[k]
+            let count: u64 = 0
+            if at[j - 1] == q.file { count += 3 }
+            if at[j - stride] == q.file { count += 3 }
+            if at[j - stride - 1] == q.file { count += 1 }
+            if at[j - stride + 1] == q.file { count += 1 }
+            let cost = count * (side * side + 1) + used[q.key]
+            let random = samples[cursor]
+            cursor += 1
+            if cost < best || (cost == best && random < tie) {
+                which = k
+                best = cost
+                tie = random
+            }
+        }
+        at[j] = pool[which].file
+        used[pool[which].key] += 1
+        if !free.is_empty() { out.push_byte(',') }
+        free.push(i)
+        out.push_str("[$i,$which")
+        if b.w != size || b.h != size {
+            for v in [b.x, b.y, b.w, b.h] {
+                out.push_byte(',')
+                rushes_kernels.text.number(mut out, v)
+            }
+        }
+        out.push_byte(']')
+    }
+    free
+}
+
+pub fn plan(json: [u8], samples: [f64]) -> std.bytes.Bytes fails { std.json.Bad } {
+    if json.len() > 16777216 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let max = r.count()?
+    let fps = r.number()?
+    let beat = r.number()?
+    let lead = r.number()?
+    let tilt = r.count()?
+    let ink = r.number()?
+    if max >= 65536 || fps <= 0.0 || fps > 1000.0 || beat < 0.0 || beat > 10000.0 || lead < 0.0 || lead > beat
+        || (beat != 0.0 && beat < 0.00001) || ink > 65536.0 || tilt > 1000000 { fail rushes_kernels.words.bad() }
+    let protect: Vec<Box> = []
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let p = Box { x: r.number()?, y: r.number()?, w: r.number()?, h: r.number()? }
+        r.end()?
+        for v in [p.x, p.y, p.w, p.h] { if std.f64.abs(v) > 100.0 { fail rushes_kernels.words.bad() } }
+        protect.push(p)
+    }
+    let pool: Vec<Image> = []
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        pool.push(Image { file: r.count()?, key: r.count()? })
+        r.end()?
+    }
+    r.end()?
+    if !r.p.at_end() || pool.is_empty() { fail rushes_kernels.words.bad() }
+    for q in pool { if q.key >= pool.len() || q.file >= pool.len() { fail rushes_kernels.words.bad() } }
+    let last = 1u64
+    let count = 1u64
+    while last * last * 4 <= max {
+        last *= 2
+        count += last * last
+    }
+    let pixels = if ink >= 0.0 { last * last } else { 0u64 }
+    if count * (protect.len() + pool.len()) > 8000000 || samples.len() != count * pool.len() + pixels { fail rushes_kernels.words.bad() }
+    for x in samples { if !std.f64.is_finite(x) || x < 0.0 || x > 1.0 { fail rushes_kernels.words.bad() } }
+    let per = if beat > 0.0 { std.num.max(1.0, std.f64.ceil(0.4 / beat - 1.0e-9)) } else { 1.0 }
+    let side = 1u64
+    let cursor = pixels
+    let start = 0u64
+    let step = 1u64
+    let out = std.bytes.Bytes.with_capacity(count * 10)
+    out.push_str("[[")
+    while side <= last {
+        let t = if beat > 0.0 { lead + step.to_f64() * per * beat } else { step.to_f64() * 0.5 }
+        let end = std.f64.round_ties_even(t * fps).to_u64()
+        let length = if side == last { std.num.max(tilt, end - start) } else { end - start }
+        if side > 1 { out.push_byte(',') }
+        out.push_str("[$side,$start,$length,[")
+        let free = deal(mut out, side, protect, pool, samples, mut cursor)
+        out.push_str("]]")
+        if side == last {
+            out.push_str("],")
+            if pixels > 0 {
+                free.sort_by { a, b =>
+                    if samples[a] == samples[b] { a.cmp(b) } else { rushes_kernels.stable.compare(samples[b], samples[a]) }
+                }
+                let take = std.num.min(std.num.max(1u64, std.f64.round_ties_even(ink).to_u64()), free.len())
+                let kept = free[0..take].to_vec()
+                kept.sort()
+                out.push_byte('[')
+                for i in 0..kept.len() {
+                    if i > 0 { out.push_byte(',') }
+                    out.push_u64(kept[i])
+                }
+                out.push_byte(']')
+            } else { out.push_str("null") }
+        }
+        side *= 2
+        start = end
+        step += 1
+    }
+    out.push_byte(']')
+    out
+}

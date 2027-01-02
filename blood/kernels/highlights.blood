@@ -1,0 +1,430 @@
+/// One take of quarter-second scores. A beat search reuses its scene and speech boundaries on every attempt.
+namespace rushes_kernels.highlights
+
+@derive(Copy)
+struct Span { a: f64, b: f64, na: bool = false, nb: bool = false }
+@derive(Copy)
+struct Shot { a: f64, b: f64, score: f64 = 0.0, na: bool = false, nb: bool = false }
+struct Take {
+    duration: f64, target: f64, lo: f64, hi: f64, fps: f64, carry: bool
+    scenes: Vec<f64>, joins: Vec<f64>, speech: Vec<Span>, named: Vec<Span>, blocked: Vec<Span>
+    edges: Vec<Span> = [], spans: Vec<Span> = [], recordings: Vec<Span> = [], scene: Vec<u64> = []
+    closed: Vec<bool> = [], pulls: Vec<(f64, f64)> = [], scores: Vec<f64>, worth: Vec<f64>
+    spoiled: Vec<f64> = [], views: Vec<f64> = []
+}
+
+fn time(mut r: rushes_kernels.words.Reader) -> f64 fails { std.json.Bad } {
+    let x = r.number()?
+    if std.f64.abs(x) > 10000000.0 { fail rushes_kernels.words.bad() }
+    x
+}
+
+fn times(mut r: rushes_kernels.words.Reader) -> Vec<f64> fails { std.json.Bad } {
+    r.array()?
+    let out: Vec<f64> = []
+    while r.next()? {
+        let t = r.p.read_f64()?
+        if !std.f64.is_finite(t) || std.f64.abs(t) > 10000000.0 { fail rushes_kernels.words.bad() }
+        out.push(t)
+    }
+    out.sort_by { a, b => rushes_kernels.stable.compare(a, b) }
+    out
+}
+
+fn intervals(mut r: rushes_kernels.words.Reader) -> Vec<Span> fails { std.json.Bad } {
+    let out: Vec<Span> = []
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let a = time(mut r)?
+        let b = time(mut r)?
+        r.end()?
+        out.push(Span { a, b })
+    }
+    out
+}
+
+fn scene_spans(duration: f64, scenes: [f64], joins: [f64], fps: f64) -> Vec<Span> {
+    let near = if fps > 0.0 { 2.0 / fps } else { 0.05 }
+    let marks: Vec<(f64, bool)> = []
+    for t in scenes {
+        if t <= 0.0 || t >= duration { continue }
+        let free = for j in joins { if j > 0.0 && j < duration && std.f64.abs(t - j) <= near { break false } } else { true }
+        if free { marks.push((t, false)) }
+    }
+    for j in joins { if j > 0.0 && j < duration { marks.push((j, true)) } }
+    marks.sort_by { a, b => rushes_kernels.stable.compare(a.0, b.0) }
+    let start = 0.0
+    let out: Vec<Span> = []
+    for (t, join) in marks {
+        let margin: f64 = if join { 1.0 } else { 0.0 }
+        let frame = std.f64.round_ties_even(t * fps)
+        let a = if fps > 0.0 { std.num.max(0.0, frame - margin) / fps } else { t }
+        let b = if fps > 0.0 { (frame + margin) / fps } else { t }
+        if a > start { out.push(Span { a: start, b: a }) }
+        start = std.num.max(start, b)
+    }
+    if duration > start { out.push(Span { a: start, b: duration }) }
+    out
+}
+
+fn step(x: f64) -> u64 { std.num.max(0.0, x * 4.0 + 1.0e-9).to_u64() }
+fn until(x: f64) -> u64 { std.num.max(0.0, std.f64.ceil(x * 4.0 - 1.0e-9)).to_u64() }
+
+fn read(mut r: rushes_kernels.words.Reader, samples: [f64]) -> Take fails { std.json.Bad } {
+    r.p.enter_array()?
+    let duration = time(mut r)?
+    let target = time(mut r)?
+    let lo = time(mut r)?
+    let hi = time(mut r)?
+    let fps = time(mut r)?
+    let carry = r.flag()?
+    let n = r.count()?
+    let picture = r.flag()?
+    if duration <= 0.0 || target <= 0.0 || lo <= 0.0 || fps < 0.0 || fps > 1000.0 || (fps > 0.0 && fps < 0.01)
+        || n == 0 || n > 1000000 || (picture && n > 4096) { fail rushes_kernels.words.bad() }
+    if samples.len() != (if picture { n * (n + 4) } else { n }) { fail rushes_kernels.words.bad() }
+    for x in samples { if !std.f64.is_finite(x) || std.f64.abs(x) > 1000000.0 { fail rushes_kernels.words.bad() } }
+    let scores = samples[0..n].to_vec()
+    let worth = if picture { samples[n..2 * n].to_vec() } else { scores.clone() }
+    let scenes = times(mut r)?
+    let joins = times(mut r)?
+    let speech = intervals(mut r)?
+    let named = intervals(mut r)?
+    let blocked = intervals(mut r)?
+    if (scenes.len() + speech.len() + named.len()) * (joins.len() + 1) > 2000000 { fail rushes_kernels.words.bad() }
+    let t = Take { duration, target, lo, hi, fps, carry, scenes, joins, speech, named, blocked, scores, worth }
+    t.named.sort_by { a, b =>
+        let x = std.num.max(0.0, a.a)
+        let y = std.num.max(0.0, b.a)
+        if x == y { rushes_kernels.stable.compare(std.num.min(duration, a.b), std.num.min(duration, b.b)) }
+        else { rushes_kernels.stable.compare(x, y) }
+    }
+    for item in t.speech {
+        let a = item.a
+        for j in t.joins {
+            if item.a < j && j < item.b {
+                t.edges.push(Span { a, b: j })
+                a = j
+            }
+        }
+        t.edges.push(Span { a, b: item.b })
+    }
+    t.spans = scene_spans(duration, t.scenes, t.joins, fps)
+    t.recordings = scene_spans(duration, [], t.joins, fps)
+    if t.spans.is_empty() || t.recordings.is_empty() { fail rushes_kernels.words.bad() }
+    let j: u64 = 0
+    for i in 0..n {
+        while j + 1 < t.spans.len() && t.spans[j + 1].a <= (i.to_f64() + 0.5) * 0.25 { j += 1 }
+        t.scene.push(j)
+        t.closed.push(picture && samples[3 * n + i] != 0.0)
+    }
+    if picture {
+        t.spoiled = samples[2 * n..3 * n].to_vec()
+        t.views = samples[4 * n..].to_vec()
+    }
+    for x in t.blocked { for i in step(x.a)..std.num.min(n, until(x.b)) { t.closed[i] = true } }
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        t.pulls.push((time(mut r)?, r.number()?))
+        r.end()?
+    }
+    t
+}
+
+fn finish(t: Take, x: Span, limit: f64) -> Span {
+    let a = x.a
+    let b = x.b
+    let na = x.na
+    let nb = x.nb
+    for s in t.edges {
+        if s.a < a && a < s.b {
+            a = if b - s.a <= limit { s.a } else { s.b }
+            na = false
+        }
+        if s.a < b && b < s.b {
+            b = if s.b - a <= limit { s.b } else { s.a }
+            nb = false
+        }
+    }
+    Span { a: rushes_kernels.python.larger(0.0, a), b: rushes_kernels.python.smaller(t.duration, b),
+        na: na && a > 0.0, nb: nb && b < t.duration }
+}
+
+fn shot(scores: [f64], a: f64, b: f64) -> Shot fails { std.json.Bad } {
+    if a < 0.0 || b <= a { fail rushes_kernels.words.bad() }
+    let i = (a * 4.0).to_u64()
+    let j = std.num.min(scores.len(), std.num.max(i + 1, std.f64.ceil(b * 4.0).to_u64()))
+    if j <= i { fail rushes_kernels.words.bad() }
+    Shot { a, b, score: rushes_kernels.statistics.total(scores[i..j]) / (j - i).to_f64() }
+}
+
+fn includes(t: Take) -> Vec<Shot> fails { std.json.Bad } {
+    let named: Vec<Span> = []
+    for item in t.named {
+        let a = std.num.max(0.0, item.a)
+        let b = std.num.min(t.duration, item.b)
+        if b <= a { continue }
+        let x = finish(t, Span { a, b }, 1.0e30)
+        if !named.is_empty() && x.a < named[named.len() - 1].b {
+            let j = named.len() - 1
+            named[j].b = std.num.max(named[j].b, x.b)
+        } else { named.push(x) }
+    }
+    let fps = if t.fps > 0.0 { t.fps } else { 1000.0 }
+    let picks: Vec<Shot> = []
+    for x in named {
+        let cuts: Vec<f64> = [x.a]
+        for j in t.joins {
+            let m = std.f64.round_ties_even(j * fps) / fps
+            if x.a + 0.5 / fps < m && m < x.b - 0.5 / fps { cuts.push(m) }
+        }
+        cuts.push(x.b)
+        let longest = 0.0
+        for i in 1..cuts.len() { longest = std.num.max(longest, cuts[i] - cuts[i - 1]) }
+        for i in 1..cuts.len() {
+            let d = cuts[i] - cuts[i - 1]
+            if d >= 1.0 || d == longest { picks.push(shot(t.scores, cuts[i - 1], cuts[i])?) }
+        }
+    }
+    picks
+}
+
+@derive(Copy)
+struct Window { i: u64, size: u64, mean: f64 }
+
+fn window(t: Take, picks: [Shot], barred: [bool], sums: [f64], gap: f64, want: u64, least: u64, mut work: u64) -> Option<Window> fails { std.json.Bad } {
+    let n = barred.len()
+    let closed = barred.to_vec()
+    for p in picks {
+        for i in step(p.a - gap)..std.num.min(n, until(p.b + gap)) { closed[i] = true }
+    }
+    let bad: Vec<u64> = [0]
+    for i in 0..n { bad.push(bad[i] + if closed[i] || t.closed[i] { 1 } else { 0 }) }
+    let size = std.num.min(n, want)
+    while size >= least {
+        work += n
+        if work > 200000000 { fail rushes_kernels.words.bad() }
+        let best: Option<Window> = .None
+        for i in 0..n - size + 1 {
+            if bad[i + size] != bad[i] || t.scene[i] != t.scene[i + size - 1] { continue }
+            let mean = (sums[i + size] - sums[i]) / size.to_f64()
+            if best is .Some(old) && old.mean >= mean { continue }
+            best = .Some(Window { i, size, mean })
+        }
+        if best.is_some() { return best }
+        size -= 1
+    }
+    .None
+}
+
+fn fit_window(t: Take, w: Window, picks: [Shot], least: f64, grow: f64) -> Span {
+    let scene = t.spans[t.scene[w.i]]
+    let lo = scene.a
+    let hi = scene.b
+    let a = std.num.max(lo, w.i.to_f64() * 0.25)
+    let b = std.num.min(hi, (w.i + w.size).to_f64() * 0.25)
+    // np.flatnonzero yields NumPy integers. A bound inherited from one of those
+    // steps is a NumPy scalar, including its decimal rounding and result type.
+    let left = false
+    let right = false
+    for p in picks {
+        if p.b <= a + 1.0e-9 && p.b > lo {
+            lo = p.b
+            left = p.nb
+        }
+        if p.a >= b - 1.0e-9 && p.a < hi {
+            hi = p.a
+            right = p.na
+        }
+    }
+    for k in 0..t.closed.len() {
+        if !t.closed[k] { continue }
+        let x = k.to_f64() * 0.25
+        if x + 0.25 <= a + 1.0e-9 && x + 0.25 > lo {
+            lo = x + 0.25
+            left = true
+        }
+        if x >= b - 1.0e-9 && x < hi {
+            hi = x
+            right = true
+        }
+    }
+    let na = false
+    let nb = false
+    if b - a < least {
+        nb = right && hi <= a + least
+        b = std.num.min(hi, a + least)
+        na = if lo >= b - least { left } else { nb }
+        a = std.num.max(lo, b - least)
+    }
+    let x = finish(t, Span { a, b, na, nb }, grow)
+    if t.joins.is_empty() { return x }
+    let value = -1.0e30
+    let chosen = x
+    for rec in t.recordings {
+        let left = std.num.max(x.a, rec.a)
+        let right = std.num.min(x.b, rec.b)
+        if right - left > value {
+            chosen = Span { a: left, b: right, na: x.na && left == x.a, nb: x.nb && right == x.b }
+            value = right - left
+        }
+    }
+    chosen
+}
+
+fn penalties(t: Take, picks: [Shot], likes: [Vec<f64>], even: f64, pulled: f64) -> Vec<f64> {
+    let n = t.scores.len()
+    let penalty = Vec.filled(n, 0.0f64)
+    for v in likes { for k in 0..n { penalty[k] += v[k] } }
+    if !likes.is_empty() {
+        let order = [i for i in 0..picks.len()]
+        order.sort_by { a, b => rushes_kernels.stable.compare(picks[a].a, picks[b].a) }
+        for i in 0..order.len() {
+            let a = if i == 0 { 0 } else { (picks[order[i - 1]].b * 4.0).to_u64() }
+            let b = if i + 1 == order.len() { n } else { (picks[order[i + 1]].a * 4.0).to_u64() }
+            for k in a..std.num.min(b, n) { penalty[k] += 2.0 * likes[order[i]][k] }
+        }
+        let clear = [penalty[i] for i in 0..n if t.spoiled[i] < 0.5]
+        if !clear.is_empty() {
+            clear.sort_by { a, b => rushes_kernels.stable.compare(a, b) }
+            let median = (clear[clear.len() / 2] + clear[(clear.len() - 1) / 2]) * 0.5
+            for k in 0..n { penalty[k] = std.num.max(penalty[k], t.spoiled[k] * median) }
+        }
+    }
+    let sums: Vec<f64> = [0.0]
+    for k in 0..n {
+        let near = 0.0
+        let centre = (k.to_f64() + 0.5) * 0.25
+        if pulled != 0.0 {
+            for p in picks {
+                let distance = std.num.max(0.0, std.num.max(p.a - centre, centre - p.b))
+                near = std.num.max(near, 1.0 - distance / even)
+            }
+        }
+        let value = t.worth[k] - 0.45 * penalty[k] - pulled * near
+        sums.push(sums[k] + value)
+    }
+    sums
+}
+
+fn choose(t: Take, target: f64, low: f64, high: f64) -> Vec<Shot> fails { std.json.Bad } {
+    let n = t.scores.len()
+    if t.duration <= target + low {
+        let value = rushes_kernels.python.rounded(rushes_kernels.statistics.total(t.scores) / n.to_f64(), 4)
+        let all: Vec<Shot> = []
+        let a = 0.0
+        for j in t.joins {
+            if j <= 0.0 || j >= t.duration { continue }
+            all.push(Shot { a, b: j, score: value })
+            a = j
+        }
+        all.push(Shot { a, b: t.duration, score: value })
+        return all
+    }
+    let picks = includes(t)?
+    let sum = rushes_kernels.python.Sum { carry: t.carry }
+    for p in picks { sum.add(p.b - p.a) }
+    let total = sum.value()
+    let least = low
+    let lmax = std.num.max(1u64, step(high))
+    let lmin = std.num.max(1u64, step(low))
+    let grow = 3.0 * high
+    let even = t.duration / std.num.max(2.0, target / ((low + high) / 2.0))
+    let pulled: f64 = -1.0
+    if t.duration / target <= 5.0 { pulled = 0.0 }
+    if t.duration / target >= 20.0 { pulled = 0.25 }
+    for (x, y) in t.pulls { if x == target { pulled = y } }
+    if pulled < 0.0 { fail rushes_kernels.words.bad() }
+    let barred = Vec.filled(n, false)
+    let likes: Vec<Vec<f64>> = []
+    let work: u64 = 0
+    while total < target - 0.000001 {
+        if picks.len() > 4096 || picks.len() * n > 8000000 { fail rushes_kernels.words.bad() }
+        work += n * (1 + picks.len())
+        if work > 200000000 { fail rushes_kernels.words.bad() }
+        if !t.views.is_empty() {
+            while likes.len() < picks.len() {
+                let p = picks[likes.len()]
+                let i = std.num.min(n - 1, (p.a * 4.0).to_u64())
+                let end = std.num.min(n, std.num.max(i + 1, std.f64.ceil(p.b * 4.0).to_u64()))
+                let like = Vec.filled(n, 0.0f64)
+                while i < end {
+                    for k in 0..n { like[k] = std.num.max(like[k], t.views[i * n + k]) }
+                    i += 4
+                }
+                likes.push(like)
+            }
+        }
+        let sums = penalties(t, picks, likes, even, pulled)
+        let remaining = std.f64.round_ties_even((target - total) * 4.0).to_u64()
+        let want = std.num.min(lmax, std.num.max(lmin, std.num.max(until(least), remaining)))
+        let .Some(free) = window(t, picks, barred, sums, 0.0, want, lmin, mut work)? else {
+            if total < target / 2.0 && grow < 1.0e30 && barred.contains(true) {
+                grow = 1.0e30
+            } else if picks.is_empty() && least > 0.25 {
+                least = if least > 1.0 { 1.0 } else { 0.25 }
+                lmin = std.num.max(1u64, step(least))
+            } else { break }
+            barred = Vec.filled(n, false)
+            continue
+        }
+        let w = free
+        if window(t, picks, barred, sums, high, want, lmin, mut work)? is .Some(far) && far.mean >= free.mean - 0.1 { w = far }
+        let x = fit_window(t, w, picks, least, grow)
+        let invalid = x.b - x.a < least - 0.000001
+        for i in step(x.a)..std.num.min(n, until(x.b)) { if t.closed[i] { invalid = true } }
+        for p in picks { if x.a < p.b && p.a < x.b { invalid = true } }
+        if invalid { barred[w.i + w.size / 2] = true }
+        else {
+            let p = shot(t.scores, x.a, x.b)?
+            p.na = x.na
+            p.nb = x.nb
+            picks.push(p)
+            total += x.b - x.a
+        }
+    }
+    picks.sort_by { a, b => rushes_kernels.stable.compare(a.a, b.a) }
+    for i in 0..picks.len() {
+        picks[i].a = if picks[i].na { std.f64.round_ties_even(picks[i].a * 10000.0) / 10000.0 }
+            else { rushes_kernels.python.rounded(picks[i].a, 4) }
+        picks[i].b = if picks[i].nb { std.f64.round_ties_even(picks[i].b * 10000.0) / 10000.0 }
+            else { rushes_kernels.python.rounded(picks[i].b, 4) }
+        picks[i].score = rushes_kernels.python.rounded(picks[i].score, 4)
+    }
+    picks
+}
+
+pub fn shots(json: [u8], samples: [f64]) -> std.bytes.Bytes fails { std.json.Bad } {
+    if json.len() > 16777216 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    let t = read(mut r, samples)?
+    r.end()?
+    if !r.p.at_end() { fail rushes_kernels.words.bad() }
+    let picks = choose(t, t.target, t.lo, std.num.max(t.lo, t.hi))?
+    if picks.len() * t.speech.len() > 2000000 { fail rushes_kernels.words.bad() }
+    let out = std.bytes.Bytes.with_capacity(picks.len() * 64)
+    out.push_byte('[')
+    for p in picks {
+        if out.len() > 1 { out.push_byte(',') }
+        out.push_byte('[')
+        rushes_kernels.text.number(mut out, p.a)
+        out.push_byte(',')
+        rushes_kernels.text.number(mut out, p.b)
+        out.push_byte(',')
+        rushes_kernels.text.number(mut out, p.score)
+        out.push_str(",${p.na},${p.nb},[")
+        let first = true
+        for i in 0..t.speech.len() {
+            if p.a - 0.01 <= t.speech[i].a && t.speech[i].b <= p.b + 0.01 {
+                if !first { out.push_byte(',') }
+                first = false
+                out.push_u64(i)
+            }
+        }
+        out.push_str("]]")
+    }
+    out.push_byte(']')
+    out
+}

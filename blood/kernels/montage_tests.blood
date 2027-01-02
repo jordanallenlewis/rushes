@@ -1,0 +1,7 @@
+namespace rushes_kernels.montage
+
+test "a protected band may leave exactly half a tile" {
+    let cell = Box { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }
+    let band = Box { x: 0.0, y: 0.0, w: 1.0, h: 0.5 }
+    assert clear(cell, [band]) is .Some(_)
+}

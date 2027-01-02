@@ -14,3 +14,7 @@ test "overlapping word lists and original case" {
     assert r.p.at_end()
     assert shown(rushes_kernels.letters.of("it\n")) == 2
 }
+
+test "normalized words retain apostrophes and split at underscores and marks" {
+    assert normalized("it's_été i\u{307}ς 日本")? == ["it's", "été", "i", "ς", "日本"]
+}

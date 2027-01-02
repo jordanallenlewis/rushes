@@ -1,0 +1,26 @@
+namespace rushes_kernels.statistics
+
+test "the upper half interpolates from the right end" {
+    let x: [f64; 2] = [-1.0e16, 1.0]
+    assert percentile(x, 0.75) == -2499999999999999.0
+    let values: Vec<f64> = Vec.filled(129, 0.5)
+    assert total(values) == 64.5
+}
+
+test "interpolation at a grid point, between points and beyond the recording" {
+    let values: [f64; 3] = [0.0, 0.25, 0.375]
+    assert cumulative(values, 0.25, false) == 0.25
+    assert cumulative(values, 0.375, false) == 0.3125
+    assert cumulative(values, 60.0, false) == 0.375
+}
+
+test "the eightieth percentile and NTSC interpolation agree with float64 NumPy" {
+    let x: [f64; 8] = [-100.0, -89.0, -41.0, -40.0, -3.0, -2.0, -1.0, -0.01]
+    assert percentile(x, 0.8) == -1.3999999999999995
+    let fps = 30000.0 / 1001.0
+    let y: [f64; 5] = [0.0, 0.2, 0.57, 0.76, 0.81]
+    assert cumulative(y, 1.0 / fps, false) == 0.026693333333333336
+    assert cumulative(y, 11.0 / fps, false) == 0.3732093333333333
+    assert cumulative(y, 14.0 / fps, false) == 0.5213573333333332
+    assert cumulative(y, 23.0 / fps, false) == 0.7634866666666666
+}

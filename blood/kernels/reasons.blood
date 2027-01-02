@@ -1,0 +1,105 @@
+/// Rank the signals again at the edges actually played, after beat and damage decisions.
+namespace rushes_kernels.highlights
+
+struct Signal { k: u64, weight: f64, values: Vec<f64> }
+
+fn ranks(x: [f64]) -> Vec<f64> {
+    let order = [i for i in 0..x.len()]
+    order.sort_by { a, b => rushes_kernels.stable.compare(x[a], x[b]) }
+    if x[order[x.len() - 1]] - x[order[0]] < 1.0e-9 { return [] }
+    let values = Vec.filled(x.len(), 0.0f64)
+    let i: u64 = 0
+    while i < x.len() {
+        let end = i + 1
+        while end < x.len() && x[order[end]] == x[order[i]] { end += 1 }
+        let rank = (end + i - 1).to_f64() / 2.0 / (x.len() - 1).to_f64()
+        for j in i..end { values[order[j]] = rank }
+        i = end
+    }
+    values
+}
+
+fn reasons_for(mut out: std.bytes.Bytes, signals: [Signal], pieces: [Span], named: [Span], k: u64, n: u64,
+    far: f64, carry: bool) fails { std.json.Bad } {
+    let p = pieces[k]
+    if p.a < 0.0 || p.b < p.a { fail rushes_kernels.words.bad() }
+    let a = std.num.min(n - 1, (p.a * 4.0).to_u64())
+    let b = std.num.min(n, std.num.max(a + 1, std.f64.ceil(p.b * 4.0).to_u64()))
+    let why: Vec<u64> = []
+    for x in named {
+        if x.a < p.b && p.a < x.b {
+            why.push(5)
+            break
+        }
+    }
+    let sum = rushes_kernels.python.Sum { carry }
+    let weights = rushes_kernels.python.Sum { carry }
+    let strong: Vec<(u64, f64)> = []
+    for s in signals {
+        let level: f64 = 0.0
+        if s.k == 3 {
+            level = s.values[a]
+            for i in a + 1..b { level = std.num.max(level, s.values[i]) }
+        } else {
+            level = rushes_kernels.statistics.total(s.values[a..b]) / (b - a).to_f64()
+        }
+        weights.add(s.weight)
+        sum.add(s.weight * level)
+        if level >= 0.7 { strong.push((s.k, s.weight * level)) }
+    }
+    strong.sort_by { x, y =>
+        if x.1 == y.1 { x.0.cmp(y.0) } else { rushes_kernels.stable.compare(y.1, x.1) }
+    }
+    for item in strong { why.push(item.0) }
+    let alone = pieces.len() > 1
+    for j in 0..pieces.len() {
+        if j != k && std.num.max(pieces[j].a - p.b, p.a - pieces[j].b) < far { alone = false }
+    }
+    if alone { why.push(6) }
+    if why.is_empty() { why.push(if sum.value() / std.num.max(1.0e-9, weights.value()) >= 0.5 { 7u64 } else { 8u64 }) }
+    out.push_byte('[')
+    for i in 0..why.len() {
+        if i > 0 { out.push_byte(',') }
+        out.push_u64(why[i])
+    }
+    out.push_byte(']')
+}
+
+pub fn reasons(json: [u8], samples: [f64]) -> std.bytes.Bytes fails { std.json.Bad } {
+    if json.len() > 16777216 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let n = r.count()?
+    let carry = r.flag()?
+    let far = r.number()?
+    let pieces = intervals(mut r)?
+    let named = intervals(mut r)?
+    if n == 0 || n > 1000000 || pieces.len() * (pieces.len() + named.len()) > 2000000 { fail rushes_kernels.words.bad() }
+    for v in samples { if !std.f64.is_finite(v) || std.f64.abs(v) > 1000000.0 { fail rushes_kernels.words.bad() } }
+    r.array()?
+    let signals: Vec<Signal> = []
+    let i: u64 = 0
+    while r.next()? {
+        r.p.enter_array()?
+        let k = r.count()?
+        let weight = r.number()?
+        r.end()?
+        if i + n > samples.len() || i >= n * 5 || k >= 5 || std.f64.abs(weight) > 1.0 { fail rushes_kernels.words.bad() }
+        let values = ranks(samples[i..i + n])
+        if !values.is_empty() {
+            if k == 3 { values = samples[i..i + n].to_vec() }
+            signals.push(Signal { k, weight, values })
+        }
+        i += n
+    }
+    r.end()?
+    if !r.p.at_end() || i != samples.len() || i * pieces.len() > 100000000 { fail rushes_kernels.words.bad() }
+    let out = std.bytes.Bytes.with_capacity(128)
+    out.push_byte('[')
+    for k in 0..pieces.len() {
+        if k > 0 { out.push_byte(',') }
+        reasons_for(mut out, signals, pieces, named, k, n, far, carry)?
+    }
+    out.push_byte(']')
+    out
+}

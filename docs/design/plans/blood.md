@@ -88,6 +88,13 @@ does not change together with what it checks.
       4 ms through the library, including packing and reading the answer.
 - [x] Speech trim candidates in one call from `stages/cut.py`. Python sends the word lists, builds the candidates
       from their positions and still checks the final words with its own detector in `trims.leftovers`.
+- [x] Retakes and script attempts (`stages/retakes.py`). One flagging pass before model labels and one script
+      search afterwards. The script search uses the same speech detector as the cut.
+- [x] Chapters, topic, keywords and salience (`stages/plan.py`). A checked proposal gets a second pass.
+      The cut can use the library for automatic and phrase openings. Packaging can use it for transcript titles.
+      Scoring a few title variants and assembling tags cost less in Python.
+- [x] Highlights without picture signatures, reasons for the finished shots, one search per beat grid,
+      storyboard edges and montage cells. Preparing all view comparisons cost more than choosing in Python.
 - [ ] Cut and retake planning
 - [ ] Schemas and profiles
 

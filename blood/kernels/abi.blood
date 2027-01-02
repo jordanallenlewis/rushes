@@ -2,7 +2,7 @@ namespace rushes_kernels
 
 /// Raised with every change to a function below. Python refuses a library with another number.
 @export("rushes_abi")
-pub fn c_abi() -> u32 { 20 }
+pub fn c_abi() -> u32 { 21 }
 
 /// 1 when done, 0 when the sizes do not fit (or after a trap).
 @export("rushes_luma_rgb")
@@ -462,4 +462,76 @@ pub fn c_audio_ride(target: [f64], times: [f64], active: [u8], sr: u64, p: [f64]
 @export("rushes_audio_splice")
 pub fn c_audio_splice(x: [f32], pieces: [i64], clicks: [i64], fades: [i64], room: [f32], joins: [i64], windows: [f64], mut y: [f32]) -> i32 {
     audio_status(rushes_kernels.joins.splice(x, pieces, clicks, fades, room, joins, windows, mut y))
+}
+
+@export("rushes_retake_flags")
+pub fn c_retake_flags(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.trims.flags(json) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_script_attempts")
+pub fn c_script_attempts(json: [u8], mut out: [u8], mut need: u64, samples: [f64]) -> i32 {
+    let got = rushes_kernels.trims.attempts(json, samples) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_plan_rules")
+pub fn c_plan_rules(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.planning.plan(json) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_plan_proposal")
+pub fn c_plan_proposal(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.planning.proposal(json) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_package_phrase")
+pub fn c_package_phrase(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.planning.title(json) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_package_copy")
+pub fn c_package_copy(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.planning.packaging(json) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_opening")
+pub fn c_opening(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.trims.opening(json) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_highlight_shots")
+pub fn c_highlight_shots(json: [u8], mut out: [u8], mut need: u64, samples: [f64]) -> i32 {
+    let got = rushes_kernels.highlights.shots(json, samples) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_beat_edits")
+pub fn c_beat_edits(json: [u8], mut out: [u8], mut need: u64, samples: [f64]) -> i32 needs { rushes_kernels.layout.Math } {
+    let got = rushes_kernels.highlights.edits(json, samples) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_board_beats")
+pub fn c_board_beats(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.highlights.nudge(json) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_montage_plan")
+pub fn c_montage_plan(json: [u8], mut out: [u8], mut need: u64, samples: [f64]) -> i32 {
+    let got = rushes_kernels.montage.plan(json, samples) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
+@export("rushes_highlight_reasons")
+pub fn c_highlight_reasons(json: [u8], mut out: [u8], mut need: u64, samples: [f64]) -> i32 {
+    let got = rushes_kernels.highlights.reasons(json, samples) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
 }

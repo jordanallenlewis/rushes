@@ -1,0 +1,288 @@
+/// Chapters at changes in vocabulary. Compare integer dot products before the one square root.
+namespace rushes_kernels.planning
+
+fn bag(row: Sentence, mut counts: Map<str, u64>, mut squares: u64) {
+    for word in row.words {
+        if word.function || word.size <= 2 { continue }
+        let n = counts.lookup(word.stem) ?? 0
+        counts.insert(word.stem.clone(), n + 1)
+        squares += 2 * n + 1
+    }
+}
+
+fn shift(rows: [Sentence], i: u64, window: f64, mut work: u64) -> f64 fails { std.json.Bad } {
+    let left = Map.new<str, u64>()
+    let right = Map.new<str, u64>()
+    let a: u64 = 0
+    let b: u64 = 0
+    let j = i
+    while j > 0 && rows[i].pos - rows[j - 1].pos <= window {
+        j -= 1
+        work += 1 + rows[j].words.len()
+        bag(rows[j], mut left, mut a)
+    }
+    let dot: u64 = 0
+    for k in i..rows.len() {
+        if rows[k].pos - rows[i].pos >= window { break }
+        work += 1 + rows[k].words.len()
+        bag(rows[k], mut right, mut b)
+        for w in rows[k].words { if !w.function && w.size > 2 { dot += left.lookup(w.stem) ?? 0 } }
+    }
+    if work > 20000000 || (a != 0 && b > std.u64.MAX / a) { fail rushes_kernels.words.bad() }
+    let cosine = if a * b == 0 { 0.0 } else { dot.to_f64() / std.f64.sqrt((a * b).to_f64()) }
+    let pause = std.num.clamp((rows[i].start - rows[i - 1].end) / 3.0, 0.0, 1.0)
+    rushes_kernels.python.round6(1.0 - cosine + 0.5 * pause)
+}
+
+@derive(Copy)
+struct Boundary { i: u64, shift: f64, distance: f64 }
+
+fn boundaries(rows: [Sentence], total: f64, every: f64, gap: f64) -> Vec<u64> fails { std.json.Bad } {
+    if rows.is_empty() { return [] }
+    if every <= 0.0 || rows.len() < 2 { return [0] }
+    let .Some(count) = rushes_kernels.python.round_whole(total / every) else { fail rushes_kernels.words.bad() }
+    if count < 2 { return [0] }
+    if count > 100000 || count.to_u64() * rows.len() > 20000000 { fail rushes_kernels.words.bad() }
+    let want = count.to_u64()
+    let window = std.num.clamp(every / 3.0, 15.0, 60.0)
+    let apart = rushes_kernels.python.larger(gap, every / 3.0)
+    let order: Vec<Boundary> = []
+    let work: u64 = 0
+    for i in 1..rows.len() {
+        let pos = rows[i].pos
+        if pos < apart || total - pos < apart { continue }
+        let distance = total
+        for k in 1..want {
+            distance = rushes_kernels.python.smaller(distance, std.f64.abs(pos - total * k.to_f64() / want.to_f64()))
+        }
+        order.push(Boundary { i, shift: shift(rows, i, window, mut work)?, distance })
+    }
+    order.sort_by { a, b =>
+        if a.shift == b.shift { rushes_kernels.stable.compare(a.distance, b.distance) }
+        else { rushes_kernels.stable.compare(b.shift, a.shift) }
+    }
+    let chosen: Vec<u64> = [0]
+    for item in order {
+        if chosen.len() >= want { break }
+        let free = for i in chosen {
+            if std.f64.abs(rows[item.i].pos - rows[i].pos) < apart { break false }
+        } else { true }
+        if free { chosen.push(item.i) }
+    }
+    chosen.sort()
+    chosen
+}
+
+struct Keyword { i: u64, k: u64, count: u64, root: str }
+fn keywords(rows: [Sentence], groups: Map<str, u64>, mut out: std.bytes.Bytes) -> Set<str> fails { std.json.Bad } {
+    let keys = Map.new<str, u64>()
+    let seen: Vec<Keyword> = []
+    for i in 0..rows.len() {
+        let words = rushes_kernels.words.normalized(rows[i].lower)?
+        for k in 0..words.len() {
+            let w = words[k]
+            if rushes_kernels.letters.of(w).len() <= 3 || small(groups, w) { continue }
+            if keys.lookup(w) is .Some(j) { seen[j].count += 1 }
+            else {
+                keys.insert(w.clone(), seen.len())
+                seen.push(Keyword { i, k, count: 1, root: root(w) })
+            }
+        }
+    }
+    rushes_kernels.stable.descending(mut seen, { a, b => a.count.cmp(b.count) })
+    let kw = Set.new<str>()
+    out.push_byte('[')
+    for j in 0..std.num.min(seen.len(), 10u64) {
+        if j > 0 { out.push_byte(',') }
+        out.push_str("[${seen[j].i},${seen[j].k}]")
+        kw.insert(seen[j].root.clone())
+    }
+    out.push_byte(']')
+    kw
+}
+
+fn list(mut r: rushes_kernels.words.Reader) -> Vec<str> fails { std.json.Bad } {
+    let values: Vec<str> = []
+    r.array()?
+    while r.next()? { values.push(r.p.read_str()?) }
+    values
+}
+
+fn cues(low: str, phrases: [str]) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for i in 0..phrases.len() {
+        if low.contains(" ${phrases[i]} ") { found.push(i) }
+    }
+    found
+}
+
+fn indices(mut out: std.bytes.Bytes, ids: [u64], limit: u64) {
+    out.push_str(",[")
+    for i in 0..std.num.min(limit, ids.len()) {
+        if i > 0 { out.push_byte(',') }
+        out.push_u64(ids[i])
+    }
+    out.push_byte(']')
+}
+
+fn salience(row: Sentence, kw: Set<str>, turns: [str], emphasis: [str], keys: [str], carry: bool, mut out: std.bytes.Bytes) {
+    let low = " "
+    let space = false
+    for c: u32 in row.lower.chars() {
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '\'' || c == ' ' {
+            low.push_scalar(c)
+            space = false
+        } else if !space {
+            low.push(" ")
+            space = true
+        }
+    }
+    low.push(" ")
+    let turn = cues(low, turns)
+    let emph = cues(low, emphasis)
+    let key = cues(low, keys)
+    let extra = [i for i in 0..row.words.len() if row.words[i].superlative]
+    let dense = Set.new<str>()
+    let content: u64 = 0
+    for w in row.words {
+        if !w.function && w.size > 2 {
+            content += 1
+            if kw.contains(w.stem) { dense.insert(w.stem.clone()) }
+        }
+    }
+    let parts: [f64; 5] = [0.0; 5]
+    if row.numbers > 0 { parts[0] = 0.35 + 0.05 * std.num.min(row.numbers - 1, 2u64).to_f64() }
+    for i in turn {
+        parts[1] = 0.25
+        if row.lower.starts_with(turns[i]) || turns[i].contains(" ") {
+            parts[1] = 0.35
+            break
+        }
+    }
+    if row.bang || !emph.is_empty() || !extra.is_empty() { parts[2] = 0.3 }
+    if !key.is_empty() || dense.len() >= 2 {
+        parts[4] = (if key.is_empty() { 0.0 } else { 0.3 }) + 0.1 * std.num.min(3u64, dense.len()).to_f64()
+    }
+    out.push_byte('[')
+    // Save both possibilities. After a proposal only the preceding sentence's punchline can change.
+    for end in 0..2 {
+        parts[3] = 0.25 * end.to_f64()
+        let sum = rushes_kernels.python.Sum { carry }
+        let high = 0.0
+        let reason: u64 = 5
+        for k in 0..5 {
+            let x = if content < 2 { parts[k] * 0.3 } else { parts[k] }
+            sum.add(x)
+            if x > high || (x == high && k == 4 && reason == 3) {
+                high = x
+                reason = k
+            }
+        }
+        let score = rushes_kernels.python.round3(rushes_kernels.python.smaller(1.0, sum.value()))
+        if score < 0.15 { reason = 5 }
+        if end > 0 { out.push_byte(',') }
+        rushes_kernels.text.number(mut out, score)
+        out.push_str(",$reason")
+    }
+    indices(mut out, turn, 3)
+    indices(mut out, emph, 3)
+    indices(mut out, extra, 3)
+    indices(mut out, key, 2)
+    out.push_str(",${dense.len()}]")
+}
+
+pub fn plan(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad } {
+    if json.len() > 16777216 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let carry = r.flag()?
+    let automatic = r.flag()?
+    let every = r.number()?
+    let gap = r.number()?
+    let groups = r.groups(8)?
+    let turns = list(mut r)?
+    let emph = list(mut r)?
+    let key = list(mut r)?
+    let rows: Vec<Sentence> = []
+    let total = 0.0
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let start = r.number()?
+        let end = r.number()?
+        if std.f64.abs(start) > 1.0e9 || std.f64.abs(end) > 1.0e9 || rows.len() >= 100000 { fail rushes_kernels.words.bad() }
+        let lower = r.string()?
+        let blank = lower.is_empty()
+        let bang = lower.ends_with("!")
+        let numbers = r.count()?
+        let chapter = r.flag()?
+        let words = read_words(mut r, groups)?
+        r.end()?
+        rows.push(Sentence { words, start, end, pos: total, lower, blank, numbers, bang, chapter })
+        total += rushes_kernels.python.larger(0.0, end - start)
+    }
+    r.end()?
+    if !r.p.at_end() { fail rushes_kernels.words.bad() }
+    let out = std.bytes.Bytes.with_capacity(256 + 80 * rows.len())
+    out.push_byte('[')
+    phrase(mut out, best(rows, false, carry), 0)
+    out.push_str(",[")
+    if automatic {
+        let chosen = boundaries(rows, total, every, gap)?
+        for k in 0..chosen.len() {
+            let i = chosen[k]
+            rows[i].chapter = true
+            if k > 0 { out.push_byte(',') }
+            out.push_str("[$i,")
+            let end = if k + 1 < chosen.len() { chosen[k + 1] } else { rows.len() }
+            if k == 0 { out.push_str("null") }
+            else { phrase(mut out, best(rows.view_of()[i..std.num.min(i + 12, end)], true, carry), i) }
+            out.push_byte(']')
+        }
+    }
+    out.push_str("],")
+    let kw = keywords(rows, groups, mut out)?
+    out.push_str(",[")
+    for i in 0..rows.len() {
+        if i > 0 { out.push_byte(',') }
+        let ends = i > 0 && (i + 1 == rows.len() || rows[i + 1].chapter)
+        out.push_str("[$ends,")
+        salience(rows[i], kw, turns, emph, key, carry, mut out)
+        out.push_byte(']')
+    }
+    out.push_str("]]")
+    out
+}
+
+/// After Python checks the chapter ids, titles and salience proposals. A later valid pick for an id wins.
+pub fn proposal(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad } {
+    if json.len() > 16777216 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let cap = r.flag()?
+    let out = std.bytes.Bytes.with_capacity(json.len())
+    out.push_byte('[')
+    r.array()?
+    let i: u64 = 0
+    while r.next()? {
+        r.p.enter_array()?
+        let next = r.flag()?
+        let ends = i > 0 && next
+        let picked = r.flag()?
+        let a = r.number()?
+        let b = r.number()?
+        r.end()?
+        let score = if ends { b } else { a }
+        if picked { score = rushes_kernels.python.round3(a) }
+        else if cap { score = rushes_kernels.python.smaller(score, 0.4) }
+        if i > 0 { out.push_byte(',') }
+        out.push_str("[$ends,")
+        rushes_kernels.text.number(mut out, score)
+        out.push_str(",${score < 0.15}]")
+        i += 1
+    }
+    r.end()?
+    if !r.p.at_end() { fail rushes_kernels.words.bad() }
+    out.push_byte(']')
+    out
+}

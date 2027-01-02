@@ -1,0 +1,10 @@
+namespace rushes_kernels.sequence
+
+test "the earliest occurrence in a wins before the earliest in b" {
+    let work: u64 = 0
+    let h = hits([1, 2, 3, 4], [3, 4, 1, 2], mut work)?
+    assert h.count == 2 && h.first == 2 && h.last == 3
+    let many = Vec.filled(240, 7u64)
+    let repeated = hits([7, 7], many, mut work)?
+    assert repeated.first == 0 && repeated.last == 1
+}

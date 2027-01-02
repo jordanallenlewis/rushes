@@ -1,0 +1,176 @@
+/// Phrase scoring for planning and packaging. The original tokens stay in Python, which also
+/// supplies the clause boundaries and the running interpreter's lower case.
+namespace rushes_kernels.planning
+
+struct Token {
+    low: str, stem: str, size: u64, clause: u64, run: u64, function: bool, split: bool
+    lead: bool, adverb: bool, date: bool, verb: bool, hanging: bool, superlative: bool
+}
+struct Sentence {
+    words: Vec<Token> = [], start: f64 = 0.0, end: f64 = 0.0, pos: f64 = 0.0, blank: bool = false
+    lower: str = "", numbers: u64 = 0, bang: bool = false, chapter: bool = false
+}
+
+fn has(groups: Map<str, u64>, w: str, bit: u64) -> bool { ((groups.lookup(w) ?? 0) & (1u64 << bit)) != 0 }
+
+fn small(groups: Map<str, u64>, w: str) -> bool {
+    if has(groups, w, 0) || has(groups, w, 1) { return true }
+    for suffix in ["'s", "'re", "'ve", "'ll", "'d", "'m", "n't"] {
+        if w.len() > suffix.len() && w.ends_with(suffix) {
+            let base: view str = w[0..w.len() - suffix.len()]
+            return has(groups, base, 0) || base == "wo" || base == "ca"
+        }
+    }
+    false
+}
+
+fn root(w: str) -> str {
+    let b = if w.ends_with("'s") { w.len() - 2 } else { w.len() }
+    let base: view str = w[0..b]
+    if base.ends_with("s") && !base.ends_with("ss") && rushes_kernels.letters.of(base).len() > 4 { b -= 1 }
+    w[0..b].clone()
+}
+
+fn date(w: str) -> bool {
+    let n: u64 = 0
+    let k: u64 = 0
+    for c: u32 in w.chars() {
+        if !rushes_kernels.letters.is_decimal(c) { break }
+        n += 1
+        k += std.text.from_scalar(c).len()
+    }
+    if n == 4 { return k == w.len() || w[k..] == "s" }
+    if n == 0 || n > 2 { return false }
+    for ending in ["st", "nd", "rd", "th"] { if w[k..] == ending { return true } }
+    false
+}
+
+fn read_words(mut r: rushes_kernels.words.Reader, groups: Map<str, u64>) -> Vec<Token> fails { std.json.Bad } {
+    let words: Vec<Token> = []
+    r.array()?
+    let clause: u64 = 0
+    while r.next()? {
+        r.p.enter_array()?
+        let run: u64 = 0
+        let next = false
+        while r.next()? {
+            r.p.enter_array()?
+            let low = r.string()?
+            let size = r.count()?
+            r.end()?
+            let key = low.replace("’", "'")
+            let chars = rushes_kernels.letters.of(key)
+            for c in chars { if rushes_kernels.letters.is_newer(c) { fail rushes_kernels.words.bad() } }
+            let split = has(groups, key, 1) || has(groups, key, 2)
+            if split && next {
+                run += 1
+                next = false
+            }
+            if !split { next = true }
+            if size == 0 || size > 1000000 { fail rushes_kernels.words.bad() }
+            words.push(Token { low: low.clone(), size, clause, run, split, function: small(groups, key), stem: root(key),
+                lead: has(groups, key, 3), hanging: has(groups, key, 4),
+                adverb: chars.len() > 4 && key.ends_with("ly") && !has(groups, key, 5),
+                date: has(groups, key, 6) || date(key), verb: chars.len() > 4 && (key.ends_with("ing") || key.ends_with("ed")),
+                superlative: size > 5 && key.ends_with("est") && !has(groups, key, 7) })
+        }
+        clause += 1
+    }
+    words
+}
+
+@derive(Copy)
+struct Phrase { sentence: u64, a: u64, b: u64, score: f64, position: u64 }
+
+priv fn best(rows: [Sentence], chapter: bool, carry: bool) -> Option<Phrase> {
+    let counts = Map.new<str, u64>()
+    let top: u64 = 1
+    for row in rows {
+        for w in row.words {
+            if w.function || w.size <= 2 { continue }
+            let n = (counts.lookup(w.stem) ?? 0) + 1
+            counts.insert(w.stem.clone(), n)
+            top = std.num.max(n, top)
+        }
+    }
+    let minimum: u64 = if chapter { 2 } else { 3 }
+    let maximum: u64 = if chapter { 6 } else { 8 }
+    let limit: u64 = if chapter { 50 } else { 70 }
+    let winner: Option<Phrase> = .None
+    let position: u64 = 0
+    for si in 0..rows.len() {
+        if !chapter && rows[si].blank { continue }
+        for i in 0..rows[si].words.len() {
+            consider(rows[si].words, si, position, i, counts, top, minimum, maximum, limit, carry, mut winner)
+        }
+        position += 1
+    }
+    winner
+}
+
+fn consider(words: [Token], si: u64, position: u64, i: u64, counts: Map<str, u64>, top: u64,
+    minimum: u64, maximum: u64, limit: u64, carry: bool, mut winner: Option<Phrase>) {
+    if words[i].function || words[i].split { return }
+    let rec = rushes_kernels.python.Sum { carry }
+    let high = 0.0
+    let chars: u64 = 0
+    let content: u64 = 0
+    let dates: u64 = 0
+    let subject = false
+    for j in i..std.num.min(words.len(), i + maximum) {
+        let w = words[j]
+        if w.split || w.clause != words[i].clause || (j > i && words[j - 1].low == w.low) { break }
+        if j == i + 1 && words[i].low == "used" && w.low == "to" { break }
+        chars += w.size
+        if chars + j - i > limit { break }
+        if w.function { continue }
+        content += 1
+        if w.date { dates += 1 } else if !w.verb { subject = true }
+        let n = counts.lookup(w.stem) ?? 0
+        if n >= 2 {
+            let share = n.to_f64() / top.to_f64()
+            rec.add(share)
+            high = rushes_kernels.python.larger(high, share)
+        }
+        let size = j + 1 - i
+        if size < minimum || content < 2 || 2 * content < size || w.hanging || (dates > 0 && !subject) { continue }
+        if w.adverb && j + 1 < words.len() && words[j + 1].clause == w.clause && !words[j + 1].split { continue }
+        let score = (rec.value() + high) / std.f64.sqrt(size.to_f64())
+        score += 0.1 * content.to_f64() / size.to_f64()
+        let start = i == 0 || words[i - 1].split || words[i - 1].clause != w.clause
+        if start && w.run == 0 { score += if w.clause == 0 { 0.25 } else { 0.15 } }
+        else if !start && words[i - 1].lead { score += 0.2 }
+        score -= 0.05 * size.saturating_sub(6).to_f64()
+        if position < 3 { score += 0.1 }
+        if winner is .Some(old) && score <= old.score + 0.000000001 { continue }
+        winner = .Some(Phrase { sentence: si, a: i, b: j + 1, score: rushes_kernels.python.round6(score), position })
+    }
+}
+
+fn phrase(mut out: std.bytes.Bytes, p: Option<Phrase>, offset: u64) {
+    if p is .Some(found) {
+        out.push_str("[${offset + found.sentence},${found.a},${found.b},${found.position},")
+        rushes_kernels.text.number(mut out, found.score)
+        out.push_byte(']')
+    } else { out.push_str("null") }
+}
+
+pub fn title(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad } {
+    if json.len() > 16777216 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let carry = r.flag()?
+    let groups = r.groups(8)?
+    let rows: Vec<Sentence> = []
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        rows.push(Sentence { words: read_words(mut r, groups)? })
+        r.end()?
+    }
+    r.end()?
+    if !r.p.at_end() { fail rushes_kernels.words.bad() }
+    let out = std.bytes.Bytes.with_capacity(64)
+    phrase(mut out, best(rows, false, carry), 0)
+    out
+}

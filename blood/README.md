@@ -20,7 +20,7 @@ Every change is built and compared with Python on all three.
 blood/build.sh        # checks, tests, builds the library and prints its path
 export RUSHES_NATIVE_LIB="$PWD/blood/dist/librushes_kernels.so"
 export RUSHES_NATIVE=auto
-uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py tests/test_native_audio.py
+uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py
 ```
 
 On Windows, run the script in Git Bash, with the Visual Studio Build Tools and the Windows SDK installed. The library is
@@ -181,6 +181,29 @@ loudness and quality checks stay in Python.
 each result, including float64 gain curves. A wrong buffer length, a step outside 1 to 1,000,000 samples
 (4,000,000 after oversampling) or an unsupported detector returns no answer. See the
 [measurements and limits](audio.md) and `tests/test_native_audio.py`.
+
+### Retakes, planning and highlights
+
+Interface 21 takes one document for sentence flags and one for script attempts. For the latter, Python passes the
+decoded voice envelope as a contiguous float64 array alongside the JSON. Blood matches words with no popularity
+filter, uses the trim detector on each attempt and returns positions, scores and choices. Python supplies editor
+expression matches, applies model labels, formats the report and writes the file. Both documents have a 16 MiB
+limit. Script matching also leaves more than 200,000 words, 8,192 lines, 4,096 tokens per line or words per sentence,
+overlapping sentences, spaces within a word, or more than 500 million matching cells to Python.
+
+Planning sends one document for the rules. Blood returns phrase positions and both scores for each sentence,
+with and without a topic ending. A second call uses the checked proposal to update salience. The cut can search
+for a cold open by score or phrase. Packaging can search the transcript for a fallback title. Python still checks
+titles and claims, ranks the few title variants and writes the description. The compiled ranking and tag decisions
+are tested separately.
+
+For highlights, Python reads the media, prepares the signals and detects beats. Blood can choose shots, give
+reasons for the finished edit, or try up to six lengths in one call on a beat grid. The score array travels
+alongside the JSON. For the spacing penalty Python supplies NumPy logarithms. A missing value leaves the whole
+grid to Python. Shots with picture signatures stay in Python because preparing the view comparisons costs more
+than the search saves. Storyboard edges use a separate call, limited to CPython's small sets of frame changes.
+The montage call uses the seeded draws from Python and returns tile and mark positions. Python checks the
+sources and measures coverage. See [measurements and checks](decisions.md).
 
 ## Move a decision
 

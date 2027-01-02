@@ -17,3 +17,10 @@ pub fn hand_over(text: [u8], mut out: [u8], mut need: u64) -> i32 {
     for i in 0..text.len() { out[i] = text[i] }
     DONE
 }
+
+/// Append one binary64 number to a positional JSON reply.
+pub fn number(mut out: std.bytes.Bytes, x: f64) {
+    let s = ""
+    std.text.push_f64_shortest(mut s, x)
+    out.push_str(s)
+}

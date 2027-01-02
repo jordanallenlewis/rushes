@@ -108,3 +108,20 @@ pub fn shown(cs: [u32]) -> u64 {
     let n = cs.len()
     if n > 0 && cs[n - 1] == '\n' { n - 1 } else { n }
 }
+
+/// util.norm_words with the running interpreter's context-sensitive lower case.
+pub fn normalized(lower: str) -> Vec<str> fails { std.json.Bad } {
+    let result: Vec<str> = []
+    let word = ""
+    for c: u32 in lower.chars() {
+        if rushes_kernels.letters.is_newer(c) { fail bad() }
+        if c == '\'' || (c != '_' && rushes_kernels.letters.is_word(c)) {
+            word.push_scalar(c)
+        } else if !word.is_empty() {
+            result.push(word)
+            word = ""
+        }
+    }
+    if !word.is_empty() { result.push(word) }
+    result
+}

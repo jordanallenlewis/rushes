@@ -113,17 +113,29 @@ def pick_takes(ctx: Ctx, script: Path, sents: list[dict], flags: dict[int, list[
         )
     ingest = read_artifact(ctx.w("ingest.json"), "ingest")
     starts = {c["file"]: c["t0"] for c in ingest.get("clips") or []}
-    doc = script_takes.match(
+    from ..native.exact import pick  # noqa: PLC0415
+    from ..native.retakes import match  # noqa: PLC0415
+
+    args = (
         lines,
         read_artifact(ctx.w("words.json"), "words"),
         sents,
         ingest.get("clips"),
+    )
+    options = dict(
         mode=str(ctx.p("retakes.script_pick", "last")),
         takes=ctx.edits().get("takes"),
         env=trims.envelope_file(ctx.w("voice.wav"), 0.01) if ctx.w("voice.wav").exists() else None,
         lang=languages.base(languages.confirmed(ctx)),
     )
-    script_takes.apply(flags, doc)
+
+    def python() -> tuple[dict, dict]:
+        plan = script_takes.match(*args, **options)
+        script_takes.apply(flags, plan)
+        return plan, flags
+
+    doc, updated = pick("script_attempts", lambda: match(*args, **options, labels=flags), python, strict=True)
+    flags.update(updated)
     for row in script_takes.table(doc):
         log(f"retakes: {row}")
     for row in doc["lines"]:
@@ -172,13 +184,17 @@ def retakes(ctx: Ctx) -> None:
         write_artifact(ctx.w("flags.json"), "flags", {})
         log("retakes: skipped")
         return
-    flags = flag_sentences(
+    from ..native.exact import pick  # noqa: PLC0415
+    from ..native.retakes import flags as compiled_flags  # noqa: PLC0415
+
+    args = (
         sents,
         set(ctx.p("retakes.filler_words") or []),
         ctx.p("retakes.editor_phrases") or [],
         int(ctx.p("retakes.min_shared_words", 3)),
         bool(ctx.p("retakes.cut_fragments")),
     )
+    flags = pick("retake_flags", lambda: compiled_flags(*args), lambda: flag_sentences(*args), strict=True)
     prov = Provider({**ctx.profile.section("llm"), "job": "retakes"})
     by_model: dict[str, list[str]] = {}  # the labels the model added (flags.json model): chosen_by model in the pack
     if (ctx.p("retakes.llm") or prov.cfg.get("routing")) and prov.enabled and sents:
