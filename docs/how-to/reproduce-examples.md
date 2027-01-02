@@ -31,8 +31,8 @@ belongs to a known example, `rushes doctor <run>` prints the check command as a 
 
 ## Edit a NASA interview
 
-The [README animations](../assets/demo/MANIFEST.md) illustrate three cuts in a sentence about Venus and Jupiter.
-Here you can run Rushes on a different answer from the same interview. The speaker explains temperature anomalies.
+The [README loops](../assets/readme/MANIFEST.md) show a NASA interview. Here you can run Rushes on one answer from
+it. The speaker explains temperature anomalies.
 The recording includes fillers, false starts, pauses and quiet audio. A 30-second animated map shows the data.
 
 Rushes made the edit below in one run with an earlier version of
