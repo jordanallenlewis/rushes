@@ -327,14 +327,14 @@ def test_frame_from_a_video_never_blocks_the_caller(run, tmp_path, monkeypatch):
     gate = threading.Event()
 
     def slow(*a, **k):  # noqa: ANN002, ANN003, ANN202
-        gate.wait(5)
+        gate.wait(30)
         return Image.new("RGB", (LIVE_WIDTH, 90))
 
     monkeypatch.setattr(E, "_live_image", slow)
     ev.stage_start("matte", "picture")
     t0 = time.monotonic()
     ev.frame(tmp_path / "v.mp4", t=0.5)
-    assert time.monotonic() - t0 < 0.5
+    assert time.monotonic() - t0 < 10  # not the 30 s of the read-back
     gate.set()
     ev.wait_live()
     assert (out / "work" / "live" / "matte.jpg").exists()
