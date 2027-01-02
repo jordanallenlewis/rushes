@@ -1,0 +1,1 @@
+- The thread that measures how busy the computer is now always stops, also when a run fails while it is being set up.

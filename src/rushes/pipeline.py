@@ -2520,23 +2520,6 @@ def _run(
     wake = importlib.import_module(".wake", __package__)
     asking = {n for n in now_names if wake.asks(ctx, n)}
     wake.for_run(ctx, asking if force or not asking else asking - _standing(ctx, stages, names, deps, asking.__contains__))
-    recorder = None
-    if bool(ctx.p("hardware.utilization", True)):
-        # Sampling is run diagnostics, not stage output or stage-key material.
-        try:
-            Recorder = importlib.import_module(".utilization", __package__).Recorder
-            recorder = Recorder(allotted=ctx.compute_threads())
-            ctx._shared["utilization_recorder"] = recorder
-            started, _ = _utilization_call(ctx, recorder, "start")
-            if not started:
-                recorder = None
-        except Exception as e:  # noqa: BLE001 - diagnostics must never fail production work
-            if not ctx._shared.get("utilization_warning"):
-                log(f"WARNING: utilization recording disabled during setup ({type(e).__name__}: {e})")
-                ctx._shared["utilization_warning"] = True
-            recorder = None
-    else:
-        ctx.w("utilization.json").unlink(missing_ok=True)
     slots = cpu_slots(ctx)
     budget_gb = max_memory_gb(ctx.p("hardware.max_memory_gb", 0))
     rules = {
@@ -2603,6 +2586,24 @@ def _run(
     )
     if plan is not None:
         plan.watch(back.extend)
+    # started last: whatever goes wrong from here on reaches the `finally` below, which stops its thread
+    recorder = None
+    if bool(ctx.p("hardware.utilization", True)):
+        # Sampling is run diagnostics, not stage output or stage-key material.
+        try:
+            Recorder = importlib.import_module(".utilization", __package__).Recorder
+            recorder = Recorder(allotted=ctx.compute_threads())
+            ctx._shared["utilization_recorder"] = recorder
+            started, _ = _utilization_call(ctx, recorder, "start")
+            if not started:
+                recorder = None
+        except Exception as e:  # noqa: BLE001 - diagnostics must never fail production work
+            if not ctx._shared.get("utilization_warning"):
+                log(f"WARNING: utilization recording disabled during setup ({type(e).__name__}: {e})")
+                ctx._shared["utilization_warning"] = True
+            recorder = None
+    else:
+        ctx.w("utilization.json").unlink(missing_ok=True)
     try:
         out = ex.run()
         ctx.failed = ctx.events.really_failed(out.failed)
