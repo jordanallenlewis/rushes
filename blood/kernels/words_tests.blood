@@ -18,3 +18,11 @@ test "overlapping word lists and original case" {
 test "normalized words retain apostrophes and split at underscores and marks" {
     assert normalized("it's_été i\u{307}ς 日本")? == ["it's", "été", "i", "ς", "日本"]
 }
+
+test "edit times stay within the frame arithmetic bounds" {
+    let r = Reader { p: std.json.Pull.new("[-1000000,1000000.01]") }
+    r.p.enter_array()?
+    assert r.seconds()? == -1000000.0
+    let t: Option<f64> = try r.seconds()
+    assert t.is_none()
+}

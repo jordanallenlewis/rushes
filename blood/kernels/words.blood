@@ -34,6 +34,13 @@ pub fn Reader.number(mut r: Reader) -> f64 fails { std.json.Bad } {
     x
 }
 
+/// Seconds in an edit proposal. Bound before any frame, sample or envelope index conversion.
+pub fn Reader.seconds(mut r: Reader) -> f64 fails { std.json.Bad } {
+    let t = r.number()?
+    if std.f64.abs(t) > 1000000.0 { fail bad() }
+    t
+}
+
 pub fn Reader.count(mut r: Reader) -> u64 fails { std.json.Bad } {
     if !r.next()? { fail bad() }
     let n = r.p.read_u64()?

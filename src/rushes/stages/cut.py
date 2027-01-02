@@ -35,6 +35,7 @@ Invariants:
 - Closing a wait keeps the other sentences and requested footage. Test: tests/test_quiet_beside_a_cut.py::test_closing_waits_keeps_every_answer_and_requested_stretch
 - Loud moments cannot restore cut speech. Test: tests/test_made_up_words.py::test_a_loud_moment_cannot_restore_a_removed_sentence
 - Privacy and damage win over a loud moment. Test: tests/test_loud_moments.py::test_nothing_next_to_a_private_sentence_comes_in
+- Check speech proposals in Python and retry a rejected selection. Test: tests/test_native_edl.py::test_edl_speech_switch
 - Reject a piece that keeps only part of a required sentence. Test: tests/test_cut.py::test_validator_rejects_partial_sentence
 """
 
@@ -2271,6 +2272,87 @@ def _word_conflicts(
     return conflicts
 
 
+def _speech_python(
+    words: list[dict],
+    kept: set[int],
+    sents: list[dict],
+    E: dict,
+    found: list[dict],
+    removed: set[int],
+    unmatched: list[str],
+    *,
+    duration: float,
+    fps: float,
+    env: np.ndarray | None,
+    floor: float,
+    scenes: list[float],
+    lead_in: float,
+    tail: float,
+    min_lead_s: float,
+    face_samples: list[dict],
+    voice: tuple[np.ndarray, int] | None,
+    frame_drops: list[tuple[float, float]],
+    avoid: list[tuple[float, float]],
+    protected: set[int],
+    gap: float,
+    reorder: bool,
+    lang: str,
+    filter_damage: bool = False,
+) -> tuple:
+    """Speech proposal before manual spans, ordering and validation. Include the in-place trim and join changes."""
+    sent_of = {i: s["id"] for s in sents for i in range(s["w0"], s["w1"] + 1)}
+    silent = E.get("silent", set())
+    if removed:
+        pieces, removed = trimlib.apply(words, kept, sents, E, found, duration, unmatched=unmatched, lang=lang)
+    else:
+        pieces = build_pieces(words, kept, sents, E)
+    removed |= silent
+    kept_words = [w for w in words if sent_of.get(w["i"]) in kept and w["i"] not in removed]
+    if avoid or filter_damage:
+        pieces = privacy.without_spans(pieces, sorted(avoid))
+        pieces = [p for p in pieces if any(p["src0"] <= (w["t0"] + w["t1"]) / 2 < p["src1"] for w in kept_words)]
+    forbidden = [(w["t0"], w["t1"]) for w in words if sent_of.get(w["i"]) not in kept]
+    forbidden += [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
+    edge_info = {}
+    if env is not None and pieces and not reorder:
+        edge_info = edgelib.fit_edges(
+            pieces,
+            words,
+            kept,
+            sents,
+            env,
+            floor,
+            duration=duration,
+            scene_starts=scenes,
+            lead_in=lead_in,
+            tail=tail,
+            post_roll=E["post_roll"],
+            forbidden=forbidden,
+            min_lead_s=min_lead_s,
+            face_samples=face_samples,
+            voice=voice,
+            fps=fps,
+        )
+    forbidden += avoid
+    pieces = merge_small(pieces, E, forbidden)
+    snap(pieces, fps, duration)
+    pieces = privacy.without_spans(pieces, frame_drops)
+    pieces = drop_slivers(pieces, kept_words, fps, duration, forbidden)
+    notes = []
+    measured = None
+    if env is not None and len(pieces) > 1:
+        measured = {}
+        protected = protected | {i for t in found if t.get("why") == "veto" for i in range(t["w0"], t["w1"] + 1)}
+        protected = protected | {t["w0"] - 1 for t in found if t["reason"] == "filler" and t["action"] == "cut" and t["w0"] > 0}
+        over = {t["w0"]: t["release"] for t in found if t["action"] == "cut" and "release" in t}
+        protect_joins(pieces, words, kept, sent_of, removed, protected, env, fps, gap, scenes, notes, over, silent, measured)
+        tighten_joins(pieces, words, kept, sent_of, removed, env, fps, E)
+        playing = {i for i, sid in sent_of.items() if sid in kept and i not in removed}
+        single_words.hold_min_piece(pieces, words, playing, env, fps, E["min_piece"], scenes)
+    ordering = (kept_words, forbidden) if reorder else None
+    return pieces, edge_info, found, removed, unmatched, notes, measured, ordering
+
+
 def build_edl(
     ctx: Ctx,
     extra_cut: set[int] | None = None,
@@ -2516,11 +2598,19 @@ def build_edl(
         else ([], set(), "none", [])
     )
     silent = E["silent"] = {i for i, why in misheard.items() if why == "quiet"}
-    if eng == "words" and removed:
-        pieces, removed = trimlib.apply(words, kept, sents, E, found, ing["duration"], unmatched=unmatched, lang=lang)
-    elif eng == "words":
-        pieces = build_pieces(words, kept, sents, E)
-    elif board is not None:  # nobody speaks in it: the approved stretches are placed below
+    edge_info: dict = {}
+    heal = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
+    edge_heal = heal.get("edges") or {}
+    min_lead = max(float(ctx.p("qa.min_lead_s", edgelib.MIN_START_LEAD)), float(edge_heal.get("min_lead_s", 0)))
+    min_tail = max(float(ctx.p("qa.min_tail_s", 0.3)), float(edge_heal.get("min_tail_s", 0)))
+    lead_in = max(float(ctx.p("cut.lead_in", 0.0)), min_lead)
+    tail_beat = max(float(ctx.p("cut.tail", 0.0)), min_tail)
+    scenes = scene_starts(ctx) if eng == "words" and env is not None else []
+    reorder = board.moved if board is not None else bool(script and order and not script["in_order"])
+
+    short_breaths = []
+    ordering = None
+    if eng == "words" or board is not None:  # speech or approved stretches are placed below
         pieces = []
     elif eng == "silence":
         pieces = silence_pieces(ctx.w("voice.wav"), ing["duration"], E, db)
@@ -2538,8 +2628,8 @@ def build_edl(
         pieces = auto_editor_pieces(ctx.w("voice.wav"), ctx, E, db)
     else:
         pieces = [{"src0": 0.0, "src1": ing["duration"], "sids": [s["id"] for s in sents]}]
-    removed |= silent  # A silent mark has no word to keep whole when tightening its pause.
     if eng != "words":
+        removed |= silent
         # Union explicit keeps with the engine's selection before subtracting forbidden spans.
         pieces.extend(dict(src0=s["t0"], src1=s["t1"], sids=[s["id"]]) for s in sents if s["id"] in keep_ids)
         if include:
@@ -2547,76 +2637,73 @@ def build_edl(
             pieces.extend(dict(src0=a, src1=b, sids=[]) for a, b in missing)
         pieces = privacy.without_spans(pieces, quiet_drops)
         pieces.sort(key=lambda p: p["src0"])
+    filter_damage = bool(avoid)
     if avoid:
         # damage under a sentence edits.json keeps stays in its piece (a held picture covers it); the rest is cut out, with
         # the whole sentence where an engine without the word filter ran through it
         said_there = [w for s in sents if s["id"] in keep_ids for w in words[s["w0"] : s["w1"] + 1]]
         avoid = [a for a in avoid if not speech_on([a], said_there, float(ing["fps"]))]
-        gone = [] if eng == "words" else [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in on_damage - keep_ids]
-        pieces = privacy.without_spans(pieces, sorted(avoid + gone))
-        if eng == "words":
-            heard = [w for w in words if sent_of.get(w["i"]) in kept and w["i"] not in removed]
-            pieces = [p for p in pieces if any(p["src0"] <= (w["t0"] + w["t1"]) / 2 < p["src1"] for w in heard)]
+        if eng != "words":
+            gone = [(float(s["t0"]), float(s["t1"])) for s in sents if s["id"] in on_damage - keep_ids]
+            pieces = privacy.without_spans(pieces, sorted(avoid + gone))
+    scenes = sorted(scenes + [t for a in avoid for t in a])
+    if eng == "words":
+        protected = {i for i, sid in sent_of.items() if not english or sid in keep_ids}
+        protected.update(misheard)
+        protected.update(i - 1 for i in silent if i)
+        options = dict(
+            duration=ing["duration"],
+            fps=ing["fps"],
+            env=env,
+            floor=floor,
+            scenes=scenes,
+            lead_in=lead_in,
+            tail=tail_beat,
+            min_lead_s=min_lead,
+            face_samples=edge_face_samples(ctx) if env is not None and not reorder else [],
+            voice=voice,
+            frame_drops=frame_drops,
+            avoid=avoid,
+            protected=protected,
+            gap=min(0.15, float(ctx.p("cut.min_gap", 0.2))),
+            reorder=reorder,
+            lang=lang,
+            filter_damage=filter_damage,
+        )
+        args = words, kept, sents, E, found, removed, unmatched
+        if board is not None or reorder or not english or (filter_damage and not avoid):
+            proposal = _speech_python(*args, **options)
+        else:
+            from ..native.edl import speech_pieces  # noqa: PLC0415
+            from ..native.exact import pick  # noqa: PLC0415
+
+            proposal = pick(
+                "speech_pieces", lambda: speech_pieces(*args, **options), lambda: _speech_python(*args, **options), strict=True
+            )
+        pieces, edge_info, found, removed, unmatched, short_breaths, measured, ordering = proposal
+        if measured is not None:
+            E["pauses"] = measured
+    else:
+        forbidden = drops + avoid
+        if joins:  # a sentence edits.json keeps may run over a join
+            pieces = highlights.split_at_joins(pieces, joins, float(ing["fps"]), stay)
+        if eng == "highlights":  # what is left of a named moment between two exclusions may be a flash
+            floor_s = min(highlights.SHORT_SHOT_S, float(ctx.p("cut.shot_min_s", 2.0))) - 1e-6
+            long = [p for p in pieces if p["src1"] - p["src0"] >= floor_s or damage.hits(stay, p["src0"], p["src1"])]
+            pieces = long or pieces
+            if any(damage.hits(avoid, a, b) for a, b in include):
+                pieces = merge_small(pieces, {"min_piece": floor_s}, forbidden, joins)
+        pieces = merge_small(pieces, E, forbidden, joins)
+        snap(pieces, ing["fps"], ing["duration"])
+        pieces = privacy.without_spans(pieces, frame_drops)
+        kept_words = [w for w in words if sent_of.get(w["i"]) in kept and w["i"] not in removed]
+        pieces = drop_slivers(pieces, kept_words, ing["fps"], ing["duration"], forbidden, include)
     if unmatched:
         log(
             f"cut: {len(unmatched)} edits.json keep_trims entries name no trim (listed in trims.json unmatched_vetoes): "
             + ", ".join(unmatched[:8])
         )
-    forbidden = [(w["t0"], w["t1"]) for w in words if sent_of.get(w["i"]) not in kept] if eng == "words" else []
-    if eng != "words":  # piece growth (min_piece, slivers) never reaches back into a scan drop
-        forbidden += drops
-    forbidden += [(t["cut0"], t["cut1"]) for t in found if t["action"] == "cut"]
-    edge_info: dict = {}
-    heal = jload(ctx.w("qa-heal.json")) if ctx.w("qa-heal.json").exists() else {}
-    edge_heal = heal.get("edges") or {}
-    min_lead = max(float(ctx.p("qa.min_lead_s", edgelib.MIN_START_LEAD)), float(edge_heal.get("min_lead_s", 0)))
-    min_tail = max(float(ctx.p("qa.min_tail_s", 0.3)), float(edge_heal.get("min_tail_s", 0)))
-    lead_in = max(float(ctx.p("cut.lead_in", 0.0)), min_lead)
-    tail_beat = max(float(ctx.p("cut.tail", 0.0)), min_tail)
-    scenes = scene_starts(ctx) if eng == "words" and env is not None else []
-    scenes = sorted(scenes + [t for a in avoid for t in a])  # no piece grows over damage, as over a picture cut
-    reorder = board.moved if board is not None else bool(script and order and not script["in_order"])
-
-    def fit_edges(blocked: list[tuple[float, float]]) -> dict:
-        return edgelib.fit_edges(
-            pieces, words, kept, sents, env, floor, duration=ing["duration"], scene_starts=scenes,
-            lead_in=lead_in, tail=tail_beat, post_roll=E["post_roll"], forbidden=blocked,
-            min_lead_s=min_lead, face_samples=edge_face_samples(ctx), voice=voice, fps=ing["fps"],
-        )  # fmt: skip
-
-    if eng == "words" and env is not None and pieces and not reorder:
-        edge_info = fit_edges(forbidden)
-    forbidden += avoid
-    if joins:  # a sentence edits.json keeps may run over a join
-        pieces = highlights.split_at_joins(pieces, joins, float(ing["fps"]), stay)
-    if eng == "highlights":  # what is left of a named moment between two exclusions may be a flash
-        floor_s = min(highlights.SHORT_SHOT_S, float(ctx.p("cut.shot_min_s", 2.0))) - 1e-6
-        long = [p for p in pieces if p["src1"] - p["src0"] >= floor_s or damage.hits(stay, p["src0"], p["src1"])]
-        pieces = long or pieces
-        if any(damage.hits(avoid, a, b) for a, b in include):
-            pieces = merge_small(pieces, {"min_piece": floor_s}, forbidden, joins)
-    pieces = merge_small(pieces, E, forbidden, joins)
-    snap(pieces, ing["fps"], ing["duration"])
-    pieces = privacy.without_spans(pieces, frame_drops)
-    kept_words = [w for w in words if sent_of.get(w["i"]) in kept and w["i"] not in removed]
-    pieces = drop_slivers(pieces, kept_words, ing["fps"], ing["duration"], forbidden, include)
-    if eng == "words" and env is not None and len(pieces) > 1:
-        protected = {i for i, sid in sent_of.items() if not english or sid in keep_ids}
-        protected.update(i for t in found if t.get("why") == "veto" for i in range(t["w0"], t["w1"] + 1))
-        protected.update(misheard)
-        protected.update(i - 1 for i in silent if i)
-        # In "so, um, we" the cut joins "so" to "we". It does not leave "so" dangling at a section break.
-        protected.update(t["w0"] - 1 for t in found if t["reason"] == "filler" and t["action"] == "cut" and t["w0"] > 0)
-        gap = min(0.15, float(ctx.p("cut.min_gap", 0.2)))
-        short_breaths: list[dict] = []
-        over = {t["w0"]: t["release"] for t in found if t["action"] == "cut" and "release" in t}
-        protect_joins(
-            pieces, words, kept, sent_of, removed, protected, env, ing["fps"], gap, scenes, short_breaths, over, silent,
-            E.setdefault("pauses", {}),
-        )  # fmt: skip
-        tighten_joins(pieces, words, kept, sent_of, removed, env, ing["fps"], E)
-        playing = {i for i, sid in sent_of.items() if sid in kept and i not in removed}
-        single_words.hold_min_piece(pieces, words, playing, env, ing["fps"], E["min_piece"], scenes)
+    if short_breaths:
         for b in short_breaths:
             kind = b.get("kind", "breath")
             if kind == "breath":
@@ -2669,11 +2756,30 @@ def build_edl(
                 warn_edges.append(note)
     E["frame"] = 1.0 / max(float(ing["fps"]), out_fps)
     if reorder and pieces:
+        if ordering is not None:
+            kept_words, forbidden = ordering
         pieces = assemble_script(pieces, kept_words, sent_of, order, ing["fps"])
         if env is not None:
             # The new head and tail cannot grow into another selected take.
             bounds = [(p["src0"], p["src1"]) for p in pieces]
-            edge_info = fit_edges(forbidden + bounds)
+            edge_info = edgelib.fit_edges(
+                pieces,
+                words,
+                kept,
+                sents,
+                env,
+                floor,
+                duration=ing["duration"],
+                scene_starts=scenes,
+                lead_in=lead_in,
+                tail=tail_beat,
+                post_roll=E["post_roll"],
+                forbidden=forbidden + bounds,
+                min_lead_s=min_lead,
+                face_samples=edge_face_samples(ctx),
+                voice=voice,
+                fps=ing["fps"],
+            )
             snap(sorted(pieces, key=lambda p: p["src0"]), ing["fps"], ing["duration"])
             pieces = privacy.without_spans(pieces, frame_drops)
     loud_out: list[dict] = []

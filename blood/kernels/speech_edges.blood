@@ -1,0 +1,246 @@
+/// The first and last heard words. Python measures the level envelope, the click window, the eyes and the final pause.
+namespace rushes_kernels.speech
+
+struct Probes {
+    veto: bool = false, first_frame: f64 = 0.0, onset: f64 = 0.0, clicks: Vec<f64> = [], sampled: bool = false
+    window: f64 = 0.0, clean: f64 = 0.0, reason: u64 = 0, last: u64 = 0, run_on: bool = false, complete: bool = false, stop: bool = false
+}
+
+fn probes(mut r: rushes_kernels.words.Reader) -> Probes fails { std.json.Bad } {
+    r.array()?
+    let p = Probes {}
+    p.veto = r.flag()?
+    p.sampled = r.flag()?
+    p.first_frame = r.seconds()?
+    p.onset = r.seconds()?
+    p.last = r.count()?
+    p.run_on = r.flag()?
+    p.complete = r.flag()?
+    p.stop = r.flag()?
+    r.array()?
+    while r.next()? {
+        let at = r.p.read_f64()?
+        if !(std.f64.abs(at) <= 1000000.0) { fail rushes_kernels.words.bad() }
+        p.clicks.push(at)
+    }
+    p.window = r.seconds()?
+    p.clean = r.seconds()?
+    p.reason = r.count()?
+    if p.reason > 2 { fail rushes_kernels.words.bad() }
+    r.end()?
+    p
+}
+
+fn nearest(t: f64) -> u64 { high(0.0, std.f64.round_ties_even(t / HOP)).to_u64() }
+fn at(t: f64, n: u64) -> u64 { std.num.min(n - 1, nearest(t)) }
+
+fn Take.onset(t: Take, levels: [f64], time: f64, lo: f64) -> f64 {
+    let n = levels.len()
+    if n == 0 { return time }
+    let i = at(time, n)
+    let start = if i == 0 { 0u64 } else { i - 1 }
+    let hot = for j in start..std.num.min(i + 3, n) { if levels[j] > t.threshold { break true } } else { false }
+    if !hot { return time }
+    let limit = nearest(lo)
+    let k = i
+    let j = i
+    let gap: u64 = 0
+    while k > limit {
+        k -= 1
+        if (i - k).to_f64() * HOP > 1.0 { return time }
+        if levels[k] > t.threshold {
+            j = k
+            gap = 0
+        } else {
+            gap += 1
+            if gap > 3 { break }
+        }
+    }
+    if j < i { high(lo, r4(j.to_f64() * HOP)) } else { time }
+}
+
+fn Take.end(t: Take, levels: [f64], time: f64, hi: f64, ahead: f64) -> f64 {
+    let n = levels.len()
+    if n == 0 { return low(time, hi) }
+    let limit = std.num.min(n, nearest(time + ahead))
+    let first = at(time - 0.03, n)
+    for i in first..limit {
+        if levels[i] <= t.threshold && (i + 1 >= n || levels[i + 1] <= t.threshold) && (i + 2 >= n || levels[i + 2] <= t.threshold) {
+            return low(r4(i.to_f64() * HOP), hi)
+        }
+    }
+    low(r4(limit.to_f64() * HOP), hi)
+}
+
+fn Take.clear(t: Take, levels: [f64], start: f64, onset: f64, w: Word) -> f64 {
+    if !w.gap { return start }
+    let a = high(0.0, std.f64.ceil(high(start, w.sound.a) / HOP - EPS)).to_u64()
+    let b = high(0.0, std.f64.floor(onset / HOP + EPS)).to_u64()
+    let i = std.num.min(b, levels.len())
+    while i > a {
+        i -= 1
+        if levels[i] > t.threshold {
+            if i + 1 >= b { return start }
+            return up((i + 1).to_f64() * HOP, t.fps) / t.fps
+        }
+    }
+    start
+}
+
+fn Take.scene(t: Take, time: f64) -> f64 {
+    let s = 0.0
+    for c in t.scenes { if c <= time + 0.01 { s = high(s, c) } }
+    s
+}
+
+fn Take.following(t: Take, time: f64) -> f64 {
+    let s = FAR
+    for c in t.scenes { if c > time + EPS { s = low(s, high(time, c - 0.004)) } }
+    s
+}
+
+fn Take.over(t: Take, levels: [f64], w: Word) -> f64 {
+    let s = FAR
+    for c in t.scenes { if w.a < c && c <= w.b + EPS { s = low(s, c) } }
+    if s == FAR || t.end(levels, s, levels.len().to_f64() * HOP, 0.5) > s + 0.08 { return FAR }
+    high(w.a, s - 0.004)
+}
+
+fn Take.head(t: Take, levels: [f64], first: u64, mut piece: Piece) -> (f64, f64, u64) fails { std.json.Bad } {
+    let time = t.words[first].a
+    let scene = t.scene(time)
+    let lo = high(scene, 0.0)
+    for c in t.blocked {
+        if c.b <= time { lo = high(lo, t.end(levels, c.b, time, 0.5) + 0.03) }
+    }
+    lo = low(lo, time)
+    let onset = t.onset(levels, time, lo)
+    let start = high(lo, onset - high(t.lead, t.min_lead))
+    let limit = onset - high(t.min_lead, 0.15)
+    if first > 0 && !t.words[first - 1].kept {
+        let clear = t.clear(levels, start, onset, t.words[first - 1])
+        if start < clear && clear <= limit { start = clear }
+    }
+    // Click detection depends on the sample window. A changed trim can invalidate that measurement.
+    if t.probes.sampled && (down(start, t.fps) / t.fps != t.probes.first_frame || onset != t.probes.onset) { fail rushes_kernels.words.bad() }
+    for c in t.probes.clicks { if start < c && c <= limit { start = c } }
+    if start != t.probes.window || onset != t.probes.onset { fail rushes_kernels.words.bad() }
+    piece.a = t.probes.clean
+    (r4(onset), r4(scene), t.probes.reason)
+}
+
+fn Take.tail_end(t: Take, levels: [f64], last: u64, mut piece: Piece) -> (f64, f64, f64, bool, f64, bool) fails { std.json.Bad } {
+    if last != t.probes.last { fail rushes_kernels.words.bad() }
+    let w = t.words[last]
+    let ve = t.end(levels, w.b, t.duration, 0.5)
+    for i in last + 1..t.words.len() {
+        if t.words[i].kept { continue }
+        let a = t.words[i].a
+        if a - w.b < 0.15 && a < ve { ve = high(w.b, a - 0.02) }
+        break
+    }
+    let over = t.over(levels, w)
+    let scene = if over == FAR || over == 0.0 { t.following(w.b) } else { over }
+    let word_end = if over == FAR { w.b } else { over }
+    let clear = if t.fps > 29.0 { 0.03 } else { 1.0 / t.fps }
+    let hi = t.duration
+    let n = levels.len()
+    if n == 0 { fail rushes_kernels.words.bad() }
+    let sound = FAR
+    for k in at(ve + HOP, n)..std.num.min(n, nearest(ve + HOP + 3.0)) {
+        if levels[k] > t.threshold {
+            sound = r4(k.to_f64() * HOP)
+            break
+        }
+    }
+    let covered: Vec<Span> = []
+    for c in t.blocked {
+        if c.a < w.b - EPS { continue }
+        let a = t.onset(levels, c.a, ve)
+        covered.push(Span { a: a - 0.05, b: c.b + 0.3 })
+        let next = if a <= ve && sound < FAR { high(a, sound) } else { a }
+        hi = low(hi, high(ve, next - clear))
+    }
+    if scene < FAR { hi = low(hi, high(word_end, scene)) }
+    let end = low(hi, high(piece.b, ve + high(t.post, t.tail)))
+    let live: Vec<u64> = []
+    let next_voice = FAR
+    let from = at(ve + 0.05, n)
+    if (n - from) * covered.len() > 32000000 { fail rushes_kernels.words.bad() }
+    for i in from..n {
+        if levels[i] <= t.threshold { continue }
+        let instant = i.to_f64() * HOP
+        let skip = for c in covered { if c.a <= instant && instant <= c.b { break true } } else { false }
+        if skip { continue }
+        if live.is_empty() && t.probes.complete && instant - ve >= 0.4 {
+            next_voice = t.onset(levels, instant, ve + 0.2)
+        }
+        if instant >= next_voice { break }
+        live.push(i)
+    }
+    let follows = false
+    if next_voice < FAR && end > next_voice - 0.07 {
+        end = high(ve, next_voice - 0.07)
+        follows = true
+    }
+    let k = live.len()
+    while end > ve {
+        let lo = at(end - 0.1, n)
+        let top = at(end, n)
+        while k > 0 && live[k - 1] > top { k -= 1 }
+        let j = k
+        while j > 0 && live[j - 1] >= lo { j -= 1 }
+        if k - j < 3 { break }
+        let new = high(ve, t.onset(levels, live[j].to_f64() * HOP, ve) - 0.07)
+        if new >= end { fail rushes_kernels.words.bad() }
+        end = new
+        follows = true
+    }
+    piece.b = end
+    let unaccounted = rushes_kernels.python.round3(live.len().to_f64() * HOP)
+    let sentence = t.probes.stop || (if last + 1 < t.words.len() { t.words[last + 1].a - w.b >= 0.4 }
+        else { t.duration - w.b >= 0.5 && unaccounted < 0.3 })
+    (scene, ve, unaccounted, follows, next_voice, sentence && !t.probes.run_on)
+}
+
+fn Take.fit_edges(t: Take, levels: [f64], mut pieces: Vec<Piece>, mut out: std.bytes.Bytes) fails { std.json.Bad } {
+    if pieces.is_empty() || !t.fit { return }
+    let first = for i in 0..t.words.len() { if t.words[i].kept { break i } } else { return }
+    let last = first
+    for p in mut pieces {
+        let seen = false
+        let end = t.words.len()
+        for i in first..t.words.len() {
+            let w = t.words[i]
+            if !w.kept { continue }
+            last = i
+            if !seen && w.b > p.a {
+                seen = true
+                let c = t.scene(w.a)
+                if p.a < c && c < p.b { p.a = c }
+            }
+            if w.a < p.b { end = i }
+        }
+        if end < t.words.len() {
+            let w = t.words[end]
+            let c = t.over(levels, w)
+            if c == FAR || c == 0.0 { c = t.following(w.b) }
+            if p.a < c && c < p.b { p.b = c }
+        }
+    }
+    let k = pieces.len() - 1
+    let a = for i in first..last + 1 { if t.words[i].kept && t.words[i].b > pieces[0].a { break i } } else { first }
+    let b = last
+    for i in first..last + 1 { if t.words[i].kept && t.words[i].a < pieces[k].b { b = i } }
+    let (onset, scene, reason) = t.head(levels, a, mut pieces[0])?
+    let (limit, ve, unaccounted, follows, next, sentence) = t.tail_end(levels, b, mut pieces[k])?
+    let scene_follows = limit < FAR && pieces[k].b >= limit - EPS
+    let run_on = t.probes.run_on
+    out.push_str("$a,$b,$reason,$follows,$scene_follows,$run_on,$sentence")
+    let lead = std.f64.floor(high(0.0, onset - pieces[0].a) * 1000.0 + 0.001) / 1000.0
+    let tail = std.f64.floor((pieces[k].b - t.words[b].b) * 1000.0 + 0.001) / 1000.0
+    for x in [onset, scene, r4(limit), r4(ve), unaccounted, r4(next), lead, tail, rushes_kernels.python.round3(t.duration - t.words[b].b)] {
+        out.push_byte(',')
+        if x == FAR { out.push_str("null") } else { rushes_kernels.text.number(mut out, x) }
+    }
+}
