@@ -191,7 +191,7 @@
   {#if app.caps.new_take && takes?.length}<button class="btn" class:primary={!behind} data-command="project.new" aria-label="New project" title="New project ({newKeys})" onclick={() => app.go({ view: 'new', take: null })}><Icon name="plus" /><span>New<span class="long">{' '}project</span></span></button>{/if}
 {/snippet}
 {#snippet status(state: ProjectState)}
-  <span class="state {stateTone(state.kind)}"><StateMark kind={markOf(state.kind)} /><span data-testid="project-status">{state.label}</span></span>
+  <span class="state {state.mark === 'idle' ? 'idle' : stateTone(state.kind)}"><StateMark kind={state.mark ?? markOf(state.kind)} /><span data-testid="project-status">{state.label}</span></span>
 {/snippet}
 {#snippet title(r: Row, i: number)}
   <h2 id="take-{i}" title={r.named.name}>{r.named.name}</h2>{#if r.named.untitled && r.run}<span class="untitled" title="Rushes names the project after the video's title once it has one">Untitled</span>{/if}
@@ -208,7 +208,7 @@
 {/snippet}
 {#snippet actions(r: Row)}
   <button class="btn sm" disabled={starting === r.t.take || needsNew(r.state)} onclick={() => act(r)}>{r.state.action.label}</button>
-  {#if r.state.kind === 'done' && app.caps.outputs}<button class="btn sm ghost" onclick={() => app.go({ view: 'outputs', take: r.t.take, profile: r.profile })}>Outputs</button>{/if}
+  {#if r.run?.master && !r.run.running && app.caps.outputs}<button class="btn sm ghost" onclick={() => app.go({ view: 'outputs', take: r.t.take, profile: r.profile })}>Outputs</button>{/if}
   {#if app.caps.projects && !selecting}<ProjectMenu label="More for {r.named.name}" items={menuOf(r)} />{/if}
 {/snippet}
 

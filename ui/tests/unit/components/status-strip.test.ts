@@ -158,6 +158,16 @@ describe('StatusStrip', () => {
     expect(screen.getByRole('button', { name: 'Review' })).toHaveClass('primary');
     expect(screen.queryByRole('progressbar')).toBeNull();
   });
+  it('keeps the video available but never suggests publishing after render alone, even when signed', async () => {
+    const run = reduce(emptyRun(), { schema: 'rushes.event/1', seq: 1, run: 'r', t: 8, type: 'done', stage: 'render', cache: 'miss', secs: 8 });
+    run.ended = run.ok = true;
+    const summary = summarize({ r: run, video: true, active: false, paused: false, lastSecs: {}, now: 8, signoff: null, stopped: null });
+    const oncheck = vi.fn();
+    render(StatusStrip, { summary, run, master: true, allSigned: true, lastSecs: {}, ...callbacks, oncheck });
+    expect(screen.queryByText('Publish')).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'Run final check' }));
+    expect(oncheck).toHaveBeenCalledOnce();
+  });
   it('shows the sign-off control for needs-you', () => {
     const summary: RunSummary = { ...base, kind: 'needs-you', headline: 'Waiting for you to sign off the look', eta: { text: '', finish: null }, needsYou: { title: 'Waiting for you to sign off the look', covers: 'the picture', group: 'look', next: 'sign', steps: [] } };
     render(StatusStrip, { summary, run: emptyRun(), lastSecs: {}, ...callbacks });

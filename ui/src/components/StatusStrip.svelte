@@ -8,12 +8,12 @@
 
   let {
     oncontrol, summary, run, lastSecs, detailsOpen = false, allSigned = false, busy = false,
-    ontoggle, onremedy, onsign, onboard, onreview, onoutputs, onresume, master = false, changed = false, onretry, readOnly = false,
+    ontoggle, onremedy, onsign, onboard, onreview, onoutputs, onresume, master = false, changed = false, onretry, oncheck, readOnly = false,
   }: {
     oncontrol?: () => void; summary: RunSummary; run: RunView; lastSecs: Record<string, number>; detailsOpen?: boolean; allSigned?: boolean; busy?: boolean;
     ontoggle: () => void; onremedy: (action: RemedyAction) => void; onsign: () => void; onboard?: () => void; onreview: () => void;
     onoutputs: () => void; onresume: () => void;
-    master?: boolean; changed?: boolean; onretry?: () => void;
+    master?: boolean; changed?: boolean; onretry?: () => void; oncheck?: () => void;
     /** #352: the run's profile is not installed here: nothing here re-runs or signs it */
     readOnly?: boolean;
   } = $props();
@@ -86,8 +86,11 @@
       {#if cur}<span class="step num">Step {cur.index + 1} of {run.order.length}</span>{/if}
       {#if eta?.known}<span class="eta num">{eta.text}</span>{/if}
       {#if oncontrol}<button class="btn going" class:primary={summary.kind === 'paused'} disabled={busy} onclick={oncontrol}><Icon name={summary.kind === 'paused' ? 'play' : app.caps.pause === false ? 'stop' : 'pause'} />{summary.kind === 'paused' ? 'Resume' : app.caps.pause === false ? 'Cancel' : 'Pause'}</button>{/if}
+    {:else if summary.needsCheck && master && !readOnly && oncheck}
+      <button class="btn primary" disabled={busy} onclick={oncheck}>Run final check</button>
     {:else if summary.kind === 'done'}
-      <button class="btn primary" onclick={allSigned ? onoutputs : onreview}>{allSigned ? 'Publish' : 'Review'}</button>
+      {@const publish = allSigned && master && summary.checksPassed}
+      <button class="btn primary" onclick={publish ? onoutputs : onreview}>{publish ? 'Publish' : 'Review'}</button>
     {:else if summary.kind === 'stopped' && !readOnly}
       <button class="btn primary" disabled={busy} onclick={onresume}>Resume</button>
     {:else if summary.kind === 'needs-you' && summary.needsYou && !readOnly}

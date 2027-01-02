@@ -179,6 +179,11 @@ toward progress. For example, a highlights edit can choose moments without trans
 later finds no face to retouch, the step drops out of the count and the explanation appears in the details.
 A partial re-run counts only the work in that run.
 
+**Run finished** means the steps you chose ended. A render on its own leaves the video unchecked.
+If you see **Checks needed**, open **Run** and choose **Run final check**. You can still watch the
+video in **Outputs**. Open the check results there to see which checks passed, which failed and
+which gave warnings. A warning alone does not stop the run.
+
 The conversation shows choices that affect the edit. Use a linked time to see the moment and **Change** to
 request a different edit. When the run finishes, play the finished video in place or go to **Review**.
 

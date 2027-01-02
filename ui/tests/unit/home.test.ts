@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { HOME_FILTERS, LIST_FROM, cleanProfileDescription, compareProfiles, groupProfiles, fmtBytes, homeLayout, inFilter, profileName, projectState, stateTone, statusProgress, takeNameProblem } from '../../src/lib/home';
+import { HOME_FILTERS, LIST_FROM, cleanProfileDescription, compareProfiles, groupProfiles, fmtBytes, homeLayout, inFilter, profileName, projectState, runMark, stateTone, statusProgress, takeNameProblem } from '../../src/lib/home';
 
 import { hashFor, parseHash } from '../../src/lib/app.svelte';
-import type { RunRow } from '../../src/lib/runs';
+import { runStatusText, type RunRow } from '../../src/lib/runs';
 describe('the project list display', () => {
   it('filters by state, and All shows everything', () => {
     expect(HOME_FILTERS.map((f) => f.label)).toEqual(['All', 'Running', 'Needs review', 'Done']);
@@ -29,6 +29,18 @@ describe('the project list display', () => {
 });
 const row = (o: Partial<RunRow>): RunRow => ({ profile: 'talking-head', outdir: 'x', status: 'none', master: false, draft: false, running: null, ...o });
 describe('home project state', () => {
+  it.each([
+    [undefined, 'Video made', 'idle'],
+    [null, 'Checks needed', 'review'],
+    [{ passed: 2, warned: 0, failed: 0 }, 'Done · checks passed', 'done'],
+    [{ passed: 1, warned: 1, failed: 0 }, '1 warning', 'review'],
+    [{ passed: 1, warned: 1, failed: 1 }, '1 check failed', 'stopped'],
+  ] as const)('keeps the same result in Projects and the run switcher for %j', (checks, label, mark) => {
+    const run = row({ status: 'done', master: true, checks });
+    expect(projectState(1, run).label).toBe(label);
+    expect(runStatusText(run)).toBe(label);
+    expect(runMark(run)).toBe(mark);
+  });
   it('chooses the next useful action', () => {
     expect(projectState(0, undefined).action.id).toBe('add');
     expect(projectState(2, undefined).action.id).toBe('start');

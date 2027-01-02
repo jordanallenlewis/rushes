@@ -200,8 +200,12 @@ function listTakes() {
           const live = [...runs.values()].find((x) => x.take === d.name && x.profile === p && ['running', 'paused'].includes(x.state));
           const replayed = !!mock.replay?.[p];
           const ats = vals.map((s) => Date.parse(s.at ?? '')).filter((x) => !Number.isNaN(x));
+          const report = path.join(r, 'out', 'qa.json');
+          const qa = exists(report) && readJson(report);
+          const gates = Object.values(qa.gates ?? {});
           return {
             profile: p, outdir: r, status, master: exists(path.join(r, 'out', 'master.mp4')) || (!!mock.master && !replayed), draft: (!!mock.draft && !replayed) || exists(path.join(r, 'work', 'draft', 'draft.mp4')), running: live?.run_id ?? null,
+            checks: gates.length && typeof qa.pass === 'boolean' ? { passed: gates.filter(Boolean).length, warned: qa.warned?.length ?? 0, failed: qa.failed?.length ?? 0 } : null,
             // like serve: when the run folder last changed (epoch seconds)
             ...(NO_OUTPUTS ? {} : { updated: live ? live.started : ats.length ? Math.max(...ats) / 1000 : null }),
             ...named(d.name, p, r),

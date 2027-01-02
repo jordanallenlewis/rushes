@@ -3909,17 +3909,22 @@ def _takes(root: Path, runs: Runs) -> list[dict]:
         rows = []
         for prof, od in runs_dirs.items():
             live = runs.live_for(od)
+            master = _inside(od, "out/master.mp4")
+            if master and not master.is_file():
+                master = None
+            state = _saved_state(od)
             rows.append(
                 {
                     "profile": prof,
                     "outdir": str(od),
-                    "status": _state(od),
-                    "master": bool((f := _inside(od, "out/master.mp4")) and f.is_file()),
+                    "status": _state(od, state) if state is not None else "none",
+                    "master": master is not None,
+                    "checks": _master_checks(od, master, state) if master and state else None,
                     "draft": bool((f := _inside(od, "work/draft/draft.mp4")) and f.is_file()),
                     "running": live.run_id if live else None,
                     "storyboard": bool((f := _inside(od, "work/storyboard/proposal.json")) and f.is_file()),
                     "updated": _updated(od),
-                    **({"length": _probe(f)["duration"]} if (f := _inside(od, "out/master.mp4")) and f.is_file() else {}),
+                    **({"length": _probe(master)["duration"]} if master else {}),
                     **_named(entry.name, od),
                 }
             )
@@ -4041,14 +4046,66 @@ def _updated(od: Path) -> float | None:
         return None
 
 
-def _state(od: Path) -> str:
+def _master_checks(od: Path, master: Path, state: dict) -> dict | None:
+    """Only count a report for the video it checked. A render alone leaves the previous QA stage in state."""
+    report = _inside(od, "out/qa.json")
+    if not report or not report.is_file():
+        return None
+    try:
+        stages = state["stages"]
+        render, qa = stages["render"], stages["qa"]
+        if render["status"] != "done" or qa["status"] not in ("done", "failed"):
+            return None
+        if not render["at"] or not qa["at"] or qa["at"] < render["at"]:
+            return None
+        if report.stat().st_mtime_ns < master.stat().st_mtime_ns:
+            return None
+        # A failed check keeps the previous successful check's input record.
+        if qa["status"] == "done" and (recorded := (qa.get("inputs") or {}).get("out/master.mp4")):
+            from ..pipeline import run_file_fp  # noqa: PLC0415
+
+            if recorded != run_file_fp(od, state.get("files") or {}, master, "qa"):
+                return None
+        result = jload(report)
+        gates = result["gates"]
+        if not isinstance(gates, dict) or not gates or not all(isinstance(ok, bool) for ok in gates.values()):
+            return None
+        if not all(isinstance(result.get(key, []), list) for key in ("failed", "warned")):
+            return None
+        warned = set(result.get("warned", []))
+        misses = {k for k, ok in gates.items() if not ok}
+        failed = misses - warned
+        if not warned <= misses or len(warned) != len(result.get("warned", [])):
+            return None
+        if "failed" in result and (set(result["failed"]) != failed or len(result["failed"]) != len(failed)):
+            return None
+        if result["pass"] is not (not failed) or (not failed and qa["status"] != "done"):
+            return None
+        return {"passed": len(gates) - len(misses), "warned": len(warned), "failed": len(failed)}
+    except (OSError, KeyError, AttributeError, ValueError, TypeError, RecursionError):
+        return None
+
+
+def _saved_state(od: Path) -> dict | None:
     p = _inside(od, "state.json")
     if p is None or not p.is_file():
-        return "none"
+        return None
     try:
-        stages = jload(p).get("stages", {})
+        return jload(p)
     except (OSError, ValueError):
+        return None
+
+
+def _state(od: Path, state: dict | None = None) -> str:
+    if state is None:
+        state = _saved_state(od)
+    if state is None:
         return "none"
+    stages = state.get("stages", {})
+    # A newer render supersedes the old final check, including a failure.
+    render, qa = stages.get("render", {}), stages.get("qa", {})
+    if render.get("status") == "done" and qa.get("status") == "failed" and qa.get("at") and qa["at"] < (render.get("at") or ""):
+        stages = {k: v for k, v in stages.items() if k != "qa"}
     if any(v.get("status") == "failed" for v in stages.values()):
         return "failed"
     if any(v.get("status") == "held" for v in stages.values()):

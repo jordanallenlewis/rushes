@@ -275,11 +275,15 @@ export interface TakeFile { name: string; mark?: string; size: number; mtime: nu
 /** `path` is empty where the project has no folder to copy files into; `title`: its name, when that is not the folder's. */
 export interface TakeFiles { take: string; path: string; files: TakeFile[]; other: number; title?: string; }
 
+export interface CheckCounts { passed: number; warned: number; failed: number }
+
 export interface TakeRun {
   profile: string;
   outdir: string;
   status: string;
   master: boolean;
+  /** Counts from the master's final check. Null when unverified, absent on older servers. */
+  checks?: CheckCounts | null;
   draft: boolean;
   running: string | null;
   /** The project's display name (#256): the manual name, else the finished video's title, else the take's name. */

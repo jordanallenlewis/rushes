@@ -1,10 +1,11 @@
 // The home page's model: what state a project is in, and the one next action that fits it.
 import type { Status } from './types';
-import type { RunRow } from './runs';
+import { runStatusText, type RunRow } from './runs';
 
 export type ProjectKind = 'empty' | 'new' | 'running' | 'review' | 'done' | 'stopped';
 export interface ProjectState {
   kind: ProjectKind;
+  mark?: MarkKind;
   label: string;
   progress: number | null;
   action: { id: 'add' | 'start' | 'watch' | 'review' | 'open' | 'resume' | 'storyboard'; label: string };
@@ -27,7 +28,11 @@ export function projectState(files: number, run: RunRow | undefined, status?: St
     if (run?.storyboard) return { kind: 'new', label: 'Storyboard', progress: null, action: { id: 'storyboard', label: 'Open storyboard' } };
     return { kind: 'new', label: 'Not started', progress: null, action: { id: 'start', label: 'Continue' } };
   }
-  if (run.status === 'done' && run.master) return { kind: 'done', label: 'Done', progress: null, action: { id: 'open', label: 'Open' } };
+  if (run.master && (run.status === 'done' || (run.status === 'failed' && run.checks?.failed))) {
+    const mark = runMark(run);
+    const kind = mark === 'review' || mark === 'stopped' ? mark : 'done';
+    return { kind, mark, label: runStatusText(run), progress: null, action: { id: kind === 'done' ? 'open' : 'watch', label: 'Open' } };
+  }
   if (run.status === 'waiting') return { kind: 'review', label: 'Waiting for you', progress: null, action: { id: 'watch', label: 'Continue' } };
   if (run.status === 'failed') return { kind: 'stopped', label: 'Stopped', progress: null, action: { id: 'resume', label: 'Resume' } };
   if (run.draft) return { kind: 'review', label: 'Needs review', progress: null, action: { id: 'review', label: 'Review' } };
@@ -56,9 +61,14 @@ export function homeLayout(saved: string | null | undefined, count: number): Hom
 export type MarkKind = 'idle' | 'running' | 'review' | 'done' | 'stopped';
 export const markOf = (kind: ProjectKind): MarkKind => (kind === 'empty' || kind === 'new' ? 'idle' : kind);
 /** The same shape for one run of a project, whose status is the server's word. */
-export function runMark(run: { running?: unknown; status?: string } | null | undefined): MarkKind {
+export function runMark(run: { running?: unknown; status?: string; master?: boolean; checks?: RunRow['checks'] } | null | undefined): MarkKind {
   if (run?.running) return 'running';
-  if (run?.status === 'done') return 'done';
+  if (run?.status === 'done') {
+    if (run.master === undefined) return 'done'; // a command status alone
+    if (!run.master || run.checks === undefined) return 'idle';
+    if (run.checks?.failed) return 'stopped';
+    return run.checks?.passed && !run.checks.warned ? 'done' : 'review';
+  }
   if (run?.status === 'waiting') return 'review';
   return run?.status === 'failed' || run?.status === 'partial' ? 'stopped' : 'idle';
 }

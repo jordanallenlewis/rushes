@@ -9,8 +9,8 @@ import pytest
 pytest.importorskip("starlette")
 
 from rushes.cache import RunLock  # noqa: E402
-from rushes.serve.app import empty_trash  # noqa: E402
-from rushes.serve.runs import Run  # noqa: E402
+from rushes.serve.app import _takes, empty_trash  # noqa: E402
+from rushes.serve.runs import Run, Runs  # noqa: E402
 
 from .test_serve_api import AUTH, make_client  # noqa: E402
 
@@ -36,6 +36,80 @@ def root(tmp_path):
 def rows(c) -> dict:
     (t,) = c.get("/api/takes", headers=AUTH).json()["data"]
     return {r["profile"]: r for r in t["runs"]}
+
+
+def test_master_and_final_checks_are_separate(root):
+    od = root / "take1" / "_rushes" / "talking-head"
+    master = od / "out/master.mp4"
+    report = od / "out/qa.json"
+    state = {"render": {"status": "done", "at": "2026-01-01T00:00:00Z"}, "qa": {"status": "done", "at": "2026-01-01T00:00:01Z"}}
+    (od / "state.json").write_text(json.dumps({"stages": state}))
+    runs = Runs(root)
+
+    def checks():
+        row = next(r for r in _takes(root, runs)[0]["runs"] if r["profile"] == "talking-head")
+        assert row["master"] and row["status"] == "done"
+        return row["checks"]
+
+    assert checks() is None  # render removed the report but an older stage record remains
+    for text in (
+        "{",
+        "{}",
+        '{"pass":true,"gates":{}}',
+        '{"gates":{"audio":true}}',
+        '{"pass":true,"gates":{"audio":"yes"}}',
+        '{"pass":true,"gates":{"audio":true},"failed":""}',
+        '{"pass":true,"gates":{"audio":false}}',
+    ):
+        report.write_text(text)
+        assert checks() is None
+    report.write_text(json.dumps({"pass": True, "gates": {"audio": True, "picture": False}, "warned": ["picture"]}))
+    assert checks() == {"passed": 1, "warned": 1, "failed": 0}
+    report.write_text(
+        json.dumps({"pass": False, "gates": {"audio": False, "picture": False}, "warned": ["picture"], "failed": ["audio"]})
+    )
+    assert checks() == {"passed": 0, "warned": 1, "failed": 1}
+    report.write_text(json.dumps({"pass": True, "gates": {"audio": True}}))
+    assert checks() == {"passed": 1, "warned": 0, "failed": 0}
+    state["qa"]["at"] = "2025-12-31T23:59:59Z"
+    (od / "state.json").write_text(json.dumps({"stages": state}))
+    assert checks() is None
+    state["qa"]["status"] = "failed"
+    (od / "state.json").write_text(json.dumps({"stages": state}))
+    assert checks() is None
+    state["qa"]["status"] = "done"
+    state["qa"]["at"] = "2026-01-01T00:00:01Z"
+    (od / "state.json").write_text(json.dumps({"stages": state}))
+    later = report.stat().st_mtime_ns + 1_000_000_000
+    os.utime(master, ns=(later, later))
+    assert checks() is None
+
+
+def test_only_the_completed_check_owns_its_saved_input(root):
+    from rushes.pipeline import run_file_fp
+
+    od = root / "take1" / "_rushes" / "talking-head"
+    master = od / "out/master.mp4"
+    qa = {"status": "done", "at": "2026-01-02", "inputs": {"out/master.mp4": run_file_fp(od, {}, master, "qa")}}
+    stages = {"render": {"status": "done", "at": "2026-01-01"}, "qa": qa}
+    (od / "state.json").write_text(json.dumps({"stages": stages}))
+    report = od / "out/qa.json"
+    report.write_text(json.dumps({"pass": True, "gates": {"sound": True}}))
+    runs = Runs(root)
+
+    def row():
+        return next(r for r in _takes(root, runs)[0]["runs"] if r["profile"] == "talking-head")
+
+    assert row()["checks"]["passed"] == 1
+    master.write_bytes(b"x" * master.stat().st_size)
+    report.touch()
+    assert row()["checks"] is None
+    # A failure keeps the last successful input in the stage record.
+    qa["status"] = "failed"
+    (od / "state.json").write_text(json.dumps({"stages": stages}))
+    report.write_text(json.dumps({"pass": False, "gates": {"sound": False}}))
+    assert row()["status"] == "failed"
+    assert row()["checks"] == {"passed": 0, "warned": 0, "failed": 1}
 
 
 def test_takes_list_the_video_title_and_a_rename_sticks(root):

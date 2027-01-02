@@ -180,14 +180,14 @@
   // Between a press and the first event of the build, what the page has is the end of the one before it (#1076).
   let asked = $state(false);
   const starting = $derived(s.active ? run.ended && (s.active.started ?? 0) > (run.lastT ?? Infinity) : asked);
-  const summary = $derived(summarize({ r: run, active: !!s.active, starting, checking: s.active?.state === 'checking', paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration, video: !!row?.master }));
+  const summary = $derived(summarize({ r: run, active: !!s.active, starting, checking: s.active?.state === 'checking', paused: !!paused, lastSecs: s.lastSecs, now, signoff: s.signoff, renderHeld: s.status?.stages.render?.status === 'held', stopped, videoSecs: s.duration, video: !!row?.master, checks: row?.checks }));
   const hasRun = $derived(!!run.run || !!s.status || run.ended);
   // #352: a run whose profile is not installed here shows, but nothing offers to run it again
   const readOnly = $derived(!!s.profileMissing);
   const answerFirst = $derived(shell.phone && offerAnswer(summary, blocking, readOnly));
   // Unsigned groups alone never mean the render is waiting.
   const awaitsReview = $derived(!!summary.needsYou?.group);
-  const accepted = $derived(summary.kind === 'done' && !!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed'));
+  const accepted = $derived(!!summary.checksPassed && !!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed'));
   const modeLive = $derived(!!s.active || summary.kind === 'needs-you');
 
   // A direct link mounts the take before the server has reported its capabilities.
@@ -316,9 +316,15 @@
   // "Done · checks passed": the status bar says all of it; a phone has no status bar and shows only the first part.
   const own = $derived(['running', 'starting', 'checking', 'needs-you'].includes(summary.kind) ? null : shell.doing); // a run that is going says more
   const pill = $derived.by(() => { if (own) return { main: own, detail: '' }; const [main, ...rest] = summary.pill.label.split(' · '); return { main, detail: rest.join(' · ') }; });
-  const statusIcon = $derived(own ? 'dot-lg' : summary.kind === 'failed' ? 'octagon' : summary.kind === 'needs-you' ? 'person' : summary.kind === 'done' ? 'check' : summary.kind === 'running' || summary.kind === 'starting' ? 'dot-lg' : 'pause');
+  const statusIcon = $derived.by(() => {
+    if (own || summary.pill.tone === 'running') return 'dot-lg';
+    if (summary.kind === 'failed') return 'octagon';
+    if (summary.kind === 'needs-you') return 'person';
+    if (summary.kind !== 'done') return 'pause';
+    return summary.pill.tone === 'success' ? 'check' : summary.pill.tone === 'warning' ? 'warn' : 'question';
+  });
   $effect(() => {
-    const tone = own ? 'running' : summary.pill.tone === 'success' ? 'success' : summary.pill.tone === 'danger' ? 'danger' : summary.pill.tone === 'running' ? 'running' : 'neutral';
+    const tone = own ? 'running' : summary.pill.tone === 'info' ? 'neutral' : summary.pill.tone;
     if (s.loadError) { shell.status = null; return; }
     shell.status = { text: (!own && summary.failure?.checks && summary.failure.said) || pill.main, detail: pill.detail || undefined, tone, icon: statusIcon, note: s.conn !== 'live' && s.conn !== 'norun' && !s.loadError ? 'Reconnecting' : undefined };
   });
@@ -431,7 +437,7 @@
   {:else if summary.failure?.checks && app.route.view !== 'run'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'run' })}><Icon name="octagon" />Checks</button>
   {:else if summary.kind === 'failed' && app.route.view !== 'run' && !readOnly}<button class="btn primary primary-control" disabled={busy || summary.finishing} onclick={phoneAction}><Icon name="rerun" />Fix</button>
   {:else if summary.kind === 'stopped' && !readOnly}<button class="btn primary primary-control" disabled={busy} onclick={phoneAction}><Icon name="play" />Resume</button>
-  {:else if summary.kind === 'done' && app.route.view !== 'outputs'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'outputs' })}><Icon name="play" />Watch</button>
+  {:else if summary.kind === 'done' && row?.master && app.route.view !== 'outputs'}<button class="btn primary primary-control" onclick={() => app.go({ view: 'outputs' })}><Icon name="play" />Watch</button>
   {:else if summary.kind === 'idle' && !s.loadError && !readOnly}<button class="btn primary primary-control" disabled={busy} data-command="run.start" onclick={makeVideo}><Icon name="play" />Make the video</button>{/if}
 </nav>
 
@@ -454,6 +460,7 @@
   .status-pill { display: none; align-items: center; gap: var(--s-2); height: var(--h-xs); padding: 0 var(--s-4); border-radius: var(--r-xs); background: var(--c-raised); color: var(--c-muted); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
   .status-pill.running { background: var(--c-hover); color: var(--c-text); }
   .status-pill.success { background: var(--c-success-tint); color: var(--c-success); }
+  .status-pill.warning { color: var(--c-warning); }
   .status-pill.danger { background: var(--c-danger-tint); color: var(--c-danger); }
   .more-wrap { position: relative; }
   /* the toolbar cuts a long name */

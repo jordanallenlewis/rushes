@@ -121,10 +121,12 @@
   }
   // from the first step on: finished steps are skipped when nothing about them changed, also after an update
   const resume = () => startRun();
-  async function rerun() {
-    if (!selected) return;
-    try { await app.client.rerun(s.take, s.profile, selected); app.toast('ok', `Re-running · ${headline(selected, r.cutMode)}`); await s.refreshRun(); }
+  async function rerun(stage = selected) {
+    if (!stage || busy) return;
+    busy = true;
+    try { await app.client.rerun(s.take, s.profile, stage); app.toast('ok', `Re-running · ${headline(stage, r.cutMode)}`); await s.refreshRun(); }
     catch (error) { app.error(error, `Could not restart this step`); }
+    finally { busy = false; }
   }
 </script>
 
@@ -136,7 +138,7 @@
       {#if s.sources.length}<div class="sources" aria-label="Footage of this project"><SourceList sources={s.sources} /></div>{/if}
     {:else}
       <StatusStrip {oncontrol}
-        {master} {readOnly} changed={s.status?.qa_inputs_changed === true} onretry={() => startRun()}
+        {master} {readOnly} changed={s.status?.qa_inputs_changed === true} onretry={() => startRun()} oncheck={() => rerun('qa')}
         {summary} run={r} lastSecs={s.lastSecs} detailsOpen={summary.failure ? failureOpen : detailsOpen} busy={busy || controlling}
         allSigned={!!s.signoff?.groups.length && s.signoff.groups.every((group) => group.state === 'signed')}
         ontoggle={() => (failureOpen = !failureOpen)} onremedy={remedy} onsign={signOff} onboard={() => app.go({ view: 'storyboard' })}

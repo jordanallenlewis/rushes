@@ -5,7 +5,8 @@
   // grid with Peek, the words as text you can copy. "Export…" saves; the row can be dragged out of the window.
   // A run still going shows what exists so far and keeps looking.
   import { msg } from '../lib/locale';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { checkLine, reportChecks } from '../lib/checks';
   import { app } from '../lib/app.svelte';
   import { notices } from '../lib/notices.svelte';
   import { plainError } from '../lib/plainError';
@@ -33,7 +34,8 @@
   let out = $state<Loaded | null>(null);
   let failed = $state(false);
   let texts = $state<Record<string, string>>({});
-  let qa = $state<{ gates: [string, boolean][]; ok: boolean; skills: string[] } | null>(null);
+  let qa = $state<ReturnType<typeof reportChecks>>(); // undefined while loading, null without a current report
+  let skills = $state<string[]>([]);
 
   const TEXT_LIMIT = 256 * 1024; // a text file up to this size is shown; a larger one is named
   const wanted = (f: OutputFile) => /(description\.txt|meta\.json|thumbnails\.json|captions\.srt|short_\d+\.txt)$/.test(f.path);
@@ -55,6 +57,8 @@
   }
   async function load() {
     const turn = ++listing;
+    qa = undefined;
+    skills = [];
     try {
       const latest = await loadOutputs(app.client, take, profile);
       if (turn !== listing) return;
@@ -78,12 +82,12 @@
       if (wanted(f) && f.path !== 'out/thumbnails.json') await read(f, turn);
     }
     try {
-      // out/qa.json (rushes.qa): gates {name: true | false}, pass, failed [names], warned [names].
-      const q = (await app.client.qa(take, profile)) as { gates?: Record<string, boolean>; pass?: boolean; ai_jobs?: JobAttempt[] };
-      const gates = Object.entries(q.gates ?? {});
-      qa = { gates, skills: jobSkills(q.ai_jobs), ok: q.pass ?? gates.every(([, pass]) => pass) };
+      const q = await app.client.qa(take, profile);
+      if (turn !== listing) return;
+      skills = jobSkills(q.ai_jobs as JobAttempt[] | undefined);
+      qa = hasMaster && !live && runs.row(profile)?.checks !== null ? reportChecks(q) : null;
     } catch {
-      qa = null;
+      if (turn === listing) qa = null;
     }
   }
 
@@ -98,7 +102,8 @@
   const file = $derived(current?.files[Math.min(sub, Math.max(0, current.files.length - 1))] ?? null);
   const live = $derived(!!(out?.running || s.active));
   const missingText = $derived(out && !out.text ? KNOWN_TEXT : []);
-  const passed = $derived(qa?.gates.filter(([, pass]) => pass).length ?? 0);
+  const hasMaster = $derived(items.some(it => it.id === 'out/master.mp4'));
+  const verdict = $derived(qa ? checkLine(qa.counts) : 'Checks needed');
   // a result card asked for this output (#42): select its row once the listing has it
   $effect(() => {
     const want = openRequest.output;
@@ -327,8 +332,10 @@
     void tick().then(() => document.querySelector<HTMLElement>('.grid3 [aria-pressed="true"]')?.focus());
   }
 
+  // A short re-run can start and finish between polls, including a re-check of the same video.
+  const revision = $derived(JSON.stringify([s.masterUrl, s.run?.run, s.run?.ended, !!s.active, runs.row(profile)?.checks]));
+  $effect(() => { void revision; untrack(() => void load()); });
   onMount(() => {
-    void load();
     shell.slots = { item };
     // A run still going: look again every few seconds; a finished one is read once.
     const timer = setInterval(() => {
@@ -373,7 +380,7 @@
       {:else}
         <p class="dim">The draft render of this run. It is replaced by the master when the run finishes.</p>
       {/if}
-      {#if current.id === 'out/master.mp4' && qa}<p class="gate" class:bad={!qa.ok}>{passed} of {qa.gates.length} checks passed</p>{/if}
+      {#if current.id === 'out/master.mp4' && !live && qa !== undefined}<p class="gate" class:bad={!!qa?.counts.failed}>{verdict}</p>{/if}
     {:else}
       <p class="dim">Select an output to see what it is.</p>
     {/if}
@@ -428,17 +435,21 @@
         {/if}
       </div>
       <div class="unmade"><ModelNotice run={s.run} status={s.status} live={!!s.active} {onrepeat} /></div>
-      {#if qa}
-        {#if qa.skills.length}
-          <details class="checks">
-            <summary>Editing skills by job</summary>
-            <ul>{#each qa.skills as skill}<li>{skill}</li>{/each}</ul>
-          </details>
-        {/if}
-        <details class="checks" class:bad={!qa.ok} open={!qa.ok}>
-          <summary><Icon name={qa.ok ? 'check' : 'warn'} size={14} /><span>{passed} of {qa.gates.length} checks passed</span></summary>
-          <ul>{#each qa.gates as [name, pass] (name)}<li class:failed={!pass}><Icon name={pass ? 'check' : 'x'} size={12} /><span class="mono">{name}</span>{#if !pass}<span class="sr-only">failed</span>{/if}</li>{/each}</ul>
+      {#if skills.length}
+        <details class="checks">
+          <summary>Editing skills by job</summary>
+          <ul>{#each skills as skill}<li>{skill}</li>{/each}</ul>
         </details>
+      {/if}
+      {#if qa && !live}
+        <details class="checks" class:bad={!!qa.counts.failed} class:warned={!!qa.counts.warned} open={!!qa.counts.failed}>
+          <summary><Icon name={qa.counts.failed || qa.counts.warned ? 'warn' : 'check'} size={14} /><span>{verdict}</span></summary>
+          <ul>{#each qa.rows as { name, result } (name)}
+            <li class={result}><Icon name={result === 'passed' ? 'check' : result === 'warned' ? 'warn' : 'x'} size={12} /><span class="mono">{name}</span>{#if result !== 'passed'}<span>{result === 'warned' ? 'warning' : 'failed'}</span>{/if}</li>
+          {/each}</ul>
+        </details>
+      {:else if hasMaster && !live && qa === null}
+        <p class="dim pad">{verdict}</p>
       {/if}
     </nav>
 
@@ -613,6 +624,7 @@
   .checks summary::-webkit-details-marker { display: none; }
   .checks summary:focus-visible { outline-offset: -2px; }
   .checks summary :global(svg) { color: var(--c-success); }
+  .checks.warned summary :global(svg), .checks li.warned { color: var(--c-warning); }
   .checks.bad summary { color: var(--c-danger); }
   .checks.bad summary :global(svg) { color: var(--c-danger); }
   .checks ul { padding: 0 var(--s-6) var(--s-4); display: grid; gap: var(--s-2); }

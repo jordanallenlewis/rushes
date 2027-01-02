@@ -31,8 +31,8 @@
         const run = leadRun(t.runs as RunRow[]);
         const state = projectState(t.videos.length, run);
         const profile = run?.profile ?? 'talking-head';
-        const href = run ? `#/take/${encodeURIComponent(t.take)}/${encodeURIComponent(profile)}/${state.action.id === 'storyboard' ? 'storyboard' : run.running ? 'run' : state.kind === 'done' || state.kind === 'review' ? 'review' : 'run'}` : app.caps.new_take ? `#/new/${encodeURIComponent(t.take)}` : `#/take/${encodeURIComponent(t.take)}/${profile}/run`;
-        return { take: t.take, name: projectName(t.take, run, t).name, state: state.label, mark: markOf(state.kind), href, at: (run && runTime(run)) || t.updated || 0, live: !!run?.running };
+        const href = run ? `#/take/${encodeURIComponent(t.take)}/${encodeURIComponent(profile)}/${state.action.id === 'storyboard' ? 'storyboard' : state.action.id === 'watch' ? 'run' : state.kind === 'done' || state.kind === 'review' ? 'review' : 'run'}` : app.caps.new_take ? `#/new/${encodeURIComponent(t.take)}` : `#/take/${encodeURIComponent(t.take)}/${profile}/run`;
+        return { take: t.take, name: projectName(t.take, run, t).name, state: state.label, mark: state.mark ?? markOf(state.kind), href, at: (run && runTime(run)) || t.updated || 0, live: !!run?.running };
       })
       .sort((a, b) => Number(b.live) - Number(a.live) || b.at - a.at || a.take.localeCompare(b.take))
       .slice(0, RECENT),

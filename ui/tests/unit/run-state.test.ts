@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import safeSetKeys from '../../mock/safe-set-keys.json';
-import { emptyRun, reduceAll } from '../../src/lib/runModel';
+import { emptyRun, reduceAll, withSchedStatus, withStatus } from '../../src/lib/runModel';
 import type { RunView } from '../../src/lib/runModel';
 import {
   PHASES,
@@ -73,6 +73,59 @@ describe('run phases', () => {
 });
 
 describe('run summaries', () => {
+  it.each(['done', 'failed'])('a render alone cannot inherit a previous %s final check', (status) => {
+    const stages = { render: { status: 'done' }, qa: { status, lane: 'local-cpu' } };
+    const r = fold([start(['render']), begin('render'), done('render', 8), end(true, null, { secs: 8 })]);
+    for (const run of [withSchedStatus(r, stages), withStatus(r, stages)]) {
+      expect(summarize({ ...baseInput(run), video: true })).toMatchObject({
+        kind: 'done', failure: null, pill: { label: 'Checks needed', tone: 'neutral' },
+        headline: 'Finished in 8.0s · Run the final check',
+      });
+    }
+  });
+
+  it('keeps a partial command, a skipped check and an empty check neutral', () => {
+    for (const events of [
+      [start(['captions']), begin('captions'), event('gate', 'captions', { gate: 'words', ok: true }), done('captions')],
+      [start(['qa']), event('done', 'qa', { cache: 'skip' })],
+      [start(['qa']), begin('qa'), done('qa')],
+      [start(['qa']), begin('qa'), event('gate', 'qa', { gate: 'sound', ok: true })],
+    ]) {
+      const summary = summarize(baseInput(fold([...events, end(true)])));
+      expect(summary).toMatchObject({ kind: 'done', failure: null, pill: { tone: 'neutral' } });
+      expect(summary.headline).not.toMatch(/passed|0 of 0|video/);
+    }
+  });
+
+  it('a cache hit needs a saved result and a new render never borrows one', () => {
+    const cached = baseInput(fold([start(['qa']), event('done', 'qa', { cache: 'hit' }), end(true)]));
+    const checks = { passed: 2, warned: 0, failed: 0 };
+    expect(summarize(cached).pill.tone).toBe('neutral');
+    expect(summarize({ ...cached, checks }).headline).toContain('2 of 2 checks passed');
+    const render = baseInput(fold([start(['render']), done('render'), end(true)]));
+    expect(summarize({ ...render, checks }).pill.tone).toBe('neutral');
+  });
+
+  it('counts only final checks and keeps nonblocking warnings distinct', () => {
+    const run = fold([start(['render', 'qa']), event('gate', 'render', { gate: 'other', ok: true }), done('render'),
+      begin('qa'), event('gate', 'qa', { gate: 'sound', ok: true }),
+      event('gate', 'qa', { gate: 'picture', ok: false, warn_only: true }), done('qa'), end(true)]);
+    expect(summarize(baseInput(run))).toMatchObject({
+      kind: 'done', failure: null, warnings: 1, pill: { label: '1 warning', tone: 'warning' },
+      headline: expect.stringContaining('1 of 2 checks passed · 1 warning'),
+    });
+    // The project list can still have the prior result when the run finishes.
+    expect(summarize({ ...baseInput(run), checks: { passed: 2, warned: 0, failed: 0 } }).pill.tone).toBe('warning');
+  });
+
+  it('uses the completed report for later warnings and drops a pass when its video or report is gone', () => {
+    const input = baseInput(fold([start(['qa']), begin('qa'), event('gate', 'qa', { gate: 'sound', ok: true }), done('qa'), end(true)]));
+    expect(summarize({ ...input, checks: { passed: 1, warned: 1, failed: 0 } }).pill).toEqual({ label: '1 warning', tone: 'warning' });
+    for (const result of [{ video: false }, { checks: null }, { checks: { passed: 0, warned: 0, failed: 0 } }]) {
+      expect(summarize({ ...input, ...result })).toMatchObject({ checksPassed: false, pill: { tone: 'neutral' } });
+    }
+  });
+
   it('covers every run kind and exact pill copy', () => {
     seq = 0;
     const idle = emptyRun();

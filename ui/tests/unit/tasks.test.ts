@@ -3,6 +3,7 @@ import { reduceAll } from '../../src/lib/runModel';
 import type { RunView } from '../../src/lib/runModel';
 import { phaseShares, phases } from '../../src/lib/runState';
 import { KEEP_FINISHED_S, taskRows, taskTime } from '../../src/lib/tasks.svelte';
+import { runNotice } from '../../src/lib/happenings';
 import type { Run, Take } from '../../src/lib/types';
 
 let seq = 0;
@@ -46,6 +47,17 @@ describe('background tasks', () => {
   const takes = [{ take: 'kitchen', videos: ['a.mp4'], runs: [{ profile: 'talking-head', outdir: 'o', status: 'partial', master: false, draft: false, running: 'run-2', name: 'Kitchen tour', name_source: 'manual' }] }] as unknown as Take[];
   const run = (over: Partial<Run>): Run => ({ run_id: 'run-1', state: 'running', take: 'kitchen', profile: 'talking-head', started: 900, ended: null, events_run: 'r1', last_event: null, ...over });
   const now = 1000;
+
+  it('reports command completion in the task list and opens the run from its notice', () => {
+    const result = run({ state: 'done', ended: 990 });
+    const { finished } = taskRows([result], takes, {}, {}, now);
+    expect(finished[0].phase).toBe('Run · Finished');
+    let view = '';
+    const notice = runNotice({ run: result, kind: 'done' }, 'Film', v => { view = v; });
+    expect(notice).toMatchObject({ tone: 'info', text: 'The run for Film finished.' });
+    notice.main!.run();
+    expect(view).toBe('run');
+  });
 
   it('lists a run that is going with its phase, how far it is and its times', () => {
     const view = fold([

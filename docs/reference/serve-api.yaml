@@ -1188,7 +1188,7 @@ paths:
   /api/takes:
     get:
       tags: [serve]
-      summary: "Take folders under --root: [{take, path, hidden, videos, profiles, runs: [{profile, outdir, status, master, draft, running, storyboard, name, name_source, title}]}]"
+      summary: "Take folders under --root: [{take, path, hidden, videos, profiles, runs: [{profile, outdir, status, master, checks, draft, running, storyboard, name, name_source, title}]}]"
       responses:
         "200":
           description: envelope, command "serve takes"
@@ -3448,6 +3448,14 @@ components:
               outdir: {type: string}
               status: {type: string, description: "done | waiting | failed | partial | none: from state.json"}
               master: {type: boolean}
+              checks:
+                type: [object, "null"]
+                description: Final check counts for this master, or null when unverified. Older servers omit this field.
+                required: [passed, warned, failed]
+                properties:
+                  passed: {type: integer, minimum: 0}
+                  warned: {type: integer, minimum: 0}
+                  failed: {type: integer, minimum: 0}
               draft: {type: boolean}
               running: {type: [string, "null"], description: the run_id of this server's live run}
               storyboard: {type: boolean, description: whether a storyboard was made}
