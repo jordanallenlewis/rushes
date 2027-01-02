@@ -35,6 +35,22 @@ pub fn cannot_go_back(version: &str, file: &str) -> Option<String> {
     })
 }
 
+/// Bringing an already visible window to the front is only a focus change.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Reopen {
+    Focus,
+    App,
+    Studio,
+}
+
+pub fn on_show(was_hidden: bool, self_updates: bool) -> Reopen {
+    match (was_hidden, self_updates) {
+        (false, _) => Reopen::Focus,
+        (true, true) => Reopen::App,
+        (true, false) => Reopen::Studio,
+    }
+}
+
 /// Who asked for the update check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asked {
@@ -342,6 +358,8 @@ pub struct Told {
     pub total: u64,
     /// The user asked for what is going on, so it may say how it ended.
     pub asked: bool,
+    /// Eligible for a quiet download once the studio reports an unmetered connection.
+    pub automatic: bool,
     /// What failed: `check`, `download` or `install`.
     pub during: Option<&'static str>,
     pub why: Option<String>,
@@ -412,6 +430,14 @@ pub fn plain(why: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn showing_a_hidden_window_checks_in_the_app_or_the_packaged_studio() {
+        assert_eq!(on_show(true, true), Reopen::App);
+        assert_eq!(on_show(true, false), Reopen::Studio);
+        assert_eq!(on_show(false, true), Reopen::Focus);
+        assert_eq!(on_show(false, false), Reopen::Focus);
+    }
 
     #[test]
     fn a_rollout_reaches_about_its_share_and_only_grows() {

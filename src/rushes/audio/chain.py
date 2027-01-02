@@ -60,7 +60,7 @@ from ..audiolab import (
 )
 from ..media import NOTHING_DBFS
 from ..util import find_deep_filter, log
-from . import bedfit
+from . import bedfit, wav
 from .dsp import (
     STEP_S,
     ballistics,
@@ -354,7 +354,8 @@ def denoise(x: np.ndarray, sr: int, floor: float, engine: str, work: Path, cap: 
     d.mkdir(parents=True, exist_ok=True)
     src = d / "pre.wav"
     # room for the filter's latency at the end; reflected, not silent (DeepFilterNet returns NaN on digital silence)
-    sf.write(src, np.pad(x, (0, min(_MAX_LAG, len(x) - 1)), mode="reflect"), sr, subtype="FLOAT")
+    pad = min(_MAX_LAG, len(x) - 1)
+    wav.write(src, np.pad(x, (0, pad), mode="reflect"), sr)
     if engine == "deepfilternet":
         program = find_deep_filter()
         if not program:
@@ -365,14 +366,14 @@ def denoise(x: np.ndarray, sr: int, floor: float, engine: str, work: Path, cap: 
             capture_output=True,
             check=True,
         )
-        y, _ = sf.read(d / "df" / src.name, dtype="float32")
+        y, _ = wav.read(d / "df" / src.name)
         desc = f"denoise: DeepFilterNet, at most {cap:.0f} dB"
     else:
         nf = float(np.clip(floor + 6, -80, -20))  # afftdn's floor sits ~6 dB over the 50 ms frame RMS: full nr then
         out = d / "afftdn.wav"
         af = f"afftdn=nr={cap:.0f}:nf={nf:.0f}"
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-af", af, "-c:a", "pcm_f32le", str(out)], check=True)
-        y, _ = sf.read(out, dtype="float32")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-af", af, *wav.FLOAT_WAV, str(out)], check=True)
+        y, _ = wav.read(out, expected=len(x) + pad)
         desc = f"denoise: ffmpeg {af}"
     y = y.mean(1) if y.ndim > 1 else y
     shutil.rmtree(d, ignore_errors=True)
@@ -1182,6 +1183,7 @@ def hold_gaps(act: np.ndarray, max_gap: int) -> np.ndarray:
 
 
 def _load(path: Path, sr: int) -> np.ndarray:
+    # music and effects come from anywhere: recorders and old programs write a wrong size in the header, and they play
     y, r = sf.read(str(path), dtype="float32", always_2d=True)
     if r != sr:
         y = signal.resample_poly(y, sr, r, axis=0).astype(np.float32)
@@ -1565,7 +1567,7 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
     words = list(words or [])
-    x, sr = sf.read(str(voice), dtype="float32", always_2d=True)
+    x, sr = wav.read(voice, always_2d=True)
     x = x.mean(1)
     S: dict = {}
     steps: list[str] = []
@@ -1624,7 +1626,7 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
     if music_only and not nothing:  # the music carries the film: faint noise on the footage is not brought up like a voice
         gv = min(gv, NO_SPEECH_RAISE - g0) if i0 > -70 else 0.0
     vbus = _finite((x * undb(gv)).astype(np.float32), "voice bus", S)
-    sf.write(work / "voice_bus.wav", vbus, sr, subtype="FLOAT")
+    wav.write(work / "voice_bus.wav", vbus, sr)
     vm = momentary(vbus, sr)
     vm95 = float(np.percentile(vm[vm > -70], 95)) if (vm > -70).any() else target
     if music_only:
@@ -1669,7 +1671,7 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
             if b is not None:
                 steps.append(f"soundscape bed ({b.shape[1]} ch)")
     fx, S["fx"] = sfx_bus(list(C["sfx"] or []), len(vbus), sr, vm95)
-    sf.write(work / "fx_bus.wav", fx, sr, subtype="FLOAT")
+    wav.write(work / "fx_bus.wav", fx, sr)
     mix = mix_bus(vbus, beds, fx)
     steps.append("stereo master bus, voice centred")
     if S["fx"]:
@@ -1717,7 +1719,7 @@ def finish(voice: Path, words: Words, cfg: dict, work: Path, beds_fn: BedsFn | N
     ):
         S["music_silent"] = gone  # heard in the finished mix, not read from the file's length (rushes#1080)
     capped = round(hi, 2) if hi is not None and gm >= hi - 1e-6 else None
-    sf.write(work / "mix.wav", y, sr, subtype="FLOAT")
+    wav.write(work / "mix.wav", y, sr)
     S["master"] = {"gain_db": round(gm, 2), "limiter_share": round(share, 4), "limiter_max_db": round(float(gr.max()), 2)}
     if capped is not None:
         S["master"]["capped_at_db"] = capped

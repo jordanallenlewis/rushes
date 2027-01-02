@@ -1,0 +1,1 @@
+Studio no longer says checks passed when a run finishes without final checks. After a render alone, **Projects** shows **Checks needed** even if the previous video failed. Choose **Run final check** in **Run**. **Outputs** now shows warnings separately from failures.

@@ -216,8 +216,15 @@ the app update itself. It stays in its folder, and Windows lists Rushes once.
 
 ## Updates
 
-The app looks for an update soon after the start and every six hours, downloads it quietly and checks its signature.
-Then a card in the studio says **Rushes X is ready**, with a line about what is new when the release has one:
+Rushes checks for a new release in the background when the app starts or you bring its hidden window back
+from the tray or Dock. It checks again every six hours, and ten minutes after a check that failed. Other installations check when you open the local
+studio in a browser and daily while it stays open. The first screen or Setup suggests leaving checks on
+and waits for your choice. A saved off setting stays off.
+
+Automatic version checks run at most once in ten minutes per installation, even across windows, reloads
+and failed attempts. A failed check stays quiet. The small version request can use a metered connection.
+The app waits for an unmetered connection to download an update automatically, then checks its signature.
+A card in the studio offers the update and says **Rushes X is ready** once the download finishes.
 
 - **Update and restart** installs it. If it was not downloaded yet, the card shows how far the download is.
 - While something is going the button says what it waits for, as in **Update when this edit finishes**. The update never
@@ -237,21 +244,25 @@ If the studio cannot open yet, the start screen can check for updates in the sam
 On Windows, once Rushes exits, Windows Installer shows progress while it replaces the app.
 
 **Settings, Updates** shows the version that runs and whether there is a newer one, with **Check for updates** and the
-switch **Look for updates automatically**. The menu has the same two, and they stay in step. The version is also at the
+switch **Look for updates automatically**. Turn it off to stop all automatic checks, including on opening.
+The menu has the same controls. **Check for updates** always checks now. The version is also at the
 foot of the sidebar; click it to get there. **Copy** puts the versions and the system on the clipboard for a bug report.
 
 The same switch covers the [signed list](reference/updates.md) for plugins, local models and supporting programs.
-Rushes checks it at the first idle moment and once a day while open. Automatic checks wait for an unmetered connection.
+Rushes checks it at the first idle moment and once a day while open. This list waits for an unmetered connection.
 [Update all](how-to/plugins.md#check-for-updates) tests these items together. The app keeps its own installer and restart.
 
-A `.deb`, `pip`, `pipx`, `uv` or Docker installation cannot update itself. Settings, Updates then says how to do it, and
-the check only tells you that there is a newer version: see [What can use the network](../SECURITY.md).
+With `.deb`, `pip`, `pipx`, `uv`, Docker or a source checkout, the card shows the upgrade command or
+points to the installer. Command-line use never checks for a Rushes release. With `rushes serve`, opening
+the local page starts the check. Hosted studios and paired viewers do not check.
 
 If paired computers run different versions, **Hardware** says which one to update. A paired computer cannot update this app,
 and neither can a web page: the app hears only its own window.
 
-The check is a request to GitHub for `latest.json`, and a newer version is downloaded from there. That says nothing about you, your computer's name or your videos;
-GitHub sees your IP address, as with any download.
+The app asks GitHub for `latest.json` and downloads the offered file from GitHub. Other installations ask
+GitHub’s API for the latest release, falling back to the latest release page if rate limited.
+GitHub sees your IP address. The check sends no installed version, device ID or project data.
+See [What can use the network](../SECURITY.md).
 
 - **New versions arrive in stages.** A release is first offered to a share of the installed apps. Your app draws a random
   number once, keeps it, and decides by itself when it is its turn. Check for Updates does not wait.
@@ -390,6 +401,8 @@ Signing is the cheapest, has no key that can be stolen, and keeps its reputation
 
 1. Commit `desktop/Cargo.lock`. The Desktop CI run offers it as the file `desktop-cargo-lock`.
 2. Run Desktop release by hand on a branch. It builds all four installers unsigned and publishes nothing.
+   On each system, the installed engine must pass `rushes doctor`. If FFmpeg is too old, cannot draw captions
+   or cannot encode H.264, follow the fix in the first start log and rerun the job.
 3. Tag a release candidate. Its installers are attached, and no installed app is offered a pre-release.
 4. From then on every release starts the workflow by itself. It offers the new version to 10 percent of the installed
    apps. Widen that with the workflow Desktop rollout: 50, then 100. **To call a version back, set it to 0.** That stops

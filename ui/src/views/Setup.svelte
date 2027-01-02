@@ -129,8 +129,7 @@
     try {
       journal = await app.client.setup();
       if (!journal.owner) { loaded = true; return; }
-      // The desktop asks during installation. Keep its answer and any earlier setup choice.
-      if (!journal.done && !folderKey && !journal.choices?.privacy) automatic = true;
+      app.setupUpdates(journal);
       checks = Promise.all([devices(), checkFolder()]);
       if (app.caps.workers) void app.client.pairedWorkers().then(data => workers = data.workers).catch(() => undefined);
       if (app.caps.telemetry) void app.client.telemetry().then(data => {
@@ -187,6 +186,7 @@
   async function persist(patch: Omit<SetupPatch, 'revision'>) {
     const saved = await app.client.saveSetup({ revision: journal.revision ?? 0, ...patch });
     journal = { ...journal, ...saved };
+    app.setupUpdates(journal);
     app.setupPending = !journal.done;
   }
 
@@ -260,7 +260,7 @@
         else { defaults.profile = taste.profile; defaults.subtitles = taste.subtitles; }
       }
 
-      if (choices.privacy === 'saved' && updates.able && auto !== updates.auto) {
+      if (choices.privacy === 'saved' && updates.able && automatic !== undefined) {
         const wanted = auto;
         await updates.setAuto(wanted);
         if (updates.auto !== wanted) throw new Error('Could not save update checks. Try again or skip this step.');

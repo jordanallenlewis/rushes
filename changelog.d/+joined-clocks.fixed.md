@@ -1,0 +1,1 @@
+`ingest.clips` prevents stretched or shortened video by converting clips when stream positions, time bases or start times differ or timing is missing. If a copy has the wrong picture or sound length, Rushes retries with conversion and stops if the new join still fails the check.

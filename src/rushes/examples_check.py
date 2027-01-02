@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import re
-from collections import Counter
+import unicodedata
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -12,6 +13,10 @@ from .contract import RushesError
 from .util import jload
 
 Status = Literal["match", "close", "differs"]
+Times = tuple[float, float] | None
+Word = tuple[str, Times]
+_Score = tuple[int, int, int, float]
+_WORD_DRIFT_MS = 80  # Same tolerance as QA for a word highlight.
 _DECISION_ID = re.compile(r"^[a-z][a-z0-9_-]*(?::[a-z][a-z0-9_-]*)*:[0-9a-f]{10,}(?:-[0-9]+)?$")
 
 
@@ -86,40 +91,113 @@ def _cut_result(expected: Path, run: Path) -> StageResult | None:
     return StageResult("cut", status, {"max_frames": maximum, "changed": sum(delta > 0 for delta in deltas)}, cause)
 
 
-def _word_values(doc: Any) -> list[str]:
+def _word_values(doc: Any) -> list[Word]:
+    """Keep output times when present. Older examples may have just the spelling."""
     values = _payload(doc, "words")
-    out: list[str] = []
+    out: list[Word] = []
     for item in values if isinstance(values, list) else []:
-        value = (
-            item[2]
-            if isinstance(item, list) and len(item) >= 3
-            else item.get("word", item.get("text"))
-            if isinstance(item, dict)
-            else None
-        )
+        if isinstance(item, list) and len(item) >= 3:
+            start, end, value = item[:3]
+        elif isinstance(item, dict):
+            value = item.get("word", item.get("text", item.get("w")))
+            start, end = item.get("t0", item.get("start")), item.get("t1", item.get("end"))
+        else:
+            value, start, end = item, None, None
         if isinstance(value, str):
-            out.extend(re.findall(r"[a-z0-9']+", value.lower()))
+            timed = all(type(t) in (int, float) and math.isfinite(t) for t in (start, end))
+            out.append((unicodedata.normalize("NFC", value.lower()), (start, end) if timed else None))
     return out
+
+
+def _tokens(words: list[Word]) -> list[Word]:
+    """Split punctuation as before, keeping combining marks such as vowel signs."""
+    out = []
+    for text, times in words:
+        line = "".join(c if c.isalnum() or c == "'" or unicodedata.category(c).startswith("M") else " " for c in text)
+        out.extend((token, times) for token in line.split())
+    return out
+
+
+def _extend(score: _Score, x: Times, y: Times) -> _Score:
+    """Maximise ordered matches, then timed pairs. Negate missing counts and drift so smaller wins ties."""
+    matched, timed, missing, drift = score
+    if x is None:
+        return matched + 1, timed, missing, drift
+    if y is None:
+        return matched + 1, timed, missing - 1, drift
+    return matched + 1, timed + 1, missing, min(drift, -abs(x[0] - y[0]), -abs(x[1] - y[1]))
+
+
+def _ordered(a: list[Word], b: list[Word]) -> _Score:
+    """Longest common subsequence, keeping one row of scores for the part that changed."""
+    fixed: _Score = (0, 0, 0, 0.0)
+    if len(a) == len(b) and all(x[0] == y[0] for x, y in zip(a, b)):
+        for x, y in zip(a, b):
+            fixed = _extend(fixed, x[1], y[1])
+        return fixed
+    lo, n, m = 0, len(a), len(b)
+    while lo < min(n, m) and a[lo] == b[lo]:
+        fixed = _extend(fixed, a[lo][1], b[lo][1])
+        lo += 1
+    while lo < min(n, m) and a[n - 1] == b[m - 1]:
+        n -= 1
+        m -= 1
+        fixed = _extend(fixed, a[n][1], b[m][1])
+    row = [fixed] * (m + 1)
+    for i in range(lo, n):
+        diagonal = fixed
+        for j in range(lo, m):
+            above = row[j + 1]
+            best = max(above, row[j])
+            if a[i][0] == b[j][0]:
+                best = max(best, _extend(diagonal, a[i][1], b[j][1]))
+            row[j + 1], diagonal = best, above
+    return row[m]
+
+
+def _example_words_python(a: list[Word], b: list[Word]) -> tuple[int, int, int, int, int, float]:
+    a, b = _tokens(a), _tokens(b)
+    matched, timed, missing, drift = _ordered(a, b)
+    return len(a), len(b), matched, timed, -missing, abs(float(drift))
 
 
 def _words_result(expected: Path, run: Path) -> StageResult | None:
     want = _load(expected, ("words_out.json", "work/words_out.json"))
     if want is None:
         return None
+    from .native.exact import example_words, pick  # noqa: PLC0415
+
     got = _load(run, ("work/words_out.json", "words_out.json"))
     a, b = _word_values(want), _word_values(got)
-    common = sum((Counter(a) & Counter(b)).values())
-    overlap = common / max(1, len(a), len(b))
-    exact = a == b
-    status: Status = "match" if exact else "close" if overlap >= 0.98 else "differs"
-    cause = (
-        "same kept words"
-        if exact
-        else "kept-word overlap is at least 98%"
-        if status == "close"
-        else "kept-word overlap is below 98%"
+    n, m, matched, timed, missing, drift = pick(
+        "example_words", lambda: example_words(a, b), lambda: _example_words_python(a, b), strict=True
     )
-    return StageResult("words", status, {"overlap": round(overlap, 4), "expected": len(a), "actual": len(b)}, cause)
+    total = max(n, m)
+    overlap = matched / total if total else 0.0
+    drift_ms = round(drift * 1000, 3)  # Output times are stored to microseconds.
+    delta = {
+        "overlap": round(overlap, 4) if total <= 10_000 else overlap,  # Never round a lost word up to 100%.
+        "expected": n,
+        "actual": m,
+        "matched": matched,
+        "timed": timed,
+        "missing_times": missing,
+        "max_drift_ms": drift_ms if timed else None,
+    }
+    if not total:
+        if _payload(want, "words") == _payload(got, "words") == []:
+            return StageResult("words", "match", delta, "both word lists are empty")
+        return StageResult("words", "differs", delta, "no words to compare. Check words_out.json")
+    if overlap < 0.98:
+        return StageResult("words", "differs", delta, f"{matched} of {total} words match in order. Check words_out.json")
+    if missing:
+        return StageResult("words", "differs", delta, "word times are missing. Check words_out.json")
+    if drift_ms:
+        status: Status = "close" if drift_ms <= _WORD_DRIFT_MS else "differs"
+        return StageResult("words", status, delta, f"word timing moved by up to {drift_ms:g} ms. Check words_out.json")
+    if overlap < 1:
+        return StageResult("words", "close", delta, "at least 98% of words match in order")
+    return StageResult("words", "match", delta, "same kept words and times" if timed else "same kept words")
 
 
 def _qa(root: Path) -> Any | None:

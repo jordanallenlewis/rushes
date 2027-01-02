@@ -70,6 +70,12 @@ Top level: `id_scheme` (`rushes.decision-id/1`), `out_fps`, `runtime`, `source_d
 
 Where the entries come from:
 
+- **Spoken pieces** list the sentences heard in each piece under `sids`. With timed words, `text` contains
+  just the words that play there. Each played word has its sentence id in `sid`. Words marked `out` remain
+  available to put back. The `sentences` entries give the whole sentence times, even across a split.
+  Without timed words the pack uses the sentence times when available.
+  The command response can also include `edl_sids`, the original lists for pieces whose ids were corrected.
+  Studio uses these to check that the timeline still matches. They are omitted from `review.json`.
 - **Captions** come from the cue list the captions stage writes into `captions.json` (`cues`: output times, text and
   `w0`/`w1`, the first and last source word). A `captions.json` from an older run has no cue list. Then the cues are
   rebuilt from `work/words_out.json` with the taste's `captions.max_chars` and `captions.lines`, with a warning, and

@@ -17,6 +17,7 @@ Invariants:
 - Levelling leaves the voice as bright as it was. Test: tests/test_simple_chain_level.py::test_levelling_leaves_the_voice_as_bright_as_it_was
 - Stop the intro tail at the first prohibited sample. Test: tests/test_declared_reads.py::test_the_intro_tail_stops_at_a_prohibited_span
 - Changing audio inside a dropped sentence must leave the splice unchanged. Test: tests/test_declared_reads.py::test_a_planted_signal_in_a_dropped_sentence_reaches_no_audio_output
+- A mix that outgrows ordinary WAV keeps every stereo sample. Test: tests/test_long_wav.py::test_190_minute_stereo_mix
 """
 
 from __future__ import annotations
@@ -27,11 +28,12 @@ import shutil
 from pathlib import Path
 
 import numpy as np
+import soundfile as sf
 
 from .. import join_style as J
 from .. import made_facts, privacy
 from ..artifacts import read_artifact, write_artifact
-from ..audio import bedfit, soundrun
+from ..audio import bedfit, soundrun, wav
 from ..audio import chain as voice_chain
 from ..audio import soundscape as ss
 from ..audio.chain import room_tone
@@ -248,6 +250,8 @@ def splice(
     pieces = heard_pieces(pieces)
     tight_head = first_onset is not None and pieces and first_onset - pieces[0]["src0"] < fade_ms / 1000
     if joins == "fade" and not words and not tight_head:
+        if src.is_file():
+            wav.check(src)
         graph = splice_graph(pieces, fade_ms)
         gf = dst.with_suffix(".filter")
         gf.write_text(graph, encoding="utf-8")
@@ -267,16 +271,13 @@ def splice(
                 "48000",
                 "-ac",
                 "1",
-                "-c:a",
-                "pcm_f32le",
+                *wav.FLOAT_WAV,
                 dst,
             ]
         )
         _insert_timeline_gaps(dst, pieces)
         return
-    import soundfile as sf  # noqa: PLC0415
-
-    x, sr = sf.read(str(src), dtype="float32", always_2d=True)
+    x, sr = wav.read(src, always_2d=True)
     x = x.mean(1)
     if sr != 48000:
         from scipy import signal  # noqa: PLC0415
@@ -297,19 +298,17 @@ def splice(
     for i, n in reversed([(i, n) for i, n in enumerate(gaps) if n]):
         at = sum(round((float(p["src1"]) - float(p["src0"])) * sr) for p in pieces[: i + 1])
         y = np.concatenate((y[:at], np.zeros(n, np.float32), y[at:]))
-    sf.write(str(dst), y, sr, subtype="FLOAT")
+    wav.write(dst, y, sr)
 
 
 def _insert_timeline_gaps(path: Path, pieces: list[dict]) -> None:
     """Insert silence where EDL output pieces are separated."""
-    import soundfile as sf  # noqa: PLC0415
-
-    x, sr = sf.read(str(path), dtype="float32", always_2d=True)
+    x, sr = wav.read(path, always_2d=True)
     gaps = [max(0, round((float(b["out0"]) - float(a["out1"])) * sr)) for a, b in zip(pieces, pieces[1:])]
     for i, n in reversed([(i, n) for i, n in enumerate(gaps) if n]):
         at = sum(round((float(p["src1"]) - float(p["src0"])) * sr) for p in pieces[: i + 1])
         x = np.concatenate((x[:at], np.zeros((n, x.shape[1]), np.float32), x[at:]))
-    sf.write(str(path), x, sr, subtype="FLOAT")
+    wav.write(path, x, sr)
 
 
 def _insert_intro_audio(
@@ -335,10 +334,8 @@ def _insert_intro_audio(
     tmp = path.with_name(path.stem + "_intro.wav")
     join_audio([(path, a, 0), (clip, n, 0), (path, total - b, b)], fps, tmp, channels)
     if presenter is not None and presenter.exists() and transition_s > 0 and intro.get("at_take") is not None:
-        import soundfile as sf  # noqa: PLC0415
-
-        y, sr = sf.read(str(tmp), dtype="float32", always_2d=True)
-        voice, vsr = sf.read(str(presenter), dtype="float32", always_2d=True)
+        y, sr = wav.read(tmp, always_2d=True)
+        voice, vsr = wav.read(presenter, always_2d=True)
         if vsr != sr:
             from scipy import signal  # noqa: PLC0415
 
@@ -353,7 +350,7 @@ def _insert_intro_audio(
                 tail = np.repeat(tail.mean(1, keepdims=True), y.shape[1], axis=1)
             theta = (np.arange(count, dtype=np.float32) + 0.5) / count * np.pi / 2
             y[slot : slot + count] = y[slot : slot + count] * np.sin(theta[:, None]) + tail * np.cos(theta[:, None])
-            sf.write(str(tmp), np.clip(y, -1.0, 1.0), sr, subtype="FLOAT")
+            wav.write(tmp, np.clip(y, -1.0, 1.0), sr)
     put_in_place(tmp, path)
 
 
@@ -365,9 +362,7 @@ def level_voice(path: Path, over: float, words: list[tuple[float, float]]) -> di
     """Level the voice in ``path`` in place with the voice chain's own steps: the 2:1 leveller at the working level, lone
     peaks caught ``over`` dB over the loudness, and the treble both lift put back. The threshold follows the take's
     loudness: a fixed one squashes a hot recording and lifts its hiss."""
-    import soundfile as sf  # noqa: PLC0415
-
-    x, sr = sf.read(str(path), dtype="float32")
+    x, sr = wav.read(path)
     loud = voice_chain.integrated_loudness(x, sr)
     if loud <= -70:
         return {"skipped": "nothing to level (silence)"}
@@ -379,7 +374,7 @@ def level_voice(path: Path, over: float, words: list[tuple[float, float]]) -> di
     if tone["shelf_db"]:
         # Cutting treble can lower the overall level more than the peaks. Keep the same headroom.
         x, peaks["after_tone_match"] = voice_chain.peak_catcher(x, sr, over)
-    sf.write(str(path), x, sr, subtype="FLOAT")
+    wav.write(path, x, sr)
     return {"leveler": leveler, "peak_catcher": peaks, "tone_match": tone}
 
 
@@ -389,9 +384,7 @@ def fit_peaks(src: Path, dst: Path, target: float, tp: float, *, cap: bool) -> d
 
     ``limited_db`` is the most the limiter takes off. Over ``LIMIT_MOST`` nothing is written and ``fits`` is False, unless
     ``cap``: then the gain stops there, and the mix ends under the target."""
-    import soundfile as sf  # noqa: PLC0415
-
-    x, sr = sf.read(str(src), dtype="float32", always_2d=True)
+    x, sr = wav.read(src, always_2d=True)
     x = voice_chain.mix_bus(x[:, 0], []) if x.shape[1] == 1 else x
     ceiling, loud = tp - PEAK_MARGIN, voice_chain.integrated_loudness(x, sr)
     peak = float(voice_chain.db(voice_chain.peak_blocks(x, sr).max())) if len(x) else -120.0
@@ -403,7 +396,7 @@ def fit_peaks(src: Path, dst: Path, target: float, tp: float, *, cap: bool) -> d
             return fit | {"fits": False, "limited_db": round(g + peak - ceiling, 1)}
         x, taken = voice_chain.master_limit(x * np.float32(voice_chain.undb(g)), sr, ceiling)
         fit["limited_db"] = round(float(taken.max()), 1)
-    sf.write(str(dst), x, sr, subtype="FLOAT")
+    wav.write(dst, x, sr)
     return fit
 
 
@@ -429,8 +422,7 @@ def loudnorm_2pass(src: Path, dst: Path, I: float, TP: float, pre: str = "") -> 
             "-af",
             f"{chain}loudnorm=I={I}:TP={TP}:LRA={keep}:measured_I={m['input_i']}:measured_TP={m['input_tp']}:measured_LRA={m['input_lra']}"
             f":measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true,aresample=48000",
-            "-c:a",
-            "pcm_f32le",
+            *wav.FLOAT_WAV,
             dst,
         ]
     )
@@ -460,27 +452,22 @@ _MAX_LAG = 8192  # samples: the most latency a denoiser may add
 
 def _align(ref: Path, out: Path) -> None:
     """Shift ``out`` back by its measured latency against ``ref`` and trim it to ``ref``'s length (in place)."""
-    import numpy as np  # noqa: PLC0415
-    import soundfile as sf  # noqa: PLC0415
-
     from ..audiolab import lag_samples  # noqa: PLC0415
 
-    x, sr = sf.read(str(ref), dtype="float32")
-    y, sr2 = sf.read(str(out), dtype="float32")
+    x, sr = wav.read(ref)
+    y, sr2 = wav.read(out)
     if sr2 != sr or x.ndim != y.ndim:
         return
     lag = max(0, lag_samples(x, y, sr, max_lag=_MAX_LAG, both=False))
     y = y[lag : lag + len(x)]
-    sf.write(str(out), np.pad(y, [(0, len(x) - len(y))] + [(0, 0)] * (y.ndim - 1)), sr, subtype="FLOAT")
+    wav.write(out, np.pad(y, [(0, len(x) - len(y))] + [(0, 0)] * (y.ndim - 1)), sr)
 
 
 def _buses(voice: Path, ctx: Ctx) -> None:
     """The simple chain's buses (declared outputs of the stage): the cleaned voice and a silent FX bus."""
-    import soundfile as sf  # noqa: PLC0415
-
-    x, sr = sf.read(str(voice), dtype="float32")
-    sf.write(ctx.w("voice_bus.wav"), x, sr, subtype="FLOAT")
-    sf.write(ctx.w("fx_bus.wav"), x * 0, sr, subtype="FLOAT")
+    x, sr = wav.read(voice)
+    wav.write(ctx.w("voice_bus.wav"), x, sr)
+    wav.write(ctx.w("fx_bus.wav"), x * 0, sr)
 
 
 BUSES = ("voice_bus", "fx_bus", "mix")
@@ -494,13 +481,11 @@ def _hint(ctx: Ctx) -> str:
 def check_buses(ctx: Ctx) -> None:
     """Fail at once, plainly, when a bus the stage wrote holds a sample that is not a finite number (before any gate
     reads it as a loudness of NaN)."""
-    import soundfile as sf  # noqa: PLC0415
-
     for b in BUSES:
         f = ctx.w(f"{b}.wav")
         if not f.exists():
             continue
-        x, _sr = sf.read(str(f), dtype="float32")
+        x, _sr = wav.read(f)
         bad = int((~np.isfinite(x)).sum())
         if bad:
             cause, fix = explain("finite", {"bus": f"{b.replace('_', ' ')} (work/{b}.wav)", "track_hint": _hint(ctx)})
@@ -804,8 +789,6 @@ def fitted_bed(
 ) -> tuple[Path | None, float]:
     """``(the file that plays, where it starts)`` for a bed of one's own or a generated one, measured and fitted to the video
     (``bedfit.fit``; rep ``music_bed``). No file when a generated bed cannot be used."""
-    import soundfile as sf  # noqa: PLC0415
-
     start, made = soundrun.music_start(ctx), "generated_music" in rep
     out = ctx.w(BED_FILE)
     out.unlink(missing_ok=True)
@@ -827,7 +810,7 @@ def fitted_bed(
         return None, 0.0
     if laid is None:
         return path, facts["start_s"]
-    sf.write(out, laid, soundrun.SR, subtype="FLOAT")
+    wav.write(out, laid, soundrun.SR)
     return out, 0.0
 
 
@@ -986,11 +969,12 @@ def _audio(ctx: Ctx) -> None:
         lagged = den == "afftdn"
         if lagged:  # afftdn delays its output by its window: pad the end so the tail survives, then shift it back
             af = f"apad=pad_len={_MAX_LAG}," + af
-        run(["ffmpeg", "-v", "error", "-y", "-i", cur, "-af", af, "-c:a", "pcm_f32le", voice])
+        run(["ffmpeg", "-v", "error", "-y", "-i", cur, "-af", af, *wav.FLOAT_WAV, voice])
         if lagged:
             _align(cur, voice)
     else:
         shutil.copy(cur, voice)
+    wav.check(voice, sf.info(edit).frames)
     target, tp = float(A["target_lufs"]), float(A["true_peak"])
     over = min(voice_chain.PEAK_OVER, tp - 0.6 - target + voice_chain.CENTRE_DB)
     if A["compress"]:
@@ -1015,7 +999,6 @@ def _audio(ctx: Ctx) -> None:
         mixed = lay_music(ctx, A, voice, mp, words, edl, rep, start)
         fit = fit_peaks(mixed, pre, target, tp, cap=True)
     _buses(voice, ctx)
-    check_buses(ctx)
     rep["limiter_max_db"] = fit["limited_db"]
     if fit["limited_db"]:
         rep["steps"].append(f"limiter: at most {fit['limited_db']:g} dB off the peaks")
@@ -1038,6 +1021,8 @@ def _audio(ctx: Ctx) -> None:
                 "48000",
                 "-c:a",
                 "pcm_f32le",
+                "-e",
+                '["-rf64", "auto"]',
                 "-o",
                 ctx.w("mix.wav"),
                 "-f",
@@ -1048,6 +1033,8 @@ def _audio(ctx: Ctx) -> None:
     else:
         rep["loudnorm"] = loudnorm_2pass(pre, ctx.w("mix.wav"), target, tp)
         rep["steps"].append("loudness: ffmpeg loudnorm two-pass (linear)")
+    wav.check(ctx.w("mix.wav"), sf.info(pre).frames)
+    check_buses(ctx)
     fin = measure(ctx.w("mix.wav"), words or None, loud)
     rep["steps"].append("stereo, centred (-3 dB per channel, loudness kept)")
     tol, tpmax = float(ctx.p("qa.loudness_tolerance", 1.0)), float(ctx.p("qa.max_true_peak", -1.0))
@@ -1074,8 +1061,6 @@ def lay_music(ctx: Ctx, A: dict, voice: Path, mp: Path | None, words: list, edl:
     """The voice with the simple chain's music bed under it; the voice itself without one."""
     if mp is None:
         return voice
-    import soundfile as sf  # noqa: PLC0415
-
     if not mp.exists():
         raise StageFailed(f"music bed not found: {mp}", detail="Choose a music file that is still available.")
     mixed = ctx.w("voice_music.wav")
@@ -1105,11 +1090,11 @@ def lay_music(ctx: Ctx, A: dict, voice: Path, mp: Path | None, words: list, edl:
             f"[vm][md]amix=inputs=2:duration=first:normalize=0[out]",
             "-map",
             "[out]",
-            "-c:a",
-            "pcm_f32le",
+            *wav.FLOAT_WAV,
             mixed,
         ]
     )
+    wav.check(mixed, round(total * soundrun.SR))
     if "generated_music" not in rep:
         rep["bed_made"] = made_facts.track(mp)  # whether that music was generated (`rushes.generated_media`)
     rep["steps"] = [s for s in rep["steps"] if not s.startswith("music bed ")]

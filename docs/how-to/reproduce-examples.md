@@ -24,10 +24,19 @@ rushes examples check <slug> <run>
 rushes examples check <slug> <run> --json
 ```
 
-The table reports `match`, `close`, or `differs`. Cut boundaries may move by two frames, kept-word overlap must be at
-least 98%, every QA gate must pass, and integrated loudness may differ by 0.5 LU. Deterministic decision ids must be
-equal. Titles and chapter names from an optional model tier are reported but never fail the comparison. When a run
-belongs to a known example, `rushes doctor <run>` prints the check command as a hint.
+The table reports `match`, `close`, or `differs`. Cut boundaries may move by two frames, every QA gate must pass,
+and integrated loudness may differ by 0.5 LU. Deterministic decision ids must be equal. Titles and chapter names
+from an optional model tier are reported but never fail the comparison.
+
+Rushes compares words in order, ignoring case and keeping letters and accents from every script. The longest
+sequence shared in order must cover at least 98% of the longer list. For each matched word with recorded times,
+both the start and the end must be within 80 ms. Changes within these limits count as `close`. A missing time in
+the run counts as `differs`. Older examples without times still compare by text. If neither file has
+recognizable words, only two empty lists match.
+
+If the words differ, check the run's `work/words_out.json`. The JSON result shows how many words matched in
+order (`matched`), how many had times to compare (`timed`), and the largest shift (`max_drift_ms`, or `null`
+when no times were compared). When a run belongs to a known example, `rushes doctor <run>` prints the check command.
 
 ## Edit a NASA interview
 

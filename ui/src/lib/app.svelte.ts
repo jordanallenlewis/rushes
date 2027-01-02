@@ -1,5 +1,5 @@
 // App-wide state: the API client, capabilities, the route (hash based, so serve only needs to serve "/").
-import { isSetupSection } from './firstSetup';
+import { isSetupSection, type FirstSetup } from './firstSetup';
 import { Client } from './api';
 import { capsSeen, drawn, rememberCaps, type LayoutCap } from './capsSeen';
 import { sentence } from './conversation';
@@ -75,6 +75,13 @@ class AppState {
   // Keep the caller mounted underneath setup, including a draft or an unsubmitted recording.
   setupSection = $state<string | null>(null);
   setupPending = $state(false);
+  updateChecksReady = $state(false);
+  setupUpdates(state: FirstSetup) {
+    // A dismissed draft can still be waiting for its first privacy choice.
+    if (this.caps.updates && state.owner && (state.done || state.choices?.privacy || (state.first === false && !state.dismissed))) {
+      this.updateChecksReady = true;
+    }
+  }
   repairJob = $state('');
   private routeChanged() {
     const next = parseHash(location.hash);
@@ -105,13 +112,15 @@ class AppState {
     try {
       this.caps = await this.client.capabilities();
       rememberCaps(this.caps);
+      this.updateChecksReady = !!this.caps.updates && !this.caps.first_setup;
       if (this.caps.first_setup) {
         this.routeChanged();
-        if (this.setupSection === null && this.route.view !== 'setup') {
+        if (this.setupSection === null) {
           const original = location.hash;
           void this.client.setup().then(state => {
+            this.setupUpdates(state);
             this.setupPending = !state.done && !!state.dismissed;
-            if (state.first && state.owner && location.hash === original) this.go({ view: 'setup' });
+            if (state.first && state.owner && this.route.view !== 'setup' && location.hash === original) this.go({ view: 'setup' });
           }).catch(() => undefined);
         }
       }

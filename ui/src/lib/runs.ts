@@ -1,6 +1,7 @@
 // Which run of a take to lead with (#16), and how a run that stopped half-way is described (#18).
 // A take folder holds one run folder per profile (`_rushes/<profile>`); several can exist side by side.
 import type { Status, TakeRun } from './types';
+import { checkLabel } from './checks';
 
 /** A take's run row as listed by GET /api/takes, with `updated` (serve sends it since GUI3; older servers do not). */
 export type RunRow = TakeRun & { updated?: number | null };
@@ -56,8 +57,14 @@ export function interrupted(status: Status | null | undefined): Interrupted | nu
   return { stage: hit[0], at: Number.isNaN(at) ? null : at, done: stages.filter(([, s]) => s.status === 'done').length };
 }
 
-const STATUS_TEXT: Record<string, string> = { done: 'Finished', failed: 'Stopped', partial: 'Part done', waiting: 'Waiting for you', none: 'Not run' };
-export const runStatusText = (row: RunRow): string => (row.running ? 'Running' : (STATUS_TEXT[row.status] ?? row.status));
+const STATUS_TEXT: Record<string, string> = { done: 'Run finished', failed: 'Stopped', partial: 'Part done', waiting: 'Waiting for you', none: 'Not run' };
+export function runStatusText(row: RunRow): string {
+  if (row.running) return 'Running';
+  if (row.master && (row.status === 'done' || (row.status === 'failed' && row.checks?.failed))) {
+    return row.checks === undefined ? 'Video made' : checkLabel(row.checks);
+  }
+  return STATUS_TEXT[row.status] ?? row.status;
+}
 
 /** "just now", "5 min ago", "3 h ago", "2 days ago", or a date. */
 export function ago(t: number | null | undefined, now = Date.now() / 1000): string {

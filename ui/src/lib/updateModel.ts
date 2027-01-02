@@ -38,6 +38,7 @@ export interface Told {
   version: string; next: string | null; summary: string | null; done: number; total: number;
   /** The person asked for what is going on. */
   asked: boolean;
+  automatic?: boolean;
   during: 'check' | 'download' | 'install' | null; why: string | null; seconds: number; checked: number | null; auto: boolean; later: boolean;
 }
 /** GET /api/going: everything that a restart would end now. The app asks the same before it installs. */

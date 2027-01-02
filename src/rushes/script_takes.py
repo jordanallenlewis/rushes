@@ -2,7 +2,8 @@
 
 Pure: words, sentences and clip spans in, a plan out. Split pairs of complete lines first. Each remaining sentence goes to the script line it shares most words with;
 neighbouring sentences of one clip that carry the line on are one attempt, and a line started again is the next one. An
-attempt is complete when it has nearly all of the line's words and reaches its end. ``mode``:
+attempt is complete when it has nearly all of the line's words and reaches its end. In English, prefer attempts
+whose numbers, dates and negation match the script. Within that group, use ``mode``:
 
 - ``last`` (default): the last complete attempt, as a speaker who says a line again means the new one.
 - ``best``: the complete attempt with the best score: completeness, less fillers, restarts, other words, long pauses and
@@ -15,6 +16,8 @@ Invariants:
 - A sentence can carry two independently chosen lines. Test: tests/test_script_takes.py::test_two_lines_in_one_sentence_can_be_chosen_independently
 - One attempt per line is chosen, by the rule or by the edits. Test: tests/test_script_takes.py::test_the_expected_take_of_every_line
 - A choice in edits.json holds on every run. Test: tests/test_script_takes.py::test_a_take_set_in_edits_survives_a_new_run
+- A chosen instruction overrides editor talk. Test: tests/test_protected_speech.py::test_chosen_instruction_overrides_editor_flag
+- Matching facts outrank delivery and order. Test: tests/test_protected_speech.py::test_script_facts_beat_order_and_score
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from difflib import SequenceMatcher
 
 import numpy as np
 
+from . import protected_speech
 from .trims import detect, is_filler, norm
 
 MODES = ("last", "best")
@@ -152,7 +156,9 @@ def _attempts(
     return [a for a in out if a["line"] is not None], other
 
 
-def _why(a: dict, mode: str) -> str:
+def _why(a: dict, mode: str, mixed: bool) -> str:
+    if mixed:
+        return "The facts match the script." + ("" if a["complete"] else f" This take covers {a['coverage']:.0%} of the line.")
     if not a["complete"]:
         return f"no complete take; the fullest one ({a['coverage']:.0%} of the line)"
     parts = [
@@ -207,17 +213,23 @@ def match(
                 }
             )
 
-        def rank(k: int, attempts: list[dict] = attempts) -> tuple:
+        agrees = [True] * len(attempts)
+        if len(attempts) > 1 and (lang or "en").split("-")[0].lower() == "en":
+            # The first three groups are numbers, dates and negation.
+            expected = protected_speech.facts(protected_speech.tokens(text))[:3]
+            agrees = [protected_speech.facts(protected_speech.tokens(a["text"]))[:3] == expected for a in attempts]
+
+        def rank(k: int, attempts: list[dict] = attempts, agrees: list[bool] = agrees) -> tuple:
             a = attempts[k]
             if not a["complete"]:
-                return (False, a["coverage"], k)
-            return (True, a["score"] if mode == "best" else 0.0, k)
+                return (agrees[k], False, a["coverage"], k)
+            return (agrees[k], True, a["score"] if mode == "best" else 0.0, k)
 
         order = sorted(range(len(attempts)), key=rank, reverse=True)
         row = {"line": n + 1, "text": text, "attempts": attempts, "chosen": None, "runner_up": None, "by": "rule"}
         row["why"] = "never said"
         if order:
-            row["chosen"], row["why"] = order[0], _why(attempts[order[0]], mode)
+            row["chosen"], row["why"] = order[0], _why(attempts[order[0]], mode, any(agrees) and not all(agrees))
         if want := next((t for t in takes or [] if int(t["line"]) == n + 1), None):
             at = float(want["t"])
             k = next((k for k, a in enumerate(attempts) if a["t"] - 0.05 <= at <= a["t1"] + 0.05), None)
@@ -233,8 +245,7 @@ def match(
 
 
 def apply(flags: dict[int, list[str]], doc: dict) -> None:
-    """The plan as sentence flags, in place: every attempt not chosen is an ``other_take``, and a chosen one is no
-    ``retake``, whatever was said after it."""
+    """Drop unchosen takes unless the same sentence carries a chosen line."""
     chosen, rejected = set(), set()
     for row in doc["lines"]:
         for k, a in enumerate(row["attempts"]):
@@ -244,6 +255,16 @@ def apply(flags: dict[int, list[str]], doc: dict) -> None:
     for sid in chosen:
         if "retake" in flags[sid]:
             flags[sid].remove("retake")
+    finish(flags, doc)
+
+
+def finish(flags: dict[int, list[str]], doc: dict) -> None:
+    """An explicit choice wins over an automatic editor label, including one from an earlier pass."""
+    for row in doc["lines"]:
+        if row["by"] == "edits":
+            for sid in row["attempts"][row["chosen"]]["sids"]:
+                if "editor" in flags[sid]:
+                    flags[sid].remove("editor")
 
 
 def table(doc: dict) -> list[str]:

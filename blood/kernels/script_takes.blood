@@ -119,7 +119,7 @@ fn spread(w: [Word], env: [f64], mut samples: u64) -> Option<f64> fails { std.js
 }
 
 @derive(Copy)
-struct Rank { complete: bool, value: f64, start: f64, end: f64 }
+struct Rank { agrees: bool = true, complete: bool, value: f64, start: f64, end: f64 }
 
 fn measure(s: Script, a: Attempt, ws: [Word], env: [f64], mut work: u64, mut samples: u64, mut out: std.bytes.Bytes) -> Rank fails { std.json.Bad } {
     let said = [s.ids[i] for i in a.a..a.b if s.ids[i] != 0]
@@ -229,6 +229,7 @@ fn read_script(mut r: rushes_kernels.words.Reader) -> Script fails { std.json.Ba
 }
 
 fn better(a: Rank, b: Rank) -> bool {
+    if a.agrees != b.agrees { return a.agrees }
     if a.complete != b.complete { a.complete } else { a.value >= b.value }
 }
 
@@ -238,6 +239,23 @@ pub fn attempts(json: [u8], env: [f64]) -> std.bytes.Bytes fails { std.json.Bad 
     let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
     r.p.enter_array()?
     let s = read_script(mut r)?
+    // Keep signs, decimals and contractions that the word matcher normalises away.
+    let groups = r.groups(5)?
+    let written: Vec<Vec<str>> = []
+    let spoken: Vec<str> = []
+    let offsets: Vec<u64> = [0]
+    if s.rules.english {
+        r.array()?
+        for _ in s.lines { written.push(read_tokens(mut r)?) }
+        r.end()?
+        r.array()?
+        for _ in s.w {
+            let words = read_tokens(mut r)?
+            for word in move words { spoken.push(word) }
+            offsets.push(spoken.len())
+        }
+        r.end()?
+    }
     let t = Takes {}
     let work: u64 = 0
     let samples: u64 = 0
@@ -270,11 +288,22 @@ pub fn attempts(json: [u8], env: [f64]) -> std.bytes.Bytes fails { std.json.Bad 
         let first: i64 = -1
         let second: i64 = -1
         let manual: i64 = -1
+        let expected: Vec<Vec<str>> = []
+        let mixed = false
+        if s.rules.english && by_line[n].len() > 1 { expected = facts(written[n], groups)? }
         for j in by_line[n] {
             let k = ranks.len().to_i64()
             if k > 0 { out.push_byte(',') }
             let ws: view [Word] = s.w.view_of()[t.found[j].a..t.found[j].b]
             let rank = measure(s, t.found[j], ws, env, mut work, mut samples, mut out)?
+            if !expected.is_empty() {
+                let a = offsets[t.found[j].a]
+                let b = offsets[t.found[j].b]
+                let heard = facts(spoken.view_of()[a..b], groups)?
+                // The first three groups are numbers, dates and negation.
+                for i in 0..3 { if expected[i] != heard[i] { rank.agrees = false } }
+                if k > 0 && rank.agrees != ranks[0].agrees { mixed = true }
+            }
             if first < 0 || better(rank, ranks[first.to_u64()]) {
                 second = first
                 first = k
@@ -297,7 +326,7 @@ pub fn attempts(json: [u8], env: [f64]) -> std.bytes.Bytes fails { std.json.Bad 
             if last is .Some(prev) && start < prev { ordered = false }
             last = .Some(start)
         }
-        out.push_str("],$first,$second,$manual]")
+        out.push_str("],$first,$second,$manual,$mixed]")
     }
     out.push_str("],[")
     for i in 0..t.other.len() {

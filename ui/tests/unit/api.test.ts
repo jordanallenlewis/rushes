@@ -11,6 +11,18 @@ function recorder(status = 200, payload: unknown = { rushes_json: 1, ok: true, d
 }
 
 describe('serve client', () => {
+  it.each([null, {}, { signed: 'cut', groups: [] }, { signed: 'look', groups: [{ group: 'cut', state: 'signed' }] },
+    { signed: 'cut', groups: [{ group: 'cut', state: 'stale' }] }])('rejects a sign-off without confirmation for the requested group %j', async data => {
+    const r = recorder(200, { ok: true, data });
+    const c = new Client({ base: location.href, fetch: r.fetch });
+    await expect(c.sign('take', 'profile', 'cut')).rejects.toThrow(/confirm/);
+  });
+  it('accepts a signed group in a status reply', async () => {
+    const data = { signed: null, groups: [{ group: 'look', state: 'signed' }] };
+    const r = recorder(200, { ok: true, data });
+    const c = new Client({ base: location.href, fetch: r.fetch });
+    await expect(c.sign('take', 'profile', 'look')).resolves.toEqual(data);
+  });
   it('sends every POST as JSON, even without a body (serve answers 415 otherwise)', async () => {
     const r = recorder();
     const c = new Client({ base: 'http://10.0.0.5:8765/ui/', fetch: r.fetch });

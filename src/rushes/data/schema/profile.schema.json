@@ -754,7 +754,7 @@
     },
     "min_shared_words": {
      "type": "integer",
-     "description": "A sentence restarted by one of the next two with at least this many identical opening words is a dropped take.",
+     "description": "How many opening words must match to check for a restart. For a single corrected fact, matching words on both sides count.",
      "minimum": 2
     },
     "filler_words": {
@@ -781,7 +781,7 @@
     },
     "script_pick": {
      "type": "string",
-     "description": "Which take of a script line to keep: last (the last complete one) or best (the complete one with the fewest fillers, restarts, other words and long pauses and the steadiest level; equal: the last).",
+     "description": "Prefer takes that match the script's numbers, dates and negation. Then keep the last complete take (last) or the cleanest complete take (best). Ties go to the last take.",
      "enum": [
       "last",
       "best"

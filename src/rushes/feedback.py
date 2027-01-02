@@ -355,6 +355,59 @@ def _leave_out(ed: dict, sids: set[int]) -> list[dict]:
     ]
 
 
+def _cut_sids(piece: dict) -> set[int]:
+    """Older packs can list sentences entirely outside a split piece."""
+    ids = {int(s) for s in piece.get("sids") or []}
+    if played := {w["sid"] for w in piece.get("words") or [] if "sid" in w and not w.get("out")}:
+        return ids & played
+    if piece.get("sentences"):
+        ids &= {s["sid"] for s in piece["sentences"] if s["src0"] < piece["src1"] and piece["src0"] < s["src1"]}
+    elif len(ids) > 1:
+        return set()  # no way to tell which of the parent's sentences play here
+    return ids
+
+
+def _empty_rejection(pack: dict, pending: dict[str, dict], edits: dict) -> bool:
+    """A sentence goes everywhere it plays. A copied opening cannot stand on its own."""
+    rejects = {i for i, d in pending.items() if d["action"] == "reject"}
+    body = [c for c in pack.get("cuts") or [] if not c.get("cold_open")]
+    if not any(c["id"] in rejects for c in body) or any(r["id"] in rejects for r in pack.get("removed") or []):
+        return False
+    gone = set(edits.get("cut") or [])
+    omitted = set(edits.get("cut_words") or [])
+    for c in body:
+        d = pending.get(c["id"], {})
+        if words := d.get("words"):
+            omitted.update(words.get("out") or [])
+            omitted.difference_update(words.get("back") or [])
+        if c["id"] in rejects:
+            gone.update(_cut_sids(c))
+        if "sid" in d:
+            gone.add(d["sid"])
+        if "edges" in d:
+            effect = edge_effect(pack, c, d["edges"])
+            if not effect["why"]:
+                if effect["back"]:
+                    return False
+                gone.update(effect["gone"])
+    for c in body:
+        if c["id"] in rejects:
+            continue
+        if c.get("sids"):
+            left = _cut_sids(c) - gone
+            if (
+                omitted
+                and c.get("words")
+                and all(w.get("out") or w["ref"] in omitted or w.get("sid") in gone for w in c["words"])
+            ):
+                continue
+            if left:
+                return False
+        elif cut_spans.minus([(c["src0"], c["src1"])], cut_spans.seconds(edits, "cut_spans", c.get("rush", "main"))):
+            return False
+    return True
+
+
 def _upsert(items: list[dict], match: dict, update: dict, drop: tuple[str, ...] = ()) -> list[dict]:
     """``items`` with the one item whose ``match`` fields equal ``match`` updated (or appended), sorted canonically."""
     out, hit = [], False
@@ -390,9 +443,20 @@ def _map(sec: str, e: dict, entry: dict, ed: dict, pack: dict, graphics_anchors:
     if sec == "cuts" and e.get("cold_open"):
         return [], COPY
     if sec == "cuts":
-        sids = {int(s) for s in e.get("sids") or []}
-        if not sids:
+        if not e.get("sids"):
+            if any(
+                c["id"] != e["id"]
+                and c.get("rush") == e.get("rush")
+                and not c.get("sids")
+                and c["src0"] < e["src1"]
+                and e["src0"] < c["src1"]
+                for c in pack["cuts"]
+            ):
+                return [], "This footage plays more than once. Keep it or change the cut first."
             return cut_spans.edit(ed, "cut_spans", str(e.get("rush", "main")), float(e["src0"]), float(e["src1"])), None
+        sids = _cut_sids(e)
+        if not sids:
+            return [], "Could not tell which sentences play here. Refresh the review."
         return _leave_out(ed, sids), None
     if sec == "removed" and e.get("sid") is None:  # a stretch without words: it leaves cut_spans
         return cut_spans.edit(ed, "keep_spans", str(e.get("rush", "main")), float(e["src0"]), float(e["src1"])), None
@@ -599,7 +663,7 @@ NO_MOVE = (
     "the edge passes the middle of no sentence and brings in no wait: speech goes by whole sentences, so it stays where it is"
 )
 STILL = "the piece is as long as before"
-ALL_GONE = "the drag leaves out every sentence of the piece: reject the piece instead"
+ALL_GONE = "the drag leaves out every sentence of the piece. Select individual words to remove less."
 
 
 def edge_effect(pack: dict, e: dict, edges: dict) -> dict:
@@ -1041,6 +1105,14 @@ def apply(
                 ),
             )
     ed = copy.deepcopy(edits or {})
+    pending = {
+        d["id"]: d
+        for d in decisions
+        if d["id"].startswith(("cut:", "removed:"))
+        and entry_fp(d) not in done
+        and (force or "rev" not in d or d["rev"] == index[d["id"]][1]["rev"])
+    }
+    empty = bool(pending) and _empty_rejection(pack, pending, ed)
     ga = graphics_anchors or {}
     applied, approved, already, conflicts, unmapped, warnings, changes = [], [], [], [], [], [], []
     by, settings = by or {}, []
@@ -1087,7 +1159,9 @@ def apply(
             approved.append({**rec, "changes": []})
             continue
         before = copy.deepcopy(ed) if scoped else None
-        if sec == "cuts" and entry["action"] == "change":
+        if empty and sec == "cuts" and entry["action"] == "reject" and not e.get("cold_open"):
+            ch, why = [], "This would leave the edit empty. Keep at least one piece."
+        elif sec == "cuts" and entry["action"] == "change":
             ch, why, warn = _edges(e, entry, ed, pack) if "edges" in entry else ([], None, [])
             warnings += [f"{i}: {w}" for w in warn]
             if "words" in entry:

@@ -1,0 +1,1 @@
+Reframed Shorts now warn when a credit or other overlay extends past its safe edges, covers the face, enters the caption band or causes an unintended overlap. The report uses the Short's own positions. The video is unchanged.

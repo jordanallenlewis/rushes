@@ -17,7 +17,7 @@
   import MusicTrack from './MusicTrack.svelte';
   import WordRow from './WordRow.svelte';
 
-  let { s, d, pack = null, a = null, fps = 30, open = 0, onvote, onhear }: { s: Session; d: Decision | null; pack?: ReviewPack | null; onhear?: (t: number) => void; a?: Decided | null; fps?: number; open?: number; onvote: (d: Decision, action: 'approve' | 'reject') => void } = $props();
+  let { s, d, pack = null, a = null, open = 0, onvote, onhear }: { s: Session; d: Decision | null; pack?: ReviewPack | null; onhear?: (t: number) => void; a?: Decided | null; open?: number; onvote: (d: Decision, action: 'approve' | 'reject') => void } = $props();
 
   const caption = $derived(d?.kind === 'caption' ? pack?.captions.find((c) => c.id === d.id) ?? null : null);
   const worded = $derived(d?.kind === 'cut' && !!pack?.cuts.find((c) => c.id === d.id && !c.cold_open && c.words?.length));
@@ -30,18 +30,6 @@
     asking = true;
     await proposeDirection(s, `Use ${label} instead`, d.t0 + 0.001, d.id);
     asking = false;
-  }
-  function nudge(c: Decision, frames: number) {
-    const dt = frames / (fps || 30);
-    s.edit((fb, changes) => {
-      const id = `${c.id} time`; // beside new words, which are a change of their own
-      const prev = changes.find((x) => x.id === id);
-      const shift = ((prev?.value as { shift?: number } | undefined)?.shift ?? 0) + dt;
-      return {
-        fb,
-        changes: [...changes.filter((x) => x.id !== id), { id, rev: c.rev, value: { shift: Math.round(shift * 1000) / 1000 }, t: c.t0, stage: 'captions', label: `move caption ${shift >= 0 ? '+' : ''}${shift.toFixed(2)} s` }],
-      };
-    });
   }
 </script>
 
@@ -94,10 +82,7 @@
     {/if}
 
     {#if d.kind === 'caption'}
-      <div class="nudge">
-        <span class="label">Timing</span>
-        <div><button class="btn sm" onclick={() => nudge(d, -1)} aria-label="Caption one frame earlier">&minus;1 frame</button><button class="btn sm" onclick={() => nudge(d, 1)} aria-label="Caption one frame later">+1 frame</button></div>
-      </div>
+      <p class="muted">Review can’t change caption timing. Choose “Add note” to flag an early or late caption.</p>
     {/if}
 
     <details>
@@ -141,7 +126,6 @@
   .pair .btn[aria-pressed='true'] { background: transparent; box-shadow: inset 0 0 0 1px var(--c-text); color: var(--c-text); }
   /* one of the two is chosen: the other steps back, and stays one press away */
   .pair:has([aria-pressed='true']) .btn[aria-pressed='false'] { background: transparent; color: var(--c-muted); }
-  .nudge div { display: flex; gap: var(--s-4); }
   details { margin-top: auto; padding-top: var(--s-4); border-top: 1px solid var(--c-line); }
   summary { color: var(--c-muted); font-size: var(--fs-sm); }
   dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s-2) var(--s-5); margin-top: var(--s-4); font-size: var(--fs-sm); }

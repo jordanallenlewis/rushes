@@ -27,6 +27,7 @@ from . import _F64, _I64, NONE, _done, _lock, _view, differences, library, mode,
 
 if TYPE_CHECKING:
     from ..direct.select import Section, Selection
+    from ..examples_check import Word
     from ..layout import Unit
     from ..stages.captions import Reading
     from ..timeline import Piece
@@ -50,6 +51,20 @@ def _listed(*inputs: object) -> bool:
 def _floats(values: Sequence[object]) -> np.ndarray | None:
     """The numbers as one array, or None when one is no plain float: Python would answer with its type."""
     return np.array(values, np.float64) if all(type(v) is float for v in values) else None
+
+
+def example_words(a: list[Word], b: list[Word]) -> tuple[int, int, int, int, int, float] | None:
+    """Both word lists to token counts, ordered matches, timing coverage and largest shift."""
+    if library() is None:
+        return None
+    try:
+        ask = json.dumps([a, b], ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if (got := text("example_words", ask)) is None:
+        return None
+    n, m, matched, timed, missing, drift = json.loads(got)
+    return n, m, matched, timed, missing, float(drift)
 
 
 def frame_pieces(spans: Sequence[tuple[float, float]], fps: float) -> tuple[list[float], list[int]] | None:
@@ -412,6 +427,22 @@ def _caption_vocabulary() -> list[str]:
         en.PHRASE_OPENERS,
     )
     return [" ".join(sorted(g)) for g in groups]
+
+
+def emphasis_quantities(tokens: list[tuple[str, bool]]) -> list[list[int]] | None:
+    """All the number spans, including separate signs and units, in one transcript."""
+    from ..stages import captions as c
+
+    if library() is None:
+        return None
+    try:
+        groups = (c.NUMBER_WORDS, c._PREFIXES, c._UNITS, c._SCALES, c._NUMBER_JOINERS, c._MULTIPLES)
+        vocabulary = [" ".join(sorted(g)) for g in groups]
+        ask = json.dumps([vocabulary, tokens], ensure_ascii=False).encode()
+    except (TypeError, ValueError):
+        return None
+    got = text("emphasis_quantities", ask)
+    return None if got is None else json.loads(got)
 
 
 def caption_chunks(

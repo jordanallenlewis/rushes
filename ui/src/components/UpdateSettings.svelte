@@ -15,7 +15,7 @@
   const v = $derived(updates.here);
   const far = $derived(s.progress ? howFar(s.progress) : null);
   const icon = $derived(s.tone === 'ok' ? 'check' : s.tone === 'bad' ? 'warn' : s.tone === 'news' ? 'download' : null);
-  const checking = $derived(updates.checking || updates.checkingCatalogue || updates.told?.phase === 'checking');
+  const checking = $derived(updates.checking || updates.told?.phase === 'checking');
   function act(id: UpdateAct) {
     if (id === 'check') void updates.check(); else updates[id]();
   }
@@ -51,10 +51,11 @@
         <div class="set-what">
           <span id="st-auto">Look for updates automatically</span>
           <small id="st-auto-what">
-            {updates.byApp ? 'The app checks every six hours. Plugins and local models are checked once a day.' : 'Rushes checks once a day while open. You choose what to install.'}
+            Rushes checks when you open it and {updates.byApp ? 'every six hours' : 'daily'} while open.
+            Turn this off to stop all automatic checks, including daily checks for plugins and models.
           </small>
           {#if updates.connection.offline}<small>You’re offline. Checks will wait until you reconnect.</small>
-          {:else if updates.connection.metered}<small>Automatic checks wait on a metered connection. You can still check now.</small>{/if}
+          {:else if updates.connection.metered}<small>On a metered connection, only the version check runs automatically.</small>{/if}
         </div>
         <button class="switch" role="switch" aria-labelledby="st-auto" aria-describedby="st-auto-what" aria-checked={updates.auto} onclick={() => updates.setAuto(!updates.auto)}></button>
       </div>

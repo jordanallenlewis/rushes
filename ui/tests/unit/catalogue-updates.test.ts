@@ -47,6 +47,8 @@ describe('one signed list per day in the open studio', () => {
   let stop: () => void;
   beforeEach(() => {
     vi.useFakeTimers();
+    app.caps.updates = true;
+    app.updateChecksReady = true;
     vi.spyOn(app.client, 'engine').mockResolvedValue(here);
     vi.spyOn(app.client, 'checkUpdates').mockResolvedValue(here);
     vi.spyOn(app.client, 'catalogue').mockResolvedValue(saved);
@@ -55,11 +57,65 @@ describe('one signed list per day in the open studio', () => {
   });
   afterEach(() => {
     stop?.();
+    app.updateChecksReady = false;
+    delete app.caps.updates;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
     notices.list = [];
     shell.doing = null;
+  });
+  it.each([true, false])('waits for Setup to save the choice (%s) before either request', async (on) => {
+    app.updateChecksReady = false;
+    const setup = { owner: true, done: false, first: true };
+    app.setupUpdates(setup);
+    const u = studio();
+    stop = u.start();
+    await vi.advanceTimersByTimeAsync(3600_000);
+    expect(app.client.checkUpdates).not.toHaveBeenCalled();
+    expect(app.client.checkCatalogue).not.toHaveBeenCalled();
+    vi.spyOn(app.client, 'autoUpdates').mockResolvedValue({ ...here, auto: on });
+    if (!on) await u.setAuto(false);
+    app.setupUpdates({ ...setup, first: false, dismissed: true });
+    expect(app.updateChecksReady).toBe(false);
+    app.setupUpdates({ ...setup, choices: { privacy: { state: 'saved', revision: 1, source: 'person' } } });
+    u.opened();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.client.checkUpdates).toHaveBeenCalledTimes(on ? 1 : 0);
+    expect(app.client.checkCatalogue).toHaveBeenCalledTimes(on ? 1 : 0);
+  });
+  it('keeps hosted studios offline even with local version data', async () => {
+    app.caps.updates = false;
+    app.updateChecksReady = false;
+    app.setupUpdates({ owner: true, done: true });
+    stop = studio().start();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(app.client.checkUpdates).not.toHaveBeenCalled();
+    expect(app.client.checkCatalogue).not.toHaveBeenCalled();
+  });
+  it('reconnecting an open studio does not start another opening check', async () => {
+    stop = studio().start();
+    await vi.advanceTimersByTimeAsync(3600_000);
+    vi.stubGlobal('navigator', { onLine: false });
+    window.dispatchEvent(new Event('offline'));
+    vi.stubGlobal('navigator', { onLine: true });
+    window.dispatchEvent(new Event('online'));
+    expect(app.client.checkUpdates).toHaveBeenCalledTimes(1);
+  });
+  it('shows the command on landing and keeps a failed opening quiet', async () => {
+    const u = studio();
+    vi.mocked(app.client.checkUpdates).mockResolvedValueOnce({ ...here, why: 'Offline' });
+    stop = u.start();
+    await vi.advanceTimersByTimeAsync(0);
+    u.tell();
+    expect(notices.cards).toEqual([]);
+    stop();
+    vi.mocked(app.client.checkUpdates).mockResolvedValueOnce({ ...here, newest: '9.0.0', newer: true, command: 'pip install -U rushes' });
+    stop = u.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.client.checkUpdates).toHaveBeenLastCalledWith(true, true);
+    u.tell();
+    expect(notices.cards).toMatchObject([{ title: 'Rushes 9.0.0 is out', text: 'pip install -U rushes' }]);
   });
   it('checks once at start and once a day while open, including after a failed attempt', async () => {
     vi.mocked(app.client.checkCatalogue).mockRejectedValueOnce(new Error('no answer'));
@@ -70,8 +126,11 @@ describe('one signed list per day in the open studio', () => {
     expect(u.problem).toContain('did not finish');
     expect(u.catalogue).toEqual(saved);
     await vi.advanceTimersByTimeAsync(day - 1);
+    expect(app.client.checkUpdates).toHaveBeenCalledTimes(1);
     expect(app.client.checkCatalogue).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
+    expect(app.client.checkUpdates).toHaveBeenCalledTimes(2);
+    expect(app.client.checkUpdates).toHaveBeenLastCalledWith(true, false);
     expect(app.client.checkCatalogue).toHaveBeenCalledTimes(2);
     expect(u.problem).toBe('');
     stop();
@@ -106,7 +165,7 @@ describe('one signed list per day in the open studio', () => {
     stop = u.start();
     await vi.advanceTimersByTimeAsync(0);
     expect(app.client.checkCatalogue).not.toHaveBeenCalled();
-    expect(app.client.checkUpdates).not.toHaveBeenCalled();
+    expect(app.client.checkUpdates).toHaveBeenCalledTimes(network.onLine ? 1 : 0);
     expect(u.catalogue).toEqual(saved);
     vi.stubGlobal('navigator', { onLine: true });
     window.dispatchEvent(new Event('online'));
@@ -136,6 +195,24 @@ describe('one signed list per day in the open studio', () => {
     u.hear({ ...state, auto: true });
     expect(app.client.checkCatalogue).toHaveBeenCalledTimes(1);
     expect(app.client.checkUpdates).not.toHaveBeenCalled();
+  });
+  it('checks on returning from the tray in a package-managed app and honours the menu', async () => {
+    vi.stubGlobal('__RUSHES_UPDATES__', 'test');
+    const u = studio();
+    stop = u.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const state = { phase: 'cannot', auto: true } as Told;
+    u.hear(state);
+    expect(app.client.checkUpdates).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event('rushes-reopened'));
+    expect(app.client.checkUpdates).toHaveBeenCalledTimes(2);
+    expect(app.client.checkUpdates).toHaveBeenLastCalledWith(true, true);
+    vi.spyOn(app.client, 'autoUpdates').mockResolvedValue({ ...here, auto: false });
+    u.hear({ ...state, auto: false });
+    window.dispatchEvent(new Event('rushes-reopened'));
+    expect(app.client.checkUpdates).toHaveBeenCalledTimes(2);
+    window.dispatchEvent(new Event('rushes-check'));
+    expect(app.client.checkUpdates).toHaveBeenCalledTimes(3);
   });
   it('keeps a packaged desktop opt-out until the menu switch changes', async () => {
     vi.stubGlobal('__RUSHES_UPDATES__', 'test');

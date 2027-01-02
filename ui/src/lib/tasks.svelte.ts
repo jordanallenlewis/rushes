@@ -42,7 +42,7 @@ function phaseText(r: Run, view: RunView | undefined, lastSecs: Record<string, n
   return `${phase ? `${phase} · ` : ''}${doing}${r.state === 'paused' && stage ? ' (paused)' : ''}`;
 }
 
-const ENDED: Record<string, string> = { done: 'Finished', failed: 'Stopped', waiting: 'Waiting for you', cancelled: 'Cancelled' };
+const ENDED: Record<string, string> = { done: 'Run · Finished', failed: 'Stopped', waiting: 'Waiting for you', cancelled: 'Cancelled' };
 
 /** The popover's rows: the runs that are going (oldest first, so a row keeps its place), then the day's finished ones. */
 export function taskRows(

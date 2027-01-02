@@ -236,6 +236,7 @@ export class Client {
       ai_services: caps.ai_services === true,
       setup: caps.setup === true,
       first_setup: caps.first_setup === true,
+      updates: caps.updates === true,
       ...(caps.scan_ocr === true ? { scan_ocr: true } : {}),
       ...(caps.scan_gitleaks === true ? { scan_gitleaks: true } : {}),
       telemetry: caps.telemetry === true,
@@ -272,8 +273,9 @@ export class Client {
   /** Which version runs and what was last heard about newer ones. Asks nobody. */
   going(): Promise<Going> { return this.get<Going>('api/going'); }
   engine(): Promise<VersionState> { return this.get<VersionState>('api/updates'); }
-  /** Ask GitHub now; `auto`: only when that is switched on and a day has passed. */
-  checkUpdates(auto = false): Promise<VersionState> { return this.post<VersionState>('api/updates/check', auto ? { auto } : {}); }
+  checkUpdates(auto = false, opening = false): Promise<VersionState> {
+    return this.post<VersionState>('api/updates/check', auto ? (opening ? { auto, opening } : { auto }) : {});
+  }
   autoUpdates(auto: boolean): Promise<VersionState> { return this.post<VersionState>('api/updates', { auto }); }
   catalogue(): Promise<Catalogue> { return this.get('api/updates/catalogue'); }
   checkCatalogue(auto: boolean, network: { offline: boolean; metered: boolean }): Promise<Catalogue> {
@@ -376,8 +378,13 @@ export class Client {
   signoff(take: string, profile: string): Promise<SignoffStatus> {
     return this.get<SignoffStatus>(`api/takes/${enc(take)}/signoff`, { profile });
   }
-  sign(take: string, profile: string, group: SignoffGroupName, note = ''): Promise<SignoffStatus> {
-    return this.post<SignoffStatus>(`api/takes/${enc(take)}/signoff/${group}`, { profile, note });
+  async sign(take: string, profile: string, group: SignoffGroupName, note = ''): Promise<SignoffStatus> {
+    const status = await this.post<SignoffStatus>(`api/takes/${enc(take)}/signoff/${group}`, { profile, note });
+    if (!Array.isArray(status?.groups) || status.groups.find(g => g?.group === group)?.state !== 'signed'
+      || (status.signed != null && status.signed !== group)) {
+      throw new Error(`Rushes did not confirm the ${group} sign-off. Check it and try again.`);
+    }
+    return status;
   }
   qa(take: string, profile: string): Promise<Record<string, unknown>> {
     return this.get(`api/takes/${enc(take)}/qa`, { profile });

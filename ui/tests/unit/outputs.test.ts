@@ -150,6 +150,56 @@ it('names the folder of an output without the folders of the person around it', 
   expect(folderName(null, 'out/master.mp4')).toBe('out');
 });
 
+describe('the checks on the master', () => {
+  const open = () => {
+    vi.spyOn(app.client, 'get').mockResolvedValue({ files: [RUN[1]], running: false });
+    render(OutputsView, { s: { take: 'demo', profile: 'talking-head' } as never, runs: { row: () => null } as never });
+  };
+
+  it.each([null, {}, { pass: true, gates: {} }, { gates: { sound: true } }, { pass: true, gates: { sound: 'yes' } }])('never assumes a pass for %j', async (report) => {
+    try {
+      vi.spyOn(app.client, 'qa').mockImplementation(async () => { if (!report) throw new Error('missing'); return report; });
+      open();
+      expect(await screen.findByText('Checks needed')).toBeVisible();
+      expect(screen.queryByText(/checks passed/)).toBeNull();
+    } finally { cleanup(); vi.restoreAllMocks(); }
+  });
+
+  it('lists warnings separately from failed checks', async () => {
+    try {
+      vi.spyOn(app.client, 'qa').mockResolvedValue({ pass: false, gates: { sync: true, sound: false, picture: false }, failed: ['sound'], warned: ['picture'] });
+      open();
+      expect(await screen.findByText('1 of 3 checks passed · 1 warning')).toBeVisible();
+      expect(document.querySelectorAll('li.failed')).toHaveLength(1);
+      expect(document.querySelector('li.failed')).toHaveTextContent('sound');
+      expect(screen.getByText('picture').closest('li')).toHaveTextContent('warning');
+    } finally { cleanup(); vi.restoreAllMocks(); }
+  });
+
+  it('ignores a late pass from the previous video', async () => {
+    const { Session } = await import('../../src/lib/session.svelte');
+    const s = new Session('demo', 'talking-head');
+    let finish!: (report: Record<string, unknown>) => void;
+    const old = new Promise<Record<string, unknown>>(resolve => { finish = resolve; });
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(app.client, 'get').mockResolvedValue({ files: [RUN[1]], running: false });
+      const qa = vi.spyOn(app.client, 'qa').mockReturnValueOnce(old).mockRejectedValue(new Error('missing'));
+      render(OutputsView, { s, runs: { row: () => null } as never });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(qa).toHaveBeenCalledOnce();
+      expect(screen.queryByText('Checks needed')).toBeNull();
+      s.status = { schema: '', take: s.take, profile: s.profile, stages: { render: { status: 'done', key: 'new' } } };
+      await vi.advanceTimersByTimeAsync(0);
+      expect(qa).toHaveBeenCalledTimes(2);
+      finish({ pass: true, gates: { sound: true } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(screen.getByText('Checks needed')).toBeVisible();
+      expect(screen.queryByText(/checks passed/)).toBeNull();
+    } finally { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); }
+  });
+});
+
 it('explains why there is no thumbnail even when the gallery is missing', async () => {
   try {
     const files = [RUN[1], f('out/thumbnails.json', 150, 'json')];
@@ -222,10 +272,11 @@ it.each(['running', 'idle'])('the open player loads a new master when the previo
   vi.spyOn(app.client, 'runs').mockResolvedValueOnce(state === 'running' ? [{ ...run, state }] : []).mockResolvedValue([{ ...run, state: 'done' }]);
   vi.spyOn(app.client, 'status').mockResolvedValue({ ...s.status, stages: { render: { status: 'done', key: 'second' } } });
   vi.spyOn(app.client, 'get').mockResolvedValue({ files: [f('out/master.mp4', 1000, 'video')] });
-  vi.spyOn(app.client, 'qa').mockResolvedValue({} as never);
+  vi.spyOn(app.client, 'qa').mockResolvedValueOnce({ pass: true, gates: { sound: true } }).mockRejectedValue(new Error('missing'));
   try {
     render(OutputsView, { s, runs: { row: () => null } as never });
     const first = await screen.findByLabelText('Master', { selector: 'video' });
+    expect(await screen.findByText('1 of 1 checks passed')).toBeVisible();
     expect(first.getAttribute('src')).toContain('rev=first');
     s.status = { ...s.status };
     await s.refreshRun();
@@ -236,6 +287,8 @@ it.each(['running', 'idle'])('the open player loads a new master when the previo
     await tick();
     const next = screen.getByLabelText('Master', { selector: 'video' });
     expect(next.getAttribute('src')).toContain('rev=second');
+    expect(await screen.findByText('Checks needed')).toBeVisible();
+    expect(screen.queryByText(/checks passed/)).toBeNull();
     await s.refreshRun();
     expect(app.client.status).toHaveBeenCalledOnce();
   } finally { cleanup(); vi.restoreAllMocks(); }

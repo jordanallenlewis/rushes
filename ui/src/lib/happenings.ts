@@ -29,7 +29,7 @@ export function endedSince(before: Run[], now: Run[]): RunNews[] {
 export function runNotice(n: RunNews, name: string, open: (view: 'review' | 'run' | 'outputs' | 'storyboard') => void): NoticeInput {
   const base = { key: `run:${n.run.run_id}`, topic: 'runs' as const };
   const later = { label: 'Later', run: () => undefined };
-  if (n.kind === 'done') return { ...base, tone: 'ok', text: `${name} is finished.`, main: { label: 'Watch', run: () => open('outputs') } };
+  if (n.kind === 'done') return { ...base, tone: 'info', text: `The run for ${name} finished.`, main: { label: 'Open run', run: () => open('run') } };
   const { data, error } = n.run.envelope ?? {};
   if ((data as Partial<WaitsFor> | undefined)?.storyboard_missing && error) {
     return { ...base, weight: 'card', title: 'The edit differs from the storyboard', text: error.message, fix: error.fix, main: { label: 'Open run', run: () => open('run') }, later };

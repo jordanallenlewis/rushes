@@ -77,11 +77,18 @@ Picture conversion uses near-lossless H.264 and changes the sound to float PCM. 
 
 Rushes measures length from the first timestamp. The storyboard and the edit use FFmpeg to fill late starts and gaps in the voice. Small gaps can remain uncorrected. Each joined clip’s voice is padded or trimmed to fit its time in the join. Rushes stops if the sound would last more than twice as long as the picture. A recording shorter than half a second is too short to edit.
 
+For `ingest.clips`, copying requires the same stream order, time bases and start times for the picture and every sound track.
+Rushes checks each joined stream against the sum of the clip lengths, using the rounded lengths after conversion.
+It allows one frame for picture timing, two timestamp ticks for sound packet rounding and up to 1,024 samples
+of encoder padding for copied AAC. If a copy fails the check, Rushes converts the clips and checks again.
+It stops if the converted file still fails.
+
 ## Inputs and outputs
 
 - Input: the video and audio files in the take folder (the folder itself, not subfolders).
 - `work/ingest.json`: chosen files, duration, size, frame rate, codec, rotation, audio stream count, the voice track choice (`audio_track`), audio `offsets` (seconds, plus a `_confidence` value per measured file), picture-only `video_delays`, and `picture_end`: where each picture rush's video ends. When the take's sound runs on past that point (a last line spoken after the final video frame), ingest warns, and the render holds the last picture until the sound ends.
-- `work/voice.wav`: the master audio, 48 kHz mono.
+- `work/voice.wav`: the master audio, 48 kHz mono. Rushes uses RF64 for files too large for ordinary WAV.
+  When joining clips, it checks the saved sample count against the clip boundaries.
 - `work/clips/` holds working copies and joined recordings.
 - Helper files `work/cam_audio.wav` or `work/main_audio.wav` (8 kHz copies used for sync) when extra files exist.
 

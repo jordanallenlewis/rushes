@@ -1,0 +1,111 @@
+/// Compare the two complete word lists. Python supplies NFC lower case and output times in seconds.
+namespace rushes_kernels.examples
+
+struct Words { ids: Vec<u64> = [], times: Vec<Option<(f64, f64)>> = [] }
+
+fn read_list(mut r: rushes_kernels.words.Reader, mut ids: Map<str, u64>) -> Words fails { std.json.Bad } {
+    let words = Words {}
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let text = r.string()?
+        let time: Option<(f64, f64)> = .None
+        if r.p.next_elem_kind()? is .Some(.Null) {
+            r.p.read_null()?
+        } else {
+            r.p.enter_array()?
+            time = .Some((r.seconds()?, r.seconds()?))
+            r.end()?
+        }
+        r.end()?
+        for token in move rushes_kernels.words.tokens(text, true)? {
+            if words.ids.len() >= 200000 { fail rushes_kernels.words.bad() }
+            let id = ids.lookup(token) ?? ids.len()
+            ids.insert(token, id)
+            words.ids.push(id)
+            words.times.push(time)
+        }
+    }
+    words
+}
+
+@derive(Copy)
+struct Score { matched: u64 = 0, timed: u64 = 0, missing: u64 = 0, drift: f64 = 0.0 }
+
+/// Prefer complete timing evidence, then the least drift, only among equally long matches.
+fn best(a: Score, b: Score) -> Score {
+    if a.matched != b.matched { return if a.matched > b.matched { a } else { b } }
+    if a.timed != b.timed { return if a.timed > b.timed { a } else { b } }
+    if a.missing != b.missing { return if a.missing < b.missing { a } else { b } }
+    if a.drift < b.drift { a } else { b }
+}
+
+fn extend(previous: Score, x: Option<(f64, f64)>, y: Option<(f64, f64)>) -> Score {
+    let s = previous
+    s.matched += 1
+    let .Some(u) = x else { return s }
+    let .Some(v) = y else { s.missing += 1; return s }
+    s.timed += 1
+    s.drift = std.num.max(s.drift, std.f64.abs(u.0 - v.0))
+    s.drift = std.num.max(s.drift, std.f64.abs(u.1 - v.1))
+    s
+}
+
+/// Longest common subsequence. Only the previous row and the current diagonal are needed.
+fn compare(a: Words, b: Words) -> Score fails { std.json.Bad } {
+    let n = a.ids.len()
+    let m = b.ids.len()
+    let fixed = Score {}
+    if a.ids == b.ids {
+        for i in 0..n { fixed = extend(fixed, a.times[i], b.times[i]) }
+        return fixed
+    }
+    // Search only the changed part of an otherwise identical edit.
+    let lo: u64 = 0
+    while lo < n && lo < m && a.ids[lo] == b.ids[lo] && a.times[lo] == b.times[lo] {
+        fixed = extend(fixed, a.times[lo], b.times[lo])
+        lo += 1
+    }
+    while lo < n && lo < m && a.ids[n - 1] == b.ids[m - 1] && a.times[n - 1] == b.times[m - 1] {
+        n -= 1
+        m -= 1
+        fixed = extend(fixed, a.times[n], b.times[m])
+    }
+    if (n - lo) * (m - lo) > 500000000 { fail rushes_kernels.words.bad() }
+    let row = Vec.filled(m + 1, fixed)
+    for i in lo..n {
+        let diagonal = fixed
+        for j in lo..m {
+            let above = row[j + 1]
+            let s = best(above, row[j])
+            if a.ids[i] == b.ids[j] {
+                s = best(s, extend(diagonal, a.times[i], b.times[j]))
+            }
+            row[j + 1] = s
+            diagonal = above
+        }
+    }
+    row[m]
+}
+
+pub fn example_words(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad } {
+    if json.len() > 16777216 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let ids = Map.new<str, u64>()
+    let a = read_list(mut r, mut ids)?
+    let b = read_list(mut r, mut ids)?
+    r.end()?
+    if !r.p.at_end() { fail rushes_kernels.words.bad() }
+
+    let s = compare(a, b)?
+    let out = std.bytes.Bytes.with_capacity(80)
+    out.push_byte('[')
+    for v in [a.ids.len(), b.ids.len(), s.matched, s.timed, s.missing] {
+        out.push_u64(v)
+        out.push_byte(',')
+    }
+    rushes_kernels.text.number(mut out, s.drift)
+    out.push_byte(']')
+    out
+}

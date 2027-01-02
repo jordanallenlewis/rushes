@@ -179,6 +179,11 @@ toward progress. For example, a highlights edit can choose moments without trans
 later finds no face to retouch, the step drops out of the count and the explanation appears in the details.
 A partial re-run counts only the work in that run.
 
+**Run finished** means the steps you chose ended. A render on its own leaves the video unchecked.
+If you see **Checks needed**, open **Run** and choose **Run final check**. You can still watch the
+video in **Outputs**. Open the check results there to see which checks passed, which failed and
+which gave warnings. A warning alone does not stop the run.
+
 The conversation shows choices that affect the edit. Use a linked time to see the moment and **Change** to
 request a different edit. When the run finishes, play the finished video in place or go to **Review**.
 
@@ -186,6 +191,10 @@ A new project starts **guided**, at the level you chose last, or at the one [you
 **Hands-off** runs straight through. **Guided** waits for your approval of the storyboard, and after that stops only when
 the taste sets `review.signoff`. **Hands-on** stops after the cut, then waits for look and package approval before rendering.
 When you continue a run that stopped for [sign-off](sign-off.md), only **Hands-off** skips the remaining approvals.
+
+**Approve and build** waits for your edits to save. If Rushes refuses an edit, try the edit again or reload the
+page to review the last saved storyboard. If the storyboard changes while you approve it, check the new version
+and approve it again. The build starts only when the server confirms the approval or sign-off you just gave.
 
 In **Outputs**, only a thumbnail that passes its checks can be **Best**. Select **View picture** to inspect a
 rejected thumbnail, or **Make another** to run the thumbnail step again. When you export the master,
@@ -307,11 +316,21 @@ Undo restores the previous choice.
 
 The rows under the picture hold the cuts, camera, type, scenes, pictures and sound.
 
-- Click a part to select it and go to it. **Reject** (`R`) turns it off.
+- Click a part to select it and go to it. **Reject** (`R`) on a spoken piece removes the whole sentences you hear
+  in it. If a sentence extends past the piece, Review lists the affected pieces and asks before removing it.
+  Choose **Cancel** and select individual words to remove less. Keep at least one piece in the edit.
+  The timeline and **Live** preview show the proposed cut before **Apply**.
 - Drag a card or extra footage to another time, or drag its end to make it longer or shorter. It holds on to words, cuts
   and beats of the music. Hold `Alt` to place it freely.
 - **Edit cuts** moves the start and end of a piece.
 - The words of the selected piece or caption are in the pane on the right: click one to take it out or put it back.
+
+Before you apply a change, your last choice for that item counts. For example, **Reject** after a caption correction
+hides the caption. **Keep** drops the correction and keeps the original words. Editing the words again clears either
+vote. **Undo** brings back the previous choice.
+
+You can move a card and change its timing in either order. **Apply** counts the two settings as one change.
+Moving the card back leaves the timing in place. Likewise, moving a camera back to its original corner keeps its new size.
 
 A change shows at once. **Apply** puts it in the edit. While a run works you can go on changing: the run picks the change
 up and makes only what it touches again, or the studio says why it could not be applied. A new cut plays with the music
@@ -351,7 +370,7 @@ waveform and its length, and the later pieces move over. What you cut off is hat
 until you apply the change, drop it or undo it, also after a reload of the page. An edge stops at the piece next to it and at the ends of the recording,
 and the studio says so. A sentence split over two pieces counts by its part inside the piece you drag. A drag that
 passes no sentence's middle would change nothing, so the studio leaves the edge where it is and tells you; a drag that
-would leave out every sentence of the piece is refused too (reject the piece instead). In a video without speech there
+would leave out every sentence of the piece is refused too. Use **Reject** to check which pieces would go. In a video without speech there
 are no sentences, so an edge goes exactly where you drag it. Dragging a grip back to where it was drops the change.
 **Apply** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
 draft](feedback.md)) and runs the take again; the captions, sound, B-roll and graphics follow the new cut. What was
@@ -443,6 +462,9 @@ then falls just before the last sentence. Press **Apply** to hear it.
 Select the caption, change its text under **Caption** and press `Enter`. `Escape` puts back what was there. Only the
 caption changes, not the sound. An empty caption is refused; **Hide caption** takes it away instead. The video, the SRT
 and the VTT show the new words after **Apply**.
+
+Review can’t move a caption earlier or later. To flag a timing issue, pause at the caption and choose **Add note**
+or press `N`. On a phone, open **Picture tools** first. Write the note, choose **Add**, then **Save feedback**.
 
 ## Undo anything, in any order
 

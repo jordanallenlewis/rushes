@@ -120,8 +120,9 @@ If you read from a script and said lines more than once, put the script in the t
 rushes run my-take --taste talking-head --set retakes.script=script.txt --to cut
 ```
 
-The log lists the takes of each line and the one that was kept: the last complete one. Set `retakes.script_pick=best`
-for the cleanest one.
+Rushes prefers takes that match the numbers, dates and negation in your script. It keeps the last complete take
+among those matches. Set `retakes.script_pick=best` for the cleanest one. The log lists each choice and why it won.
+You can [choose another take](../stages/retakes.md#the-best-take-of-each-scripted-line) in `edits.json`.
 
 ## Take a change back
 

@@ -4,9 +4,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { changed, clock, fadeAt, framingAt, liveBoard, moveAt, notShown, pictureIn, soundOf, type LiveAnswer, type LiveFraming, type LiveMove, type LivePlan, type LiveUrls, type Waiting } from '../../src/lib/livePlan';
 import { frameMs, measure, mountLetters, onFrame, type Letters } from '../../src/lib/letters';
 import { LiveEdit, notApplied, stepOf } from '../../src/lib/live.svelte';
+import { rejection } from '../../src/lib/cutRejection';
+import { projectWords } from '../../src/lib/wordProjection';
 import { dragged, holds, placeNow, snapTo, trackOf } from '../../src/lib/tracks';
-import type { Change } from '../../src/lib/changes';
+import { applies, type Change } from '../../src/lib/changes';
+import { decisions, openRejects, vote } from '../../src/lib/reviewModel';
+import { Session } from '../../src/lib/session.svelte';
 import type { ReviewPack } from '../../src/lib/types';
+import { withText } from '../../src/lib/words';
 
 // The planned edit as it plays before it is rendered (#1050).
 const shared = JSON.parse(readFileSync(join(process.cwd(), '../tests/fixtures/live_moves.json'), 'utf8'));
@@ -103,7 +108,132 @@ describe('the camera in the corner', () => {
   });
 });
 
+it.each([
+  'change reject keep', 'change keep reject', 'reject change keep',
+  'reject keep change', 'keep change reject', 'keep reject change',
+])('counts, previews and saves the last caption choice after %s', (order) => {
+  const cue = { ...pack.captions[0], id: 'caption:abcdef12' };
+  const review = { ...pack, chapters: [], captions: [cue, pack.captions[1]] };
+  const list = decisions(review);
+  const s = new Session('take', order);
+  function check(choice: string) {
+    const action = choice === 'keep' ? 'approve' : choice;
+    const pending = s.changes.filter(applies).length + openRejects(s.fb, list);
+    const events = changed(plan, review, s.changes, s.fb.votes).captions!.events;
+    const lines = events.map(e => e.spans.map(span => span.text).join('').trim());
+    expect(pending).toBe(choice === 'keep' ? 0 : 1);
+    expect(lines).toEqual(choice === 'reject' ? ['three'] : [choice === 'change' ? 'Welcome' : cue.text, 'three']);
+    expect(s.fb.votes[cue.id]?.action).toBe(choice === 'change' ? undefined : action);
+    expect(s.feedbackFile().decisions).toEqual([{
+      id: cue.id, rev: cue.rev, action, ...(choice === 'change' ? { text: 'Welcome', note: 'Caption “Welcome”' } : {}),
+    }]);
+  }
+  const steps = order.split(' ');
+  for (const choice of steps) {
+    s.edit((fb, changes) => choice === 'change'
+      ? { fb, changes: withText(changes, cue, 'Welcome') }
+      : { fb: vote(fb, cue, choice === 'keep' ? 'approve' : 'reject'), changes });
+    check(choice);
+  }
+  s.undo();
+  check(steps[1]);
+  s.redo();
+  check(steps[2]);
+});
+
 describe('a change on the planned edit', () => {
+  const split = { sid: 1, src0: 11, src1: 21.8 };
+  const interview = { ...pack, cuts: [
+    { ...pack.cuts[0], n: 1, sids: [0] },
+    { ...pack.cuts[1], n: 2, sids: [2, 1], sentences: [{ sid: 2, src0: 10, src1: 11 }, split] },
+    { ...pack.cuts[2], n: 3, sids: [1], sentences: [split] },
+  ] };
+
+  it('previews a whole sentence across pieces and leaves the preceding sentence in the mixed piece', () => {
+    for (const now of [changed(plan, interview, [], no('cut:c')), changed(plan, interview, [{ id: 'cut:c', label: '', action: 'reject' }], {})]) {
+      expect(now.pieces.map((p) => [p.src0, p.src1])).toEqual([[0, 2], [10, 11]]);
+      expect(now.frames).toBe(90);
+      expect(now.layers).toEqual([]);
+    }
+  });
+
+  it('never shows the original plan as the result of removing every sentence', () => {
+    const now = changed(plan, interview, [], no('cut:a', 'cut:b'));
+    expect(now.frames).toBe(0);
+    expect(now.pieces).toEqual([]);
+  });
+
+  it('shows the same words and duration in the timeline before Live is ready', () => {
+    const votes = no('cut:c');
+    const scope = rejection(interview, [], votes);
+    expect(scope.warning).toContain('the whole sentence from pieces 2, 3');
+    const now = changed(plan, interview, [], votes);
+    for (const live of [null, plan]) {
+      const projected = projectWords(live, live && now, [], interview, null, null, [], scope)!;
+      expect(projected.duration).toBe(3);
+      expect(projected.pieces.map(p => p.sids)).toEqual([[0], [2]]);
+    }
+  });
+
+  it('leaves only the surviving words in a caption across the join', () => {
+    const words = [
+      { ref: 'first', text: 'One.', src0: 10.5, src1: 11, sid: 2 },
+      { ref: 'next', text: 'Two', src0: 11, src1: 11.5, sid: 1 },
+    ];
+    const cuts = interview.cuts.map(c => c.n === 2 ? { ...c, words } : c);
+    const caption = { ...pack.captions[0], t0: 2.5, t1: 3.5, text: 'One. Two' };
+    const captions = { ...letters, events: [said(caption.text, caption.t0, caption.t1)] };
+    const now = changed({ ...plan, captions }, { ...interview, cuts, captions: [caption] }, [], no('cut:c'));
+    expect(now.captions!.events[0].spans.map(s => s.text).join('')).toBe('One.');
+  });
+
+  it('does not put a removed word back on the timeline when the join rounds up a fraction of a frame', () => {
+    const cuts = interview.cuts.map(c => ({ ...c, sentences: c.sentences?.map(s => s.sid === 1 ? { ...s, src0: 10.99 } : s) }));
+    const review = { ...interview, cuts };
+    const scope = rejection(review, [], no('cut:c'));
+    const projected = projectWords(null, null, [], review, null, {
+      schema: 'words', words: [[2.7, 2.98, 'stay'], [2.99, 3.1, 'gone']],
+    }, [], scope)!;
+    expect(projected.words?.words.map(w => w[2])).toEqual(['stay']);
+  });
+
+  it('counts a restoration, ignores stale votes and cannot keep only a copied opening', () => {
+    const votes = no('cut:a', 'cut:b');
+    const copy = { ...interview.cuts[0], cold_open: true };
+    expect(rejection({ ...interview, cuts: [copy, ...interview.cuts.slice(1)] }, [], no('cut:b')).problem).toContain('empty');
+    expect(rejection(interview, [change('cut:a', { sid: 0 })], no('cut:b')).problem).toContain('empty');
+    const drag = change('cut:b', { edges: { src0: 11 } });
+    expect(rejection(interview, [drag], no('cut:a', 'cut:c')).problem).toContain('empty');
+    expect(rejection(interview, [], { ...votes, 'cut:b': { action: 'reject', rev: 'old' } }).problem).toBeUndefined();
+    const restore = { ...votes, ...no('removed:x') };
+    const scope = rejection(interview, [], restore);
+    expect(scope.problem).toBeUndefined();
+    expect(changed(plan, interview, [], restore).frames).toBe(30);
+    expect(projectWords(null, null, [], interview, null, null, [], scope)?.duration).toBe(1);
+  });
+
+  it('refuses an unclear sentence list and repeated silent footage', () => {
+    const mixed = { ...interview.cuts[1], sentences: undefined };
+    expect(rejection({ ...pack, cuts: [mixed, interview.cuts[0]] }, [], no('cut:b')).problem).toContain('Refresh');
+    // A review made by an older version has neither sentence times nor sentence ids on its words.
+    const older = interview.cuts.map(({ sentences: _s, ...c }, i) => ({ ...c, sids: [i], words: c.words?.map(({ sid: _w, ...w }) => w) }));
+    const first = rejection({ ...interview, cuts: older }, [], no(older[0].id));
+    expect([first.problem, first.warning, [...first.cuts]]).toEqual([undefined, undefined, [[older[0].id, []]]]);
+    expect(first.refs).toEqual(older[0].words?.map(w => w.ref) ?? []);
+    const shared = older.map(c => ({ ...c, sids: [0] }));
+    expect(rejection({ ...interview, cuts: [...shared.slice(0, 2), { ...older[2], sids: [1] }] }, [], no(shared[0].id)).warning).toContain('pieces 1, 2');
+    const silent = { ...mixed, sids: [] };
+    const twice = { ...pack, cuts: [silent, { ...silent, id: 'cut:d' }, interview.cuts[0]] };
+    expect(rejection(twice, [], no('cut:b')).problem).toContain('more than once');
+  });
+
+  it('protects the last piece when all its words would go too', () => {
+    const word = { ref: 'last', text: 'last', src0: 0.1, src1: 1.8, sid: 0 };
+    const cuts = interview.cuts.map(c => c.n === 1 ? { ...c, words: [word] } : c);
+    const last = change('cut:a', { words: { out: ['last'] } });
+    expect(rejection({ ...interview, cuts }, [last], no('cut:b')).problem).toContain('empty');
+  });
+
   it('is the same plan when nothing changed, so nothing is drawn again', () => expect(changed(plan, pack, [], {})).toEqual({ ...plan }));
 
   it('takes a piece out, with its camera, and closes over it', () => {
@@ -141,6 +271,18 @@ describe('a change on the planned edit', () => {
     const right = changed(plan, pack, [change('graphic:l3', { place: 'bottom-right' })], {}).layers[0].box;
     expect(right[0]).toBeGreaterThan(0.6);
     expect(changed(plan, pack, [], no('graphic:l3')).layers).toEqual([]);
+  });
+
+  it('keeps the camera in its original corner when just its size change remains', () => {
+    const id = 'overlay:camoverlay:abcdef12';
+    const box: [number, number, number, number] = [0.775, 0.775, 0.2, 0.2];
+    const layer = { ...plan.layers[0], owner: 'camoverlay', box };
+    const review = { ...pack, graphics: [], overlays: [{ ...layer, id }] } as unknown as ReviewPack;
+    const sized = changed({ ...plan, layers: [layer] }, review, [change(id, { params: { size: 0.3 } })], {});
+    const [x, y, w, h] = sized.layers[0].box;
+    expect(w).toBe(0.3);
+    expect(x + w).toBeCloseTo(0.975);
+    expect(y + h).toBeCloseTo(0.975);
   });
 
   it('writes a caption again, takes one off and moves the line they stand on', () => {

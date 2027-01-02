@@ -51,6 +51,56 @@ def same(got, want):
     assert repr(got) == repr(want)  # the bits of every number, the sign of a zero, int or float
 
 
+@built
+def test_example_words_are_pythons(monkeypatch):
+    from rushes.examples_check import _example_words_python, _word_values
+
+    monkeypatch.setenv("RUSHES_NATIVE", "only")
+    rng = random.Random(25)
+    vocab = ["one", "one-two", "東京", "大阪", "a", "\u0430", "दिन", "दीन", "Café", "cafe\u0301", "it's", "..."]
+
+    def rows():
+        return _word_values(
+            [
+                [i / 3, (i + 1) / 3, w] if rng.randrange(4) else {"text": w}
+                for i, w in enumerate(rng.choices(vocab, k=rng.randrange(30)))
+            ]
+        )
+
+    for _ in range(100):
+        a, b = rows(), rows()
+        same(exact.example_words(a, b), _example_words_python(a, b))
+    repeated = _word_values([[i / 30, (i + 1) / 30, "echo"] for i in range(250)])
+    for b in ([], repeated, repeated[::-1], repeated[1:]):
+        same(exact.example_words(repeated, b), _example_words_python(repeated, b))
+
+
+@built
+def test_example_words_switch(monkeypatch, tmp_path):
+    from rushes import examples_check
+
+    expected, run = tmp_path / "expected", tmp_path / "run"
+    expected.mkdir()
+    run.mkdir()
+    (expected / "words_out.json").write_text(json.dumps([[0, 1, "a"], [1, 2, "東京"], [2, 3, "b"]]))
+    (run / "words_out.json").write_text(json.dumps([[1, 2, "東京"], [0, 1, "a"], [2, 3.1, "b"]]))
+    calls = []
+
+    def record(name, data):
+        calls.append(name)
+        return native.text(name, data)
+
+    monkeypatch.setattr(exact, "text", record)
+    results = []
+    for mode in ("off", "shadow", "only", "auto"):
+        monkeypatch.setenv("RUSHES_NATIVE", mode)
+        if mode in ("only", "auto"):
+            monkeypatch.setattr(examples_check, "_example_words_python", lambda *_: pytest.fail("fell back"))
+        results.append(examples_check.compare(expected, run))
+    assert all(result == results[0] for result in results)
+    assert calls == ["example_words"] * 3 and native.differences["example_words"] == 0.0
+
+
 seconds = st.one_of(
     st.floats(0, 4000, allow_nan=False),
     st.integers(0, 4_000_000).map(lambda n: n / 1000),
@@ -1524,11 +1574,13 @@ def test_trim_document_bounds_and_retry(monkeypatch):
     assert exact.trim_candidates(iter(words)) is None
 
 
-@pytest.mark.parametrize("name", ["trim_candidates", "caption_chunks"])
+@pytest.mark.parametrize("name", ["trim_candidates", "caption_chunks", "emphasis_quantities"])
 def test_speech_library_failures(monkeypatch, name):
     from types import SimpleNamespace
 
     def call():
+        if name == "emphasis_quantities":
+            return exact.emphasis_quantities([("−10%", True)])
         if name == "caption_chunks":
             return exact.caption_chunks([[0, 1, "um"]])
         return exact.trim_candidates(_take(["um"]))
@@ -1558,6 +1610,37 @@ def _compare_captions(words, width, lines, rules, cuts=(), runtime=None, starts=
     assert all(x is y for x, y in zip(itertools.chain.from_iterable(got), words, strict=True))
     same([c.split_lines(g, width, lines) for g in got], [c.split_lines(g, width, lines) for g in want])
     same(c.cue_frames(got, rules, runtime), c.cue_frames(want, rules, runtime))
+
+
+@built
+def test_emphasis_quantities(monkeypatch):
+    from rushes.stages import captions as c
+
+    phrases = [
+        "ROI −10% and ROI .5% then +3.25x speed or −$1,200.50 dollars",
+        "− 10 percent or minus .5 minutes and 10 °C or +2.50 %",
+        "two hundred thirty five percent and twenty five hours or about 10 degrees Fahrenheit",
+        "up to 10 dollars and at least 20 minutes or less than 2 seconds",
+        "five point six percent or 3 to 5 days and twenty four seven",
+        "one hundred and five hours or one and a half minutes or −10 dollars per hour",
+        "5 – 7 days and 1 . 5 percent or − $ 2.50 and 4.5 mW",
+    ]
+    words = [[i * 0.4, i * 0.4 + 0.3, w] for i, w in enumerate(" and ".join(phrases).split())]
+    calls = []
+
+    def recorded(name, data):
+        calls.append(name)
+        return native.text(name, data)
+
+    monkeypatch.setattr(exact, "text", recorded)
+    expected = c.emphasis_candidates(words)
+    assert expected and not calls
+    for mode in ("auto", "shadow", "only"):
+        calls.clear()
+        monkeypatch.setenv("RUSHES_NATIVE", mode)
+        same(c.emphasis_candidates(words), expected)
+        assert calls == ["emphasis_quantities"]
+    assert native.differences["emphasis_quantities"] == 0
 
 
 @built

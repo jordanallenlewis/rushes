@@ -248,12 +248,17 @@ def test_a_short_command_is_started_as_given():
 
 @needs_ffmpeg
 def test_joining_the_sound_of_many_parts_fits_in_a_command_line(tmp_path, monkeypatch, started):
+    import soundfile as sf
+
     from rushes.render import compose
 
     dst = tmp_path / "a.wav"
-    dst.with_name("a.part.wav").touch()
+    with sf.SoundFile(dst.with_name("a.part.wav"), "w", 48000, 1, "FLOAT") as f:
+        f.seek(300 * 48000 - 1)
+        f.write([0.0])
     compose.join_audio([(None, 30)] * 300, 30.0, dst)
     assert len(started) == 1 and len(started[0]) < WINDOWS_LIMIT
+    assert "-rf64 auto" in started[0]
 
 
 @needs_ffmpeg

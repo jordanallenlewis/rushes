@@ -312,8 +312,9 @@ def test_stage_fingerprints_leave_out_the_cli():
     # 41 with job_report, the leaf that writes the AI attempts into every run's report (the routing, rushes.roles, stays out)
     # 42 with sdr, the leaf that holds the conversion of HDR and 10-bit recordings (what ingest writes depends on its table)
     # 43 with rushes.which, which finds programs for Windows on Python 3.11
+    # 45 with audio.wav and its package, which write voice.wav: a take longer than a plain WAV file can hold
     names = [m.lower() for m in fingerprint_modules("rushes.stages.ingest")]
-    assert "rushes.sdr" in names and len(names) <= 43
+    assert "rushes.sdr" in names and len(names) <= 45
     assert not {"rushes.tools", "rushes.update_catalogue", "rushes.plugin_catalogue"} & set(names)
     assert {"rushes.plugin_catalogue", "rushes.plugin_render"} <= set(fingerprint_modules("rushes.stages.graphics"))
     # Setting up, updating and choosing is no part of an edit: an update of Rushes must not make old edits again.

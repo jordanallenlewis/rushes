@@ -30,12 +30,13 @@ new: its installers come with Rushes 0.4. Neither blocks 1.0.
 |---|---|---|
 | 0.3 Finish the first formats | Talking head, screen tutorial and the review loop end to end on every supported OS | Yes |
 | 0.4 Steer the edit | The web studio: steer by conversation or notes, see progress, move between versions | Yes |
-| 0.5 Short-form action reels | Action footage in, a vertical reel out | No, planned after 1.0 |
+| 0.5 Shared styles | Find, use and share tastes | No, ships when ready |
 | 0.6 Edit anything | Every AI decision is an editable object that survives re-runs | No, ships when ready |
 | 0.7 Formats proven on a public benchmark | Every default format passes the QA gates, with published numbers | Yes |
 | 0.8 Publish and accessible outputs | Private-by-default publishing, accessible caption files | No, ships when ready |
 | 0.9 Stable contract and trust | Stable CLI, schema, JSON/MCP and layout; install, docs and security on all three OSes | Yes |
 | 1.0 Launch | Contract met, launch assets ready, announced | Yes |
+| Later: Short-form action reels | Action footage in, a vertical reel out | No, planned after 1.0 |
 
 ## Where you can help now
 

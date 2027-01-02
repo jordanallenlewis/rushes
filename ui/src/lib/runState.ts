@@ -1,6 +1,7 @@
 import { deviceLabel, fmtSecs, headline, leadStage, runEta } from './runModel';
 import type { RunView, StageStatus, StageView } from './runModel';
-import type { FailedCheck, SignoffGroupName, SignoffStatus } from './types';
+import type { CheckCounts, FailedCheck, SignoffGroupName, SignoffStatus } from './types';
+import { checkLabel, checkLine } from './checks';
 import { checkRemedy, failureTitle, remedyFor } from './remedies';
 import { stepName } from './stepNames';
 import type { CheckGroup, Remedy, RemedyAction } from './remedies';
@@ -134,6 +135,9 @@ export interface Failure {
 
 export interface RunSummary {
   kind: RunKind;
+  /** A finished command may have made a video without checking it. */
+  checksPassed?: boolean;
+  needsCheck?: boolean;
   pill: { label: string; tone: Tone };
   headline: string;
   eta: { text: string; finish: string | null };
@@ -311,7 +315,7 @@ function makeFailure(r: RunView, lastSecs: Record<string, number>, video: boolea
     ranSecs: runSeconds(r),
     kept: { done: r.doneCount, total: r.order.length },
     gates: [...gates.map((gate) => ({ name: gate, plain: gateName(gate), kind: 'failed' as const })), ...warns.map((gate) => ({ name: gate.gate, plain: gateName(gate.gate), kind: 'warn' as const }))],
-    passed: r.gates.filter((gate) => gate.ok).length,
+    passed: r.gates.filter((gate) => gate.stage === stageName && gate.ok).length,
     technical: { stage: stageName ?? null, kind: error?.kind ?? null, gates, fix: error?.fix || null, message: error?.message ?? '', reportable: error?.reportable || error?.kind === 'internal' },
     ...(finalCheck
       ? { checks, ...named(checkRemedy(checks, gates, r, lastSecs)) }
@@ -376,8 +380,21 @@ const PILLS: Record<RunKind, { label: string; tone: Tone }> = {
   'needs-you': { label: 'Waiting for you', tone: 'info' },
   failed: { label: 'Failed', tone: 'danger' },
   stopped: { label: 'Stopped', tone: 'neutral' },
-  done: { label: 'Done · checks passed', tone: 'success' },
+  done: { label: 'Run finished', tone: 'neutral' },
 };
+
+function finishedChecks(r: RunView, saved?: CheckCounts | null): CheckCounts | null {
+  const qa = r.stages.qa;
+  if (qa?.status !== 'done' || saved === null || saved?.failed || (saved && !saved.passed && !saved.warned)) return null;
+  // A cache hit emits no gates. The finished report can also include later warnings.
+  if (qa.cache === 'hit') return saved ?? null;
+  const gates = r.gates.filter(g => g.stage === 'qa');
+  if (!gates.length || gates.some(g => g.ok !== true && !(g.ok === false && g.warn_only === true))) return null;
+  const passed = gates.filter(g => g.ok).length;
+  const warned = gates.length - passed;
+  // A project list still catching up must not hide a warning from this run.
+  return saved && saved.warned >= warned ? saved : { passed, warned, failed: 0 };
+}
 
 export function summarize(i: {
   r: RunView;
@@ -394,6 +411,7 @@ export function summarize(i: {
   videoSecs?: number | null;
   /** There is a finished video to watch, whatever its checks say. */
   video?: boolean;
+  checks?: CheckCounts | null;
 }): RunSummary {
   const { r } = i;
   const detectedFailure = makeFailure(r, i.lastSecs, !!i.video);
@@ -421,6 +439,10 @@ export function summarize(i: {
   else kind = 'idle';
 
   const current = leadStage(r, i.lastSecs) ?? (r.current ? r.stages[r.current] : null) ?? null;
+  const pill = { ...PILLS[kind] };
+  const finishedVideo = kind === 'done' && i.video !== false;
+  const checks = finishedVideo ? finishedChecks(r, i.checks) : null;
+  const needsCheck = finishedVideo && !checks && (r.stages.render?.status === 'done' || !!r.stages.qa || i.checks === null);
   let text = '';
   if (kind === 'starting') text = 'Starting the run';
   else if (kind === 'checking') text = PILLS.checking.label;
@@ -430,22 +452,29 @@ export function summarize(i: {
   else if (kind === 'failed') text = failure?.said ?? 'The run stopped';
   else if (kind === 'stopped' && i.stopped) text = `Stopped · ${headline(i.stopped.stage, r.cutMode)}`;
   else if (kind === 'done') {
-    const parts = [`Finished in ${fmtSecs(r.secs) || '0.0s'}`];
-    if (i.videoSecs != null) parts.push(`${Math.round(i.videoSecs)} s video`);
-    const passed = r.gates.filter((gate) => gate.ok).length;
-    parts.push(`${passed} of ${r.gates.length} checks passed`);
+    const parts = [r.secs == null ? 'Run finished' : `Finished in ${fmtSecs(r.secs)}`];
+    if (finishedVideo && i.videoSecs && (checks || r.stages.render)) parts.push(`${Math.round(i.videoSecs)} s video`);
+    if (checks) {
+      pill.label = checkLabel(checks);
+      pill.tone = checks.warned ? 'warning' : 'success';
+      parts.push(checkLine(checks));
+    } else if (needsCheck) {
+      pill.label = checkLabel(null);
+      parts.push('Run the final check');
+    } else parts.push('No final check this run');
     text = parts.join(' · ');
   } else text = 'Not started';
 
-  const pill = { ...PILLS[kind] };
   const failedChecks = failure?.gates.filter((gate) => gate.kind === 'failed').length ?? 0;
   if (kind === 'failed' && failedChecks && failure?.checks) pill.label = checksSaid(failedChecks, false); // of the final check: another step says itself what went wrong
   return {
     kind,
+    checksPassed: !!checks,
+    needsCheck,
     pill,
     headline: text,
     eta: etaView(r, i.lastSecs, i.now, kind === 'running'),
-    warnings: r.gates.filter((gate) => !gate.ok && gate.warn_only).length,
+    warnings: checks?.warned ?? r.gates.filter((gate) => !gate.ok && gate.warn_only).length,
     failure: hold ? null : failure,
     finishing: !r.ended && (kind === 'failed' || needsYou?.next === 'retry'),
     needsYou,

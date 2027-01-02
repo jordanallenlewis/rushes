@@ -2724,7 +2724,32 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def _saved_matte_context(run: Path, stages: dict) -> dict:
+    """An older report may still have its original matte and clock. Never borrow a later edit's."""
+    from .artifacts import read_artifact  # noqa: PLC0415
+    from .timeline import master_offset_s, output_fps  # noqa: PLC0415
+
+    checked = stages.get("qa", {})
+    if checked.get("status") != "failed":
+        return {}
+    before = str(checked.get("at") or "")
+    for name in ("render", "matte", "cut"):
+        stage = stages.get(name, {})
+        at = str(stage.get("at") or "")
+        if stage.get("status") != "done" or not at or at > before:
+            return {}
+        before = at
+    try:
+        edl = read_artifact(run / "work/edl.json", "edl")
+        master = read_artifact(run / "out/master.json", "master")
+        matte = read_artifact(run / "work/matte.json", "matte")
+        return {"matte": matte, "fps": output_fps(edl), "offset": master_offset_s(edl, master)}
+    except (OSError, RushesError, ValueError, TypeError, AttributeError):
+        return {}
+
+
 def cmd_qa(args: argparse.Namespace) -> int:
+    from .qa_coverage import with_coverage  # noqa: PLC0415
     from .util import jload  # noqa: PLC0415
 
     take = Path(args.take).resolve()
@@ -2763,7 +2788,19 @@ def cmd_qa(args: argparse.Namespace) -> int:
     }
     from .failed_checks import check_summary, failed_checks  # noqa: PLC0415
 
-    checks = qa.get("failed_checks") or failed_checks(qa.get("failed") or [], qa.get("info") or {}, profile=prof.name)
+    if isinstance(data["info"], dict):
+        data["info"] = with_coverage(data["info"])
+    info = qa.get("info") or {}
+    saved = qa.get("failed_checks")
+    checks = saved or failed_checks(qa.get("failed") or [], info, profile=prof.name)
+    for i, check in enumerate(checks):
+        if check.get("id") != "matte_interior_dips":
+            continue
+        if saved and ("engine" in check or check.get("time") is not None or check.get("value") is not None):
+            continue
+        context = _saved_matte_context(qa_p.parent.parent, stages)
+        (filled,) = failed_checks([check["id"]], info, **context)
+        checks[i] = check | {k: v for k, v in filled.items() if v is not None or k not in check}
     if checks:
         data["failed_checks"] = checks
     verdict = "pass" if qa.get("pass") else "FAIL"

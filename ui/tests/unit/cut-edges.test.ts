@@ -107,6 +107,9 @@ it('blocks cut drags until the pack matches the refreshed timeline', () => {
   expect(alignedCuts(pack, [second])).toBeNull();
   expect(alignedCuts(pack, [first, { ...second, src0: 5 }])).toBeNull();
   expect(alignedCuts(pack, [first, { ...second, sids: [3] }])).toBeNull();
+  const inherited = { ...pack, edl_sids: { [second.id]: [1, 2, 3] } };
+  expect(alignedCuts(inherited, [first, { ...second, sids: [1, 2, 3] }])).toEqual(pieces);
+  expect(alignedCuts(inherited, pieces)).toBeNull();
 });
 
 it('shows a dragged edge where it was dragged for as long as it is proposed', () => {

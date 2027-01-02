@@ -15,6 +15,7 @@ its start), never hidden.
 The take's edits.json ``captions`` overrides (``{t, text?, hide?}``, `apply_overrides`) then change or hide single cues.
 
 Invariants:
+- Emphasis keeps a number's sign, decimal places and unit together. Test: tests/test_emphasis_captions.py::test_emphasis_preserves_the_quantity
 - Share only matching source samples, keeping gray and colour reads separate. Test: tests/test_caption_samples.py::test_only_matching_samples_are_reused
 - Each approved name is written where its own words play. Test: tests/test_storyboard_follow.py::test_the_full_transcript_uses_each_approved_spelling
 - Both subtitle modes add the intro only to exported tracks. Test: tests/test_captions_edited_words.py::test_subtitle_tracks_follow_the_intro
@@ -115,11 +116,35 @@ EMPHASIS_ACCENT = "#FFD34D"
 
 EMPHASIS_247 = re.compile(r"^24\s*(?:/|\s*-\s*|\s+)\s*7$", re.I)
 EMPHASIS_WORD = re.compile(r"^[A-Za-z][A-Za-z']+$")
+_SIGNS = "+−±<>≤≥≈~=$£€–—-"
+_SYMBOLS = set("%‰×°$£€")
+_MARKS = set(_SIGNS) | {"<=", ">=", "."}
+_PREFIXES = _MARKS | {"minus", "plus", "negative", "positive", "not", "about", "almost", "point"}
+_ABBREVIATIONS = trims_mod._UNITS | {"mw", "km/h", "m/s"}
+_SCALES = {*SCALE_NAMES, "points", "c", "f"}
+_UNITS = EMPHASIS_UNITS | _ABBREVIATIONS | _SYMBOLS | _SCALES | {"°c", "°f", "degree", "degrees", "euro", "euros", "pounds"}
+_NUMBER_JOINERS = {"point", "to", ".", "-", "−", "–", "—"}
+_MULTIPLES = {"hundred", "thousand", "million", "billion", "trillion"}
+_NUMBER_START = rf"[{_SIGNS}]{{0,3}}(?:\d|(?<![.,])[.,]\d)"
+_EMPHASIS_NUMBER = re.compile(
+    rf"{_NUMBER_START}(?:[.,]?\d)*(?:st|nd|rd|th|(?P<unit>[%‰×°x+$£€]|°[cf]|{'|'.join(sorted(_ABBREVIATIONS))}))?",
+    re.I,
+)
 
 
 def _clean_emphasis_token(text: str) -> str:
-    """Card text has no recogniser punctuation hanging off either end; punctuation inside a quantity stays."""
-    return re.sub(r"^[^\w$£€]+|[^\w%/xX$£€]+$", "", str(text).strip())
+    """Strip sentence punctuation up to the start of a word or a signed quantity."""
+    text = str(text).strip()
+    mark = text if text == "." else text.strip("\"'“”‘’()[]{}.,!?;:…")
+    if mark in _MARKS or mark in _SYMBOLS:
+        return mark
+    start = re.search(rf"{_NUMBER_START}|°[CFcf]\b|[\w$£€]", text)
+    if not start:
+        return ""
+    token = text[start.start() :]
+    if re.search(r"\d", token):
+        return re.sub(r"[^\w%‰×°/$£€+]+$", "", token)
+    return re.sub(r"[^\w%/$£€]+$", "", token)
 
 
 def normalise_emphasis_words(words: Sequence[Sequence]) -> list[list]:
@@ -128,20 +153,28 @@ def normalise_emphasis_words(words: Sequence[Sequence]) -> list[list]:
     ASR variants of ``24/7`` become one timed quantity. Other quantities are left alone (``20 agents`` stays two
     words), and dangling punctuation is removed before a cue can be built.
     """
+    tokens = [_clean_emphasis_token(str(w[2])) for w in words]
+
+    def number(k: int) -> bool:
+        return 0 <= k < len(tokens) and (tokens[k].lower() in NUMBER_WORDS or bool(_EMPHASIS_NUMBER.fullmatch(tokens[k])))
+
     out: list[list] = []
     i = 0
     while i < len(words):
         w = words[i]
-        raw = _clean_emphasis_token(str(w[2]))
+        raw = tokens[i]
+        # Keep a separate mark only with its number, including a sign before a currency symbol.
+        if raw in _MARKS or raw in _SYMBOLS:
+            prefix = raw in _MARKS and (number(i + 1) or (number(i + 2) and tokens[i + 1] in _MARKS))
+            if not prefix and not (raw in _SYMBOLS and number(i - 1)):
+                raw = ""
         take = 1
-        if i + 2 < len(words):
-            phrase = " ".join(_clean_emphasis_token(str(x[2])).casefold() for x in words[i : i + 3])
-            if phrase == "twenty four seven":
-                raw, take = "24/7", 3
+        if i + 2 < len(words) and " ".join(tokens[i : i + 3]).casefold() == "twenty four seven":
+            raw, take = "24/7", 3
         if take == 1 and EMPHASIS_247.fullmatch(raw):
             raw = "24/7"
         elif take == 1 and i + 1 < len(words):
-            pair = f"{raw} {_clean_emphasis_token(str(words[i + 1][2]))}"
+            pair = f"{raw} {tokens[i + 1]}"
             if EMPHASIS_247.fullmatch(pair):
                 raw, take = "24/7", 2
         end = i + take - 1
@@ -151,6 +184,54 @@ def normalise_emphasis_words(words: Sequence[Sequence]) -> list[list]:
     return out
 
 
+def _quantity_spans(tokens: list[tuple[str, bool]]) -> list[list[int]]:
+    """[start, first number, exclusive end] for each indivisible quantity, even one too long for a card."""
+    numbers = [numeral or word in NUMBER_WORDS for word, numeral in tokens]
+    words = [word for word, _ in tokens]
+    spans = []
+    i = 0
+    while i < len(words):
+        if not numbers[i]:
+            i += 1
+            continue
+        a = i
+        while a and words[a - 1] in _PREFIXES:
+            a -= 1
+        if a >= 2 and words[a - 2 : a] in (["up", "to"], ["at", "least"], ["at", "most"], ["less", "than"], ["more", "than"]):
+            a -= 2
+        b = i + 1
+        while b < len(words):
+            if numbers[b]:
+                b += 1
+            elif (
+                b + 1 < len(words)
+                and numbers[b + 1]
+                and (words[b] in _NUMBER_JOINERS or (words[b] == "and" and words[b - 1] in _MULTIPLES))
+            ):
+                b += 2
+            elif words[b : b + 3] == ["and", "a", "half"]:
+                b += 3
+            else:
+                break
+        if b < len(words) and words[b] in _UNITS:
+            b += 1
+            if b < len(words) and words[b] in _SCALES:
+                b += 1
+        if b + 1 < len(words) and words[b] == "per" and words[b + 1] in _UNITS:
+            b += 2
+        spans.append([a, i, b])
+        i = b
+    return spans
+
+
+def _emphasis_quantities(words: list[list]) -> tuple[list[list[int]], set[int]]:
+    from ..native.exact import emphasis_quantities, pick
+
+    tokens = [(w[2].lower(), bool(_EMPHASIS_NUMBER.fullmatch(w[2]))) for w in words]
+    spans = pick("emphasis_quantities", lambda: emphasis_quantities(tokens), lambda: _quantity_spans(tokens), strict=True)
+    return spans, {k for a, _, b in spans for k in range(a + 1, b)}
+
+
 def valid_emphasis_text(text: str) -> bool:
     """A card must contain a real word or a meaningful quantity, never punctuation or a bare ASR number fragment."""
     toks = [_clean_emphasis_token(t) for t in str(text).split()]
@@ -158,12 +239,25 @@ def valid_emphasis_text(text: str) -> bool:
     if toks == ["24/7"]:
         return True
     has_word = any(EMPHASIS_WORD.fullmatch(t) and bare(t) not in STOP for t in toks)
-    has_number = any(re.fullmatch(r"[$£€]?\d[\d,.]*(?:[%xX]|(?:st|nd|rd|th))?", t) for t in toks)
-    return has_word or (has_number and any(bare(t) in EMPHASIS_UNITS for t in toks))
+    has_number = any(_EMPHASIS_NUMBER.fullmatch(t) for t in toks)
+    return has_word or (has_number and any(t.lower() in _UNITS for t in toks))
+
+
+def emphasis_words(ws: list[list]) -> list[str]:
+    """Capitalize card words while keeping the case of unit symbols such as mW and MW."""
+    result = []
+    after_number = False
+    for w in ws:
+        text = str(w[2])
+        numeral = _EMPHASIS_NUMBER.fullmatch(text)
+        unit = numeral["unit"] if numeral else text if after_number else None
+        result.append(text if unit and unit.lower() in _ABBREVIATIONS else text.upper())
+        after_number = bool(numeral) or text.lower() in NUMBER_WORDS
+    return result
 
 
 def _echo_text(ws: list[list]) -> str:
-    return " ".join(_clean_emphasis_token(str(w[2])) for w in ws if _clean_emphasis_token(str(w[2]))).upper()
+    return " ".join(emphasis_words(ws))
 
 
 def _emphasis_window(words: list[list], i: int, n: int = 2) -> tuple[int, int]:
@@ -174,19 +268,22 @@ def _emphasis_window(words: list[list], i: int, n: int = 2) -> tuple[int, int]:
 
 
 def exact_emphasis_echo(words: list[list], proposal: str) -> list[list] | None:
-    """The exact consecutive 2-3 edited words named by ``proposal``, case-insensitive but punctuation-preserving in
-    the returned words. This is the validator for model or review suggestions: it can select speech, never invent it."""
+    """Return the original consecutive words. Ignore ordinary case and punctuation, but match quantities as shown."""
     source = words
     normal = normalise_emphasis_words(words)
     proposal_words = normalise_emphasis_words([[0.0, 0.0, t] for t in str(proposal).split()])
-    toks = [str(w[2]) for w in proposal_words]
-    if not 1 <= len(toks) <= 3 or (len(toks) == 1 and toks[0] != "24/7"):
+    n = len(proposal_words)
+    if not 1 <= n <= 3 or (n == 1 and proposal_words[0][2] != "24/7"):
         return None
-    want = [bare(t) for t in toks]
-    for i in range(len(normal) - len(toks) + 1):
-        got = [bare(str(w[2])) for w in normal[i : i + len(toks)]]
-        if got == want:
-            return source[int(normal[i][3]) : int(normal[i + len(toks) - 1][4]) + 1]
+
+    def keys(ws: list[list]) -> list[str]:
+        return [t if re.search(r"\d", t) or t in _MARKS or t.lower() in _UNITS else bare(t) for t in emphasis_words(ws)]
+
+    _, inside = _emphasis_quantities(normal)
+    got, want = keys(normal), keys(proposal_words)
+    for i in range(len(normal) - n + 1):
+        if i not in inside and i + n not in inside and got[i : i + n] == want:
+            return source[int(normal[i][3]) : int(normal[i + n - 1][4]) + 1]
     return None
 
 
@@ -211,6 +308,7 @@ def emphasis_candidates(
     if not words:
         return []
     norms = [bare(str(w[2])) for w in words]
+    quantities, inside = _emphasis_quantities(words)
     out: list[dict] = []
     seen: set[tuple[int, int, str]] = set()
 
@@ -231,6 +329,10 @@ def emphasis_candidates(
                 return
             if (a, b, rule) in seen:
                 return
+        if a in inside or b in inside:
+            if dropped is not None:
+                dropped.append({"text": _echo_text(words[a:b]), "reason": "would split a quantity"})
+            return
         seen.add((a, b, rule))
         ws = [list(w[:3]) for w in words[a:b]]
         text = _echo_text(ws)
@@ -256,24 +358,29 @@ def emphasis_candidates(
             }
         )
 
-    # Quantities include their unit. Every other recognised number keeps one neighbouring word.
-    for i, word in enumerate(norms):
-        raw = str(words[i][2])
-        if raw == "24/7":
+    for i, w in enumerate(words):
+        if w[2] == "24/7":
             add(i, i + 1, "quantity", 105, i, "normalised always-on quantity: 24/7")
-            continue
-        numeric = bool(re.fullmatch(r"[$£€]?\d[\d,.]*(?:(?:st|nd|rd|th)|[%xX])?", raw.strip(".,!?;:"))) or word in NUMBER_WORDS
-        if not numeric:
-            continue
-        if i + 1 < len(words) and norms[i + 1] in EMPHASIS_UNITS:
-            add(i, i + 2, "quantity", 100, i, f"number or quantity with unit: {_echo_text(words[i : i + 2])}")
-        elif i + 1 < len(words) and EMPHASIS_WORD.fullmatch(str(words[i + 1][2])) and norms[i + 1] not in STOP:
-            add(i, i + 2, "quantity", 95, i, f"number or quantity: {_echo_text(words[i : i + 2])}")
-        elif re.fullmatch(r"[$£€]?\d[\d,.]*[%xX]", raw) and i > 0 and norms[i - 1] not in STOP:
-            add(i - 1, i + 1, "quantity", 95, i, f"number or quantity: {_echo_text(words[i - 1 : i + 1])}")
-        else:
+
+    for a, i, b in quantities:
+        unit = words[b - 1][2].lower() in _UNITS
+        if not unit and b < len(words) and EMPHASIS_WORD.fullmatch(words[b][2]) and norms[b] not in STOP:
+            b += 1
+        elif b == i + 1 and a and norms[a - 1] not in STOP and (a == i or words[a][2] in _MARKS):
+            match = _EMPHASIS_NUMBER.fullmatch(words[i][2])
+            if match and (match["unit"] or any(c in words[i][2] for c in "$£€")):
+                a -= 1
+        text = _echo_text(words[a:b])
+        if not 2 <= b - a <= 3:
             if dropped is not None:
-                dropped.append({"text": _echo_text(words[i : i + 1]), "reason": "bare number is not a usable quantity"})
+                reason = "bare number is not a usable quantity" if b - a == 1 else "quantity exceeds three words"
+                dropped.append({"text": text, "reason": reason})
+            continue
+        # Keep the existing unit bonus. Newly protected abbreviations still rank like other neighbours.
+        if any(w[2].lower() in EMPHASIS_UNITS for w in words[i + 1 : b]):
+            add(a, b, "quantity", 100, i, f"number or quantity with unit: {text}")
+        else:
+            add(a, b, "quantity", 95, i, f"number or quantity: {text}")
 
     for i, word in enumerate(norms):
         if word not in SUPERLATIVE_WORDS and not (len(word) > 4 and word.endswith("est")):
@@ -1791,8 +1898,8 @@ def build_emphasis_subs(
     def shown(card: dict, n: int) -> str:
         parts = []
         accent_i = max(0, min(len(card["words"]) - 1, int(card.get("accent_i", 0))))
-        for i, w in enumerate(card["words"][:n]):
-            word = esc(str(w[2]).upper())
+        for i, token in enumerate(emphasis_words(card["words"][:n])):
+            word = esc(token)
             parts.append(f"{{\\1c{accent}}}{word}{{\\1c{text}}}" if i == accent_i else word)
         return " ".join(parts)
 

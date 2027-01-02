@@ -70,9 +70,13 @@ def routes(
     async def check_ep(request: Request) -> Response:
         owner(request)
         sent = await body(request)
-        if set(sent) - {"auto"} or not isinstance(sent.get("auto", False), bool):
+        if (
+            set(sent) - {"auto", "opening"}
+            or any(type(v) is not bool for v in sent.values())
+            or (sent.get("opening") and not sent.get("auto"))
+        ):
             raise RushesError("usage", "unknown field", fix='send {} or {"auto": true}')
-        return answer(request, await anyio.to_thread.run_sync(newest.check, sent.get("auto", False)))
+        return answer(request, await anyio.to_thread.run_sync(newest.check, sent.get("auto", False), sent.get("opening", False)))
 
     @handle("serve updates catalogue")
     async def catalogue_ep(request: Request) -> Response:
@@ -86,7 +90,7 @@ def routes(
         if request.url.path.endswith("/check"):
             if set(data) - {"auto", "offline", "metered"} or any(type(v) is not bool for v in data.values()):
                 raise RushesError("usage", "Unknown check settings.")
-            if not data.get("auto") or not any(ask() for _, ask in going.sources):
+            if not newest.testing() and (not data.get("auto") or not any(ask() for _, ask in going.sources)):
                 await anyio.to_thread.run_sync(lambda: update_catalogue.check(**data))
             return ok("serve updates catalogue", await anyio.to_thread.run_sync(updates.state))
         action, eid = data.get("action"), data.get("id")

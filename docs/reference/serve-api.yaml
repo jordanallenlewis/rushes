@@ -588,7 +588,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
     post:
       tags: [serve]
-      summary: "Look for a newer release by itself, once a day while the studio is open (on for new installations); the answer is GET /api/updates's. Only from the device itself (403)"
+      summary: "Set automatic checks on opening and daily while the studio is open (on unless saved as false); the answer is GET /api/updates's. Only from the device itself (403)"
       requestBody:
         required: true
         content:
@@ -608,7 +608,7 @@ paths:
   /api/updates/check:
     post:
       tags: [serve]
-      summary: "Ask GitHub for the newest release now: GET /api/updates's answer, with why when it could not be reached. auto: only when that is switched on and a day has passed. It installs nothing, and asks nobody when the desktop app updates itself. Only from the device itself (403)"
+      summary: "Ask GitHub for the newest release now: GET /api/updates's answer, with why when it could not be reached. With auto true, check only if enabled and a day has passed, or ten minutes with opening true. Failed attempts count. It installs nothing, and asks nobody when the desktop app updates itself. Only from the device itself (403)"
       requestBody:
         required: true
         content:
@@ -618,6 +618,7 @@ paths:
               additionalProperties: false
               properties:
                 auto: {type: boolean}
+                opening: {type: boolean, description: "Use true only with auto true when the studio opens."}
       responses:
         "200": {$ref: "#/components/responses/Envelope"}
         "400": {$ref: "#/components/responses/Error"}
@@ -1188,7 +1189,7 @@ paths:
   /api/takes:
     get:
       tags: [serve]
-      summary: "Take folders under --root: [{take, path, hidden, videos, profiles, runs: [{profile, outdir, status, master, draft, running, storyboard, name, name_source, title}]}]"
+      summary: "Take folders under --root: [{take, path, hidden, videos, profiles, runs: [{profile, outdir, status, master, checks, draft, running, storyboard, name, name_source, title}]}]"
       responses:
         "200":
           description: envelope, command "serve takes"
@@ -3448,6 +3449,14 @@ components:
               outdir: {type: string}
               status: {type: string, description: "done | waiting | failed | partial | none: from state.json"}
               master: {type: boolean}
+              checks:
+                type: [object, "null"]
+                description: Final check counts for this master, or null when unverified. Older servers omit this field.
+                required: [passed, warned, failed]
+                properties:
+                  passed: {type: integer, minimum: 0}
+                  warned: {type: integer, minimum: 0}
+                  failed: {type: integer, minimum: 0}
               draft: {type: boolean}
               running: {type: [string, "null"], description: the run_id of this server's live run}
               storyboard: {type: boolean, description: whether a storyboard was made}

@@ -18,7 +18,38 @@ with a hold. Sound inside the quiet window alone does not prove a clipped word.
 **Skin smoothing.** The skin stage [checks and reduces the blend per piece](skin.md#automatic-repairs) before
 the master is made. QA checks the measurements at each delivered strength and lists adjustments in `notices`.
 
-**Failure semantics** (DESIGN 10.15): a failed gate ends the run with exit 1 and `error.kind = "gate_failed"`; a gate named in `qa.warn_only` is listed under `warned` instead. No stage retries itself to pass a gate; a hands-off run may ask for one repair of the voice's lead-in or tail, or of an empty card (below). A check that cannot be measured on this machine is recorded in `info` as not available and is not a gate at all.
+**Failure semantics** (DESIGN 10.15). A failed gate ends the run with exit 1 and `error.kind = "gate_failed"`.
+A gate named in `qa.warn_only` is listed under `warned` instead. No stage retries itself to pass a gate.
+A hands-off run may ask for one repair of the voice's lead-in or tail, or of an empty card (below).
+Each check keeps its own rule for missing evidence. For example, a missing lip sync model skips that check.
+When `privacy_reocr` is enabled, a missing text reader fails the check.
+
+**How much was checked.** See `info.coverage` in `out/qa.json` or `rushes qa <take> --json`. Each entry
+gives the `unit`, the number of usable readings (`measured`), the `total` in scope and a `state`.
+
+| State | Meaning |
+|---|---|
+| `measured` | The check covered everything in its stated scope. A reading can still fail. |
+| `sampled` | The check looked at selected moments or got readings for only part of the scope. |
+| `unavailable` | There was no usable reading. Check the details in `info` and review that part yourself. |
+| `exempt` | Nothing needed checking, for example a video with no joins. |
+
+For example, `join_sync.audio` can be measured at 14 of 14 joins while `join_sync.picture` is sampled
+at 3 of 14. An offset of zero frames means the picture changed on time. With zero readings, the
+picture timing is unknown. Where shown, `selected` counts the points chosen for a check, including
+those that gave no reading. The `exempt` count is outside the total. A `null` total means the count is unknown.
+
+Read counts in their own units. Checking all selected windows for lip sync is still a sample.
+`master_speech.sound` covers the edit while `master_speech.recognition` can cover just the flagged places.
+`caption_alignment` checks the ASS file. For emphasis cards, `captions_render.contrast` and
+`captions_render.ocr` report separately on the sampled pictures. For older reports, `rushes qa` and
+`rushes eval` use the saved join counts when available and leave the file alone.
+An absent entry makes no claim about how much was checked.
+
+For `matte_interior_dips`, `failed_checks` points to the worst failing frame in the finished video, even if it
+falls outside the first 30 failures listed in `info`. The check gives the measured fraction, limit, engine and
+backend for that part of the cut-out. If a larger, brief dip was exempt, `info.matte_interior_dips.worst`
+still shows it and `worst_failure` identifies the frame that failed.
 
 **First-choice tools** (`first_choice`). Rushes checks availability before the edit and lists missing tools with setup instructions. QA uses that same snapshot to check motion graphics, effects, voice clean-up, simple-chain loudness, background blur and generated B-roll. A fallback when the tool was available fails QA by default, including for existing tastes. The failure names the job and a fix. An unavailable tool produces a notice. Disabled jobs, deliberate alternatives and jobs with nothing to do stay quiet.
 

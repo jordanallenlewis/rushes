@@ -23,6 +23,7 @@ from types import MappingProxyType
 
 from .. import exposure_match, sdr
 from .. import redact as redact_mod
+from ..audio import wav
 from ..hardware import EncoderChoice
 from ..holds import split as split_holds
 from ..media import (
@@ -811,10 +812,11 @@ def join_audio(segments: list[tuple], fps: float, dst: Path, channels: int = 1) 
         k += 1
     g.append("".join(labels) + f"concat=n={k}:v=0:a=1[a]")
     tmp = dst.with_name(dst.stem + ".part" + dst.suffix)
-    r = ff.ffmpeg([*cmd, "-filter_complex", ";".join(g), "-map", "[a]", "-c:a", "pcm_f32le", str(tmp)])
+    r = ff.ffmpeg([*cmd, "-filter_complex", ";".join(g), "-map", "[a]", *wav.FLOAT_WAV, str(tmp)])
     if r.returncode != 0:
         tmp.unlink(missing_ok=True)
         raise StageFailed(f"joining the audio failed:\n{r.stderr[-1500:]}")
+    wav.check(tmp, done, name=dst)
     put_in_place(tmp, dst)
 
 
@@ -839,14 +841,14 @@ def trim_audio(src: Path, start: float, frames: int, fps: float, dst: Path) -> N
             str(src),
             "-af",
             f"apad,atrim=end={duration:.9f},asetpts=N/SR/TB",
-            "-c:a",
-            "pcm_f32le",
+            *wav.FLOAT_WAV,
             str(tmp),
         ]
     )
     if result.returncode != 0:
         tmp.unlink(missing_ok=True)
         raise StageFailed(f"trimming {src.name} for a render range failed:\n{result.stderr[-1500:]}")
+    wav.check(tmp, name=dst)
     put_in_place(tmp, dst)
 
 

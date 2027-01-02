@@ -1,0 +1,1 @@
+In Studio, editing an item clears its earlier vote. Reject or Keep replaces a pending edit, so the Apply count, Live preview and saved feedback agree. Changing a card’s position keeps its timing, resetting a camera’s corner keeps its size, and editing another word or edge of a piece keeps earlier edits that still fit.

@@ -130,7 +130,7 @@ sharing, updates, and renaming, deleting and hiding projects.
 | `GET /api/profile/preview/{id}` | preview status and picture coordinates for the beforeafter route with `view=before` or `view=after`. The server holds up to 12 previews in memory. |
 | `POST /api/hardware {gpu?, worker?, reserve?}` | choose the devices and `"reserve": "run"` or `"studio"` (`hardware.*` in `settings.toml`) |
 | `POST /api/hardware/release {}` | give up every GPU reservation on this computer (`rushes setup --release`); stops no run |
-| `GET /api/takes` | the takes under the root, their run folders and states |
+| `GET /api/takes` | the takes under the root, their run folders and states. For each run, `master` says whether the video exists. `checks` gives the counts `passed`, `warned` and `failed`, or `null` if the result is unknown. Older servers omit it. A `done` status alone says nothing about checks. |
 | `GET /api/profiles` | `rushes taste list` (name and description; the tastes a run of this server can use) |
 | `GET /api/hub`, `POST /api/hub {enabled}` | `rushes taste hub`: whether [shared tastes](shared-styles.md#on-the-internet) are on here and who is signed in (never the sign-in itself). `GET` asks nobody. From another device or through a proxy `here` is `false`, and nothing about the account is in the answer; `account` is `false` with `--no-account`. `ending`: signed out, and the site has not heard of it yet |
 | `GET /api/hub/account` | Refreshes desktop identity and permissions. Legacy grants return `{handle, may_write, why_not, since}`; `why_not` is null or `{code, message}`: `read_only` (paused for everyone), `muted` (this person, the reason is on their account page) or `no_handle`. 409 `signed_out` when it does not; the sign-in is then gone here too |

@@ -68,9 +68,11 @@ to another Clang.
 | `kernels/stable.blood` | Descending order that keeps ties in input order |
 | `kernels/reader.blood` | Required fields of positional JSON records |
 | `kernels/words.blood` | Reading word rows, case and word lists supplied by Python |
+| `kernels/example_words.blood` | Ordered word overlap and timing drift for example edits |
 | `kernels/positions.blood` | Stable order by word position |
 | `kernels/trims.blood`, `kernels/broken_words.blood` | Fillers, repeats, broken words and restarts for the cut |
 | `kernels/caption_words.blood`, `kernels/captions.blood`, `kernels/caption_reading.blood` | Caption boundaries and reading time |
+| `kernels/emphasis.blood` | Whole quantities that emphasis cards must keep together |
 | `kernels/text.blood` | How text is handed back, and what a call returns |
 | `kernels/edge.blood` | Correct the matte at a soft edge and find the foreground luma bounds |
 | `kernels/*_tests.blood` | Blood's own tests |
@@ -154,7 +156,12 @@ candidates or over 16 million code points across spans (counting four per word r
 For speech trims and English captions, Python sends the word lists with each request. Non-ASCII words also carry
 Python’s lower-case spelling and character properties. The library returns positions and decisions. Python uses the
 original words to build trim records and caption chunks. With `only`, an eligible stage call that returns no answer
-raises an error. QA, international captions and the helpers called directly still use Python.
+raises an error. QA and international captions still use Python.
+
+For emphasis, Python sends the cleaned words, numeral matches and English word lists in one request.
+`rushes_emphasis_quantities` returns the start, first number and exclusive end of every quantity.
+Selection and review use those positions to keep signs and units with the right words. Requests over 16 MiB
+return status 3.
 
 ### CPU picture reconstruction
 
@@ -298,6 +305,14 @@ each recording to the existing speech trim call. Other languages and independent
 
 The reference reader sends all the 96 × 54 colour previews in one batch. OpenCV resizes them first.
 The comparison against a finished video always reads the pictures in Python.
+
+### Example comparisons
+
+Interface 28 compares both word lists in one call. Python supplies lowercase NFC text and optional start and end
+times. Blood finds the longest common subsequence, preferring complete times and then the smallest maximum drift
+for repeated words. Identical spellings need only a single pass over the times. The 16 MiB request limit,
+200,000 tokens per list, times beyond a million seconds, or more than 500 million cells after trimming unchanged
+ends leave the comparison to Python. The counts and largest shift must agree exactly.
 
 ## New code starts here
 

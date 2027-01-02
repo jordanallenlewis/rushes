@@ -60,6 +60,7 @@ export interface Capabilities {
   /** The first run and the settings page: /api/setup, /api/hardware and POST /api/ai/choose. */
   setup?: boolean;
   first_setup?: boolean;
+  updates?: boolean;
   /** Presence of local privacy tools, disclosed only on the host. */
   scan_ocr?: boolean;
   scan_gitleaks?: boolean;
@@ -275,11 +276,15 @@ export interface TakeFile { name: string; mark?: string; size: number; mtime: nu
 /** `path` is empty where the project has no folder to copy files into; `title`: its name, when that is not the folder's. */
 export interface TakeFiles { take: string; path: string; files: TakeFile[]; other: number; title?: string; }
 
+export interface CheckCounts { passed: number; warned: number; failed: number }
+
 export interface TakeRun {
   profile: string;
   outdir: string;
   status: string;
   master: boolean;
+  /** Counts from the master's final check. Null when unverified, absent on older servers. */
+  checks?: CheckCounts | null;
   draft: boolean;
   running: string | null;
   /** The project's display name (#256): the manual name, else the finished video's title, else the take's name. */
@@ -808,6 +813,8 @@ export interface ReviewPack {
   source_duration: number;
   counts: Record<string, number>;
   cuts: CutEntry[];
+  /** Original sentence lists for matching the timeline when a split inherited extra ids. */
+  edl_sids?: Record<string, number[]>;
   removed: RemovedEntry[];
   chapters: ChapterEntry[];
   captions: CaptionEntry[];

@@ -5,7 +5,7 @@
 // - a camera move's crop is dragged and pinched (a `move:` change: params {centre, scale});
 // - the preview itself zooms and pans (a view only, never an edit).
 // Boxes are frame fractions, as the review pack gives them.
-import type { Box } from './types';
+import type { Box, ChangeFields } from './types';
 
 export const PLACES = ['top-left', 'top-center', 'top-right', 'center', 'bottom-left', 'bottom-center', 'bottom-right'] as const;
 export type Place = (typeof PLACES)[number];
@@ -79,6 +79,22 @@ export function resized(b: Box, w: number): Box {
   const nw = clamp(w, SIZE_MIN, SIZE_MAX);
   const k = nw / b.w;
   return { ...b, w: nw, h: clamp(b.h * k, 0.02, 1) };
+}
+
+/** A resized camera keeps its outer corner where it was. */
+export function anchored(from: Box, to: Box): Box {
+  const right = from.x + from.w > 0.5 + 1e-6 && from.x > 0.5 - from.w / 2;
+  const top = from.y + from.h / 2 < 0.5;
+  return { ...to, x: right ? from.x + from.w - to.w : from.x, y: top ? from.y : from.y + from.h - to.h };
+}
+
+/** Arrange and Live both draw the fields that are still pending after a move or a reset. */
+export function arrangedBox(b: Box, ar: Arrangeable, fields: ChangeFields): Box {
+  const { corner, size } = ar.kind === 'camera' ? fields.params ?? {} : {};
+  // A saved size can lie outside the drag handle's range.
+  const box = typeof size === 'number' ? anchored(b, { ...b, w: size, h: (b.h * size) / b.w }) : b;
+  const place = fields.place ?? corner;
+  return typeof place === 'string' ? placeBox(box, place, marginFor(ar)) : box;
 }
 
 export const placeLabel = (p: string) => p.replace('-', ' ');

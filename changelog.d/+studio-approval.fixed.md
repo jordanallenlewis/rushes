@@ -1,0 +1,1 @@
+Studio waits for storyboard edits to save and stops **Approve and build** if an edit was refused, the version changed or Rushes could not confirm approval. A first build that needs approval returns to the storyboard if the check fails. Studio resumes after a cut, look or package sign-off only when the server confirms that group.

@@ -386,7 +386,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         "enabled": (B, "Detect retakes, false starts, pure filler and editor talk, and cut them.", {}),
         "min_shared_words": (
             I,
-            "A sentence restarted by one of the next two with at least this many identical opening words is a dropped take.",
+            "How many opening words must match to check for a restart. For a single corrected fact, matching words on "
+            "both sides count.",
             {"minimum": 2},
         ),
         "filler_words": (L, "Words that make a sentence pure filler when it has nothing else.", {"items": {"type": S}}),
@@ -404,8 +405,8 @@ SPEC: dict[str, dict[str, tuple]] = {
         ),
         "script_pick": (
             S,
-            "Which take of a script line to keep: last (the last complete one) or best (the complete one with the fewest "
-            "fillers, restarts, other words and long pauses and the steadiest level; equal: the last).",
+            "Prefer takes that match the script's numbers, dates and negation. Then keep the last complete take (last) "
+            "or the cleanest complete take (best). Ties go to the last take.",
             {"enum": ["last", "best"]},
         ),
         "llm": (

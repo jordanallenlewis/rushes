@@ -321,6 +321,9 @@ pub(crate) fn start(app: &AppHandle, shared: &Shared) {
         );
     }
 
+    if state.welcomed && !shared.updating.load(Ordering::SeqCst) {
+        update::opened(app);
+    }
     let choice = choose(shared, &state.engine);
     if !state.welcomed {
         let installs = if choice.is_none() {

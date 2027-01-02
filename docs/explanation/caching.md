@@ -19,6 +19,10 @@ Every stage declares what it reads: the profile keys (`@stage(reads=...)`), the 
   section that is missing and one that is empty are the same. [What each edit makes again](../reference/edits.md) is
   printed from these declarations.
 
+Rushes also checks the rules in the selected platform files. Changing a duration limit that applies to the master
+re-runs only QA, even if the platform name stays the same. Changing a safe margin updates the vertical captions,
+overlays and Shorts that use it. If no vertical platform is selected, Shorts use the margins from the `shorts` preset.
+
 Compute sizing (`hardware.threads`, `hardware.reserve_cores`, `hardware.parallel`) and utilization sampling affect
 only how work is scheduled and observed. They are deliberately absent from stage and range keys: changing a thread
 count must leave the ordered output bytes unchanged and reuse the same cached result.

@@ -2,8 +2,10 @@
 
 The desktop app updates itself (desktop/src-tauri/src/update.rs) and then ``method()`` is ``menu``: this module never asks
 GitHub in that case. Every other installation is updated by its package manager, so Rushes only says that there is a newer
-version and names the one command. It asks GitHub when the person presses Check for updates, or once a day while the
-studio is open if they switched that on. Package installs start with manual checks. The request says nothing about the person or their videos.
+version and names the one command. After Setup, the local studio checks on opening (at most once in ten minutes,
+including failures), daily while open and on request. Turn off automatic checks in Settings → Updates. GitHub sees
+the IP address and a request for the latest release, with no installed version, identifier or project data.
+Commands never trigger a version check.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ from __future__ import annotations
 import functools
 import importlib.metadata
 import json
+import os
 import platform
 import re
 import subprocess
@@ -21,7 +24,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from . import __version__, settings
+from . import __version__, settings, telemetry
 from .cache import file_lock
 from .readiness import update_method
 from .util import jload, jsave, log
@@ -30,6 +33,7 @@ PROJECT = "https://github.com/jordanallenlewis/rushes"
 LATEST = PROJECT.replace("github.com", "api.github.com/repos") + "/releases/latest"  # never a pre-release
 RELEASES = f"{PROJECT}/releases"
 MAX_BYTES = 1 << 20
+OPEN_EVERY_S = 10 * 60
 AUTO_EVERY_S = 24 * 3600
 SUMMARY_MAX = 240
 
@@ -163,6 +167,24 @@ def set_auto(on: bool) -> None:
     _save({"auto": on})
 
 
+def testing() -> bool:
+    return any(telemetry._set(name) for name in (*telemetry.CI, "PYTEST_CURRENT_TEST"))
+
+
+def automatic(saved: dict) -> bool:
+    """A packaged desktop can have an earlier opt-out in either the menu or the studio."""
+    if path := os.getenv("RUSHES_DESKTOP_STATE"):
+        try:
+            desktop = jload(path)
+            if desktop.get("auto_update") is False or not desktop.get("welcomed", True):
+                return False
+            if method() == "menu":
+                return True
+        except (OSError, AttributeError, ValueError):
+            return False
+    return saved.get("auto") is not False
+
+
 def state() -> dict[str, Any]:
     """Everything the studio shows about versions. Offline."""
     saved, how = _saved(), method()
@@ -177,7 +199,7 @@ def state() -> dict[str, Any]:
         "method": how,
         "how": text,
         "command": command,
-        "auto": saved.get("auto", False) is True,
+        "auto": automatic(saved),
         "checked": checked if isinstance(checked, int | float) else None,
         "newest": newest,
         "newer": bool(newest and newer(newest)),
@@ -204,15 +226,21 @@ def _ask() -> dict:
         return {"tag_name": answer.geturl().rstrip("/").rsplit("/", 1)[-1]}
 
 
-def check(auto: bool = False) -> dict[str, Any]:
-    """Ask GitHub now, and keep the answer. ``auto``: only when that is switched on and a day has passed."""
+def check(auto: bool = False, opening: bool = False) -> dict[str, Any]:
+    """Manual checks always ask. Automatic checks share one attempt time across windows and restarts."""
     now = state()
-    if now["method"] == "menu":
-        return now  # the app looks for itself: latest.json of the newest release, whose files are signed (the list is not)
+    if now["method"] == "menu" or testing() or (auto and not now["auto"]):
+        return now
     if auto:
-        last = _saved().get("failed_at") or now["checked"]
-        if not now["auto"] or (last is not None and time.time() - last < AUTO_EVERY_S):
-            return now
+        # Reserve the attempt before asking. Other windows and the switch need not wait for GitHub.
+        with file_lock(_path().with_suffix(".lock")):
+            saved = _saved()
+            last = saved.get("attempted", saved.get("failed_at") or saved.get("checked"))
+            when = time.time()
+            interval = OPEN_EVERY_S if opening else AUTO_EVERY_S
+            if not automatic(saved) or (isinstance(last, int | float) and 0 <= when - last < interval):
+                return now
+            jsave(_path(), saved | {"attempted": when})
     try:
         found = _ask()
         version = str(found["tag_name"]).removeprefix("v")
@@ -220,7 +248,8 @@ def check(auto: bool = False) -> dict[str, Any]:
             raise ValueError(f"a release called {version!r}")
     except (OSError, ValueError, KeyError, TypeError) as e:
         _save({"failed_at": int(time.time())})
-        log(f"no update check: {e}")
+        if not auto:
+            log(f"no update check: {e}")
         limited = isinstance(e, urllib.error.HTTPError) and e.code in (403, 429)
         why = "GitHub asks to wait. Try again in an hour." if limited else "GitHub could not be reached."
         return now | {"why": why}

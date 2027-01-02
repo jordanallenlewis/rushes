@@ -43,6 +43,114 @@ def test_quantity_candidates_include_bare_numbers_and_percent_or_times_suffixes(
     assert all(len(c["words"]) >= 2 for c in quantities)
 
 
+@pytest.mark.parametrize(
+    ("spoken", "expected", "accent"),
+    [
+        ("ROI −10%", "ROI −10%", "−10%"),
+        ("ROI .5%", "ROI .5%", ".5%"),
+        ("“-.50%,” growth", "-.50% GROWTH", "-.50%"),
+        ("(+3.25x!) speed", "+3.25X SPEED", "+3.25x"),
+        ("−$1,200.50 dollars.", "−$1,200.50 DOLLARS", "−$1,200.50"),
+        ("≥10 days", "≥10 DAYS", "≥10"),
+        ("<3 hours", "<3 HOURS", "<3"),
+        ("Temperature −4.5°C.", "TEMPERATURE −4.5°C", "−4.5°C"),
+        ("ROI − 10%", "ROI − 10%", "10%"),
+        ("10+ hours", "10+ HOURS", "10+"),
+        ("-.05 mW", "-.05 mW", "-.05"),
+        ("Power +2.5mW.", "POWER +2.5mW", "+2.5mW"),
+        ("10 degrees Fahrenheit.", "10 DEGREES FAHRENHEIT", "10"),
+        ("−5 ° C", "−5 ° C", "−5"),
+        ("−5° F", "−5° F", "−5°"),
+        ("− 2.50 €", "− 2.50 €", "2.50"),
+        ("− $ 2.50", "− $ 2.50", "2.50"),
+        ("(− 10 %).", "− 10 %", "10"),
+        ("“− .5 percent.”", "− .5 PERCENT", ".5"),
+        ("− 10 percent", "− 10 PERCENT", "10"),
+        ("minus .5 minutes", "MINUS .5 MINUTES", ".5"),
+        ("not 10 percent", "NOT 10 PERCENT", "10"),
+        ("+2.50 %", "+2.50 %", "+2.50"),
+        ("twenty five hours", "TWENTY FIVE HOURS", "twenty"),
+    ],
+)
+def test_emphasis_preserves_the_quantity(spoken, expected, accent):
+    from rushes.stages.captions import build_emphasis_subs, emphasis_candidates, select_emphasis
+
+    source = words(spoken)
+    [card] = select_emphasis(emphasis_candidates(source), runtime=10)
+    assert card["text"] == expected
+    assert card["rule"] == "quantity" and card["accent"] == accent
+    assert card["words"][card["accent_i"]][2] == accent
+    assert (card["i0"], card["i1"], card["t0"]) == (0, len(source) - 1, source[0][0])
+    assert expected in card["reason"]
+    [event] = build_emphasis_subs([card], _cfg(), 1920, 1080)
+    assert event.plaintext == expected
+
+
+@pytest.mark.parametrize(
+    ("spoken", "changed"),
+    [
+        ("ROI −10%", "ROI 10%"),
+        ("ROI .5%", "ROI 5%"),
+        ("4.5 minutes", "45 minutes"),
+        ("€10 each", "$10 each"),
+        ("10% growth", "10 growth"),
+        ("minus 10 percent", "10 percent"),
+        ("saved 10 hours", "saved 10"),
+    ],
+)
+def test_emphasis_echo_cannot_change_a_quantity(spoken, changed):
+    from rushes.stages.captions import exact_emphasis_echo
+
+    source = words(spoken + ".")
+    assert exact_emphasis_echo(source, spoken.upper()) == source
+    assert exact_emphasis_echo(source, changed) is None
+
+
+@pytest.mark.parametrize(
+    "spoken",
+    [
+        "two hundred thirty five percent",
+        "one hundred and five hours",
+        "almost twenty five hours",
+        "up to 10 dollars",
+        "5 - 7 days",
+        "1 . 5 percent",
+        "ROI − . 5%",
+        "−10 dollars per hour",
+    ],
+)
+def test_emphasis_skips_quantities_that_do_not_fit(spoken):
+    from rushes.stages.captions import emphasis_candidates
+
+    dropped = []
+    assert not emphasis_candidates(words(spoken), topic_terms=["five", "10"], salience=["twenty", "dollars"], dropped=dropped)
+    assert dropped
+
+
+def test_emphasis_echo_keeps_the_case_of_unit_symbols():
+    from rushes.stages.captions import exact_emphasis_echo
+
+    source = words("10 mW")
+    assert exact_emphasis_echo(source, "10 mW") == source
+    assert exact_emphasis_echo(source, "10 MW") is None
+
+
+def test_non_numeric_emphasis_still_trims_punctuation_and_matches_review_text():
+    from rushes.stages.captions import emphasis_candidates, exact_emphasis_echo
+
+    source = words("Best - trade-off!")
+    assert emphasis_candidates(source)[0]["text"] == "BEST TRADE-OFF"
+    assert exact_emphasis_echo(source, "BEST TRADEOFF") == source
+    assert emphasis_candidates(words("Best min."))[0]["text"] == "BEST MIN"
+
+
+def test_emphasis_keeps_the_priority_of_existing_quantity_cards():
+    from rushes.stages.captions import emphasis_candidates, select_emphasis
+
+    [card] = select_emphasis(emphasis_candidates(words("10 kg and 20 percent")), runtime=10)
+    assert card["text"] == "20 PERCENT"
+
+
 def test_always_on_phrase_variants_normalise_before_selection_and_junk_numbers_are_dropped():
     from rushes.stages.captions import emphasis_candidates
 

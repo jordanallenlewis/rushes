@@ -110,8 +110,11 @@ plugins, local models and supporting programs. Expand **Full versions** to compa
 first has a free moment and every 24 hours while open. A failed automatic check waits a day too.
 
 Setup suggests **Check for updates automatically** and keeps any choice you made in the desktop installer.
-Change it later with **Look for updates automatically** in Settings. Checks wait while offline or on a
-metered connection. You choose when to install each update. You can still see the last verified list and its date.
+Turn off **Look for updates automatically** in **Settings → Updates** or the app menu to stop both the
+daily list and the [Rushes version check](../desktop.md#updates) on opening. The list waits while offline
+or metered. GitHub sees your IP address and a request for the same signed list as everyone else.
+The version check can use a metered connection. You choose when to install each update.
+You can still see the last verified list and its date.
 Rushes compares versions on this computer. Opening a project sends nothing about its contents.
 
 - Choose **Update** for one item. **Update all** covers the eligible plugins, models and programs listed here.
