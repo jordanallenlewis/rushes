@@ -463,6 +463,9 @@ Select the caption, change its text under **Caption** and press `Enter`. `Escape
 caption changes, not the sound. An empty caption is refused; **Hide caption** takes it away instead. The video, the SRT
 and the VTT show the new words after **Apply**.
 
+Review can’t move a caption earlier or later. To flag a timing issue, pause at the caption and choose **Add note**
+or press `N`. On a phone, open **Picture tools** first. Write the note, choose **Add**, then **Save feedback**.
+
 ## Undo anything, in any order
 
 **History** in the right pane (press `H`; on a phone it is in the **More** menu) lists every change of the edit, newest

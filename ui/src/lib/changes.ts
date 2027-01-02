@@ -7,10 +7,9 @@
 // span's length and start (hold / time). A typed direction the parser understood (`rushes feedback parse`,
 // fromDirection) can also propose a reject: it is written with a PROPOSED note, so a reload keeps it a pending change
 // and not a vote. Per-take profile values (the captions band's `captions.position`) go in the file's own
-// `profile` (reviewed keys only), which apply writes to edits.json. Every other edit the reviewer makes by hand (a
-// caption shifted, a reply without a thread service) is still written down, so the agent
-// driving Rushes sees it and can act on it or talk about it: as a note at its output time, or as a line of the free
-// text when it has no time. Those lines start with PROPOSED, so a reload turns them back into changes instead of
+// `profile` (reviewed keys only), which apply writes to edits.json. Other requests, including older caption timing
+// notes, stay in the file as notes at their output times or as free text when they have no time.
+// Those lines start with PROPOSED, so a reload turns them back into changes instead of
 // plain notes; `[set k=v ...]` on such a line names profile values a run would pass.
 import { sayLabel, sayValue } from './styleWords';
 import type { ChangeFields, DirectionAnswer, DraftFinding, Feedback, FeedbackDecision, FeedbackNote } from './types';

@@ -1021,7 +1021,7 @@
 {/snippet}
 
 {#snippet item()}
-  <DecisionItem {s} {pack} onhear={hear} d={curD} a={curD ? joined.get(curD.id) ?? null : null} {fps} open={openCount} {onvote} />
+  <DecisionItem {s} {pack} onhear={hear} d={curD} a={curD ? joined.get(curD.id) ?? null : null} open={openCount} {onvote} />
 {/snippet}
 
 {#snippet tools()}
