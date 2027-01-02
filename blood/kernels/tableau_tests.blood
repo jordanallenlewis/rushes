@@ -1,0 +1,22 @@
+namespace rushes_kernels.tableau
+
+test "a rejected low half uses the high half and leaves room for the height" {
+    let s = Stream {}
+    assert index(mut s, [4294967296, 0], 3) is .Some(i) && i == 0
+    assert s.pos == 1
+    let end = Stream { pos: 1, spare: .Some(1) }
+    assert index(mut end, [0], 3) is .None
+}
+
+test "a touch is clear and a covered flight exhausts its alternatives" {
+    provide { rushes_kernels.layout.Math, rushes_kernels.broll.Math } {
+        let rows: Vec<f64> = [0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 10.0, 10.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+        let bits = Vec.filled(480, 0u64)
+        let out = Vec.filled(1, 0i64)
+        assert search(rows, [0.0, 1.0, 0.0], [0.0, 0.0], [980.0, -10.0, 1000.0, 10.0], [], bits, mut out)
+        assert out[0] == 0
+        assert search(rows, [0.0, 1.0, 0.0], [0.0, 0.0], [979.0, -10.0, 1000.0, 10.0], [], bits, mut out)
+        assert out[0] == 160
+        assert !search(rows, [0.0, 1.0, 0.0], [0.0, 0.0], [], [], bits, mut out)
+    }
+}

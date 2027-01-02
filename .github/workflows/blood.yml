@@ -98,6 +98,18 @@ on:
       - "src/rushes/stages/thumbnails.py"
       - "src/rushes/thumbs/**"
       - "tests/test_native_thumbnails.py"
+      - "src/rushes/scenes/tableau/direct.py"
+      - "tests/test_native_tableau.py"
+      - "tests/test_scenes_tableau.py"
+      - "tests/scene_pictures.py"
+      - "src/rushes/storyboard/board.py"
+      - "src/rushes/storyboard/propose.py"
+      - "tests/storyboard_look.py"
+      - "tests/test_native_storyboard.py"
+      - "src/rushes/look/picture.py"
+      - "src/rushes/look/read.py"
+      - "src/rushes/cli.py"
+      - "tests/test_native_reference.py"
       - "tests/test_native_exact.py"
       - "tests/test_native_v2.py"
       - "tests/test_native_audio.py"
@@ -170,7 +182,7 @@ jobs:
         run: command -v ffmpeg > /dev/null || { .github/scripts/apt-install.sh ffmpeg; }
       - name: Python and Blood compared (every call goes to the library)
         env: {RUSHES_NATIVE: only}
-        run: RUSHES_NATIVE_LIB="$PWD/blood/dist/${{ matrix.library }}" uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_alpha.py tests/test_timeline.py tests/test_native_v2.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py tests/test_native_edl.py tests/test_native_camera.py tests/test_native_recording.py tests/test_native_cards.py tests/test_native_render.py tests/test_native_music.py tests/test_native_thumbnails.py
+        run: RUSHES_NATIVE_LIB="$PWD/blood/dist/${{ matrix.library }}" uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_alpha.py tests/test_timeline.py tests/test_native_v2.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py tests/test_native_edl.py tests/test_native_camera.py tests/test_native_recording.py tests/test_native_cards.py tests/test_native_render.py tests/test_native_music.py tests/test_native_thumbnails.py tests/test_native_tableau.py tests/test_native_storyboard.py tests/test_native_reference.py
       - name: The engines against Python's
         run: |
           ls blood/dist/rushes-engine-screen-blood*  # without it the tests would skip

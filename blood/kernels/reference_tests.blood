@@ -1,0 +1,11 @@
+namespace rushes_kernels.reference
+
+test "a half-level median and a whole batch" {
+    assert middle([0, 2, 0, 2], 4) == 4
+    let pics = Vec.filled(31104, 21u8)
+    for i in 0..15552 { pics[i] = 5 }
+    let out = Vec.filled(6, 0i64)
+    assert colours(pics, mut out)
+    assert out[0] == -1 && out[3] == 42 && out[5] == 42
+    assert !colours([], mut out)
+}

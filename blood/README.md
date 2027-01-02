@@ -20,7 +20,7 @@ Every change is built and compared with Python on all three.
 blood/build.sh        # checks, tests, builds the library and prints its path
 export RUSHES_NATIVE_LIB="$PWD/blood/dist/librushes_kernels.so"
 export RUSHES_NATIVE=auto
-uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py tests/test_native_edl.py tests/test_native_camera.py tests/test_native_recording.py tests/test_native_cards.py tests/test_native_render.py tests/test_native_music.py tests/test_native_thumbnails.py
+uv run pytest -q tests/test_native.py tests/test_native_exact.py tests/test_native_v2.py tests/test_alpha.py tests/test_timeline.py tests/test_blood_engine.py tests/test_native_audio.py tests/test_native_retakes.py tests/test_native_planning.py tests/test_native_highlights.py tests/test_native_transcript.py tests/test_native_broll.py tests/test_native_edl.py tests/test_native_camera.py tests/test_native_recording.py tests/test_native_cards.py tests/test_native_render.py tests/test_native_music.py tests/test_native_thumbnails.py tests/test_native_tableau.py tests/test_native_storyboard.py tests/test_native_reference.py
 ```
 
 On Windows, run the script in Git Bash, with the Visual Studio Build Tools and the Windows SDK installed. The library is
@@ -293,6 +293,18 @@ and pool pairs. The cut-out can use all three blur scales in one pass over a nar
 shade the plate, apply the edge lights, adjust the subject colours, blend the subject onto its plate
 and draw the cropped text layers together. The judge and
 rendered-picture scores use Python. See the [interface 26 measurements and checks](music-thumbnails.md).
+
+### Drawn scenes, storyboards and reference pictures
+
+Interface 27 searches all flights of a tableau against the measured words in one call. Python supplies the camera,
+cutout extents and independent NumPy draws, then reconstructs the chosen paths. The frame checker always uses
+Python. See the [measurements and checks](scenes.md).
+
+The storyboard maker reuses unchanged units and layouts while pictures arrive. English proposals can send
+each recording to the existing speech trim call. Other languages and independent board reads use Python.
+
+The reference reader sends all the 96 × 54 colour previews in one batch. OpenCV resizes them first.
+The comparison against a finished video always reads the pictures in Python.
 
 ### Example comparisons
 

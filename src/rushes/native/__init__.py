@@ -261,6 +261,10 @@ def _load(path: str) -> ctypes.CDLL | str:
         lib.rushes_damage_scan.restype = ctypes.c_int32
         lib.rushes_proxy_light.argtypes = [_U8, _N, _I64, _N, _U8, _N, _F32, _N, _F64, _N] + [ctypes.c_uint64] * 2
         lib.rushes_proxy_light.restype = ctypes.c_int32
+        lib.rushes_tableau.argtypes = [_F64, _N] * 5 + [ctypes.POINTER(ctypes.c_uint64), _N, _I64, _N]
+        lib.rushes_tableau.restype = ctypes.c_int32
+        lib.rushes_reference_colours.argtypes = [_U8, _N, _I64, _N]
+        lib.rushes_reference_colours.restype = ctypes.c_int32
         lib.rushes_thumb_glyphs.argtypes = [_F32, _N, ctypes.c_uint64, _I64, _N, _U8, _N]
         lib.rushes_thumb_glyphs.restype = ctypes.c_int32
         lib.rushes_thumb_pool.argtypes = [_F64, _N, _F64, _N, ctypes.c_uint64, ctypes.c_double, _I64, _N]
