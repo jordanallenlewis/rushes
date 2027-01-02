@@ -89,6 +89,22 @@ def _engines_as_before():
             port._engines.update(before[family])  # noqa: SLF001
 
 
+_LEFT_RUNNING: set[int] = set()  # told once, by the test that left it
+
+
+@pytest.fixture(autouse=True)
+def _no_recorder_left():
+    """The thread that measures a run's use of the computer ends with its run. Two that earlier tests had left behind once
+    wrote their warnings into another file's test (main, 2027-01-01), which then failed or passed by its timing."""
+    yield
+    left = [t for t in threading.enumerate() if t.name == "rushes-utilization" and id(t) not in _LEFT_RUNNING]
+    for t in left:
+        t.join(5)  # a last reading of the graphics card may still be under way
+    left = [t for t in left if t.is_alive()]
+    _LEFT_RUNNING.update(id(t) for t in left)
+    assert not left, "this test left a utilization recorder running: stop it with finish() or disable()"
+
+
 @pytest.fixture(scope="module")
 def look_media(tmp_path_factory):
     """One clip store per pytest session, shared by workers and inherited by spawned readers."""

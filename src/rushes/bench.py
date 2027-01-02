@@ -224,11 +224,12 @@ def _job(
         finally:
             if recorder is not None:
                 recorder.stage_end("matte")
+                usage = recorder.finish()  # also after a failure: its thread must not outlive the measurement
         wall = time.perf_counter() - t0
         put_in_place(res.alpha, dst)
         doc = {"ok": True, "wall_s": wall, "frames": res.frames, "params": full, "why": why}
         if recorder is not None:
-            doc["utilization"] = recorder.finish()["stages"]["matte"]
+            doc["utilization"] = usage["stages"]["matte"]
     except EngineError as e:
         doc = {"ok": False, "kind": e.kind, "message": e.message}
     except MemoryError:
