@@ -81,6 +81,7 @@ Invariants:
 - Measure family effects against the voice alone. Test: tests/test_sfx_family.py::test_a_family_needs_the_voice_alone_even_without_a_music_dip
 - Which device screens a matte changes no gate. Test: tests/test_qa_alpha.py::test_the_check_is_the_same_with_and_without_a_paired_device
 - Report the source of the held picture for a matte fault. Test: tests/test_held_frames.py::test_the_check_looks_at_the_held_picture_and_still_finds_a_hole_there
+- Locate the worst failing matte frame in the master. Test: tests/test_matte_failure.py::test_failed_matte_check_shows_the_worst_frame_in_the_master
 - Recheck holds from source pixels even when an edge was already read. Test: tests/test_held_frames.py::test_a_short_card_between_samples_is_held_and_checked
 - Check every stored matte frame for possible interior dips. Test: tests/test_qa_v2.py::test_matte_dips_do_not_depend_on_piece_boundaries
 
@@ -145,7 +146,7 @@ from ..contract import RushesError
 from ..exposure import decide as exposure_decide
 from ..exposure import decode_frame, measure_arrays, sample_times
 from ..exposure_match import cut_steps
-from ..failed_checks import check_summary, failed_checks, speech_facts
+from ..failed_checks import ALPHA_FAILURES_SHOWN, check_summary, failed_checks, speech_facts
 from ..footage import owed
 from ..gatehelp import LOWER_MUSIC, failure, pause_where, track_hint
 from ..intro import speech_floor_db
@@ -3770,7 +3771,7 @@ def _alpha_health_result(rows: list[dict], gate: str) -> tuple[bool, dict]:
         or {(row["file"], row["frame"] - 1), (row["file"], row["frame"] + 1)} & at
     ]
     worst = max(rows, key=lambda row: float(row["dip_fraction"])) if rows else None
-    info = {"samples": len(rows), "limit": DIP_FRACTION_LIMIT, "worst": worst, "failures": bad[:30]}
+    info = {"samples": len(rows), "limit": DIP_FRACTION_LIMIT, "worst": worst, "failures": bad[:ALPHA_FAILURES_SHOWN]}
     outside = [
         {"file": row["file"], "frame": row["frame"], "dip_pixels": row["outside_pixels"]}
         for row in rows
@@ -3780,6 +3781,10 @@ def _alpha_health_result(rows: list[dict], gate: str) -> tuple[bool, dict]:
         info["outside_crop"] = outside[:30]
         info["outside_crop_frames"] = len(outside)
     if bad:
+        # An isolated dip between samples can be larger than the worst failure. Keep the
+        # original maximum and select the failure from all frames, even beyond the first 30.
+        if worst not in bad:
+            info["worst_failure"] = max(bad, key=lambda row: float(row["dip_fraction"]))
         info["message"] = (
             f"{gate}: {bad[0]['file']} frame {bad[0]['frame']} has dip_fraction {bad[0]['dip_fraction']:.7f} "
             f"({bad[0]['dip_pixels']} pixels; largest component {bad[0]['largest_dip_component']})"
@@ -5735,6 +5740,7 @@ def qa(ctx: Ctx) -> None:
             Q,
             offset=master_offset_s(r.edl, r.master_json),
             fps=r.fps,
+            matte=r.art("work/matte.json", "matte", {}) if "matte_interior_dips" in failed else None,
             duration=r.duration,
             platforms=ctx.profile.platforms,
             size=r.size,

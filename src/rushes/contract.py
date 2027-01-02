@@ -346,6 +346,8 @@ def contract_markdown(parser: argparse.ArgumentParser) -> str:
         "a `sentence`, `time` in seconds in the finished video, measured `value`, `limit`, and whether a setting can",
         "help (`fixable`). Follow `fix` and `profile_key` before running `command` from the take folder. The first stage",
         "to repeat is `rerun_from`. Unknown values are null.",
+        "For `matte_interior_dips`, `value` and `limit` are fractions of the cut-out's interior. The time marks the",
+        "worst failing frame. Optional `engine` and `backend` identify what made that part of the cut-out.",
         "The same list appears on the stage error event. See `commands.run.data_properties` for its schema.",
         "After a failed check, `status` reports `qa_inputs_changed` when a comparison is available.",
         "When the title, the description, the chapters, the captions or the thumbnails do not belong to the finished video, `run`",

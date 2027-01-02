@@ -848,9 +848,9 @@ GATE_HELP: dict[str, GateHelp] = {
     ),
     "matte_interior_dips": GateHelp(
         "Check for see-through patches on the person.",
-        "matte.params.precision",
-        "A stored subject matte has low-alpha contours well inside the person; qa.json records the affected frame and pixels.",
-        "Re-run from matte. On CUDA, set matte.params.precision = fp32 if the BiRefNet health guard cannot recover it.",
+        "matte.engine",
+        "The cut-out has see-through patches inside the person.",
+        "If you see a patch, set matte.engine to another installed cut-out engine.",
         rerun_from="matte",
     ),
     "matte_strands": GateHelp(

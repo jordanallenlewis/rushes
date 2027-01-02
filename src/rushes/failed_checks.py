@@ -9,6 +9,8 @@ from typing import Any
 from .gatehelp import LOWER_MUSIC, explain, lookup, pause_where, plain_detail
 from .lint import MIN_FLASH_S
 
+ALPHA_FAILURES_SHOWN = 30
+
 # Only these paths refer to edit time. Add the lead-in exactly once.
 _EDIT_TIMES = {
     "pauses": "pauses.over.0.t",
@@ -46,6 +48,7 @@ _MASTER_TIMES = {
     "starts_soon": "starts_soon.time",
 }
 _EDIT_FRAMES = {
+    "matte_interior_dips": "matte_interior_dips.edit_frame",
     "moves_jump_cuts": "moves.same_framing_cuts.0",
     "moves_cut_step": "moves.jarring_cuts.0",
     "moves_soft_pose": "moves.mixed_pose_dissolves.0",
@@ -119,6 +122,33 @@ def _get(data: dict, path: str) -> Any:
     return current
 
 
+def _matte_dip(detail: dict, matte: dict, fps: float) -> dict:
+    """Join the measurement to the exact matte range. A held or repeated source frame can appear many times."""
+    row = detail.get("worst_failure") or detail.get("worst") or {}
+    failures = detail.get("failures") or []
+    # Older reports kept the largest measurement even when it was exempt. Only a complete
+    # list of failures can tell us that its absence means it did not fail.
+    if row.get("between") and 0 < len(failures) < ALPHA_FAILURES_SHOWN and row not in failures:
+        row = max(failures, key=lambda r: r["dip_fraction"])
+    result = {**detail, "value": row.get("dip_fraction", detail.get("value"))}
+    key = (row.get("file") or "").removesuffix(".mkv")
+    piece = (matte.get("pieces") or {}).get(key)
+    if not piece or piece.get("skipped"):
+        return result
+    frame, bounds = row.get("frame"), piece.get("out")
+    if fps and piece.get("fps", fps) != fps:
+        return result
+    if bounds:
+        if len(bounds) != 2 or type(frame) is not int:
+            return result
+        start, end = bounds
+        if start < 0 or end - start != piece.get("frames") or not 0 <= frame < end - start:
+            return result
+        result["edit_frame"] = start + frame
+    result.update(engine=piece.get("engine"), backend=piece.get("backend"))
+    return result
+
+
 def failed_checks(
     failed: list[str],
     info: dict,
@@ -126,6 +156,7 @@ def failed_checks(
     *,
     offset: float = 0,
     fps: float = 0,
+    matte: dict | None = None,
     duration: float | None = None,
     platforms: dict | None = None,
     size: tuple[int, int] | None = None,
@@ -133,12 +164,15 @@ def failed_checks(
 ) -> list[dict]:
     """Keep all checks in gate order, including ones unknown to this version."""
     data = {**info, "qa": qa or {}}
+    if "matte_interior_dips" in failed:
+        data["matte_interior_dips"] = _matte_dip(info.get("matte_interior_dips") or {}, matte or {}, fps)
 
     def number(path: str | float) -> float | None:
         return _number(_get(data, path) if isinstance(path, str) else path)
 
     checks = []
     for gate in failed:
+        extra = {}
         h = lookup(gate)
         key = h.profile_key if h else None
         step = h.rerun_from if h else None
@@ -250,13 +284,26 @@ def failed_checks(
         if at is not None and at >= 0:
             at = round(at, 3)
             minutes, seconds = divmod(int(at), 60)
-            sentence = f"{sentence.rstrip('.')} at {minutes}:{seconds:02d}."
+            clock = f"{minutes}:{at % 60:06.3f}" if gate == "matte_interior_dips" else f"{minutes}:{seconds:02d}"
+            sentence = f"{sentence.rstrip('.')} at {clock}."
         else:
             at = None
         if said := heard_again(gate, info):
             sentence = said[0]
         facts = speech_facts(info)
-        if gate == "first_choice":
+        if gate == "matte_interior_dips":
+            engine, backend = data[gate].get("engine"), data[gate].get("backend")
+            extra = {"engine": engine, "backend": backend}
+            details = []
+            if value is not None and limit is not None:
+                details.append(f"{value:.4%} of the cut-out's interior, limit {limit * 100:g}%")
+            if engine:
+                name = {"matte/mediapipe": "MediaPipe", "matte/birefnet": "BiRefNet"}.get(engine, engine)
+                device = backend.upper().replace("REMOTE:", "remote ") if backend else ""
+                details.append(f"{name} on {device}" if device else name)
+            if details:
+                sentence = f"{sentence.rstrip('.')} ({', '.join(details)})."
+        elif gate == "first_choice":
             facts |= {"tool_jobs": _get(info, "first_choice.jobs"), "tool_fix": _get(info, "first_choice.fix")}
             if facts["tool_jobs"]:
                 sentence = f"The first choice for {facts['tool_jobs']} did not deliver its result."
@@ -289,6 +336,7 @@ def failed_checks(
                 # A name alone cannot identify the take, profile search path or output folder.
                 "command": None,
                 "rerun_from": step,
+                **extra,
             }
         )
     return checks

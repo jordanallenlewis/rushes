@@ -1,0 +1,1 @@
+When the check for see-through patches inside a cut-out fails, Rushes now shows the worst failing frame, the affected percentage, the limit and the engine and device used. It suggests trying another cut-out engine and drops the CUDA advice that did not apply to CPU runs.

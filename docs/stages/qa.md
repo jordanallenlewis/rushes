@@ -20,6 +20,11 @@ the master is made. QA checks the measurements at each delivered strength and li
 
 **Failure semantics** (DESIGN 10.15): a failed gate ends the run with exit 1 and `error.kind = "gate_failed"`; a gate named in `qa.warn_only` is listed under `warned` instead. No stage retries itself to pass a gate; a hands-off run may ask for one repair of the voice's lead-in or tail, or of an empty card (below). A check that cannot be measured on this machine is recorded in `info` as not available and is not a gate at all.
 
+For `matte_interior_dips`, `failed_checks` points to the worst failing frame in the finished video, even if it
+falls outside the first 30 failures listed in `info`. The check gives the measured fraction, limit, engine and
+backend for that part of the cut-out. If a larger, brief dip was exempt, `info.matte_interior_dips.worst`
+still shows it and `worst_failure` identifies the frame that failed.
+
 **First-choice tools** (`first_choice`). Rushes checks availability before the edit and lists missing tools with setup instructions. QA uses that same snapshot to check motion graphics, effects, voice clean-up, simple-chain loudness, background blur and generated B-roll. A fallback when the tool was available fails QA by default, including for existing tastes. The failure names the job and a fix. An unavailable tool produces a notice. Disabled jobs, deliberate alternatives and jobs with nothing to do stay quiet.
 
 See `out/qa.json` under `info.tools` for the evidence, including on a failed check. For new renders Rushes matches graphics and generated inserts against the overlay IDs in the master and effects against the delivered mix. The completed run also lists the tools in `out/features.json`. Thumbnails run alongside QA and check their scene result when their own stage finishes. Their row appears in the final summary.

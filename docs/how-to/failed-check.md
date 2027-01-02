@@ -51,6 +51,9 @@ For a page per cut with pictures and sound waves, and a table of every check, ru
 
 What each name means is in the table on [the qa page](../stages/qa.md#why-this-tool).
 
+For older reports with a missing cut-out measurement, `rushes qa` reads it from `info`. It can also show the
+time and engine if the original cut, cut-out and render records are still available. The saved report stays unchanged.
+
 ## Fix the usual ones
 
 Change the setting in your taste, or with `--set` for one run, and run again. Only the steps that read it, and
@@ -65,6 +68,7 @@ the ones that use their results, are made again.
 | `sound_licence` | Add a [licence file](sound.md#use-your-own-music) for your music, or choose another track. |
 | `captions_no_fillers`, `edit_no_repeats` | An "um" or a repeat is left. Take the word out in the [studio](gui.md), or keep it on purpose. |
 | `captions_clear_of_faces` | Move the captions: `captions.position` ([captions](captions.md#move-them)). |
+| `matte_interior_dips` | Look for see-through patches on the person at the time shown. If you see one, try another installed `matte.engine` and run again from `matte`. |
 | `scan_clean` | Something private was found. Read `work/scan.json`, then follow [hide secrets](hide-secrets.md). |
 | `platform_shorts` and others | The video is too long for that platform. Shorten it, or take the platform out of `platforms`. |
 | `first_choice` | A better tool was ready but another one did the job. The text names the job and the setting. |

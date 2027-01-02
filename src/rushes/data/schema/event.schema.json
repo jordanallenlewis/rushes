@@ -251,6 +251,8 @@
           "time": { "type": ["number", "null"], "minimum": 0 },
           "value": { "type": ["number", "array", "null"], "items": { "type": "number" } },
           "limit": { "type": ["number", "array", "null"], "items": { "type": "number" } },
+          "engine": { "type": ["string", "null"], "description": "Engine that made the affected matte range." },
+          "backend": { "type": ["string", "null"], "description": "Backend used by that engine for this range." },
           "fixable": { "type": "boolean", "description": "A profile setting can address the problem." },
           "fix": { "type": ["string", "null"] },
           "profile_key": { "type": ["string", "null"] },
