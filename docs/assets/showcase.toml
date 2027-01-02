@@ -9,12 +9,6 @@ rev = 9
 file = "docs/assets/readme/banner.webp"
 spokes = { "README.md" = 9 }
 
-[example.readme_before_after]
-what = "The same sentence before and after the cuts, side by side"
-rev = 1
-file = "docs/assets/demo/before-after.webp"
-spokes = { "README.md" = 1 }
-
 [example.studio_interview]
 what = "The studio example project opens the interview about Venus and Jupiter"
 rev = 1

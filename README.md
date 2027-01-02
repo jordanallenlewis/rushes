@@ -70,7 +70,8 @@ Rather use the command line? `rushes run ./my-footage --taste talking-head` does
 
 No footage at hand? **Open the example** in the studio downloads a 33-second [NASA interview](examples/example-interview/MANIFEST.md)
 about Venus and Jupiter. If the download fails, Rushes opens the built-in recording from the
-[first video tutorial](docs/tutorials/first-video.md).
+[first video tutorial](docs/tutorials/first-video.md). You can also
+[edit a longer answer from a NASA interview](docs/how-to/reproduce-examples.md#edit-a-nasa-interview) and compare the result.
 
 ## Install
 
@@ -144,17 +145,6 @@ If Rushes saved you an edit, a star helps others find it.
 
 Want the details? [How it works](docs/architecture.md) · [every stage and its tools](docs/stages/README.md) ·
 [optional add-ons](docs/how-to/add-ons.md)
-
-## Example
-
-<p align="center">
-  <img src="docs/assets/demo/before-after.webp" width="800"
-    alt="Two versions of an interview play side by side. On the left, blue labels mark each “uh” in the waveform. On the right, the waveform is shorter. Captions light up word by word over the speaker, Venus and Jupiter."><br>
-  <sub>The original sentence on the left lasts 5.93 seconds. Cutting “uh” three times and trimming the pauses leaves 4.51 seconds on the right.<br>
-  NASA interview · Venus by NASA/JPL · <a href="docs/assets/demo/MANIFEST.md#sources">Jupiter by Kevin M. Gill (CC BY), NASA/JPL-Caltech/SwRI/MSSS</a></sub>
-</p>
-
-The comparison illustrates the cuts. [Try Rushes on another answer from the interview](docs/how-to/reproduce-examples.md#edit-a-nasa-interview).
 
 ## FAQ
 

@@ -34,8 +34,8 @@ Decision, 2026-12-10 (maintainer): the README hero is this NASA example, a befor
 material: a visible credit line under the hero ("Footage: NASA / Goddard Scientific Visualization Studio (public
 domain). NASA does not endorse this project."); no NASA logo or insignia in any frame or caption, and no lower third
 or title card naming the speaker; neutral wording that shows what the tool did, never that NASA uses or endorses it;
-and not the social card or `og:image` (the brand image stays). Recorded with the files in
-`docs/assets/demo/MANIFEST.md`. Stock libraries (Pexels, Mixkit, Pixabay) were re-checked the same day: their
+and not the social card or `og:image` (the brand image stays). Replaced on 2027-01-01 by the
+loops in `docs/assets/readme/MANIFEST.md`. Stock libraries (Pexels, Mixkit, Pixabay) were re-checked the same day: their
 talking-head clips carry no speech (no audio track, or digital silence) and run 4-41 s.
 
 ## 2. Candidates rejected
