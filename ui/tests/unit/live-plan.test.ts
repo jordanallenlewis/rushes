@@ -215,6 +215,13 @@ describe('a change on the planned edit', () => {
   it('refuses an unclear sentence list and repeated silent footage', () => {
     const mixed = { ...interview.cuts[1], sentences: undefined };
     expect(rejection({ ...pack, cuts: [mixed, interview.cuts[0]] }, [], no('cut:b')).problem).toContain('Refresh');
+    // A review made by an older version has neither sentence times nor sentence ids on its words.
+    const older = interview.cuts.map(({ sentences: _s, ...c }, i) => ({ ...c, sids: [i], words: c.words?.map(({ sid: _w, ...w }) => w) }));
+    const first = rejection({ ...interview, cuts: older }, [], no(older[0].id));
+    expect([first.problem, first.warning, [...first.cuts]]).toEqual([undefined, undefined, [[older[0].id, []]]]);
+    expect(first.refs).toEqual(older[0].words?.map(w => w.ref) ?? []);
+    const shared = older.map(c => ({ ...c, sids: [0] }));
+    expect(rejection({ ...interview, cuts: [...shared.slice(0, 2), { ...older[2], sids: [1] }] }, [], no(shared[0].id)).warning).toContain('pieces 1, 2');
     const silent = { ...mixed, sids: [] };
     const twice = { ...pack, cuts: [silent, { ...silent, id: 'cut:d' }, interview.cuts[0]] };
     expect(rejection(twice, [], no('cut:b')).problem).toContain('more than once');
