@@ -122,6 +122,10 @@ does not change together with what it checks.
       crossfades, ducking, voice power and room tone. Python keeps the choice of tracks and the seeded draws.
 - [x] Thumbnail preview measurements and candidate order, foreground edge colours, edge lighting,
       plate matching and blending the subject and text. Python keeps the layout, the judge and the rendered scores.
+- [x] Tableau flight search against measured text at half-frame intervals. Python places the crowd and checks the scene.
+- [x] Storyboard previews reuse matching units and layouts. Apply the existing speech trim batch to English proposals.
+- [x] Reference colours in one batch. Frame edges, splits and the comparison against the finished edit use Python.
+      See the [interface 27 measurements](../../../blood/scenes.md).
 - [ ] Cut and retake planning
 - [ ] Schemas and profiles
 
