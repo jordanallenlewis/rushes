@@ -6,6 +6,7 @@ Invariants:
 - Source previews use clip time while saved choices use recording time.
   Test: tests/test_script_takes.py::test_choice_event_and_conversation_use_the_same_attempt
 - Keep complete comparisons even with a shared opening. Test: tests/test_protected_speech.py::test_complete_comparisons
+- Record uncertain corrections separately. Test: tests/test_protected_speech.py::test_correction_keeps_the_last_take
 - Flag the earlier of two matching takes as a retake. Test: tests/test_cut.py::test_retake_last_take_wins
 - A measured instruction and the question before it stay. Test: tests/test_protected_speech.py::test_measure_is_not_editor_talk
 - Flag a short unmarked aside immediately before editor talk as editor talk. Test: tests/test_retakes_split.py::test_a_short_aside_before_editor_talk_goes_with_it
@@ -37,7 +38,7 @@ def flag_sentences(
 ) -> dict[int, list[str]]:
     """Per sentence id -> flags, after checking what the proposed restart would lose."""
     flags, pairs, _ = _proposals(sents, filler, editor, min_shared, fragments)
-    protected_speech.protect(flags, sents, pairs)
+    protected_speech.protect(flags, sents, pairs, minimum=min_shared)
     return flags
 
 
@@ -113,15 +114,8 @@ def _inputs(ctx: Ctx) -> list[Path]:
     return out
 
 
-def pick_takes(
-    ctx: Ctx,
-    script: Path,
-    sents: list[dict],
-    flags: dict[int, list[str]],
-    pairs: list[list[int]] | None = None,
-    protected: list[dict] | None = None,
-) -> dict:
-    """Choose a take per script line. Check all proposed removals before reporting rejected takes."""
+def pick_takes(ctx: Ctx, script: Path, sents: list[dict], flags: dict[int, list[str]]) -> dict:
+    """Choose a take per script line and report the other attempts."""
     lines = script_takes.read_lines(script.read_text(encoding="utf-8-sig"))
     if not lines:
         raise StageFailed(
@@ -150,30 +144,17 @@ def pick_takes(
 
     def python() -> tuple[dict, dict]:
         plan = script_takes.match(*args, **options)
-        script_takes.apply(flags, plan, defer_comparison=True)
+        script_takes.apply(flags, plan)
         return plan, flags
 
-    doc, updated = pick(
-        "script_attempts", lambda: match(*args, **options, labels=flags, defer_comparison=True), python, strict=True
-    )
+    doc, updated = pick("script_attempts", lambda: match(*args, **options, labels=flags), python, strict=True)
     flags.update(updated)
-    checks = protected_speech.protect(flags, sents, pairs or [], doc, native=True)
-    if protected is not None:
-        protected.extend(checks)
-    retained = {row["line"]: set() for row in doc["lines"]}
-    for check in checks:
-        if "line" in check:
-            retained[check["line"]].update(check["sids"])
-    for row in doc["lines"]:
-        if retained[row["line"]]:
-            row["why"] += ". Kept another version because the words differ. Review the takes."
     for row in script_takes.table(doc):
         log(f"retakes: {row}")
     for row in doc["lines"]:
         takes = [{"t": a["t"], "clip": a["clip"]} for a in row["attempts"]]
         chosen = None if row["chosen"] is None else takes[row["chosen"]]
-        kept = retained[row["line"]]
-        rejected = [t for t, a in zip(takes, row["attempts"]) if t is not chosen and kept.isdisjoint(a["sids"])]
+        rejected = [t for t in takes if t is not chosen]
         candidates = [
             {
                 "label": f"Take {i + 1}",
@@ -201,7 +182,7 @@ def pick_takes(
 
 @stage(
     "retakes",
-    version=3,
+    version=4,
     edits=("takes",),
     reads=["retakes", "llm", "transcribe.language", "scan.secrets", "scan.pii", "scan.words"],
     inputs=_inputs,
@@ -277,16 +258,16 @@ def retakes(ctx: Ctx) -> None:
                 chosen={"tier": "llm", "labels": added, **choice},
             )
     script = script_file(ctx)
-    plan = None
-    if script is not None:
-        plan = pick_takes(ctx, script, sents, flags, pairs, protected)
-    else:
-        protected.extend(protected_speech.protect(flags, sents, pairs, native=True))
+    plan = pick_takes(ctx, script, sents, flags) if script is not None else None
+    corrections = []
+    protected.extend(protected_speech.protect(flags, sents, pairs, plan, minimum=args[3], corrections=corrections, native=True))
     out = {str(k): v for k, v in flags.items() if v}
     model = {k: kept for k, labs in by_model.items() if (kept := [x for x in labs if x in out.get(k, [])])}
     doc = {"flags": out} | ({"script": plan} if plan else {}) | ({"model": model} if model else {})
     if protected:
         doc["protected"] = protected
+    if corrections:
+        doc["corrections"] = corrections
     write_artifact(ctx.w("flags.json"), "flags", doc)
     counts: dict[str, int] = {}
     for v in out.values():

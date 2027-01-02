@@ -141,12 +141,12 @@ then from `base`. `rushes taste explain <name>` prints each value and the file i
 | Key | Type | Allowed | What it does |
 |---|---|---|---|
 | `enabled` | boolean |  | Detect retakes, false starts, pure filler and editor talk, and cut them. |
-| `min_shared_words` | integer | 2.. | A sentence restarted by one of the next two with at least this many identical opening words is a dropped take. |
+| `min_shared_words` | integer | 2.. | How many opening words must match to check for a restart. For a single corrected fact, matching words on both sides count. |
 | `filler_words` | array |  | Words that make a sentence pure filler when it has nothing else. |
 | `editor_phrases` | array |  | Regexes for talk aimed at the editor ("let me say that again"); matching sentences are cut. |
 | `cut_fragments` | boolean |  | Also cut 1-3 word fragments that do not end a sentence. |
 | `script` | string |  | A text file in the take folder with the script or its key lines, one per text line: one take of each line is kept and the others are cut (edits.json takes chooses by hand). Empty = no script. |
-| `script_pick` | string | `last`, `best` | Which take of a script line to keep: last (the last complete one) or best (the complete one with the fewest fillers, restarts, other words and long pauses and the steadiest level; equal: the last). |
+| `script_pick` | string | `last`, `best` | Prefer takes that match the script's numbers, dates and negation. Then keep the last complete take (last) or the cleanest complete take (best). Ties go to the last take. |
 | `llm` | boolean |  | Ask the configured LLM to flag false starts and tangents too (validated; deterministic flags always win). |
 
 ## [plan]

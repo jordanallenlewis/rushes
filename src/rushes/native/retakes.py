@@ -16,7 +16,7 @@ def flags(sents: list[dict], filler: set[str], editor: list[str], min_shared: in
     if (got := proposals(sents, filler, editor, min_shared, fragments)) is None:
         return None
     labels, pairs, _ = got
-    protected_speech.protect(labels, sents, pairs, native=True)
+    protected_speech.protect(labels, sents, pairs, minimum=min_shared, native=True)
     return labels
 
 
@@ -48,12 +48,16 @@ def proposals(
     return flags, pairs, protected
 
 
-def speech_conflicts(pairs: list[tuple[list[str], list[str]]]) -> list[int] | None:
+def _groups() -> list[str]:
+    return [" ".join(sorted(g)) for g in protected_speech.GROUPS.values()]
+
+
+def speech_conflicts(pairs: list[tuple[list[str], list[str]]], minimum: int = 3) -> list[int] | None:
     if library() is None or not _listed(pairs):
         return None
-    groups = [" ".join(sorted(g)) for g in protected_speech.GROUPS.values()]
     try:
-        ask = json.dumps([groups, pairs], ensure_ascii=False, allow_nan=False).encode()
+        groups = _groups() + [" ".join(sorted(g)) for g in protected_speech.CONTEXT]
+        ask = json.dumps([groups, minimum, pairs], ensure_ascii=False, allow_nan=False).encode()
     except (ValueError, TypeError, OverflowError):
         return None
     got = text("speech_conflicts", ask)
@@ -71,7 +75,6 @@ def match(
     env: np.ndarray | None = None,
     lang: str = "en",
     labels: dict | None = None,
-    defer_comparison: bool = False,
 ) -> dict | tuple[dict, dict] | None:
     if library() is None or not _listed(script, words, sents) or mode not in script_takes.MODES:
         return None
@@ -98,8 +101,12 @@ def match(
             [(_spelling(w["w"]), _seconds(w["t0"]), _seconds(w["t1"]), None, bool(w.get("unheard"))) for w in words],
             [(float(c["t0"]), float(c["t1"])) for c in clips or []],
             [manual.get(i + 1) for i in range(len(script))],
-            [(s["w0"], s["w1"] + 1, float(s["t0"]), float(s["t1"])) for s in sents],
+            _groups(),
         ]
+        if language == "en":
+            data.append([protected_speech.tokens(line) for line in script])
+            data.append([protected_speech.tokens(w["w"]) for w in words])
+        data.append([(s["w0"], s["w1"] + 1, float(s["t0"]), float(s["t1"])) for s in sents])
         ask = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
         return None
@@ -107,7 +114,7 @@ def match(
         return None
     decisions, other, ordered, actions = json.loads(got)
     rows = []
-    for n, (line, (found, first, second, edit)) in enumerate(zip(script, decisions, strict=True), 1):
+    for n, (line, (found, first, second, edit, mixed)) in enumerate(zip(script, decisions, strict=True), 1):
         attempts = []
         for clip, a, b, ids, complete, fillers, restarts, extra, pauses, level, start, end, coverage, score in found:
             attempts.append(
@@ -129,7 +136,7 @@ def match(
                     "score": score,
                 }
             )
-        why = "never said" if first < 0 else script_takes._why(attempts[first], mode)
+        why = "never said" if first < 0 else script_takes._why(attempts[first], mode, mixed)
         if edit >= 0:
             why = "set in edits.json"
         elif n in manual:
@@ -157,5 +164,5 @@ def match(
             items.append("other_take")
         elif action == 2 and "retake" in items:
             items.remove("retake")
-    script_takes.finish(updated, doc, defer_comparison=defer_comparison, native=True)
+    script_takes.finish(updated, doc)
     return doc, updated

@@ -11,6 +11,7 @@ from rushes.native import retakes
 from rushes.stages.retakes import flag_sentences
 from tests.native_decisions import built, modes, same
 from tests.test_protected_speech import CHARGE, PRICES, RECIPE, recording_ctx, run
+from tests.test_retake_corpus import corpus
 from tests.test_retakes_split import EDITOR, FILLER, SPLIT
 from tests.test_script_takes import LINES, ctx_of, recording, run_stage
 
@@ -88,6 +89,8 @@ def test_script_matching_long_repetitions(monkeypatch):
 @built
 def test_retakes_switch_and_file(monkeypatch, tmp_path):
     ctx, _ = ctx_of(tmp_path, **{"retakes.script_pick": "best"})
+    # Leave the mirror line unscripted so both matchers have work to do.
+    (tmp_path / "script.txt").write_text("\n".join([LINES[0], *LINES[2:]]))
     monkeypatch.setenv("RUSHES_NATIVE", "off")
     native.differences.clear()
     run_stage(ctx)
@@ -128,10 +131,12 @@ def test_retakes_library_modes(monkeypatch):
 
 @built
 def test_protected_speech(monkeypatch, tmp_path):
-    ctx = recording_ctx(tmp_path, PRICES + RECIPE + CHARGE, script=CHARGE[0])
+    ctx = recording_ctx(tmp_path, PRICES + RECIPE + CHARGE + ["It costs $8 per year.", "It costs $9 per year."], script=CHARGE[0])
     monkeypatch.setenv("RUSHES_NATIVE", "off")
     expected = run(ctx)
-    assert not expected["flags"] and len(expected["protected"]) == 4
+    assert expected["flags"] == {"6": ["other_take"], "7": ["retake"]}
+    assert len(expected["protected"]) == 2 and expected["script"]["lines"][0]["chosen"] == 0
+    assert expected["corrections"] == [{"sids": [7], "against": [8], "uncertain": True, "reasons": ["number"]}]
     native.differences.clear()
     for mode in ("shadow", "auto", "only"):
         monkeypatch.setenv("RUSHES_NATIVE", mode)
@@ -140,6 +145,7 @@ def test_protected_speech(monkeypatch, tmp_path):
     rng = random.Random(2103)
     words = VOCAB + "−1.5 £5 20% first then step two monday if unless not can't never".split()
     pairs = [(rng.choices(words, k=rng.randrange(15)), rng.choices(words, k=rng.randrange(15))) for _ in range(500)]
+    pairs.extend((protected_speech.tokens(a), protected_speech.tokens(b)) for _, a, b in corpus())
     same(retakes.speech_conflicts(pairs), protected_speech.conflicts(pairs))
 
 
