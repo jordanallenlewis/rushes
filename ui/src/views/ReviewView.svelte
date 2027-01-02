@@ -3,7 +3,7 @@
   import { ApiError } from '../lib/api';
   import { plainError } from '../lib/plainError';
   import { sentence } from '../lib/conversation';
-  import { applies, draftCorrection } from '../lib/changes';
+  import { applies, draftCorrection, patchFields } from '../lib/changes';
   import { projectWords } from '../lib/wordProjection';
   import { saidOf, withCut } from '../lib/words';
   import { onMount, tick, untrack } from 'svelte';
@@ -35,7 +35,7 @@
   import Transport from '../components/Transport.svelte';
   import EmptyState from '../components/EmptyState.svelte';
   import {
-    arrangeable, BASELINE_DEFAULT, baselineOf, cropRect, dragBaseline, dragCentre, earliestStage, FIT, framingOf, marginFor, nearest,
+    anchored, arrangeable, arrangedBox, BASELINE_DEFAULT, baselineOf, cropRect, dragBaseline, dragCentre, earliestStage, FIT, framingOf, marginFor, nearest,
     nudgeBaseline, panBy, pinchScale, placeBox, placeLabel, resized, step, zoomAt, type Arrangeable, type Framing, type Place, type View,
     bandCrossing,
     gripX,
@@ -292,21 +292,32 @@
   $effect(() => { if (source === 'live' && plan) videoAspect = plan.width / plan.height; });
   const rows = $derived(app.caps.live_edit ? TRACKS.filter((name) => list.some((d) => trackOf(d) === name)) : []);
   const holdOn = $derived(rows.length ? holds(pack, s.words, plan?.beats) : []);
+  /** Arrange and the timeline edit different fields of one layer. */
+  function editLayer(d: Pick<Decision, 'id' | 'rev' | 'label' | 't0'>, patch: ChangeFields) {
+    s.edit((fb, changes) => {
+      const old = changes.find(c => c.id === d.id && c.rev === d.rev);
+      const fields = patchFields(old?.fb, patch);
+      const others = changes.filter(c => c.id !== d.id);
+      if (!Object.keys(fields).length) return { fb, changes: others };
+      const { time, hold } = fields;
+      const { size, corner } = d.id.startsWith('overlay:') ? fields.params ?? {} : {};
+      const place = fields.place ?? corner;
+      const label = [d.label, typeof place === 'string' ? `to ${placeLabel(place)}` : '',
+        typeof size === 'number' ? `size ${Math.round(size * 100)}%` : '',
+        time !== undefined ? `at ${fmtTime(time, true)}` : '', hold !== undefined ? `for ${hold.toFixed(1)} s` : ''].filter(Boolean).join(' ');
+      const stage = d.id.startsWith('graphic:') ? 'graphics' : d.id.startsWith('broll:') ? 'broll' : 'camoverlay';
+      return { fb, changes: [...others, { id: d.id, rev: d.rev, fb: fields, t: d.t0, stage, label }] };
+    });
+  }
   /** A layer dragged on its track: graphics and extra footage take a time and a length. */
   function onlayer(id: string, to: { t0: number; t1: number }, mode: 'move' | 'end') {
     const d = list.find((x) => x.id === id);
     if (!d) return;
     const r3 = (v: number) => Math.round(v * 1000) / 1000;
     const near = (a: number, b: number) => Math.abs(a - b) < 0.5 / fps;
-    s.edit((fb, changes) => {
-      const old = changes.find((c) => c.id === id);
-      const { time: _t, hold: _h, ...rest } = old?.fb ?? {};
-      const [time, hold] = [near(to.t0, d.t0) ? undefined : r3(to.t0), near(to.t1 - to.t0, d.t1 - d.t0) ? undefined : r3(to.t1 - to.t0)];
-      const fields: ChangeFields = { ...rest, ...(time !== undefined ? { time } : {}), ...(hold !== undefined ? { hold } : {}) };
-      const others = changes.filter((c) => c.id !== id);
-      if (!Object.keys(fields).length) return { fb, changes: others };
-      const label = [`${d.label}`, time !== undefined ? `at ${fmtTime(time, true)}` : '', hold !== undefined ? `for ${hold.toFixed(1)} s` : ''].filter(Boolean).join(' ');
-      return { fb, changes: [...others, { id, rev: d.rev, fb: fields, t: d.t0, stage: id.startsWith('graphic:') ? 'graphics' : 'broll', label }] };
+    editLayer(d, {
+      time: near(to.t0, d.t0) ? undefined : r3(to.t0),
+      hold: near(to.t1 - to.t0, d.t1 - d.t0) ? undefined : r3(to.t1 - to.t0),
     });
     picked = id;
     if (mode === 'move') seek(Math.min(to.t0 + 0.4, (to.t0 + to.t1) / 2));
@@ -550,7 +561,7 @@
       t,
       pieces: s.edl?.pieces ?? [],
       version: source === 'draft' && draftOk ? 'draft' : 'master',
-      boxes: activeBoxes.map((b) => ({ id: b.id, box: live[b.id] ?? b.box })),
+      boxes: activeBoxes.map((b) => ({ id: b.id, box: placed(b) })),
       onScreen: list.filter((d) => d.t0 <= t && t < d.t1).map((d) => d.id),
     };
     if (markDraft) return finishMark({ ...markDraft, shape: markShape }, c);
@@ -734,12 +745,16 @@
   // becomes a proposed change in feedback terms (graphic `place`; camera `params.corner` / `params.size`). Pointer
   // events throughout: one finger moves, two fingers on the camera resize it, arrow keys step between places.
   type Arr = { id: string; rev: string; label: string; box: Box; t0: number; ar: Arrangeable | null };
-  let drag = $state<null | { id: string; x0: number; y0: number; box: Box; el: DOMRect; mode: 'move' | 'size'; grow: number }>(null);
-  let live = $state<Record<string, Box>>({});
+  let drag = $state<null | { id: string; x0: number; y0: number; box: Box; moved?: Box; el: DOMRect; mode: 'move' | 'size'; grow: number }>(null);
   const dragging = $derived(drag ? boxes.find((b) => b.id === drag!.id) ?? null : null);
   const fingers = new Map<number, { x: number; y: number }>();
   let pinch: { d0: number; box: Box } | null = null;
-  const placed = (b: Arr) => live[b.id] ?? b.box;
+  // Only a drag in progress has a separate box. Undo, votes and reloads all use the pending fields.
+  function placed(b: Arr): Box {
+    if (drag?.id === b.id && drag.moved) return drag.moved;
+    const fields = s.changes.find(c => c.id === b.id)?.fb;
+    return b.ar && fields ? arrangedBox(b.box, b.ar, fields) : b.box;
+  }
   const placeOf = (b: Arr) => (b.ar ? nearest(placed(b), b.ar.places, marginFor(b.ar)) : null);
 
   function boxDown(e: PointerEvent, b: Arr, mode: 'move' | 'size') {
@@ -764,29 +779,19 @@
     if (pinch && fingers.size >= 2) {
       const [p, q] = [...fingers.values()];
       const k = Math.hypot(p.x - q.x, p.y - q.y) / pinch.d0;
-      live = { ...live, [drag.id]: anchored(pinch.box, resized(pinch.box, pinch.box.w * k)) };
+      drag.moved = anchored(pinch.box, resized(pinch.box, pinch.box.w * k));
       return;
     }
     const dx = (e.clientX - drag.x0) / drag.el.width;
     const dy = (e.clientY - drag.y0) / drag.el.height;
-    live = {
-      ...live,
-      [drag.id]: drag.mode === 'size' ? anchored(b, resized(b, b.w + dx * drag.grow)) : { ...b, x: clamp(b.x + dx, 0, 1 - b.w), y: clamp(b.y + dy, 0, 1 - b.h) },
-    };
-  }
-  /** A resized camera keeps its outer corner where it was. */
-  function anchored(from: Box, to: Box): Box {
-    const right = from.x + from.w > 0.5 + 1e-6 && from.x > 0.5 - from.w / 2;
-    const top = from.y + from.h / 2 < 0.5;
-    return { ...to, x: right ? from.x + from.w - to.w : from.x, y: top ? from.y : from.y + from.h - to.h };
+    drag.moved = drag.mode === 'size' ? anchored(b, resized(b, b.w + dx * drag.grow)) : { ...b, x: clamp(b.x + dx, 0, 1 - b.w), y: clamp(b.y + dy, 0, 1 - b.h) };
   }
   function boxUp(e: PointerEvent) {
     fingers.delete(e.pointerId);
     if (fingers.size) return; // the other finger is still down: keep going
     pinch = null;
     if (!drag) return;
-    const id = drag.id;
-    const moved = live[id];
+    const { id, moved } = drag;
     drag = null;
     const b = boxes.find((x) => x.id === id);
     if (!moved || !b?.ar) return;
@@ -804,36 +809,14 @@
   /** Snap to the place and record it, once per decision (a later move replaces the earlier one). */
   function settle(b: Arr, place: string, box: Box) {
     if (!b.ar) return;
-    const snapped = placeBox(box, place, marginFor(b.ar));
-    live = { ...live, [b.id]: snapped };
-    const r2 = (v: number) => Math.round(v * 100) / 100;
-    const same = (x: number, y: number) => Math.abs(x - y) < 0.005;
-    const orig = placeBox(b.box, nearest(b.box, b.ar.places, marginFor(b.ar)), marginFor(b.ar));
     const origPlace = nearest(b.box, b.ar.places, marginFor(b.ar));
-    const sized = b.ar.kind === 'camera' && !same(snapped.w, b.box.w);
-    if (place === origPlace && !sized) {
-      // back where the edit had it: no change left to propose
-      s.edit((fb, changes) => ({ fb, changes: changes.filter((c) => c.id !== b.id) }));
-      live = { ...live, [b.id]: orig };
-      return;
-    }
-    const fbf: ChangeFields =
-      b.ar.kind === 'graphic'
-        ? { place: place as Place }
-        : { params: { ...(place !== origPlace ? { corner: place } : {}), ...(sized ? { size: r2(snapped.w) } : {}) } };
-    const what = [place !== origPlace ? `to ${placeLabel(place)}` : '', sized ? `size ${Math.round(r2(snapped.w) * 100)}%` : ''].filter(Boolean).join(', ');
-    s.edit((fb, changes) => ({
-      fb,
-      changes: [
-        ...changes.filter((c) => c.id !== b.id),
-        { id: b.id, rev: b.rev, fb: fbf, t: b.t0, stage: b.ar!.kind === 'graphic' ? 'graphics' : 'camoverlay', label: `${b.label} ${what}` },
-      ],
-    }));
+    const target = place === origPlace ? undefined : place as Place;
+    const size = Math.abs(box.w - b.box.w) < 0.005 ? undefined : Math.round(box.w * 100) / 100;
+    editLayer(b, b.ar.kind === 'graphic' ? { place: target } : { params: { corner: target, size } });
   }
   // An undo / redo that drops the change puts the box back where the edit has it.
   $effect(() => {
     const ids = new Set(s.changes.map((c) => c.id));
-    for (const id of Object.keys(live)) if (!ids.has(id) && drag?.id !== id) delete live[id];
     for (const id of Object.keys(cropLive)) if (!ids.has(id) && crop?.id !== id) delete cropLive[id];
   });
 
@@ -842,7 +825,7 @@
   const BAND_ID = 'profile:captions.position';
   const capBase = $derived(pack ? baselineOf(pack.captions) : BASELINE_DEFAULT);
   // the master / draft chip sits top left; a box shown there (the camera in that corner) sends it top right
-  const chipMoved = $derived(activeBoxes.some((b) => { const x = live[b.id] ?? b.box; return x.x < 0.2 && x.y < 0.15; }));
+  const chipMoved = $derived(activeBoxes.some((b) => { const x = placed(b); return x.x < 0.2 && x.y < 0.15; }));
   // what the band crosses at its current height (shown; the captions stage decides where cues really land)
   const crossed = $derived.by(() => (arrange ? bandCrossing(activeBoxes.map((b) => ({ ...placed(b), label: b.label })), band - capH, band).map((b) => b.label) : []));
   let stageW = $state(0);
@@ -1169,12 +1152,12 @@
               {#if dragging?.ar}
                 <!-- where it can land: every place for a graphic, the corners for the camera -->
                 {#each dragging.ar.places as p (p)}
-                  {@const g = placeBox(live[dragging.id] ?? dragging.box, p, marginFor(dragging.ar))}
+                  {@const g = placeBox(placed(dragging), p, marginFor(dragging.ar))}
                   <i class="slot" class:hit={placeOf(dragging) === p} style="left:{g.x * 100}%;top:{g.y * 100}%;width:{g.w * 100}%;height:{g.h * 100}%" aria-hidden="true"></i>
                 {/each}
               {/if}
               {#each activeBoxes as b (b.id)}
-                {@const bx = live[b.id] ?? b.box}
+                {@const bx = placed(b)}
                 {@const gone = s.fb.votes[b.id]?.action === 'reject'}
                 <!-- #456: the master shows a rejected item until the re-render lands: its box says it is rejected -->
                 <div class="box" class:edit={arrange} class:held={drag?.id === b.id} class:moved={s.changes.some((c) => c.id === b.id)} class:rejected={gone} data-box={b.id} data-state={gone ? 'rejected' : undefined} title={gone ? `${b.label}: rejected, gone after the re-run` : undefined} style="left:{bx.x * 100}%;top:{bx.y * 100}%;width:{bx.w * 100}%;height:{bx.h * 100}%">

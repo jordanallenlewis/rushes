@@ -7,7 +7,7 @@ import { emptyRun, omitWork, reduce, type RunView } from './runModel';
 import { agentReduce, emptyAgent, type AgentView } from './agentModel';
 import type { CaptionEntry, Edl, Feedback, FeedbackApplied, Peaks, ProfileMissing, Run, RushesEvent, SignoffStatus, Source, Status, WordsOut } from './types';
 import { takeSources } from './sources';
-import { emptyFeedback, fromFeedback, toFeedback, type FeedbackState } from './reviewModel';
+import { emptyFeedback, fromFeedback, resolveChoices, toFeedback, type FeedbackState } from './reviewModel';
 import { ApiError } from './api';
 import { EditHistory } from './editHistory.svelte';
 import { leanedOn } from './editLog';
@@ -397,7 +397,8 @@ export class Session {
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
     this.wentBack = [];
-    const next = fn(this.fb, this.changes);
+    const { fb, changes } = fn(this.fb, this.changes);
+    const next = resolveChoices(fb, changes, this.fb.votes);
     this.settle(next.fb, next.changes);
     this.canUndo = true;
     this.canRedo = false;
@@ -467,16 +468,20 @@ export class Session {
       // edits onto the new file, including the undo steps, so Save cannot bring the proposal back.
       if (this.fileRead) {
         const base = JSON.parse(previous) as Feedback;
+        const selected = (f: Feedback) => f.decisions?.find(d => d.id === changedId);
+        const incoming = selected(latest);
+        const delivered = changedId && JSON.stringify(selected(base)) !== JSON.stringify(incoming);
         const sync = (fb: FeedbackState, pending: Change[]) => {
-          const file = rebase(base, this.fileOf(fb, pending), latest);
-          const next = fromFeedback(file);
-          if (changedId) { // a thread removal or its Undo decides this vote
-            if (saved.votes[changedId]) next.votes[changedId] = saved.votes[changedId];
-            else delete next.votes[changedId];
+          const mine = this.fileOf(fb, pending);
+          // A thread edit or its Undo replaces the whole choice, only if that choice changed.
+          if (delivered) {
+            mine.decisions = (mine.decisions ?? []).filter(d => d.id !== changedId);
+            if (incoming) mine.decisions.push(incoming);
           }
-          return { fb: next, changes: changesFrom(file) };
+          const file = rebase(base, mine, latest);
+          return { fb: fromFeedback(file), changes: changesFrom(file) };
         };
-        if (previous !== this.savedKey || changedId) {
+        if (previous !== this.savedKey) {
           for (const step of [...this.undoStack, ...this.redoStack]) Object.assign(step, sync(step.fb, step.changes));
           const next = this.fb.dirty ? sync(this.fb, this.changes) : { fb: saved, changes };
           this.settle(next.fb, next.changes);

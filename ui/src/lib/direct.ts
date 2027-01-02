@@ -23,8 +23,7 @@ export async function proposeDirection(s: Session, text: string, at: number, sel
     const a = await app.client.parseDirection(s.take, s.profile, { text: clean, at: Math.round(at * 1000) / 1000, ...(selected ? { id: selected } : {}), propose: true });
     if (a.understood && a.changes.length) {
       const got = fromDirection(a);
-      const ids = new Set(got.map((c) => c.id));
-      s.edit((fb, changes) => ({ fb, changes: [...changes.filter((c) => !ids.has(c.id)), ...got] }));
+      s.edit((fb, changes) => ({ fb, changes: [...changes, ...got] }));
       return say('ok', `Proposed: ${a.message}. Press Apply to make it so.`);
     }
     if (!a.refused) asNote(s, clean);

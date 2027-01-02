@@ -7,8 +7,11 @@ import { LiveEdit, notApplied, stepOf } from '../../src/lib/live.svelte';
 import { rejection } from '../../src/lib/cutRejection';
 import { projectWords } from '../../src/lib/wordProjection';
 import { dragged, holds, placeNow, snapTo, trackOf } from '../../src/lib/tracks';
-import type { Change } from '../../src/lib/changes';
+import { applies, type Change } from '../../src/lib/changes';
+import { decisions, openRejects, vote } from '../../src/lib/reviewModel';
+import { Session } from '../../src/lib/session.svelte';
 import type { ReviewPack } from '../../src/lib/types';
+import { withText } from '../../src/lib/words';
 
 // The planned edit as it plays before it is rendered (#1050).
 const shared = JSON.parse(readFileSync(join(process.cwd(), '../tests/fixtures/live_moves.json'), 'utf8'));
@@ -103,6 +106,39 @@ describe('the camera in the corner', () => {
       [0, 10, 0, false], [10, 3, 9, true], [13, 47, 13, false], [60, 60, 300, false],
     ]);
   });
+});
+
+it.each([
+  'change reject keep', 'change keep reject', 'reject change keep',
+  'reject keep change', 'keep change reject', 'keep reject change',
+])('counts, previews and saves the last caption choice after %s', (order) => {
+  const cue = { ...pack.captions[0], id: 'caption:abcdef12' };
+  const review = { ...pack, chapters: [], captions: [cue, pack.captions[1]] };
+  const list = decisions(review);
+  const s = new Session('take', order);
+  function check(choice: string) {
+    const action = choice === 'keep' ? 'approve' : choice;
+    const pending = s.changes.filter(applies).length + openRejects(s.fb, list);
+    const events = changed(plan, review, s.changes, s.fb.votes).captions!.events;
+    const lines = events.map(e => e.spans.map(span => span.text).join('').trim());
+    expect(pending).toBe(choice === 'keep' ? 0 : 1);
+    expect(lines).toEqual(choice === 'reject' ? ['three'] : [choice === 'change' ? 'Welcome' : cue.text, 'three']);
+    expect(s.fb.votes[cue.id]?.action).toBe(choice === 'change' ? undefined : action);
+    expect(s.feedbackFile().decisions).toEqual([{
+      id: cue.id, rev: cue.rev, action, ...(choice === 'change' ? { text: 'Welcome', note: 'Caption “Welcome”' } : {}),
+    }]);
+  }
+  const steps = order.split(' ');
+  for (const choice of steps) {
+    s.edit((fb, changes) => choice === 'change'
+      ? { fb, changes: withText(changes, cue, 'Welcome') }
+      : { fb: vote(fb, cue, choice === 'keep' ? 'approve' : 'reject'), changes });
+    check(choice);
+  }
+  s.undo();
+  check(steps[1]);
+  s.redo();
+  check(steps[2]);
 });
 
 describe('a change on the planned edit', () => {
@@ -228,6 +264,18 @@ describe('a change on the planned edit', () => {
     const right = changed(plan, pack, [change('graphic:l3', { place: 'bottom-right' })], {}).layers[0].box;
     expect(right[0]).toBeGreaterThan(0.6);
     expect(changed(plan, pack, [], no('graphic:l3')).layers).toEqual([]);
+  });
+
+  it('keeps the camera in its original corner when just its size change remains', () => {
+    const id = 'overlay:camoverlay:abcdef12';
+    const box: [number, number, number, number] = [0.775, 0.775, 0.2, 0.2];
+    const layer = { ...plan.layers[0], owner: 'camoverlay', box };
+    const review = { ...pack, graphics: [], overlays: [{ ...layer, id }] } as unknown as ReviewPack;
+    const sized = changed({ ...plan, layers: [layer] }, review, [change(id, { params: { size: 0.3 } })], {});
+    const [x, y, w, h] = sized.layers[0].box;
+    expect(w).toBe(0.3);
+    expect(x + w).toBeCloseTo(0.975);
+    expect(y + h).toBeCloseTo(0.975);
   });
 
   it('writes a caption again, takes one off and moves the line they stand on', () => {

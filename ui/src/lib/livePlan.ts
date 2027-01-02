@@ -8,7 +8,7 @@
 import type { Insert, PlayBoard, Shot, SoundPiece, Draw } from './boardPlayer';
 import type { Change } from './changes';
 import { rejection, type Rejection } from './cutRejection';
-import { arrangeable, marginFor, placeBox } from './arrange';
+import { arrangeable, arrangedBox } from './arrange';
 import { mountLetters, retext, type Letters } from './letters';
 import { captionWithout, stretches } from './words';
 import type { Box, CutEntry, ReviewPack } from './types';
@@ -267,12 +267,8 @@ export function changed(plan: LivePlan, pack: ReviewPack | null, changes: Change
       const out0 = fb.time ?? cur.out0;
       put(l, { out0, out1: out0 + (fb.hold ?? cur.out1 - cur.out0) });
       const ar = arrangeable(e.id, owner || (e as { owner?: string }).owner);
-      const { corner, size } = (fb.params ?? {}) as { corner?: string; size?: number };
-      if (ar && (fb.place || corner || size)) {
-        const b = boxOf(cur);
-        const sized = size ? { ...b, w: size, h: (b.h * size) / b.w } : b;
-        const place = fb.place ?? corner;
-        const to = place ? placeBox(sized, place, marginFor(ar)) : sized;
+      if (ar && (fb.place || fb.params)) {
+        const to = arrangedBox(boxOf(cur), ar, fb);
         put(l, { box: [to.x, to.y, to.w, to.h] });
       }
     }

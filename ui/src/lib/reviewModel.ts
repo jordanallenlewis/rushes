@@ -1,6 +1,6 @@
 // The review pack (R2) as one decision list in output time, plus the feedback a person gives on it. Pure.
 import type { Feedback, FeedbackDecision, FeedbackNote, NoteMark, ReviewPack, SignoffGroup } from './types';
-import { DECISION_ID, PROPOSED } from './changes';
+import { applies, DECISION_ID, patchFields, PROPOSED, type Change } from './changes';
 import { overlayName, plainOverlay, plainReasons, plainTrim } from './decisionText';
 import { layerOrder } from './plugins';
 
@@ -130,6 +130,31 @@ export function vote(s: FeedbackState, d: Pick<Decision, 'id' | 'rev'>, action: 
   if (votes[d.id]?.action === action) delete votes[d.id];
   else votes[d.id] = { action, rev: d.rev, note: votes[d.id]?.note };
   return { ...s, votes, dirty: true };
+}
+
+/** Each decision has one pending choice. A new vote replaces its edit. An edit replaces an earlier
+ * vote. Consecutive edits on the same revision can change different fields of that one choice. */
+export function resolveChoices(fb: FeedbackState, changes: Change[], previous: FeedbackState['votes']) {
+  const votes = { ...fb.votes };
+  const pending: Change[] = [];
+  const byId = new Map<string, number>();
+  for (const c of changes) {
+    if (!applies(c)) {
+      pending.push(c);
+      continue;
+    }
+    if (votes[c.id] && votes[c.id].action !== previous[c.id]?.action) continue;
+    delete votes[c.id];
+    const i = byId.get(c.id);
+    if (i === undefined) {
+      byId.set(c.id, pending.length);
+      pending.push(c);
+      continue;
+    }
+    const old = pending[i];
+    pending[i] = old.fb && c.fb && old.rev === c.rev ? { ...c, fb: patchFields(old.fb, c.fb) } : c;
+  }
+  return { fb: { ...fb, votes }, changes: pending };
 }
 
 export function addNote(s: FeedbackState, t: number, text: string, mark?: NoteMark | null): FeedbackState {

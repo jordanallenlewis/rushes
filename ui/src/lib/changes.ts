@@ -82,6 +82,28 @@ export function applies(c: Change): boolean {
   return Object.keys(c.profile ?? {}).length > 0 || (c.action === 'reject' && DECISION_ID.test(c.id)) || isDecisionChange(c);
 }
 
+/** A drag back to the original value clears just that field. Omitted fields keep their edits. */
+export function patchFields(old: ChangeFields | undefined, patch: ChangeFields): ChangeFields {
+  const defined = (values: Record<string, unknown>) => Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined));
+  const fields: ChangeFields = defined({ ...old, ...patch });
+  if (patch.params) {
+    fields.params = defined({ ...old?.params, ...patch.params });
+    if (!Object.keys(fields.params).length) delete fields.params;
+  }
+  if (old?.edges && patch.edges) {
+    const edges = { ...old.edges, ...patch.edges };
+    // A typed direction can put the end before a pending start. Keep the latest edge in that case.
+    if (edges.src0 === undefined || edges.src1 === undefined || edges.src0 < edges.src1) fields.edges = edges;
+  }
+  if (old?.words && patch.words) {
+    const out = new Set(old.words.out), back = new Set(old.words.back);
+    for (const ref of patch.words.out ?? []) { back.delete(ref); out.add(ref); }
+    for (const ref of patch.words.back ?? []) { out.delete(ref); back.add(ref); }
+    fields.words = { ...(out.size ? { out: [...out] } : {}), ...(back.size ? { back: [...back] } : {}) };
+  }
+  return fields;
+}
+
 function line(c: Change): string {
   if (c.answer) return PROPOSED + '[answer ' + encodeURIComponent(c.id) + '] ' + c.label.replace(/\s+/g, ' ');
   return PROPOSED + c.label + (c.set?.length ? ` [set ${c.set.join(' ')}]` : '');

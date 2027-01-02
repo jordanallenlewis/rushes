@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Decision } from '../../src/lib/reviewModel';
 import { addNote, vote } from '../../src/lib/reviewModel';
+import type { ChangeFields } from '../../src/lib/types';
 
 // #457: "unsaved" comes from what is pending, compared with the feedback file last loaded or saved, not from a flag
 // that every edit, undo and redo sets.
@@ -65,6 +66,68 @@ describe('Save feedback is unsaved only while something differs from the file', 
     expect(s.fb.dirty).toBe(true);
     s.undo();
     expect(s.fb.dirty).toBe(false);
+  });
+
+  it('a typed rejection replaces a vote and a later vote replaces the proposal, even after reload', async () => {
+    const { app, s } = await session();
+    const proposed = { id: d.id, rev: d.rev, action: 'reject' as const, label: 'Remove the card' };
+    s.edit((fb, changes) => ({ fb: vote(fb, d, 'approve'), changes }));
+    s.edit((fb, changes) => ({ fb, changes: [...changes, proposed] }));
+    expect(s.fb.votes[d.id]).toBeUndefined();
+    const file = s.feedbackFile();
+    expect(file.decisions).toEqual([{ id: d.id, rev: d.rev, action: 'reject', note: '[proposed] Remove the card' }]);
+    vi.spyOn(app.client, 'feedback').mockResolvedValue(file);
+    const { s: again } = await session();
+    await again.loadFeedback();
+    again.edit((fb, changes) => ({ fb: vote(fb, d, 'approve'), changes }));
+    expect(again.changes).toEqual([]);
+    expect(again.feedbackFile().decisions).toEqual([{ id: d.id, rev: d.rev, action: 'approve' }]);
+    again.undo();
+    expect(again.feedbackFile()).toEqual(file);
+    expect(again.fb.dirty).toBe(false);
+  });
+
+  it('a delivered rejection replaces the same pending edit in the draft and its undo steps', async () => {
+    const { app, s } = await session();
+    const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ decisions: [] });
+    await s.loadFeedback();
+    s.edit(fb => ({ fb, changes: [{ id: d.id, rev: d.rev, fb: { hold: 2 }, label: 'Hold the card' }] }));
+    s.edit((fb, changes) => ({ fb: addNote(fb, 1, 'More here'), changes }));
+    const decision = { id: d.id, rev: d.rev, action: 'reject' as const };
+    read.mockResolvedValue({ decisions: [decision] });
+    await s.loadFeedback(d.id);
+    expect(s.feedbackFile().decisions).toEqual([decision]);
+    expect(s.fb.notes).toHaveLength(1);
+    s.undo();
+    expect(s.feedbackFile().decisions).toEqual([decision]);
+    expect(s.fb.dirty).toBe(false);
+  });
+
+  it('a refresh of an unchanged vote cannot displace a later edit on that item', async () => {
+    const { app, s } = await session();
+    const decision = { id: d.id, rev: d.rev, action: 'reject' as const };
+    vi.spyOn(app.client, 'feedback').mockResolvedValue({ decisions: [decision] });
+    await s.loadFeedback();
+    s.edit(fb => ({ fb, changes: [{ id: d.id, rev: d.rev, fb: { hold: 2 }, label: 'Hold the card' }] }));
+    await s.loadFeedback(d.id);
+    expect(s.feedbackFile().decisions).toMatchObject([{ id: d.id, action: 'change', hold: 2 }]);
+    expect(s.fb.votes[d.id]).toBeUndefined();
+  });
+
+  it('combines independent word and edge choices without crossing edges or carrying edits across revisions', async () => {
+    const { s } = await session();
+    const id = 'cut:abcdef12';
+    const edit = (fb: ChangeFields, rev = 'r1') =>
+      s.edit((state, changes) => ({ fb: state, changes: [...changes, { id, rev, fb, label: 'Edit the piece' }] }));
+    s.edit((fb, changes) => ({ fb: vote(fb, d, 'approve'), changes }));
+    edit({ edges: { src0: 3 }, words: { out: ['a', 'b'] } });
+    edit({ edges: { src1: 5 }, words: { back: ['a'], out: ['c'] } });
+    expect(s.changes).toMatchObject([{ fb: { edges: { src0: 3, src1: 5 }, words: { out: ['b', 'c'], back: ['a'] } } }]);
+    edit({ edges: { src1: 2 } });
+    expect(s.changes[0].fb?.edges).toEqual({ src1: 2 });
+    edit({ edges: { src0: 1 } }, 'r2');
+    expect(s.changes[0].fb).toEqual({ edges: { src0: 1 } });
+    expect(s.fb.votes[d.id].action).toBe('approve');
   });
 
   it('a reload keeps the unsaved edits, and Undo then goes back to what is saved', async () => {

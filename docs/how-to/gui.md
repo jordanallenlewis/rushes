@@ -325,6 +325,13 @@ The rows under the picture hold the cuts, camera, type, scenes, pictures and sou
 - **Edit cuts** moves the start and end of a piece.
 - The words of the selected piece or caption are in the pane on the right: click one to take it out or put it back.
 
+Before you apply a change, your last choice for that item counts. For example, **Reject** after a caption correction
+hides the caption. **Keep** drops the correction and keeps the original words. Editing the words again clears either
+vote. **Undo** brings back the previous choice.
+
+You can move a card and change its timing in either order. **Apply** counts the two settings as one change.
+Moving the card back leaves the timing in place. Likewise, moving a camera back to its original corner keeps its new size.
+
 A change shows at once. **Apply** puts it in the edit. While a run works you can go on changing: the run picks the change
 up and makes only what it touches again, or the studio says why it could not be applied. A new cut plays with the music
 of the old one until the update is there, and the studio says so.
