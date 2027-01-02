@@ -1,0 +1,1 @@
+- Lossless CPU skin processing checks the written frames against the original protected samples without decoding the source again on a match.

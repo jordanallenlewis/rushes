@@ -238,6 +238,7 @@ def test_qa_checks_each_caption_frame_of_a_seam(monkeypatch) -> None:  # noqa: A
         gates={},
         info={},
         master=None,
+        probe={"streams": []},
         master_json={"captions_burned": True, "intro_frames": 15},
         Q={"caption_min_contrast": 5},
         edl={"fps": 30},
@@ -273,3 +274,45 @@ def test_qa_checks_each_caption_frame_of_a_seam(monkeypatch) -> None:  # noqa: A
     run.gates.pop("broll_seams_caption_contrast")
     qa.broll_seams_speech_gate(run)
     assert sampled == [48, 49] and "broll_seams_caption_contrast" not in run.gates
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_seam_frames_match_individual_seeks(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from rushes.stages import qa
+
+    master = tmp_path / "master.mp4"
+    source = "testsrc2=size=320x180:rate=30000/1001:duration=2"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source, "-c:v", "libx264", "-g", "15", master], check=True)
+    run = SimpleNamespace(master=master, fps=30000 / 1001, probe=qa.probe(master))
+    indices = [0, 1, 14, 15, 16, 59]
+    expected = [qa._master_frame(master, (i - 0.1) / run.fps) for i in indices]
+    calls = []
+    original = subprocess.run
+
+    def record(cmd, **kwargs):
+        calls.append(cmd)
+        return original(cmd, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", record)
+    got = list(qa._seam_frames(run, indices))
+    assert len(calls) == 3
+    assert all(np.array_equal(a, b) for a, b in zip(got, expected, strict=True))
+
+
+@pytest.mark.parametrize("fault", ["short", "gap", "failed"])
+def test_unverified_seam_batch_uses_the_original_seeks(monkeypatch, fault):
+    from types import SimpleNamespace
+
+    from rushes.stages import qa
+
+    stream = {"codec_type": "video", "width": 4, "height": 4, "pix_fmt": "yuv420p"}
+    run = SimpleNamespace(master="master.mp4", fps=25, probe={"streams": [stream]})
+    raw = bytes(48 if fault == "short" else 96)
+    times = b"[showinfo] n: 0 pts: 1 pts_time:0.004\n[showinfo] n: 1 pts: 2 pts_time:"
+    times += b"0.084" if fault == "gap" else b"0.044"
+    result = subprocess.CompletedProcess([], int(fault == "failed"), stdout=raw, stderr=times)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: result)
+    monkeypatch.setattr(qa, "_master_frame", lambda path, t: t)
+    assert list(qa._seam_frames(run, [40, 41])) == [39.9 / 25, 40.9 / 25]

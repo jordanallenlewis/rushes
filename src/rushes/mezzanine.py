@@ -11,7 +11,7 @@ EDL's ``out_fps``. Like matte, a writer decodes the rush on the output grid: ``r
 out_fps, offset)`` frames of the rush conformed with ``media.cfr_filter(out_fps)`` (the conform render applies to
 source reads), so a 25 fps camera in a 30 fps edit is converted once, at the writer's decode. ``write_piece`` never
 converts: a file at the output rate with exactly the piece's frames is linked; any other rate or count is
-``gate_failed`` with the numbers, and the render checks the count again.
+``gate_failed`` with the numbers. Render can reuse the writer's count only for the same unchanged file in this run.
 
 **Range cache.** ``write_piece`` also stores the piece content-addressed in the range cache (``range/mezz-<writer>/``),
 keyed by the material the writer passes (it must cover everything that changes the pixels: rush hash, source range,
@@ -60,6 +60,24 @@ def _cache(ctx: "Ctx"):  # noqa: ANN202
     return RangeCache(default_root(), DEFAULT_MAX_GB if cap is None else float(cap))
 
 
+def _identity(path: Path) -> tuple[int, ...] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    if not st.st_ino:
+        return None
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def verified_count(ctx: "Ctx", path: Path) -> int | None:
+    """Only an unchanged file verified by this run's writer can spare render a packet count."""
+    verified = ctx._shared.get("mezzanine_counts", {}).get(path)
+    if verified and verified[0] == _identity(path):
+        return verified[1]
+    return None
+
+
 def write_piece(ctx: "Ctx", k: int, src: Path, frames: int, out_fps: float, material: dict) -> dict:
     """Make ``src`` (the writer's picture for piece ``k``: exactly ``frames`` frames at ``out_fps``) the piece's
     mezzanine and return its manifest entry. Another rate or count is ``gate_failed`` (never a silent conform). The
@@ -68,6 +86,7 @@ def write_piece(ctx: "Ctx", k: int, src: Path, frames: int, out_fps: float, mate
     writer = ctx.stage or "mezz"
     dst = piece_path(ctx, k)
     rate = fps_rational(out_fps)
+    before = _identity(src)
     vs = video_stream(probe(src)) or {}
     got_rate = fps_rational(fps_of(vs)) if vs else None
     got = count_frames(src) if vs else 0
@@ -79,6 +98,7 @@ def write_piece(ctx: "Ctx", k: int, src: Path, frames: int, out_fps: float, mate
             fix=f"the {writer} stage must decode on the output grid: range_cache.piece_range(p, out_fps, out_fps, offset) "
             "with media.cfr_filter(out_fps)",
         )
+    stable = before is not None and before == _identity(src)
     dst.parent.mkdir(parents=True, exist_ok=True)
     _link(src, dst)
     cache = _cache(ctx)
@@ -93,6 +113,11 @@ def write_piece(ctx: "Ctx", k: int, src: Path, frames: int, out_fps: float, mate
     scratch = ctx.w("scratch") / f"mezz-{os.getpid()}-{piece_name(k)}.mkv"
     _link(dst, scratch)
     cache.put(key, scratch, meta={"writer": writer, "frames": frames})
+    # Publishing hard links changes ctime. Require the counted inode, size and mtime, then include
+    # the final ctime in render's check too. A copy across filesystems gets its own count.
+    closed = _identity(dst)
+    if stable and before and closed and closed[:-1] == before[:-1]:
+        ctx._shared.setdefault("mezzanine_counts", {})[dst] = (closed, got)
     return {"file": dst.name, "frames": frames, "cache_key": key}
 
 
@@ -147,6 +172,7 @@ def resolve(ctx: "Ctx", writer: str, pieces: list, out_fps: float) -> dict[int, 
             continue
         path = ctx.w(DIR) / e["file"]
         if not path.exists() and e.get("cache_key"):
+            ctx._shared.get("mezzanine_counts", {}).pop(path, None)
             hit = _cache(ctx).get(e["cache_key"])
             if hit is not None:
                 try:

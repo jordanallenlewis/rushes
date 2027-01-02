@@ -1,0 +1,1 @@
+- Rendering reuses frame counts for unchanged mezzanines verified during the same run. Replaced and restored files are counted again.

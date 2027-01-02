@@ -2452,6 +2452,7 @@ def _run(
     ctx._shared.pop("utilization", None)
     ctx._shared.pop("utilization_recorder", None)
     ctx._shared.pop("utilization_warning", None)
+    ctx._shared.pop("mezzanine_counts", None)
     ctx._shared.pop("tool_ready", None)
     ctx._shared.pop("said_left_out", None)
     ctx._shared.pop("said_held", None)

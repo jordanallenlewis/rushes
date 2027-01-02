@@ -1,0 +1,1 @@
+- Region punch-ins read nearby stretches of the same recording together while sampling each piece on its own clock.

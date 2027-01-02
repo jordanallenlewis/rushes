@@ -190,5 +190,6 @@ landmarker and segmenter, and live preview frames show the source.
 Skin and bokeh remain separate cached stages. Bokeh needs its completed skin piece as a stable, hashed base and scans
 it once to build the clean plate before its composite pass. A fused decode would either retain an unbounded piece of
 4K frames, still need a second decode, or make bokeh own skin's output/cache and blur the review boundary; none is a
-one-pass win that preserves the present stage contracts. Skin's outside check decodes each written piece once more
-(on the CPU path also its source range).
+one-pass win that preserves the present stage contracts. Skin's outside check decodes each written piece once more.
+On the CPU path it also decodes the source range again, but only when a fingerprint differs or the recording changed
+meanwhile.
