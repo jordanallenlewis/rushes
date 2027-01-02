@@ -66,6 +66,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Count usable sound and picture readings separately from the join verdict. Test: tests/test_qa_coverage.py::test_join_coverage_is_separate_from_the_verdict
 - Recheck a master when its platform's duration limit changes. Test: tests/test_platform_cache.py::test_a_tighter_duration_limit_rechecks_the_same_master
 - Check disfluencies only where the cut knows how to remove them. Test: tests/test_keep_speech.py::test_keep_speech
 - Judge the delivered sound against the target used for the mix. Test: tests/test_audio_chain.py::test_limiter_fallback
@@ -154,6 +155,7 @@ from ..intro import speech_floor_db
 from ..lint import MAX_CPS, MIN_FLASH_S, caption_timing, card_reading, lint_text
 from ..media import count_frames, probe, video_stream
 from ..pipeline import MEZZ_DIR, STAGE_NAMES, Ctx, StageFailed, cancelled, load_stages, load_state, stage, tool_fingerprint
+from ..qa_coverage import record_coverage
 from ..render.camera import Seg, transform_at, unzoom_region
 from ..render.moves_io import load_dissolves, load_segments
 from ..screen import frame_gates, ocr_boxes
@@ -312,6 +314,7 @@ def audio_offset_check(r: QARun, wav: Path) -> None:
     edit's own time, like the voice), since a silent or faint voice track has nothing to line up."""
     if silent_edit(r):
         r.info["audio_offset_ms"] = "not checked (the edit has no sound)"
+        record_coverage(r.info, "audio_offset", "windows", 0, 0)
         return
     voice = r.ctx.w("voice_edit.wav")
     if r.no_speech:
@@ -319,7 +322,9 @@ def audio_offset_check(r: QARun, wav: Path) -> None:
             voice = r.ctx.w("mix.wav")
         else:
             r.info["audio_offset_ms"] = "not measured (no speech in this edit)"
+            record_coverage(r.info, "audio_offset", "windows", 0, 0)
             return
+    record_coverage(r.info, "audio_offset", "windows", 0, 1)
     skip = audio_offset_skip(r.master_json, r.fps, r.edl)
     if not voice.exists():
         r.info["audio_offset_ms"] = "not checked (no spliced voice)"
@@ -349,6 +354,7 @@ def audio_offset_check(r: QARun, wav: Path) -> None:
                 else "measured on the edit after the intro; the intro and outro audio themselves are not checked"
             )
         r.gates["audio_offset"] = abs(off) <= tol
+        record_coverage(r.info, "audio_offset", "windows", 1, 1, sampled=True)
 
 
 DULL_BELOW = -2.5  # dB: a voice this much darker above 5 kHz than its source gets a notice (never a failure)
@@ -702,6 +708,8 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
 
     head = round(offset * sr)
     voice = r.ctx.w("voice_bus.wav")
+    if r.word_times:
+        record_coverage(r.info, "final_dialogue", "windows", 0, 1)
     if r.word_times and voice.exists():
         start = max(0, round(r.word_times[-1][1] * sr) - 2 * sr)
         closing = [(a - start / sr, b - start / sr) for a, b in r.word_times if b > start / sr]
@@ -710,11 +718,13 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
         r.info["final_dialogue_music"] = soundrun.has_music(r.art("work/audio.json", "audio", {}) or {})
         if change is not None:
             r.gates["final_dialogue"] = abs(change) <= 3
+            record_coverage(r.info, "final_dialogue", "windows", 1, 1, sampled=True)
     doc = r.art("work/sfx.json", "sfx", {})
     if doc.get("events") and "sfx" not in (r.ctx.p("stages.skip") or []):
         base, mixed = r.ctx.w("mix.wav"), r.ctx.w("mix_sfx.wav")
         if not base.exists() or not mixed.exists():
             r.gates["accent_sync"] = False
+            record_coverage(r.info, "accent_sync", "effects", 0, len(doc["events"]))
             r.info["accent_offsets_ms"] = "missing reference mix"
             return
         offsets = []
@@ -728,6 +738,7 @@ def delivery_audio_gates(r: QARun, wav: Path, env: np.ndarray) -> None:
             span = (event["span"][0] - start / sr, event["span"][1] - start / sr) if event.get("span") else None
             offsets.append(accent_offset(mono(wav, head + start), before, mono(mixed, start), sr, t - start / sr, span))
         r.info["accent_offsets_ms"] = offsets
+        record_coverage(r.info, "accent_sync", "effects", sum(v is not None for v in offsets), len(offsets))
         r.gates["accent_sync"] = all(v is not None and abs(v) <= 80 for v in offsets)
 
 
@@ -743,6 +754,8 @@ def sound_gates(r: QARun) -> None:
     audio_offset_check(r, wav)
     harshness_check(r, wav)
     voice_dynamics_info(r)
+    for name in ("tone", "voice_dynamics"):
+        record_coverage(r.info, name, "voice tracks", int(isinstance(r.info[name], dict)), 0 if r.no_speech else 1)
     bed_dip_info(r)
     music_info(r)
     env = trimlib.envelope_file(wav, 0.01)
@@ -767,6 +780,9 @@ def sound_gates(r: QARun) -> None:
         r.gates["loudness"] = abs(m["I"] - target) <= float(Q["loudness_tolerance"])
     r.gates["true_peak"] = m["TP"] <= float(Q["max_true_peak"])
     r.gates["no_clipping"] = m["clipped"] == 0
+    for name in ("loudness", "true_peak", "no_clipping"):
+        total = int(name in r.gates)
+        record_coverage(r.info, name, "audio tracks", total if m.get("dur") else 0, total)
     if ctx.p("audio.chain") == "voice":  # the voice dynamics gates, on the delivered AAC
         share = aj.get("limiter_share")
         vf = aj.get("voice_floor_in_master")
@@ -1115,6 +1131,7 @@ def seam_caption_contrast(r: QARun, spans: list[dict]) -> None:
                     ratio = caption_contrast_ratio(crop)
                     if ratio < minimum:
                         failed.append({"id": span.get("id"), "side": side, "frame": i, "contrast": round(ratio, 2)})
+    record_coverage(r.info, "broll_seams_caption_contrast", "caption frames", samples, samples + unmeasured)
     if samples:
         r.gates["broll_seams_caption_contrast"] = not failed
         r.info["broll_seams_caption_contrast"] = {"samples": samples, "minimum": minimum, "failed": failed}
@@ -1263,6 +1280,10 @@ def picture_detector_gates(r: QARun) -> None:
         r.info["frozen_under_speech"] = [{"start": a, "end": b, "frames": round((b - a) * r.fps)} for a, b in bad[:20]]
         r.gates["frozen_under_speech"] = not bad
     insert_picture_gates(r, frames)
+    total = (r.info.get("frame_count") or {}).get("value")
+    for name in ("no_black", "no_freeze", "frozen_under_speech", "no_blank_frames"):
+        if name in r.gates:
+            record_coverage(r.info, name, "frames", len(frames), total)
 
 
 def _camera_moves(r: QARun, start: float, end: float, offset: float) -> bool:
@@ -1395,6 +1416,7 @@ def subject_exposure_family(r: QARun) -> None:
         failures = [s for s in over if mode != "auto" or not s.get("capped")]
         worst = max(failures or steps, key=lambda cut: cut["after"])
         r.info["subject_step"] = worst
+        record_coverage(r.info, "subject_step", "same-setup cuts", len(steps), len(steps), sampled=True)
         r.gates["subject_step"] = worst["after"] <= limit
         if mode == "off" or (capped and not failures):
             r.warn_only.add("subject_step")
@@ -1406,11 +1428,13 @@ def subject_exposure_family(r: QARun) -> None:
     if not ranges:
         return  # a small camera card is not a reliable whole-subject exposure sample
     frames = []
-    for at in sample_times(ranges):
+    times = sample_times(ranges)
+    for at in times:
         try:
             frames.append(decode_frame(r.master, at))
         except (OSError, RuntimeError, ValueError):
             continue
+    record_coverage(r.info, "subject_exposure", "sample points", len(frames), len(times), sampled=True)
     measured = measure_arrays(frames)
     verdict = exposure_decide(measured)
     r.gates["subject_exposure"] = not bool(verdict.get("applied"))
@@ -1721,6 +1745,8 @@ def lip_sync_gate(r: QARun) -> None:
         analysis = r.art("work/analysis.json", "analysis", {}) or {}
         layout = {**layout, "appearances": edl_presenter_appearances(r.edl, analysis, r.fps)}
     windows = lip_sync_windows(layout, r.edl, r.fps, master_offset_s(r.edl, r.master_json))
+    # No usable comparison until the paired readings agree well enough to judge the shift.
+    record_coverage(r.info, "lip_sync", "windows", 0, len(windows))
     if not windows:
         r.info["lip_sync"] = "not checked (no full-frame presenter shot at least 6 s long)"
         return
@@ -1758,6 +1784,7 @@ def lip_sync_gate(r: QARun) -> None:
     if len(pairs) < min(2, len(windows)) or max(diffs) - min(diffs) > 2:
         r.info["lip_sync"] = info | {"status": "not checked", "reason": "no confident master/source pair of face/voice lags"}
         return
+    record_coverage(r.info, "lip_sync", "windows", len(pairs), len(windows), sampled=True)
     ms = lambda frames: round(float(frames) * 1000 / FPS)  # noqa: E731
     expected = -round(video_delay_ms(ing, role))  # a later picture frame reads that much earlier against the voice
     difference = ms(np.median(diffs))
@@ -2061,7 +2088,9 @@ def caption_policy_gate(r: QARun, cj: dict) -> None:
     plain = [(float(c["t0"]), c.get("highlight") == "plain") for c in (cj.get("placement") or {}).get("cues") or []]
     errors = ["multiple rows in captions.json"] if single and any("\n" in c["text"] for c in cj.get("cues", [])) else []
     path = ctx.w("captions.ass")
-    if path.exists():
+    present = path.exists()
+    record_coverage(r.info, "caption_alignment", "ASS files", int(present), 1)
+    if present:
         subs = pysubs2.load(str(path))
         if "speech" in cj and not cj.get("aside"):
             errors.extend(drawn_cues(subs, cj.get("cues", [])))
@@ -2132,6 +2161,10 @@ def captions_render_gate(r: QARun, captions: dict) -> None:
         )
     r.gates["captions_render"] = bool(checks) and all(c["pass"] for c in checks)
     r.info["captions_render"] = checks
+    contrast = sum("contrast" in c for c in checks)
+    read = sum(c.get("ocr", {}).get("match") is not None for c in checks)
+    record_coverage(r.info, "captions_render.contrast", "cards", contrast, len(cues), sampled=True)
+    record_coverage(r.info, "captions_render.ocr", "cards", read, len(cues), sampled=True)
 
 
 def screen_master_gates(r: QARun) -> None:
@@ -2164,6 +2197,9 @@ def screen_master_gates(r: QARun) -> None:
         boxes, _engine = ocr_boxes(frame)
         box_sets.append(boxes)
     gates, info = frame_gates(frames, box_sets)
+    readable = sum(method != "unmeasured" for method in info["methods"])
+    record_coverage(r.info, "screen_readable", "screen spans", readable, len(visible), sampled=True, selected=len(times))
+    record_coverage(r.info, "no_os_chrome", "screen spans", len(frames), len(visible), sampled=True, selected=len(times))
     if info.get("chrome_indices"):
         info["chrome_time"] = samples[info["chrome_indices"][0]][0]
     crop = doc.get("chrome_crop") or {}
@@ -2387,6 +2423,7 @@ def privacy_reocr_gate(r: QARun) -> None:
     eng = _reocr_engine()
     if eng is None:
         r.gates["privacy_reocr"] = False
+        record_coverage(r.info, "privacy_reocr", "frame reads", 0, None)
         r.info["privacy_reocr"] = {"state": "failed", "why": 'rapidocr is not installed (pip install "rushes[ocr]")'}
         return
     scan = r.art("work/scan.json", "scan", {}) or {}
@@ -2449,12 +2486,14 @@ def privacy_reocr_gate(r: QARun) -> None:
         )
         if not last.exists():
             r.gates["privacy_reocr"] = False
+            record_coverage(r.info, "privacy_reocr", "frame reads", count, count + 1, sampled=True)
             r.info["privacy_reocr"] = {"state": "failed", "why": "could not read the final frame"}
             return
         hits.extend(reocr_hits(eng, [(r.duration, last)], scan_args, allowed))
     finally:
         shutil.rmtree(d)
     r.gates["privacy_reocr"] = not hits
+    record_coverage(r.info, "privacy_reocr", "frame reads", count + 1, count + 1, sampled=True)
     r.info["privacy_reocr"] = {"state": "read", "step": step, "frames": count + 1, "hits": hits[:50]}
 
 
@@ -2624,6 +2663,7 @@ def cuts_on_beat_gate(r: QARun, wav: Path) -> None:
     r.gates["cuts_on_beat"] = False
     track = soundrun.planned_track(r.ctx, doc)
     if track is None:
+        record_coverage(r.info, "cuts_on_beat.music", "stretches", 0, None)
         info["problem"] = "the track the video was cut on is gone or changed, so the beats cannot be checked"
         return
     head = master_offset_s(r.edl, r.master_json)
@@ -2634,6 +2674,7 @@ def cuts_on_beat_gate(r: QARun, wav: Path) -> None:
     y = y[round(head * sr) : round((head + total / fps) * sr)]
     lags = beatlib.heard_lags(track, soundrun.SR, float(doc["cycle_s"]), float(doc["start_s"]), y, sr)
     heard = [x for x in lags if x["lag_ms"] is not None]
+    record_coverage(r.info, "cuts_on_beat.music", "stretches", len(heard), len(lags) or None)
     info["music_heard"] = f"{len(heard)} of {len(lags)} stretches"
     if len(heard) * 2 < len(lags) or not heard:
         info["problem"] = "the track the video was cut on is not heard where it was planned"
@@ -2668,6 +2709,7 @@ def cuts_on_beat_gate(r: QARun, wav: Path) -> None:
         "off_ms": [round(d, 1) for _, d in off],
     }
     r.gates["cuts_on_beat"] = abs(worst[1]) <= limit
+    record_coverage(r.info, "cuts_on_beat.picture", "cuts", seen, info["cuts"])
 
 
 JOIN_LOOK_S = 0.7  # the sound around a join is compared this far on both sides
@@ -2759,6 +2801,8 @@ def join_sync_gate(r: QARun) -> None:
     at every split join and at up to ``JOIN_LOOKS`` straight ones, where nothing else changes near it."""
     pieces, voice, edit = r.edl.get("pieces") or [], r.ctx.w("voice.wav"), r.ctx.w("voice_edit.wav")
     if len(pieces) < 2 or not voice.exists() or not edit.exists() or any("src0" not in p or "out0" not in p for p in pieces):
+        for part in ("audio", "picture"):
+            record_coverage(r.info, f"join_sync.{part}", "joins", 0, 0 if len(pieces) < 2 else None)
         return
     import soundfile as sf  # noqa: PLC0415
 
@@ -2802,13 +2846,22 @@ def join_sync_gate(r: QARun) -> None:
             off = off or (seen is not None and abs(seen) > JOIN_TOLERANCE_F)
         if off:
             wrong.append(row)
+    audio = sum(x["measured_frames"] is not None for x in rows)
+    picture = sum(x.get("picture_frames") is not None for x in rows)
+    selected = sum("picture_frames" in x for x in rows)
+    exempt = len(pieces) - 1 - len(rows)
+    record_coverage(r.info, "join_sync.audio", "joins", audio, len(rows), exempt=exempt)
+    record_coverage(r.info, "join_sync.picture", "joins", picture, len(rows), selected=selected, exempt=exempt)
     if not rows:
         return
     r.info["join_sync"] = {
-        "tolerance_frames": JOIN_TOLERANCE_F, "joins": len(rows), "measured": sum(x["measured_frames"] is not None for x in rows),
-        "pictures_measured": sum(x.get("picture_frames") is not None for x in rows),
-        "split": [x for x in rows if x["planned_frames"]], "wrong": wrong,
-    }  # fmt: skip
+        "tolerance_frames": JOIN_TOLERANCE_F,
+        "joins": len(rows),
+        "measured": audio,
+        "pictures_measured": picture,
+        "split": [x for x in rows if x["planned_frames"]],
+        "wrong": wrong,
+    }
     r.gates["join_sync"] = not wrong
 
 
@@ -3028,6 +3081,7 @@ def align_family(r: QARun) -> None:
     q = align.quality(words)
     cov, spread = float(r.Q.get("min_align_coverage", 0.9)), float(r.Q.get("max_align_spread", 1.0))
     r.info["alignment"] = {**q, "min_coverage": cov, "max_spread_s": spread}
+    record_coverage(r.info, "align_coverage", "words", q["aligned"], q["words"])
     if q["spread_s"] > spread:
         r.gates["align_coverage"] = False
     else:
@@ -3059,6 +3113,8 @@ def master_speech_family(r: QARun) -> None:
     everything = bool(r.Q.get("retranscribe"))
     if not everything and not r.Q.get("listen"):
         return
+    record_coverage(r.info, "master_speech.sound", "edits", 0, 1)
+    record_coverage(r.info, "master_speech.recognition", "edits" if everything else "places", 0, 1 if everything else None)
     words = r.art("work/words.json", "words", []) or []
     words = words.get("words", []) if isinstance(words, dict) else words
     cues = (r.art("work/captions.json", "captions", {}) or {}).get("cues") or []
@@ -3075,6 +3131,7 @@ def master_speech_family(r: QARun) -> None:
             _master_speech_by_words(r, words, cues)
         return
     planned, heard = got.pop("planned"), got.pop("heard", None)
+    read_all = got.pop("read_all", everything)
     slipped, rows = got.pop("slipped"), got.pop("findings")
     # the time goes to the log only: the same edit must give the same qa.json
     log(f"qa: heard again in {got.pop('seconds'):.1f} s ({got['places']} places to look at, {got['read_s']:g} s of sound read)")
@@ -3082,6 +3139,15 @@ def master_speech_family(r: QARun) -> None:
     fixes = _speech_fixes(r, got.pop("repairs"), rows)
     info = {**got, "slipped": [x | {"line": listen.line(x, offset)} for x in slipped]}
     r.info["master_speech"] = info
+    record_coverage(r.info, "master_speech.sound", "edits", 1, 1)
+    # read_s includes repeated readings and the source. Count marked places, never infer duration covered.
+    if read_all:
+        record_coverage(r.info, "master_speech.recognition", "edits", int(got["state"] == "read"), 1)
+    else:
+        places = got["places"]
+        record_coverage(
+            r.info, "master_speech.recognition", "places", places if got["state"] == "read" else 0, places, sampled=True
+        )
     if got["state"] == "skipped":
         if everything:
             r.notices.append(f"master_speech: skipped, {got['why']}")
@@ -3149,6 +3215,7 @@ def _master_speech_by_words(r: QARun, words: list[dict], captions_cues: list[dic
     planned = SC.planned_words(words, edl["pieces"], set(edl.get("trimmed_words") or []))
     offset = master_offset_s(edl, r.master_json)
     heard = [[t0 - offset, t1 - offset, w] for t0, t1, w in SC.transcribe_master(r.ctx, r.master, eng) if t1 > offset]
+    record_coverage(r.info, "master_speech.recognition", "edits", 1, 1)
     # Emphasis cards have exact word times. Running cues carry the displayed text, including overrides.
     captions = []
     for cue in captions_cues:
@@ -3896,8 +3963,8 @@ def interior_alpha_family(r: QARun) -> None:
     visible = _matte_visibility(
         matte, r.art("work/layout.json", "layout", {}), cam, r.art("work/picture.json", "picture", {}), load_segments(r.ctx)
     )
-    stored = [(k, p) for k, p in (matte.get("pieces") or {}).items() if not p.get("skipped")]
-    stored = [(k, p) for k, p in stored if (r.ctx.w("matte") / f"{k}.mkv").exists()]
+    planned = [(k, p) for k, p in (matte.get("pieces") or {}).items() if not p.get("skipped")]
+    stored = [(k, p) for k, p in planned if (r.ctx.w("matte") / f"{k}.mkv").exists()]
     readers, workers = _alpha_health_plan(len(stored), r.ctx.compute_threads())
     clear = _screened(r.ctx, stored, visible.crops)
     edl = (r.art("work/edl.json", "edl", {}) or {}) if (matte.get("role") or "main") == "main" else {}
@@ -3939,6 +4006,11 @@ def interior_alpha_family(r: QARun) -> None:
         r.gates["matte_interior_dips"] = ok
         r.info["matte_interior_dips"] = info
     strand_rows = [row for row in matte_rows if "strand_fraction" in row]
+    if planned:
+        # A missing piece must not shrink the denominator to the frames we could read.
+        total = _frame_total([p for _, p in planned])
+        record_coverage(r.info, "matte_interior_dips", "frames", len(matte_rows), total)
+        record_coverage(r.info, "matte_strands", "frames", len(strand_rows), total)
     if strand_rows:
         from ..picture.strands import RESIDUE_LIMIT  # noqa: PLC0415
 
@@ -3955,9 +4027,8 @@ def interior_alpha_family(r: QARun) -> None:
     overlay_rows = []
     fragment_rows = []
     fragment_samples = 0
-    for item in cam.get("overlays") or []:
-        if str(item.get("style") or cam.get("style")) != "cutout":
-            continue
+    cutouts = [item for item in cam.get("overlays") or [] if str(item.get("style") or cam.get("style")) == "cutout"]
+    for item in cutouts:
         path = Path(str(item.get("clip") or ""))
         if not path.is_absolute():
             path = r.ctx.outdir / path
@@ -3978,6 +4049,10 @@ def interior_alpha_family(r: QARun) -> None:
 
                 fragment_rows.append({"file": path.name, **fragment_residue(samples)})
                 fragment_samples += len(samples)
+    if cutouts:
+        total = _frame_total(cutouts)
+        record_coverage(r.info, "camoverlay_interior_alpha", "frames", len(overlay_rows), total)
+        record_coverage(r.info, "camoverlay_fragments", "frames", fragment_samples, total)
     if overlay_rows:
         ok, info = _alpha_health_result(overlay_rows, "camoverlay_interior_alpha")
         r.gates["camoverlay_interior_alpha"] = ok
@@ -3994,6 +4069,11 @@ def interior_alpha_family(r: QARun) -> None:
             "worst": worst,
             "failures": failures[:30],
         }
+
+
+def _frame_total(items: list[dict]) -> int | None:
+    counts = [item.get("frames") for item in items]
+    return sum(counts) if all(isinstance(n, int) and n > 0 for n in counts) else None
 
 
 # ------------------------------------------------------------------------------------------------ notices
@@ -4369,6 +4449,8 @@ def overlay_family(r: QARun) -> None:
     ok, blank_info, heal = overlays_not_blank(r, ovs)
     r.gates["overlays_not_blank"] = ok
     r.info.setdefault("overlays", {})["not_blank"] = blank_info
+    points = 3 * sum(o.get("owner") == "graphics" for o in ovs)
+    record_coverage(r.info, "overlays_not_blank", "sample points", len(blank_info["samples"]), points, sampled=True)
     if heal:
         r.info["overlay_heal"] = heal
 
@@ -4535,7 +4617,9 @@ def sharpness(gray: np.ndarray) -> float:
     return float((np.abs(np.diff(g, axis=1)).mean() + np.abs(np.diff(g, axis=0)).mean()) / 2)
 
 
-def final_picture_gate(doc: dict, edit_frames: int, ref: np.ndarray | None, last: np.ndarray | None) -> tuple[Gates, dict]:
+def final_picture_gate(
+    doc: dict, edit_frames: int, ref: np.ndarray | None, last: np.ndarray | None, *, report: dict | None = None
+) -> tuple[Gates, dict]:
     """``final_picture_settled``: the video never ends on a half-finished animation. Every graphic that reaches the end
     of the edit must be rendered settled (``end_settled`` in work/graphics.json: its clip holds to its final frame
     instead of exiting, the render holds that frame after the edit), and where a full-frame card is the last picture
@@ -4560,6 +4644,8 @@ def final_picture_gate(doc: dict, edit_frames: int, ref: np.ndarray | None, last
             bad.append(
                 {"id": full[0].get("id"), "why": f"the last frame is blurred: sharpness {b:.2f} against {a:.2f} a second earlier"}
             )
+    if full and report is not None:
+        record_coverage(report, "final_picture_settled.sharpness", "frame pairs", int("final_sharpness" in info), 1, sampled=True)
     return {"final_picture_settled": not bad}, ({"final_picture": {"bad": bad}, **info} if bad else info)
 
 
@@ -4610,6 +4696,7 @@ def voice_lead_gate(r: QARun) -> None:
     limit = max(VL.LIMIT_FRAMES, abs(VL.overlay_lead(r.ctx.p, fps)) + VL.LIMIT_FRAMES - VL.MAX_FRAMES)
     r.info["voice_lead"] = {"limit_frames": limit, "changes": rows}
     measured = [row["measured_frames"] for row in rows if row["measured_frames"] is not None]
+    record_coverage(r.info, "voice_lead", "changes", len(measured), len(rows))
     if measured:
         r.gates["voice_lead"] = all(0 < m <= limit for m in measured)
 
@@ -4634,7 +4721,9 @@ def final_picture_family(r: QARun) -> None:
             ref = last = None
         if ref is not None and (not len(ref) or not len(last)):
             ref = last = None
-    g, info = final_picture_gate(doc, edit_frames, None if ref is None else ref[0], None if last is None else last[0])
+    g, info = final_picture_gate(
+        doc, edit_frames, None if ref is None else ref[0], None if last is None else last[0], report=r.info
+    )
     r.gates.update(g)
     r.info.update(info)
 
@@ -4729,9 +4818,12 @@ def captions_clear_of_faces_family(r: QARun) -> None:
     faces = visible_faces(r.ctx, from_dicts(r.edl["pieces"], r.fps), load_spans(r.ctx), r.fps)
     if faces is None:
         r.info[name] = {"note": "not checked: this edit has no face track"}
+        record_coverage(r.info, name, "cues", 0, len(cues))
         return
     allowed = bool(r.ctx.p("captions.over_faces", False))
     ok, warn, info = caption_faces.gate(cues, faces["samples"], allowed=allowed)
+    checked = sum(float(c["t1"]) > float(c["t0"]) for c in cues)
+    record_coverage(r.info, name, "cues", checked, len(cues), sampled=True)
     if ok is None:
         return
     r.gates[name], r.info[name] = ok, info
@@ -4877,6 +4969,7 @@ def caption_legibility_check(
     edge_contrast: float = 0.0,
     look: Any = None,  # caption_scrim.WordLook: how the coloured words are drawn
     colours: Callable[[dict], list[str]] = lambda c: [],
+    report: dict | None = None,
 ) -> tuple[bool | None, dict]:
     """``caption_legibility``: at each cue's sample times (``caption_scrim.sample_times``; over a B-roll span, its start,
     middle and end) the picture under the cue's box (``frame_at``: the composited picture without the captions) is
@@ -4888,11 +4981,13 @@ def caption_legibility_check(
     has nearly its colour. ``(None, info)`` when no picture could be read."""
     from .. import caption_scrim as cs  # noqa: PLC0415
 
-    bad, looked = [], 0
+    bad, looked, points = [], 0, 0
     for c in cues:
         if not c.get("box"):
             continue
-        for t in cs.sample_times(float(c["t0"]), float(c["t1"]), windows):
+        times = cs.sample_times(float(c["t0"]), float(c["t1"]), windows)
+        points += len(times)
+        for t in times:
             g = frame_at(t)
             if g is None:
                 continue
@@ -4910,6 +5005,8 @@ def caption_legibility_check(
             if fault := next((f for f in faults if f), None):
                 bad.append({"t0": round(float(c["t0"]), 3), "at": t, "scrim": op, **fault})
                 break
+    if report is not None:
+        record_coverage(report, "caption_legibility", "sample points", looked, points, sampled=True)
     if not looked:
         return None, {"note": "no picture under the captions could be read"}
     info = {"samples": looked, "busy_max": busy_max, "min_contrast": min_contrast, "illegible": bad[:30]}
@@ -4950,8 +5047,11 @@ def caption_legibility_family(r: QARun) -> None:
         [] if c.get("highlight") == "plain" else word_colours(C, brand, marked.get(round(float(c["t0"]), 3), False))
     )
     frame_at = picture_frames(r.ctx, cues, from_dicts(r.edl["pieces"], r.fps), spans, any(paints(c) for c in cues))
+    windows = [(float(b["out0"]), float(b["out1"])) for b in spans]
     if frame_at is None:
         r.info["caption_legibility"] = {"note": "no picture under the captions could be read"}
+        points = sum(len(cs.sample_times(float(c["t0"]), float(c["t1"]), windows)) for c in cues)
+        record_coverage(r.info, "caption_legibility", "sample points", 0, points)
         return
     edge = _gray_of(brand.get("outline_color"), 16.0)
     ink = _gray_of(brand.get("text_color"), 255.0)
@@ -4960,7 +5060,7 @@ def caption_legibility_family(r: QARun) -> None:
     ok, info = caption_legibility_check(
         cues,
         frame_at,
-        [(float(b["out0"]), float(b["out1"])) for b in spans],
+        windows,
         float(C.get("scrim_busy", cs.SCRIM_BUSY)),
         float(r.Q.get("caption_legible_contrast", cs.LEGIBLE_CONTRAST)),
         ink,
@@ -4968,6 +5068,7 @@ def caption_legibility_family(r: QARun) -> None:
         contrast,
         look,
         paints,
+        report=r.info,
     )
     r.info["caption_legibility"] = info
     if ok is not None:
@@ -5073,6 +5174,7 @@ def vmaf_family(r: QARun) -> None:
         skip = vmaf_skip_reason(fit, r.size, _first_piece_size(r))
         scores = None if skip else vmaf_scores(r)
     g, info = vmaf_result(scores, f"work/{MEZZ_DIR}", float(r.Q.get("min_vmaf", 90.0)), skip)
+    record_coverage(r.info, "vmaf", "pieces", len(scores or []), len((r.edl or {}).get("pieces") or []) or None)
     r.gates.update(g)
     r.info.update(info)
 

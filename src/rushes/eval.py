@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .contract import RushesError
+from .qa_coverage import with_coverage
 
 CORPUS_SCHEMA = "rushes.corpus/1"
 SCHEMA = "rushes.eval/1"
@@ -150,7 +151,7 @@ def run_clip(corpus: Corpus, clip: Clip, outdir: Path, replay: str, force: bool)
 
 
 def clip_vector(res: dict, replay: str) -> dict:
-    """{"pass", "criteria": {gate: state}, "warned", "reason"} of one clip's run result."""
+    """One clip's gate states and, when QA recorded it, the coverage behind them."""
     qa = res.get("qa")
     misses = (res.get("replay") or {}).get("misses", 0)
     if qa is None:
@@ -159,7 +160,10 @@ def clip_vector(res: dict, replay: str) -> dict:
         crit = dict.fromkeys(sorted(qa["gates"]), "unmeasured")
         return {"pass": None, "criteria": crit, "warned": [], "reason": f"{misses} model replies not in the reply cache"}
     crit = {g: ("verified" if ok else "failed") for g, ok in sorted(qa["gates"].items())}
-    return {"pass": bool(qa["pass"]), "criteria": crit, "warned": sorted(qa.get("warned") or []), "reason": None}
+    vector = {"pass": bool(qa["pass"]), "criteria": crit, "warned": sorted(qa.get("warned") or []), "reason": None}
+    if coverage := with_coverage(qa.get("info") or {}).get("coverage"):
+        vector["coverage"] = coverage
+    return vector
 
 
 def summary(clips: dict[str, dict]) -> dict:

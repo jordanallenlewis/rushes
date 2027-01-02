@@ -43,6 +43,11 @@ The criteria are today's QA gates (`out/qa.json`, see [qa](../stages/qa.md)). Ea
 | `unavailable` | the run stopped before QA, so nothing was measured (the clip has no criteria and a `reason`) |
 | `unmeasured` | under `--replay`, a model reply was not in the reply cache: the decisions are not the recorded ones |
 
+When QA records [coverage](../stages/qa.md), the clip also includes `coverage` with the counts behind the
+checks. A `verified` join check can have a sound reading for every join and no usable picture readings.
+Compare `join_sync.audio` and `join_sync.picture` before drawing conclusions about timing.
+Clips without a QA report and replays with missing replies omit coverage.
+
 `<out>/eval.json` (`rushes.eval/1`) holds `clips` (per clip: `take`, `profile`, `pass`, `criteria`, `warned`,
 `reason`, `replay` hits and misses) and `summary` (`clips`, `passed`, `unavailable`, `states`, `failing`, and per
 criterion the count of each state). It holds no timestamps or absolute paths, so two evals that replay the same

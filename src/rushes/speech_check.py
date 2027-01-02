@@ -8,6 +8,7 @@ is pure: words in edit (output) time on both sides, lined up token by token (``d
 ``master_speech_family`` (``rushes.stages.qa``) turns both into gates.
 
 Invariants:
+- Report when selected places expand to the whole edit. Test: tests/test_qa_coverage.py::test_second_listen_can_expand_to_the_whole_edit
 - Both edges of one join share a line. Test: tests/test_master_speech.py::test_both_clipped_edges_share_one_line
 - A planned word right at a join that is not heard fails. Test: tests/test_master_speech.py::test_a_clipped_first_word_after_a_join_is_flagged
 - Heard words that match words the plan removed fail. Test: tests/test_master_speech.py::test_a_kept_false_start_is_flagged
@@ -325,7 +326,9 @@ def listen_again(
         out["slipped"] = listen.slipped(sound, limit_s)
         eng, why = reader(ctx, fetch=everything) if found or everything else (None, "")
         if eng:
-            spans = [(0.0, end * listen.HOP)] if everything else listen.windows(found, sound)
+            whole = [(0.0, end * listen.HOP)]
+            spans = whole if everything else listen.windows(found, sound)
+            out["read_all"] = spans == whole
             video = _read(ctx, eng, wav, spans)
             again = listen.doubts(found, sound, planned, video)
             # one reading each: heard together, a recogniser fills a gap in one with the words of the other

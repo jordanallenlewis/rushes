@@ -2749,6 +2749,7 @@ def _saved_matte_context(run: Path, stages: dict) -> dict:
 
 
 def cmd_qa(args: argparse.Namespace) -> int:
+    from .qa_coverage import with_coverage  # noqa: PLC0415
     from .util import jload  # noqa: PLC0415
 
     take = Path(args.take).resolve()
@@ -2787,6 +2788,8 @@ def cmd_qa(args: argparse.Namespace) -> int:
     }
     from .failed_checks import check_summary, failed_checks  # noqa: PLC0415
 
+    if isinstance(data["info"], dict):
+        data["info"] = with_coverage(data["info"])
     info = qa.get("info") or {}
     saved = qa.get("failed_checks")
     checks = saved or failed_checks(qa.get("failed") or [], info, profile=prof.name)
