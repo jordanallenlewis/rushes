@@ -151,8 +151,10 @@ def listed(pieces: Sequence[dict], sids: Callable[[int], int | None], words: Seq
                 row["join"] = by_hand[i]["join"]
         elif plays is None or i in trimmed:
             row |= {"out": "trim", "trim": by_trim[i]["anchor"]} if i in by_trim else {"out": "left", "sid": sid}
-        elif i in tight:
-            row["tight"] = True
+        else:
+            row["sid"] = sid
+            if i in tight:
+                row["tight"] = True
         if plays is None:
             before = [k for k in mine if pieces[k]["src0"] <= mid]
             pick = max(before, key=lambda k: pieces[k]["src0"]) if before else min(mine, key=lambda k: pieces[k]["src0"])

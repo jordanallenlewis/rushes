@@ -808,6 +808,8 @@ export interface ReviewPack {
   source_duration: number;
   counts: Record<string, number>;
   cuts: CutEntry[];
+  /** Original sentence lists for matching the timeline when a split inherited extra ids. */
+  edl_sids?: Record<string, number[]>;
   removed: RemovedEntry[];
   chapters: ChapterEntry[];
   captions: CaptionEntry[];

@@ -1,6 +1,7 @@
 // The review pack stays on its original clock until Apply. Draw the timeline on the player's changed clock.
 import type { Change } from './changes';
-import { clock, rate, reworded, type LivePiece, type LivePlan } from './livePlan';
+import type { Rejection } from './cutRejection';
+import { changedCut, clock, rate, type LivePiece, type LivePlan } from './livePlan';
 import type { EdlPiece, Peaks, ReviewPack, WordsOut } from './types';
 import { placeOf } from './words';
 
@@ -16,32 +17,20 @@ export interface Projection {
 }
 
 // Before Live is available, apply the same word stretches and frame rounding to the review pack.
-function fromCuts(pack: ReviewPack, changes: Change[]) {
+function fromCuts(pack: ReviewPack, changes: Change[], scope?: Rejection | null) {
   const fps = pack.out_fps || 30;
   const original = pack.cuts.map((c): LivePiece => {
     const frames = c.f1 - c.f0, start = Math.round(c.src0 * fps);
     return { at: c.f0, frames, start, src0: c.src0, src1: c.src1, runs: [[0, start, frames, false]] };
   });
-  let frames = 0;
-  const pieces = original.flatMap((p, was) => {
-    const cut = pack.cuts[was];
-    const asked = changes.find((c) => c.id === cut.id)?.fb?.words;
-    const own = { ...p, was };
-    return (asked ? reworded(own, cut, asked, fps) : [own]).map((part) => {
-      const at = frames;
-      frames += part.frames;
-      return { ...part, at };
-    });
-  });
-  return {
-    plan: { fps: [fps, 1] as [number, number], pieces: original, frames: (original.at(-1)?.at ?? 0) + (original.at(-1)?.frames ?? 0) },
-    now: { pieces, frames },
-  };
+  const plan = { fps: [fps, 1] as [number, number], pieces: original, frames: pack.cuts.at(-1)?.f1 ?? 0 };
+  return { plan, now: changedCut(plan, pack, changes, scope) ?? plan };
 }
 
 export function projectWords(
   plan: LivePlan | null, now: LivePlan | null, changes: Change[], pack: ReviewPack | null,
   peaks: Peaks | null, words: WordsOut | null, pieces: EdlPiece[],
+  scope?: Rejection | null,
 ): Projection | null {
   if (!pack) return null;
   const edits = changes.flatMap((change) => {
@@ -52,8 +41,9 @@ export function projectWords(
     return cut && word ? [{ change, cut, word }] : [];
   });
   const last = edits.at(-1);
-  if (!last) return null;
-  const { plan: before, now: after } = plan && now ? { plan, now } : fromCuts(pack, changes);
+  const at = last ? last.change.t ?? placeOf(last.word, last.cut) : scope?.skipped?.[0]?.[0];
+  if (at == null) return null;
+  const { plan: before, now: after } = plan && now ? { plan, now } : fromCuts(pack, changes, scope);
   if (!after.pieces.length || after.pieces === before.pieces) return null;
   // An equally long restoration elsewhere can leave the total unchanged while moving the join.
   if (after.pieces.length === before.pieces.length && after.pieces.every((p, i) =>
@@ -61,10 +51,12 @@ export function projectWords(
   const fps = rate(before);
   const duration = after.frames / fps;
   const time = clock(before, after);
-  let join = time.toPlay(last.change.t ?? placeOf(last.word, last.cut));
+  let join = time.toPlay(at);
   const projected = after.pieces.map((p): EdlPiece => {
-    const old = p.was == null ? undefined : pieces[p.was] ?? pack.cuts[p.was];
-    return { rush: old?.rush ?? 'main', sids: old?.sids, src0: p.src0, src1: p.src1, f0: p.at, f1: p.at + p.frames,
+    const cut = p.was == null ? undefined : pack.cuts[p.was];
+    const old = cut ?? (p.was == null ? undefined : pieces[p.was]);
+    const sids = cut?.sentences?.filter(s => s.src0 < p.src1 && p.src0 < s.src1).map(s => s.sid) ?? old?.sids;
+    return { rush: old?.rush ?? 'main', sids, src0: p.src0, src1: p.src1, f0: p.at, f1: p.at + p.frames,
       out0: p.at / fps, out1: (p.at + p.frames) / fps };
   });
 
@@ -95,6 +87,9 @@ export function projectWords(
     return { ...p, duration, peaks: bars };
   };
   const timed = words?.words.flatMap(([a, b, text]): WordsOut['words'] => {
+    // A frame can straddle a sentence boundary. Judge the word before rounding the join.
+    const mid = (a + b) / 2;
+    if (scope?.skipped?.some(([start, end]) => start <= mid && mid < end)) return [];
     const from = time.toPlay(a), to = time.toPlay(b);
     return to - from > 1e-6 ? [[from, to, text]] : [];
   });
@@ -107,7 +102,7 @@ export function projectWords(
       const p = after.pieces.find((q) => q.was === was && q.src0 <= w.src0 && q.src1 >= w.src1);
       if (!p) continue;
       const at = p.at / fps + w.src0 - p.src0;
-      if (change === last.change && w === last.word) join = at;
+      if (change === last?.change && w === last.word) join = at;
       timed?.push([at, at + w.src1 - w.src0, w.text]);
     }
   }

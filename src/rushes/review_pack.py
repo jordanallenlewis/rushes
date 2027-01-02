@@ -329,13 +329,25 @@ def pack(
     cuts = []
     sid_of = {i: sid for sid, s in S.items() if "w0" in s for i in range(int(s["w0"]), int(s["w1"]) + 1)}
     gone = set(edl.get("trimmed_words") or [])
-    said = (
-        word_cuts.listed(heard_pieces(edl["pieces"]), sid_of.get, words, gone, trims or [], hand or [], set(tight or []))
-        if words and sid_of
-        else []
-    )
+    heard = heard_pieces(edl["pieces"])
+
+    def listed(rows: list[dict]) -> list[list[dict]]:
+        return word_cuts.listed(rows, sid_of.get, words or [], gone, trims or [], hand or [], set(tight or []))
+
+    said = listed(heard) if words and sid_of else []
     for n, (p, raw) in enumerate(zip(pieces, edl["pieces"])):
         sids = [int(x) for x in raw.get("sids") or []]
+        # Splitting a piece can leave the parent's ids on every part. The word list already
+        # places each spoken word and keeps omitted ones nearby so they can be restored.
+        played = [w for w in said[n] if not w.get("out")] if said else []
+        if said and p.rush == "main" and sids:
+            if not said[n]:  # a copy has no editable words of its own, a pause has no words at all
+                played = [w for w in listed([{**heard[n], "cold_open": False, "rush": p.rush}])[0] if not w.get("out")]
+            own = {w["sid"] for w in played}
+            sids = [s for s in sids if s in own]
+        elif S:  # older edits without word timings
+            a, b = heard[n]["src0"], heard[n]["src1"]
+            sids = [s for s in sids if s in S and S[s]["t0"] < b and a < S[s]["t1"]]
         e = entry(
             [p.rush, ms(p.src0), ms(p.src1), *(["cold_open"] if p.copy else [])],
             [sids, [[s, _r(S[s]["t0"]), _r(S[s]["t1"])] for s in sids if s in S]],
@@ -355,7 +367,7 @@ def pack(
         if not sids and (reason := picture_reason(raw, edl.get("engine"))):
             e["reason"] = reason
         if S and sids:
-            e["text"] = " ".join(str(S[s].get("text", "")) for s in sids if s in S)
+            e["text"] = " ".join(w["text"] for w in played) if played else " ".join(str(S[s].get("text", "")) for s in sids)
             # each sentence's take time: where a dragged edge must pass to keep or drop it (feedback ``edges``)
             # (a split sentence lists its whole time: the rule clips it to the piece); ``reasons``: the cut flags that
             # drop it when edits.json keep does not hold it (a drag back then only lets go of the keep)
@@ -1217,7 +1229,15 @@ def build(
     dest.mkdir(parents=True, exist_ok=True)
     write_artifact(dest / "review.json", "review_pack", p)
     (dest / "review.md").write_text(markdown(p), encoding="utf-8")
-    return {**p, "path": str(dest / "review.json"), "summary": str(dest / "review.md")}
+    # Studio checks the timeline against the exact EDL it read before enabling edge drags.
+    # Keep that comparison separate from the decisions in the saved pack.
+    original = {c["id"]: raw["sids"] for c, raw in zip(p["cuts"], edl["pieces"]) if c["sids"] != (raw.get("sids") or [])}
+    return {
+        **p,
+        "path": str(dest / "review.json"),
+        "summary": str(dest / "review.md"),
+        **({"edl_sids": original} if original else {}),
+    }
 
 
 def shorts_entries(items: list[dict]) -> list[dict]:

@@ -20,6 +20,7 @@
   import type { DraftFinding, Box, ChangeFields, EditEffect, CompareStage, NoteMark, NoteShape, Peaks, ReviewPack, RunRequest } from '../lib/types';
   import Timeline, { type Marker } from '../components/Timeline.svelte';
   import DecisionList from '../components/DecisionList.svelte';
+  import ConfirmDialog from '../components/ConfirmDialog.svelte';
   import DecisionItem from '../components/DecisionItem.svelte';
   import Signoff from '../components/Signoff.svelte';
   import BeforeAfter from '../components/BeforeAfter.svelte';
@@ -41,6 +42,7 @@
   } from '../lib/arrange';
   import type { CutEntry, MoveEntry } from '../lib/types';
   import { alignedCuts, dragEdge, pieceRoom, proposedEdges } from '../lib/cutEdges';
+  import { rejection, type Rejection } from '../lib/cutRejection';
   import { sourceLayout, whyOut, type SourceBlock } from '../lib/sourceTime';
   import { mainRecording } from '../lib/sources';
   import { finishMark, markFromDecision, marksAt } from '../lib/noteMark';
@@ -201,7 +203,9 @@
   const canEdit = $derived(app.caps.live_edit || (!saving && !activeId && (!runId || ended)));
   const plan = $derived(app.caps.live_edit ? s.live.plan : null);
   const changes = $derived([...s.live.held.filter((k) => !s.changes.some((c) => c.id === k.id)), ...s.changes]);
-  const planNow = $derived(plan && changed(plan, pack, changes, s.fb.votes));
+  const scope = $derived(pack && rejection(pack, s.changes, s.fb.votes));
+  const liveScope = $derived(changes.length === s.changes.length ? scope : pack && rejection(pack, changes, s.fb.votes));
+  const planNow = $derived(plan && changed(plan, pack, changes, s.fb.votes, liveScope));
   // Request finer peaks only when the first word edit zooms in on a long recording.
   const zoomWave = $derived(changes.some(c => c.fb?.words) ? s.peaks : null);
   let detailWave = $state.raw<Peaks | null>(null);
@@ -217,14 +221,14 @@
     }, () => {});
     return () => { current = false; };
   });
-  const projection = $derived(projectWords(plan, planNow, changes, pack, detailWave ?? s.peaks, s.words, s.edl?.pieces ?? []));
+  const projection = $derived(projectWords(plan, planNow, changes, pack, detailWave ?? s.peaks, s.words, s.edl?.pieces ?? [], liveScope));
   // Edge handles and the source overview address the unmodified edit.
   const projected = $derived(!editCuts && !srcView && (source === 'live' || !plan) ? projection : null);
   const toPlay = (at: number) => projected?.toPlay(at) ?? at;
   const toPlan = (at: number) => projected?.toPlan(at) ?? at;
   const stepBy = (delta: number) => seek(toPlan(Math.max(0, toPlay(t) + delta)));
   const drawn = $derived(projected ? markers.map(m => ({ ...m, t0: toPlay(m.t0), t1: toPlay(m.t1) })).filter(m => m.t1 > m.t0) : markers);
-  const joinKey = $derived(projection ? projection.join + '/' + projection.duration : '');
+  const joinKey = $derived(projection && changes.some(c => c.fb?.words) ? projection.join + '/' + projection.duration : '');
   let previousSpan: number | null = null;
   $effect(() => {
     const key = joinKey;
@@ -523,10 +527,11 @@
   function voteKey(a: 'approve' | 'reject') {
     const d = curD;
     if (!d) return;
-    onvote(d, a);
-    const next = d.votable && rowState(s.fb, d) !== 'open' ? nextOpen(shownList, s.fb, d.id) : null;
-    if (next) pick(next, true);
-    else void focusRow(d.id);
+    onvote(d, a, () => {
+      const next = d.votable && rowState(s.fb, d) !== 'open' ? nextOpen(shownList, s.fb, d.id) : null;
+      if (next) pick(next, true);
+      else void focusRow(d.id);
+    });
   }
   // #601: a note drawn on the paused frame. The drawing waits for the picture to stop; a note added with nothing
   // drawn points at the decision picked in the list (the keyboard way).
@@ -567,9 +572,29 @@
     lastSet = performance.now();
     t = Math.max(0, video.currentTime - off);
   }
-  function onvote(d: Decision, a: 'approve' | 'reject') {
+  let question = $state.raw<{ message: string; proceed: () => void } | null>(null);
+  let accepted: Rejection | null = null;
+  function ask(message: string, proceed: () => void) {
+    const showing = pack, before = now;
+    question = { message, proceed: () => {
+      question = null;
+      if (showing !== pack || before !== now) return app.toast('info', 'The edit changed. Check the piece again.');
+      proceed();
+    } };
+  }
+  function onvote(d: Decision, a: 'approve' | 'reject', after?: () => void) {
     if (!d.votable) return app.toast('info', 'A word trim is shown for context; feedback cannot approve or reject it.');
-    s.edit((fb, changes) => ({ fb: vote(fb, d, a), changes }));
+    const record = () => {
+      s.edit((fb, changes) => ({ fb: vote(fb, d, a), changes }));
+      after?.();
+    };
+    if (pack && d.kind === 'cut' && a === 'reject' && s.fb.votes[d.id]?.action !== 'reject') {
+      if (s.changes.some(c => c.id === d.id && applies(c))) return app.toast('info', 'Apply or undo the pending change to this piece first.');
+      const proposed = rejection(pack, s.changes, vote(s.fb, d, a).votes);
+      if (proposed.problem) return app.toast('info', proposed.problem);
+      if (proposed.warning) return ask(proposed.warning, () => { record(); accepted = scope; });
+    }
+    record();
   }
   async function save() {
     if (!app.caps.feedback || s.fbAvailable === false) return app.toast('info', 'This server cannot save feedback. Your choices stay here in the browser.');
@@ -612,9 +637,16 @@
   let learnAsk = $state(0); // counts the applies that may make a learn rule fire (StyleOffer asks again on each)
   async function apply() {
     if (!app.caps.feedback || !pending) return;
+    if (!pack && s.feedbackFile().decisions?.some(c => c.action === 'reject' && c.id.startsWith('cut:')))
+      return app.toast('info', 'Wait for the review to load before removing a piece.');
+    if (scope?.problem) return app.toast('info', scope.problem);
+    // A saved or proposed rejection may not have been confirmed on this page.
+    if (scope?.warning && accepted !== scope) return ask(scope.warning, () => { accepted = scope; void apply(); });
     saving = true;
     try {
+      const reviewed = scope;
       await asking; // it reads the same files
+      if (scope !== reviewed && (scope?.problem || scope?.warning)) return app.toast('info', 'The edit changed. Check the piece again.');
       s.sent = s.changes;
       const as = now; // what is changed from here on is not sent
       if (s.fb.dirty && !(await s.saveFeedback())) return;
@@ -663,7 +695,7 @@
     const prev = s.changes.find((c) => c.id === piece.id);
     // judged with an earlier drag of the other edge, as apply judges the one change they make together
     const d = dragEdge(pack, piece, edge, take, prev?.fb?.edges ?? {});
-    if (d.refuse === 'every') return app.toast('info', 'That would leave out every sentence of the piece: reject the piece instead.');
+    if (d.refuse === 'every') return app.toast('info', 'That would remove every sentence in this piece. Select words to remove less.');
     if (d.refuse === 'nothing') {
       if (prev?.fb?.edges) s.edit((fb, changes) => ({ fb, changes: withCut(changes, piece, { ...prev.fb, edges: undefined }, { words: saidOf(prev).words }, prev.t ?? piece.out0) })); // dragged back: no change
       return app.toast('info', prev?.fb?.edges ? 'The piece is back where it was: its drag is gone.' : !piece.sids.length ? 'That edge stays where it is: the piece is as long as before.' : 'That edge stays where it is: the cut keeps or leaves out whole sentences. Drag past the middle of a sentence.');
@@ -1032,9 +1064,14 @@
   </div>
 {/snippet}
 
+{#if question}
+  <ConfirmDialog title="Remove more than this piece?" message="{question.message} To remove less, cancel and select individual words."
+    confirmLabel="Remove" cancelLabel="Cancel" destructive onconfirm={question.proceed} oncancel={() => (question = null)} />
+{/if}
 <div class="review">
   <h1 class="sr-only">Review</h1>
   {#if shell.phone && !(packError && !pack)}<div class="phone-actions">{@render actions()}</div>{/if}
+  {#if scope?.problem || scope?.warning}<p class="effect" role="status">{scope.problem ?? scope.warning}</p>{/if}
   {#if remakes}<p class="effect" role="status" title={remakes.stages.map((n) => headline(n)).join(', ')}>Apply: {remakes.say.charAt(0).toLowerCase()}{remakes.say.slice(1)}</p>{/if}
   {#if !pack && packError}
     <div class="fill">
@@ -1067,7 +1104,9 @@
             {:else}
             <div class="content" style="transform: translate({view.x * 100}%, {view.y * 100}%) scale({view.z})">
               <!-- svelte-ignore a11y_media_has_caption -->
-              {#if source === 'live' && plan && planNow}
+              {#if source === 'live' && planNow?.frames === 0}
+                <p role="alert">The preview is empty. Keep at least one piece.</p>
+              {:else if source === 'live' && plan && planNow}
               <LivePlayer {plan} now={planNow} {urls} start={t} bind:player ontimeupdate={ontime} onplay={() => (playing = true)} onpause={() => (playing = false)} onclick={videoClick} />
               {:else}
               <video

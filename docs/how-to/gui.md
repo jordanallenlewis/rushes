@@ -307,7 +307,10 @@ Undo restores the previous choice.
 
 The rows under the picture hold the cuts, camera, type, scenes, pictures and sound.
 
-- Click a part to select it and go to it. **Reject** (`R`) turns it off.
+- Click a part to select it and go to it. **Reject** (`R`) on a spoken piece removes the whole sentences you hear
+  in it. If a sentence extends past the piece, Review lists the affected pieces and asks before removing it.
+  Choose **Cancel** and select individual words to remove less. Keep at least one piece in the edit.
+  The timeline and **Live** preview show the proposed cut before **Apply**.
 - Drag a card or extra footage to another time, or drag its end to make it longer or shorter. It holds on to words, cuts
   and beats of the music. Hold `Alt` to place it freely.
 - **Edit cuts** moves the start and end of a piece.
@@ -351,7 +354,7 @@ waveform and its length, and the later pieces move over. What you cut off is hat
 until you apply the change, drop it or undo it, also after a reload of the page. An edge stops at the piece next to it and at the ends of the recording,
 and the studio says so. A sentence split over two pieces counts by its part inside the piece you drag. A drag that
 passes no sentence's middle would change nothing, so the studio leaves the edge where it is and tells you; a drag that
-would leave out every sentence of the piece is refused too (reject the piece instead). In a video without speech there
+would leave out every sentence of the piece is refused too. Use **Reject** to check which pieces would go. In a video without speech there
 are no sentences, so an edge goes exactly where you drag it. Dragging a grip back to where it was drops the change.
 **Apply** writes the change (a `cut:` decision with `edges`, see [Give feedback on a
 draft](feedback.md)) and runs the take again; the captions, sound, B-roll and graphics follow the new cut. What was

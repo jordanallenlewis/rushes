@@ -19,10 +19,11 @@ export function alignedCuts(pack: ReviewPack | null, pieces: EdlPiece[]): CutEnt
   const same = (a: number, b: number) => Math.abs(a - b) <= 1e-6;
   return pieces.every((p, i) => {
     const c = cuts[i];
+    const original = pack.edl_sids?.[c.id] ?? c.sids;
     return c.rush === (p.rush === 'primary' ? 'main' : p.rush ?? 'main')
       && same(c.src0, p.src0) && same(c.src1, p.src1) && same(c.out0, p.out0) && same(c.out1, p.out1)
       && c.f0 === p.f0 && c.f1 === p.f1
-      && c.sids.length === (p.sids?.length ?? 0) && c.sids.every((sid, j) => sid === p.sids?.[j]);
+      && original.length === (p.sids?.length ?? 0) && original.every((sid, j) => sid === p.sids?.[j]);
   }) ? cuts : null;
 }
 

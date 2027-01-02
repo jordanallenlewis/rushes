@@ -1,0 +1,1 @@
+When a split piece inherited sentences it never played, rejecting it could remove unrelated speech. Review now shows the words that play, asks before removing a sentence that extends past the piece, and previews the whole removal. Rushes skips rejections that would empty the edit, cut another use of silent footage, or rely on several sentence ids with no timings.
