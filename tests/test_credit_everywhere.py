@@ -230,6 +230,41 @@ def test_a_short_shows_the_credit_on_the_picture_where_the_profile_wants_it(port
 
 
 @needs_ffmpeg
+def test_short_checks_final_overlay_pixels(tmp_path, monkeypatch):
+    """Move a credit past its insert and a graphic across the face and caption band after placement."""
+    from rushes.stages import shorts
+
+    ctx = _finished(tmp_path, **{"graphics.credit": {"found": True}})
+    credit_inserts = shorts._credit_inserts
+    warnings = []
+
+    def shift(ctx, k, placed, width, min_text_px):
+        credit_inserts(ctx, k, placed, width, min_text_px)
+        credit = next(o for o in placed if o.get("host") == "broll-0000")
+        _, y, w, h = credit["px"]
+        credit["px"] = (536 - w, y, w, h)
+        graphic = next(o for o in placed if o["id"] == "g-0001")
+        graphic["content"] = graphic["box"]  # the wide picture's visible content would cross the Short's bottom edge
+        graphic["px"] = (28, 350, 362, 280)
+
+    monkeypatch.setattr(shorts, "_credit_inserts", shift)
+    monkeypatch.setattr(ctx.events, "notice", lambda kind, message, **kw: warnings.append((kind, message)))
+    (short,) = _run_shorts(ctx)
+    credit = next(o for o in short["overlays"] if o.get("host") == "broll-0000")
+    x, _, w, _ = credit["px"]
+    assert x + w == 536 > short["safe"][2] == 480
+    checks = short["layout_gates"]
+    assert not checks["gates"]["overlay_safe"] and checks["unsafe"] == [credit["id"]]
+    assert checks["overlays"]["unsafe"] == []
+    assert not checks["gates"]["overlay_overlap"]
+    assert {"a": "broll-0000", "b": credit["id"]} in checks["overlaps"]
+    assert not checks["gates"]["overlay_face"] and checks["face"] == ["g-0001"]
+    assert not checks["gates"]["overlay_captions"] and checks["captions"] == ["g-0001"]
+    assert not short["captions"]["band_clear"]
+    assert any(kind == "warning" and "overlay_safe" in message for kind, message in warnings)
+
+
+@needs_ffmpeg
 def test_a_picture_without_room_for_its_credit_is_left_out_of_the_short(tmp_path, monkeypatch):
     from rushes import credit as CR
 

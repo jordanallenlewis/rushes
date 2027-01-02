@@ -36,6 +36,7 @@ Invariants:
 - Shifting the same sentences in output time must preserve the Short ID. Test: tests/test_shorts.py::test_short_id_anchors_on_take_time_not_output_time
 - Preserve channel count and respect the true peak ceiling when mastering a Short. Test: tests/test_shorts.py::test_short_audio_hits_target_loudness_and_true_peak
 - A Short's captions are one line inside the safe width as drawn. Test: tests/test_shorts_captions_fit.py::test_drawn_captions_stay_in_the_safe_width
+- Layout checks use every displayed overlay's final pixels in the Short, including credits. Test: tests/test_credit_everywhere.py::test_short_checks_final_overlay_pixels
 - A Short carries the credit of every picture of others it shows. Test: tests/test_credit_everywhere.py::test_a_rendered_short_names_whom_it_owes
 - A build that stops never leaves a Short with the entry or the credit text of another. Test: tests/test_credit_everywhere.py::test_a_build_that_stops_at_the_second_short_loses_no_credit
 - A build that stops never leaves a Short with half of its entry: credit, note on generated media and id come at once,
@@ -985,8 +986,10 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
             skipped.append({"id": o["id"], "kind": o.get("kind"), "owner": o.get("owner"), "reason": o.get("skipped")})
             log(f"shorts: overlay {o['id']} left out of short_{k} ({o.get('skipped')})")
             continue
-        x, y, w, h = o.pop("px")
-        ovs[str(o["id"])] = {**o, "box": {"x": x / W, "y": y / H, "w": w / W, "h": h / H}, "px": [x, y, w, h]}
+        x, y, w, h = o["px"]
+        overlay = {**o, "box": {"x": x / W, "y": y / H, "w": w / W, "h": h / H}, "px": [x, y, w, h]}
+        overlay.pop("content", None)  # the master's content box would override the Short's box in qa
+        ovs[str(o["id"])] = overlay
     gates, gate_info = layout_gates(placed, safe, band["top"], face)
     from .qa import overlay_gates as qa_overlap_gates  # noqa: PLC0415
     from .qa import overlay_text_gate  # noqa: PLC0415
@@ -998,15 +1001,17 @@ def render_reframe(ctx: Ctx, k: int, win: dict, S0: int, S1: int, spans: list[di
         o for o in ovs.values() if not o.get("host") and not o.get("insert")
     ]  # full-bleed inserts are exempt, as a full-frame overlay is in qa
     over_gate, over_info = qa_overlap_gates(loose, [], W, H, 0.05, vertical_platforms(ctx))
-    gates = {**gates, **text_gate, **{k: v for k, v in over_gate.items() if k == "overlay_overlap"}}
+    gates.update(text_gate)
+    gates["overlay_overlap"] &= over_gate.get("overlay_overlap", True)  # loose overlays cannot clear a failed insert check
     if not all(gates.values()):
         bad = sorted(k for k, v in gates.items() if not v)
         log(f"WARNING: shorts: short_{k} layout checks failed: {', '.join(bad)}")
         ctx.events.notice("warning", f"short {k}: layout checks failed ({', '.join(bad)})", fix="see layout_gates in shorts.json")
     band_clear = all(o["px"][1] + o["px"][3] <= band["top"] for o in ovs.values())  # nothing enters the caption band
     if shown:
+        clear = " clear of the caption band" if band_clear else ""
         ctx.events.decided(
-            f"short {k}: {len(ovs)} overlay(s) re-placed clear of the caption band, {len(skipped)} left out",
+            f"short {k}: {len(ovs)} overlay(s) re-placed{clear}, {len(skipped)} left out",
             "a Short keeps its captions in one fixed band above the platform UI; overlays move or shrink above it "
             "(or under the top safe zone), never the captions",
             chosen=[{"id": i, "px": o["px"]} for i, o in ovs.items()],
