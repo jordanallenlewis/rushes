@@ -822,8 +822,7 @@ def build_app(cfg: Config) -> Starlette:
         seen = request.query_params.get("rev")
 
         def save() -> dict:
-            done = feedback.save(t, run, doc, load(prof, profile_dirs(), None, None), seen)
-            return done | {"rev": feedback.rev(t)}
+            return feedback.save(t, run, doc, load(prof, profile_dirs(), None, None), seen, with_rev=True)
 
         try:
             return _ok("feedback save", await anyio.to_thread.run_sync(save))
@@ -832,32 +831,46 @@ def build_app(cfg: Config) -> Starlette:
 
     @handle("feedback apply")
     async def feedback_apply_ep(request: Request) -> Response:
+        from .. import feedback  # noqa: PLC0415
+
         take = request.path_params["take"]
         t = take_dir(take)
         body = await _body(request)
         prof = profile_of(request.query_params.get("profile") or body.get("profile"))
         _, run = run_dir(take, prof)
-        argv = ["feedback", "apply", str(t), "--profile", prof]
-        if body.get("force") is True:
-            argv.append("--force")
-        if body.get("dry_run") is True:
-            argv.append("--dry-run")
-        live = runs.live_for(run)
-        if body.get("during") is True and live is not None and not body.keys() - {"during", "profile"}:
-            # a run works: it picks the decisions up, or the answer says why not
-            from .. import feedback  # noqa: PLC0415
+        force, dry = body.get("force") is True, body.get("dry_run") is True
+        checked = "rev" in body
+        if checked and (
+            not isinstance(body["rev"], str)
+            or not isinstance(body.get("feedback"), dict)
+            or body.keys() - {"feedback", "rev", "during", "profile", "force", "dry_run"}
+        ):
+            raise RushesError("usage", "Apply needs the saved choices and their revision.", fix="Load the choices again.")
+        # A preview, a forced run or a co-pilot action never joins the queue.
+        queueable = body.keys() <= {"during", "profile"} or (checked and not force and not dry)
+        live = runs.live_for(run) if body.get("during") is True and queueable else None
+        if checked or live is not None:
+            try:
+                submitted = await anyio.to_thread.run_sync(feedback.submission, t, body.get("rev"), body.get("feedback"))
+            except feedback.Changed as e:
+                return _json(envelope("feedback apply", False, {"code": "changed"}, e))
+
+            def write() -> dict:
+                ctx, base = history_mod.context(t, run, prof, profile_dirs())
+                return feedback.apply_to_run(ctx, base, submitted=submitted, force=force, dry_run=dry)
+
+            if live is None:
+                with runs.hold(take):
+                    result = await anyio.to_thread.run_sync(write)
+                return _json(envelope("feedback apply", True, result, warnings=result["warnings"]))
 
             def look() -> tuple[dict, set]:
                 ctx, base = history_mod.context(t, run, prof, profile_dirs())
-                return pickup_mod.peek(ctx, base, pickup_mod.graph_of(ctx.profile))
+                return pickup_mod.peek(ctx, base, pickup_mod.graph_of(ctx.profile), submitted)
 
             got, touches = await anyio.to_thread.run_sync(look)
             if not got["edits_changed"]:
                 return _ok("feedback apply", got | {"waiting": None})
-
-            def write() -> dict:
-                ctx, base = history_mod.context(t, run, prof, profile_dirs())
-                return feedback.apply_to_run(ctx, base)
 
             item = pickup.add(live, "review", f"{len(got['changes'])}", touches, write)
             return _ok("feedback apply", got | {"waiting": item}, 202)
@@ -865,7 +878,6 @@ def build_app(cfg: Config) -> Starlette:
         # registered (before its process takes its locks), and no run of the take starts while apply holds it
         with runs.hold(take):
             if "copilot" in body or "action" in body:
-                from .. import feedback  # noqa: PLC0415
                 from ..pipeline import Ctx  # noqa: PLC0415
                 from ..profiles import load  # noqa: PLC0415
 
@@ -882,14 +894,17 @@ def build_app(cfg: Config) -> Starlette:
 
                 return _ok("feedback apply", await anyio.to_thread.run_sync(scoped))
             if "feedback" in body:  # before Apply: what these decisions make again; nothing is saved or written
-                from .. import feedback  # noqa: PLC0415
-
                 pending = body["feedback"]
-                if not isinstance(pending, dict) or body.get("dry_run") is not True:
-                    raise RushesError("usage", "feedback goes with dry_run", fix='{"dry_run": true, "feedback": {...}}')
+                if not isinstance(pending, dict) or not dry:
+                    raise RushesError("usage", "Missing feedback or revision.", fix="Send the saved choices and their revision.")
                 ctx, base = history_mod.context(t, run, prof, profile_dirs())
                 job = functools.partial(feedback.apply_to_run, ctx, base, dry_run=True, direction=pending)
                 return _ok("feedback apply", await anyio.to_thread.run_sync(job))
+            argv = ["feedback", "apply", str(t), "--profile", prof]
+            if force:
+                argv.append("--force")
+            if dry:
+                argv.append("--dry-run")
             return await cli([*argv, *profile_flags()])
 
     @handle("feedback parse")

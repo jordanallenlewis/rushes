@@ -404,7 +404,7 @@
         { id: 'review.undo', title: 'Undo', group: 'Review', keys: 'Mod+Z / U', icon: 'undo', menu: 'Edit', when: () => s.canUndoAny, run: () => void s.undoAny() },
         { id: 'review.redo', title: 'Redo', group: 'Review', keys: 'Mod+Shift+Z / Mod+Y', icon: 'redo', menu: 'Edit', when: () => s.canRedoAny, run: () => void s.redoAny() },
         { id: 'review.save', title: 'Save feedback', group: 'Review', keys: 'Mod+S', inFields: true, when: () => !!app.caps.feedback && s.fbAvailable !== false, run: () => void save() },
-        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && pending > 0 && !s.profileMissing, run: () => void apply() },
+        { id: 'review.apply', get title() { return rerunFrom ? `Apply the changes and re-run from ${stepInSentence(rerunFrom)}` : rejects ? 'Apply the changes and re-run' : 'Apply the changes'; }, group: 'Review', icon: 'rerun', when: () => !!app.caps.feedback && s.fbAvailable !== false && !saving && !waits && pending > 0 && !s.profileMissing, run: () => void apply() },
         { id: 'review.arrange', title: 'Arrange: drag graphics, the camera and captions', group: 'Review', aliases: ['move', 'layout', 'position'], when: () => source !== 'ba', run: () => (arrange = !arrange) },
         { id: 'review.source-time', title: 'Source time: the whole take, with what the cut removed', group: 'Review', aliases: ['take time', 'removed', 'gaps', 'pauses'], when: () => !!srcLayout, run: () => (srcView = !srcView) },
         { id: 'review.edit-cuts', title: 'Edit cuts', group: 'Review', aliases: ['trim', 'drag edges'], when: () => !!cuts, run: () => (editCuts = !editCuts) },
@@ -655,14 +655,14 @@
     if (scope?.warning && accepted !== scope) return ask(scope.warning, () => { accepted = scope; void apply(); });
     saving = true;
     try {
-      const reviewed = scope;
+      const reviewed = scope, as = now;
+      const submission = s.submission();
+      const submitted = submission.changes;
       await asking; // it reads the same files
       if (scope !== reviewed && (scope?.problem || scope?.warning)) return app.toast('info', 'The edit changed. Check the piece again.');
-      const submitted = s.changes;
-      const as = now; // what is changed from here on is not sent
-      if (s.fb.dirty && !(await s.saveFeedback())) return;
       const during = app.caps.live_edit; // the server knows whether a run works right now; this page looks every few seconds
-      const r = await app.client.applyFeedback(s.take, s.profile, during ? { during } : undefined);
+      const r = await s.applyFeedback(submission, !!during);
+      if (!r) return;
       if (during && r?.waiting !== undefined) {
         // the run picks it up; the picture shows it already
         if (r.waiting) sent = { id: r.waiting.id, choices: as };

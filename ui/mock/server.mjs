@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { WebSocketServer } from 'ws';
 import { PROFILE_QUESTIONS, profileDraft, profileExplain, profileSlug, validateDraftBody, validateSaveBody } from './profile-builder.mjs';
 import { statusProfile } from './status-profile.mjs';
@@ -1727,6 +1728,10 @@ route('GET', '/api/takes/{take}/review-pack', (req, res, p, url) => {
   return exists(f) ? send(res, 200, env('review-pack', arrangeFixture(readJson(f)))) : fail(res, 400, 'review-pack', 'usage', 'no work/edl.json yet', `rushes run ${p.take} --to cut`);
 });
 const fbKey = (p) => p.take; // like serve: one feedback file per take (<take>/feedback.json), whatever the profile
+const fbRev = (file) => file ? crypto.createHash('sha256').update(JSON.stringify(file)).digest('hex').slice(0, 16) : 'none';
+const fbChanged = (res, command) => send(res, 409, {
+  ...env(command, null, err('locked', 'The saved choices changed.', 'Load them again.')), data: { code: 'changed' },
+});
 const notYet = (res, cmd) => fail(res, 501, cmd, 'usage', 'feedback is not available yet (R3)', 'it comes with the R3 feedback step');
 // The rushes.feedback/1 shape (schema/artifacts/feedback.json), checked as strictly as the real file: no unknown keys.
 const FB_ID = /^(cut|removed|chapter|caption|move|cover|broll|card|layout|intro|music|ambience|sfx|graphic:[a-z0-9-]+|overlay:[a-z0-9-]+):[0-9a-f]{7,}(-[0-9]+)?$/;
@@ -1799,7 +1804,8 @@ function feedbackErrors(b, pack = null) {
 route('GET', '/api/takes/{take}/feedback', (req, res, p, url) => {
   if (!CAPS.feedback) return notYet(res, 'feedback show');
   if (!takeOk(res, p.take, prof(url))) return;
-  send(res, 200, env('feedback show', feedback.get(fbKey(p)) ?? { schema: 'rushes.feedback/1', decisions: [], notes: [] }));
+  const file = feedback.get(fbKey(p));
+  send(res, 200, env('feedback show', { ...(file ?? { schema: 'rushes.feedback/1', decisions: [], notes: [] }), rev: fbRev(file) }));
 });
 route('POST', '/api/takes/{take}/feedback', async (req, res, p, url) => {
   if (!CAPS.feedback) return notYet(res, 'feedback save');
@@ -1811,10 +1817,11 @@ route('POST', '/api/takes/{take}/feedback', async (req, res, p, url) => {
   const fresh = Array.isArray(b?.decisions) ? { ...b, decisions: b.decisions.filter((d) => !log.has(JSON.stringify(d))) } : b;
   const bad = feedbackErrors(fresh, exists(pf) ? arrangeFixture(readJson(pf)) : null);
   if (bad.length) return fail(res, 400, 'feedback save', 'usage', `bad feedback: ${bad.join('; ')}`, 'use the ids and fields of the current review pack');
+  if (url.searchParams.has('rev') && url.searchParams.get('rev') !== fbRev(feedback.get(fbKey(p)))) return fbChanged(res, 'feedback save');
   const fb = { schema: 'rushes.feedback/1', ...(b.decisions ? { decisions: b.decisions } : { decisions: [] }), notes: b.notes ?? [], ...(b.text ? { text: b.text } : {}), ...(b.profile ? { profile: b.profile } : {}) };
   feedback.set(fbKey(p), fb);
   // like serve: the file is the take's own <take>/feedback.json
-  send(res, 200, env('feedback save', { path: path.join(ROOT, p.take, 'feedback.json'), ...fb }));
+  send(res, 200, env('feedback save', { path: path.join(ROOT, p.take, 'feedback.json'), ...fb, rev: fbRev(fb) }));
 });
 // The mock's own, serve has nothing like it: the take as nobody has reviewed it. Saving empty feedback is not enough: what
 // was applied stays in the log and in the edits, and the same change applied again then changes nothing.
@@ -1840,11 +1847,13 @@ route('POST', '/api/takes/{take}/feedback/apply', async (req, res, p, url) => {
     item.active = active;
     return send(res, 200, env('feedback apply', { edits_changed: changed, applied: active ? [item.decision] : [], conflicts: [], warnings: [] }));
   }
+  const fb = feedback.get(fbKey(p));
+  if (request?.rev !== undefined && (request.rev !== fbRev(fb) || !isDeepStrictEqual(request.feedback, fb))) return fbChanged(res, 'feedback apply');
   if (request?.dry_run && request.feedback) {
     const sections = [...(request.feedback.decisions ?? []).filter((d) => d.action !== 'approve').map((d) => ({ caption: 'captions', cut: 'cut', removed: 'cut' })[d.id.split(':')[0]] ?? 'profile'), ...Object.keys(request.feedback.profile ?? {}).map(() => 'profile')];
     return send(res, 200, env('feedback apply', { dry_run: true, applied: [], changes: [], conflicts: [], warnings: [], edits_changed: sections.length > 0, effect: pastEffect(sections) }));
   }
-  const fb = feedback.get(fbKey(p));
+  if (request?.feedback && request.rev === undefined) return fail(res, 400, 'feedback apply', 'usage', 'Missing revision.', 'Send the saved revision.');
   if (!fb) return fail(res, 400, 'feedback apply', 'usage', `no feedback to apply: ${path.join(ROOT, p.take, 'feedback.json')} not found`, 'save feedback first');
   const changes = [];
   const applied = [];

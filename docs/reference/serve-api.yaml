@@ -2312,7 +2312,13 @@ paths:
   /api/takes/{take}/feedback/apply:
     post:
       tags: [cli]
-      summary: rushes feedback apply <take> (maps feedback.json onto edits.json; starts no run). 409 while a run of the take (any profile) is live (edits.json is shared)
+      summary: rushes feedback apply <take> (maps feedback.json onto edits.json)
+      description: |
+        Send the saved `feedback` document and its `rev` together. If either differs from the saved file,
+        the server returns 409 with `data.code` set to `changed` and neither writes nor queues edits.
+        With neither field, older clients apply the file as saved when the request is accepted.
+        A later save cannot replace queued choices. A live run of any profile holds the edit (409)
+        unless the request can join a run of this profile with `during`.
       parameters: [{$ref: "#/components/parameters/take"}, {$ref: "#/components/parameters/profile"}]
       requestBody:
         content:
@@ -2323,9 +2329,17 @@ paths:
                   properties:
                     force: {type: boolean}
                     dry_run: {type: boolean, description: "write nothing; `effect` says what applying makes again and about how long"}
-                    feedback: {type: object, description: "with dry_run: these decisions instead of the saved file"}
+                    feedback: {type: object, description: "The saved document without rev or path. With dry_run alone, preview unsaved choices."}
+                    rev: {type: string, description: "The revision from GET or POST /feedback for this document."}
                     during: {type: boolean, description: "while a run of the profile works: the run picks the saved decisions up (202, `waiting`: {id, kind, say, state}; GET .../live says when they are applied, or why not)"}
                     profile: {type: string}
+                  dependentRequired: {rev: [feedback]}
+                  if: {required: [feedback]}
+                  then:
+                    anyOf:
+                      - required: [rev]
+                      - required: [dry_run]
+                        properties: {dry_run: {const: true}}
                   additionalProperties: false
                 - type: object
                   description: Apply or undo one decision from the current co-pilot report without applying the pending feedback file.

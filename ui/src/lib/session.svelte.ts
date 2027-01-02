@@ -56,6 +56,7 @@ interface Typing {
 /** Unsaved choices, and the feedback file they were made on. */
 interface Draft { base: string; file: Feedback }
 interface FeedbackStep { fb: FeedbackState; changes: Change[] }
+interface Submission extends FeedbackStep { feedback: Feedback; rev?: string }
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
 export class Session {
@@ -106,11 +107,11 @@ export class Session {
   private fbText = '';
   /** The feedback file as last loaded or saved (#457): nothing yet is the empty file. */
   private savedKey = JSON.stringify(withChanges(toFeedback(emptyFeedback()), []));
-  private saved: FeedbackStep | null = null;
+  private saved: Submission | null = null;
   private saveRequest = 0;
   private savedRequest = 0;
   /** Which version of the file that is, so that a save never replaces what somebody else saved since. */
-  private savedRev: string | undefined = 'none';
+  private get savedRev(): string | undefined { return this.saved ? this.saved.rev : 'none'; }
   fbAvailable = $state<boolean | null>(null);
   private undoStack: FeedbackStep[] = [];
   private redoStack: FeedbackStep[] = [];
@@ -470,15 +471,14 @@ export class Session {
     const request = ++this.feedbackRequest;
     const previous = this.savedKey;
     try {
-      const f = await app.client.feedback(this.take, this.profile);
+      const { rev, ...f } = await app.client.feedback(this.take, this.profile);
       if (request !== this.feedbackRequest || previous !== this.savedKey) return; // another read or save won
-      this.savedRev = f.rev;
       const saved = fromFeedback(f);
       this.fbText = plainText(f);
       const changes = changesFrom(f);
       const latest = this.fileOf(saved, changes);
       this.savedKey = JSON.stringify(latest);
-      this.saved = { fb: saved, changes };
+      this.saved = { fb: saved, changes, feedback: f, rev };
       // A typed change can remove a proposal while unrelated notes are unsaved. Carry the local
       // edits onto the new file, including the undo steps, so Save cannot bring the proposal back.
       if (this.fileRead) {
@@ -548,38 +548,69 @@ export class Session {
   }
 
   async saveFeedback(step: FeedbackStep = { fb: this.fb, changes: this.changes }): Promise<boolean> {
+    return !!await this.saveStep({ ...step, feedback: this.fileOf(step.fb, step.changes), rev: this.savedRev });
+  }
+
+  /** Freeze the wire document before waiting for a preview. Keep the original gestures for Undo.
+   * A saved file may have pinned keys or omit optional fields that the editor fills in on display. */
+  submission(): Submission {
+    const feedback = !this.fb.dirty && this.saved ? this.saved.feedback : this.feedbackFile();
+    return { fb: this.fb, changes: this.changes, feedback: $state.snapshot(feedback), rev: this.savedRev };
+  }
+
+  async applyFeedback(step: Submission, during: boolean): Promise<FeedbackApplied | null> {
+    const saved = step.fb.dirty ? await this.saveStep(step) : step;
+    if (!saved) return null;
+    const { feedback, rev } = saved;
+    const live = during ? { during: true as const } : undefined;
+    try {
+      return await app.client.applyFeedback(this.take, this.profile, rev === undefined ? live : { ...live, feedback, rev });
+    } catch (e) {
+      if (!(e instanceof ApiError && e.changedElsewhere)) throw e;
+      if (this.savedRev === rev) {
+        // Even the choices that were clean are no longer on disk. Keep them on reload, with
+        // the old revision still guarding Save until the reviewer loads the other version.
+        this.savedKey = '{}';
+        this.settle(this.fb, this.changes);
+      }
+      this.changedElsewhere('Not applied');
+      return null;
+    }
+  }
+
+  private async saveStep(step: Submission): Promise<Submission | null> {
     const request = ++this.saveRequest;
     try {
-      const file = this.fileOf(step.fb, step.changes);
-      const key = JSON.stringify(file);
-      const done = await app.client.saveFeedback(this.take, this.profile, file, this.savedRev);
-      if (request < this.savedRequest) return false;
+      const key = JSON.stringify(step.feedback);
+      const done = await app.client.saveFeedback(this.take, this.profile, step.feedback, step.rev);
+      if (request < this.savedRequest) return null;
       this.savedRequest = request;
-      this.savedRev = done?.rev;
       this.savedKey = key;
-      this.saved = step;
+      this.saved = { ...step, rev: done?.rev };
       this.settle(this.fb, this.changes); // an edit made while the save was on its way stays unsaved
-      return true;
+      return this.saved;
     } catch (e) {
-      if (request < this.savedRequest) return false;
+      if (request < this.savedRequest) return null;
       if (e instanceof ApiError && e.notYet) this.fbAvailable = false;
-      if (e instanceof ApiError && e.changedElsewhere) {
-        app.toast('error', 'Not saved: somebody else changed these choices since you opened them. Yours are still here.', undefined, { label: 'Load theirs', run: () => void this.loadTheirs() });
-      } else app.error(e, 'Could not save the feedback');
-      return false;
+      if (e instanceof ApiError && e.changedElsewhere) this.changedElsewhere('Not saved');
+      else app.error(e, 'Could not save the feedback');
+      return null;
     }
+  }
+
+  private changedElsewhere(what: string): void {
+    app.toast('error', `${what}. Somebody else saved different choices. Yours are still here. Load theirs to compare.`, undefined, { label: 'Load theirs', run: () => void this.loadTheirs() });
   }
 
   /** What somebody else saved takes the place of the choices here. One step: Undo brings yours back, and Save then
    * writes them over theirs, knowingly. */
   private async loadTheirs(): Promise<void> {
     try {
-      const f = await app.client.feedback(this.take, this.profile);
-      this.savedRev = f.rev;
+      const { rev, ...f } = await app.client.feedback(this.take, this.profile);
       this.fbText = plainText(f);
       const step = { fb: fromFeedback(f), changes: changesFrom(f) };
       this.savedKey = JSON.stringify(this.fileOf(step.fb, step.changes));
-      this.saved = step;
+      this.saved = { ...step, feedback: f, rev };
       this.edit(() => step);
     } catch (e) {
       app.error(e, 'Could not load the choices');

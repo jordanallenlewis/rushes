@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ApiError } from '../../../src/lib/api';
 import { app } from '../../../src/lib/app.svelte';
 import { commands } from '../../../src/lib/commands.svelte';
 import { proposeDirection } from '../../../src/lib/direct';
@@ -10,7 +11,7 @@ import ReviewView from '../../../src/views/ReviewView.svelte';
 
 const original = app.caps;
 const phone = shell.phone;
-afterEach(() => { cleanup(); app.caps = original; shell.phone = phone; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); localStorage.clear(); app.caps = original; shell.phone = phone; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 async function open(saved: number[] = [], graphics: ReviewPack['graphics'] = []) {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -31,7 +32,8 @@ async function open(saved: number[] = [], graphics: ReviewPack['graphics'] = [])
   });
   const s = new Session('take', 'test');
   for (const i of saved) s.fb.votes[cuts[i].id] = { action: 'reject', rev: cuts[i].rev };
-  vi.spyOn(s, 'saveFeedback').mockResolvedValue(true);
+  vi.spyOn(app.client, 'saveFeedback').mockResolvedValue({ rev: 'saved' });
+  vi.spyOn(s, 'saveFeedback');
   vi.spyOn(s, 'written').mockResolvedValue();
   render(ReviewView, { s, startRun: vi.fn() });
   const reject = await screen.findByLabelText('Reject Piece 1');
@@ -92,8 +94,62 @@ it('checks saved votes again before Apply', async () => {
   await fireEvent.click(await screen.findByText('Cancel'));
   expect(apply).not.toHaveBeenCalled();
   expect(s.saveFeedback).not.toHaveBeenCalled();
+  expect(app.client.saveFeedback).not.toHaveBeenCalled();
   await fireEvent.click(reject);
   expect(s.feedbackFile().decisions).toEqual([]);
+});
+
+it('submits only the choices shown at the click, even before the preview finishes', async () => {
+  const { s, apply } = await open();
+  const move = (value: number) => s.edit(fb => ({ fb, changes: [
+    { id: 'profile:captions.position', label: 'Move captions', profile: { 'captions.position': value } },
+  ] }));
+  move(0.7);
+  const feedback = s.feedbackFile(), submitted = s.changes;
+  commands.run('review.apply');
+  move(0.8);
+  await waitFor(() => expect(apply).toHaveBeenCalledOnce());
+  expect(app.client.saveFeedback).toHaveBeenCalledWith('take', 'test', feedback, 'none');
+  expect(apply).toHaveBeenCalledWith('take', 'test', { feedback, rev: 'saved' });
+  expect(s.written).toHaveBeenCalledWith(expect.anything(), submitted);
+  expect(s.feedbackFile().profile).toEqual({ 'captions.position': 0.8 });
+  expect(s.fb.dirty).toBe(true);
+});
+
+it.each([false, true])('keeps both choices after a refused Apply (reload %s)', async reload => {
+  shell.phone = true;
+  const { s, apply } = await open();
+  const feedback = { schema: 'rushes.feedback/1' as const, profile: { 'captions.position': 0.7 } };
+  const read = vi.spyOn(app.client, 'feedback').mockResolvedValue({ ...feedback, rev: 'old' });
+  await s.loadFeedback();
+  app.caps = { ...app.caps, live_edit: true };
+  const toast = vi.spyOn(app, 'toast').mockImplementation(() => {});
+  apply.mockRejectedValue(new ApiError(409, { ok: false, data: { code: 'changed' },
+    error: { kind: 'locked', message: 'Choices changed.', fix: 'Review them.' } } as never));
+  await fireEvent.click(screen.getByText('Apply 1 change'));
+  await waitFor(() => expect(s.review?.saving).toBe(false));
+  expect(apply).toHaveBeenCalledWith('take', 'test', { during: true, feedback, rev: 'old' });
+  expect(s.saveFeedback).not.toHaveBeenCalled();
+  expect(app.client.saveFeedback).not.toHaveBeenCalled();
+  expect(s.written).not.toHaveBeenCalled();
+  expect(s.feedbackFile().profile).toEqual(feedback.profile);
+  read.mockResolvedValue({ ...feedback, profile: { 'captions.position': 0.8 }, rev: 'new' });
+  if (reload) {
+    s.close();
+    const again = new Session('take', 'test');
+    await again.loadFeedback();
+    expect(again.feedbackFile().profile).toEqual(feedback.profile);
+    expect(again.fb.dirty).toBe(true);
+    again.undo();
+    expect(again.feedbackFile().profile).toEqual({ 'captions.position': 0.8 });
+    return;
+  }
+  const action = toast.mock.calls.find(call => call[3]?.label === 'Load theirs')![3]!;
+  action.run();
+  await waitFor(() => expect(s.feedbackFile().profile).toEqual({ 'captions.position': 0.8 }));
+  s.undo();
+  expect(s.feedbackFile().profile).toEqual(feedback.profile);
+  expect(s.fb.dirty).toBe(true);
 });
 
 it('lets a refused change be tried again while an older Apply is waiting', async () => {
@@ -101,6 +157,8 @@ it('lets a refused change be tried again while an older Apply is waiting', async
   const older = { id: 'first', kind: 'review' as const, state: 'waiting' as const, say: '', result: null, why: null };
   const planned = vi.spyOn(app.client, 'planned').mockResolvedValue({ state: 'none', waiting: [older] });
   const { s, apply } = await open([2]);
+  vi.spyOn(app.client, 'feedback').mockResolvedValue(s.feedbackFile()); // older server, no file revision
+  await s.loadFeedback();
   app.caps = { ...app.caps, live_edit: true };
   vi.mocked(s.written).mockRestore();
   apply.mockResolvedValue({ applied: [], changes: [], conflicts: [], edits_changed: true, warnings: [], next: null, waiting: { id: 'second' } });

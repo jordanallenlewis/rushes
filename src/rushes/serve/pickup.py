@@ -7,6 +7,7 @@ not touch is found finished (`rushes.cache`), so the video is never made twice, 
 with the change is never thrown away.
 
 Invariants:
+- Preview and pickup use the same choices even after another save. Test: tests/test_serve_pickup.py::test_apply_keeps_the_submitted_choices_when_another_save_arrives
 - A paused edit keeps its changes queued. Test: tests/test_serve_pickup.py::test_pickup_rechecks_after_waiting_for_pause
 - A run stops for a change only while all it is doing is touched by it. Test: tests/test_serve_pickup.py::test_a_long_step_the_change_does_not_touch_is_finished_first
 - Shutdown leaves saved feedback in the project. Test: tests/test_serve_pickup.py::test_shutdown_leaves_feedback_for_reopening_when_supervisor_stalls
@@ -25,12 +26,15 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import paused
 from ..contract import RushesError
 from ..util import log
 from .runs import Run, Runs
+
+if TYPE_CHECKING:
+    from .. import feedback
 
 LOOK_S = 0.2
 HELD_S = 120  # how long a run that goes on waits for whoever holds the video
@@ -198,11 +202,11 @@ def reasons(result: dict) -> str | None:
     return "; ".join(dict.fromkeys(out)) or None
 
 
-def peek(ctx: Any, base: Any, graph: dict[str, set[str]], doc: dict | None = None) -> tuple[dict, set[str]]:
-    """What the saved decisions would do, read while a run works, and the steps they touch."""
+def peek(ctx: Any, base: Any, graph: dict[str, set[str]], submitted: feedback.Submission) -> tuple[dict, set[str]]:
+    """What the submitted decisions would do while a run works, and the steps they touch."""
     from .. import feedback  # noqa: PLC0415
 
-    got = feedback.apply_to_run(ctx, base, dry_run=True, peek=True, direction=doc)
+    got = feedback.apply_to_run(ctx, base, dry_run=True, peek=True, submitted=submitted)
     return got, touched(graph, got["rerun_from"])
 
 

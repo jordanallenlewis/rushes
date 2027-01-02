@@ -719,6 +719,7 @@ FIELDS: dict[str, dict[str, str]] = {
     },
     "POST /api/takes/{take}/feedback/apply": {
         "force": "rushes_feedback_apply:force", "dry_run": "rushes_feedback_apply:dry_run", "feedback": "rushes_feedback:decisions",
+        "rev": "only Studio submits a copy of the saved choices for comparison",
         "during": _ONE_AT_A_TIME, "copilot": "the suggestions of the second model are for the person",
         "action": "rushes_edits:action",
     },
