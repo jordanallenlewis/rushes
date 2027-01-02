@@ -49,6 +49,9 @@ pub fn flags(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad } {
     r.end()?
     if !r.p.at_end() { fail rushes_kernels.words.bad() }
     let spoken = [i for i in 0..rows.len() if rows[i].bits == 0]
+    let out = std.bytes.Bytes.with_capacity(4 + 3 * rows.len())
+    out.push_str("[[")
+    let first = true
     for k in 0..spoken.len() {
         let i = spoken[k]
         for j in k + 1..std.num.min(k + 3, spoken.len()) {
@@ -56,17 +59,84 @@ pub fn flags(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad } {
             if shared(rows[i].words, rows[b].words, minimum)
                 || shared(rows[i].words.view_of()[rows[i].skip..], rows[b].words.view_of()[rows[b].skip..], minimum) {
                 rows[i].bits |= 4
+                if !first { out.push_byte(',') }
+                first = false
+                out.push_str("[$i,$b]")
                 break
             }
         }
     }
-    let out = std.bytes.Bytes.with_capacity(2 + 3 * rows.len())
-    out.push_byte('[')
+    out.push_str("],[")
     for i in 0..rows.len() {
         if i > 0 { out.push_byte(',') }
         if rows[i].fragment && i + 1 < rows.len() { rows[i].bits |= 8 }
         out.push_u64(rows[i].bits)
     }
+    out.push_str("]]")
+    out
+}
+
+/// Keep the order and multiplicity of facts. A condition or a sequence with "then"
+/// includes its continuation. Bind negations and individual step markers to the next word.
+/// Python supplies token boundaries, including signs, decimal points and apostrophes.
+fn statement(mut r: rushes_kernels.words.Reader, groups: Map<str, u64>) -> Vec<Vec<str>> fails { std.json.Bad } {
+    let facts: Vec<Vec<str>> = [[], [], [], [], []]
+    let tail: u64 = 0
+    let next: u64 = 0
+    r.array()?
+    while r.next()? {
+        let word = r.p.read_str()?
+        let bits = groups.lookup(word) ?? 0
+        let digits: u64 = 0
+        let separators: u64 = 0
+        for c: u32 in word.chars() {
+            if rushes_kernels.letters.is_newer(c) { fail rushes_kernels.words.bad() }
+            if rushes_kernels.letters.is_decimal(c) { digits += 1 }
+            if c == '/' || c == '-' { separators += 1 }
+        }
+        if digits > 0 {
+            bits |= 1
+            let year = digits == 4 && word.len() == 4 && (word.starts_with("19") || word.starts_with("20"))
+            if year || separators == 2 { bits |= 2 }
+        }
+        if word.ends_with("n't") { bits |= 4 }
+        tail |= bits & 8
+        if word == "then" { tail |= 16 }
+        let include = bits | tail | next
+        next = bits & (4 | 16)
+        if word == "step" { next |= 16 }
+        for i in 0..5 {
+            if (include & (1u64 << i)) != 0 { facts[i].push(word.clone()) }
+        }
+    }
+    facts
+}
+
+/// All proposed retake and script removals in the recording, in proposal order.
+pub fn speech_conflicts(json: [u8]) -> std.bytes.Bytes fails { std.json.Bad } {
+    if json.len() > 16777216 { fail rushes_kernels.words.bad() }
+    let r = rushes_kernels.words.Reader { p: std.json.Pull.with_surrogates(json, .Reject) }
+    r.p.enter_array()?
+    let groups = r.groups(5)?
+    let out = std.bytes.Bytes.with_capacity(128)
+    out.push_byte('[')
+    let first = true
+    r.array()?
+    while r.next()? {
+        r.p.enter_array()?
+        let a = statement(mut r, groups)?
+        let b = statement(mut r, groups)?
+        r.end()?
+        let bits: u64 = 0
+        for i in 0..5 {
+            if a[i] != b[i] { bits |= 1u64 << i }
+        }
+        if !first { out.push_byte(',') }
+        first = false
+        out.push_u64(bits)
+    }
+    r.end()?
+    if !r.p.at_end() { fail rushes_kernels.words.bad() }
     out.push_byte(']')
     out
 }

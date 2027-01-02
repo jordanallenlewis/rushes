@@ -5,7 +5,9 @@ Invariants:
 - Model labels belong to the batch it read and are discarded on a terminal capacity failure. Test: tests/test_skills_kept.py::test_retakes_stop_keeps_only_rules
 - Source previews use clip time while saved choices use recording time.
   Test: tests/test_script_takes.py::test_choice_event_and_conversation_use_the_same_attempt
+- Keep complete comparisons even with a shared opening. Test: tests/test_protected_speech.py::test_complete_comparisons
 - Flag the earlier of two matching takes as a retake. Test: tests/test_cut.py::test_retake_last_take_wins
+- A measured instruction and the question before it stay. Test: tests/test_protected_speech.py::test_measure_is_not_editor_talk
 - Flag a short unmarked aside immediately before editor talk as editor talk. Test: tests/test_retakes_split.py::test_a_short_aside_before_editor_talk_goes_with_it
 - Preserve an existing filler flag when the next sentence addresses the editor. Test: tests/test_retakes_split.py::test_an_aside_already_flagged_keeps_its_own_flag_and_a_long_sentence_is_not_an_aside
 - The labels a model added go to flags.json ``model`` and a decided event with the model choice (provider, model,
@@ -17,7 +19,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .. import languages, script_takes, trims
+from .. import languages, protected_speech, script_takes, trims
 from ..artifacts import read_artifact, write_artifact
 from ..llm import LLMError, NoRoom, Provider, ask_json, halves
 from ..pipeline import TAKE_EDITS, Ctx, StageFailed, stage
@@ -33,21 +35,30 @@ ASIDE_WORDS = 2  # a sentence this short right before talk aimed at the editor (
 def flag_sentences(
     sents: list[dict], filler: set[str], editor: list[str], min_shared: int = 3, fragments: bool = False
 ) -> dict[int, list[str]]:
-    """Per sentence id -> flags. A sentence restarted by one of the next two with >= min_shared identical opening words is
-    the dropped take ("last take wins").
+    """Per sentence id -> flags, after checking what the proposed restart would lose."""
+    flags, pairs, _ = _proposals(sents, filler, editor, min_shared, fragments)
+    protected_speech.protect(flags, sents, pairs)
+    return flags
+
+
+def _proposals(
+    sents: list[dict], filler: set[str], editor: list[str], min_shared: int, fragments: bool
+) -> tuple[dict[int, list[str]], list[list[int]], list[dict]]:
+    """Return the two positions behind each proposed retake for comparison with the scripted takes.
 
     How the recogniser splits sentences must not change the edit: talk aimed at the editor takes a short sentence
     right before it with it ("Oops." then "Let me say that again."), a restart looks past those asides and past pure
     filler to the next two spoken sentences, and fillers at a sentence's start ("Um, long silences ...") do not hide
     the restart of its opening words."""
     ed = [re.compile(p, re.I) for p in editor]
+    pairs, protected = [], []
     flags: dict[int, list[str]] = {s["id"]: [] for s in sents}
     words = [norm_words(s["text"]) for s in sents]
     for i, s in enumerate(sents):
         w = words[i]
         if not w or all(x in filler for x in w):
             flags[s["id"]].append("filler")
-        if any(r.search(s["text"]) for r in ed):
+        if protected_speech.editor_match(s, ed, protected):
             flags[s["id"]].append("editor")
             if i and 0 < len(words[i - 1]) <= ASIDE_WORDS and not flags[sents[i - 1]["id"]]:
                 flags[sents[i - 1]["id"]].append("editor")
@@ -63,12 +74,13 @@ def flag_sentences(
         for j in spoken[n + 1 : n + 3]:
             if restarts(words[i], words[j], min_shared) or restarts(opening(words[i]), opening(words[j]), min_shared):
                 flags[sents[i]["id"]].append("retake")
+                pairs.append([i, j])
                 break
     for i, s in enumerate(sents):
         w = words[i]
         if fragments and 0 < len(w) <= 3 and not re.search(r"[.?!]$", s["text"]) and i + 1 < len(sents):
             flags[s["id"]].append("fragment")
-    return flags
+    return flags, pairs, protected
 
 
 def script_file(ctx: Ctx) -> Path | None:
@@ -101,8 +113,15 @@ def _inputs(ctx: Ctx) -> list[Path]:
     return out
 
 
-def pick_takes(ctx: Ctx, script: Path, sents: list[dict], flags: dict[int, list[str]]) -> dict:
-    """One take per script line (``rushes.script_takes``): flags the others, logs the table, returns the plan."""
+def pick_takes(
+    ctx: Ctx,
+    script: Path,
+    sents: list[dict],
+    flags: dict[int, list[str]],
+    pairs: list[list[int]] | None = None,
+    protected: list[dict] | None = None,
+) -> dict:
+    """Choose a take per script line. Check all proposed removals before reporting rejected takes."""
     lines = script_takes.read_lines(script.read_text(encoding="utf-8-sig"))
     if not lines:
         raise StageFailed(
@@ -131,17 +150,30 @@ def pick_takes(ctx: Ctx, script: Path, sents: list[dict], flags: dict[int, list[
 
     def python() -> tuple[dict, dict]:
         plan = script_takes.match(*args, **options)
-        script_takes.apply(flags, plan)
+        script_takes.apply(flags, plan, defer_comparison=True)
         return plan, flags
 
-    doc, updated = pick("script_attempts", lambda: match(*args, **options, labels=flags), python, strict=True)
+    doc, updated = pick(
+        "script_attempts", lambda: match(*args, **options, labels=flags, defer_comparison=True), python, strict=True
+    )
     flags.update(updated)
+    checks = protected_speech.protect(flags, sents, pairs or [], doc, native=True)
+    if protected is not None:
+        protected.extend(checks)
+    retained = {row["line"]: set() for row in doc["lines"]}
+    for check in checks:
+        if "line" in check:
+            retained[check["line"]].update(check["sids"])
+    for row in doc["lines"]:
+        if retained[row["line"]]:
+            row["why"] += ". Kept another version because the words differ. Review the takes."
     for row in script_takes.table(doc):
         log(f"retakes: {row}")
     for row in doc["lines"]:
         takes = [{"t": a["t"], "clip": a["clip"]} for a in row["attempts"]]
         chosen = None if row["chosen"] is None else takes[row["chosen"]]
-        rejected = [t for t in takes if t is not chosen]
+        kept = retained[row["line"]]
+        rejected = [t for t, a in zip(takes, row["attempts"]) if t is not chosen and kept.isdisjoint(a["sids"])]
         candidates = [
             {
                 "label": f"Take {i + 1}",
@@ -169,7 +201,7 @@ def pick_takes(ctx: Ctx, script: Path, sents: list[dict], flags: dict[int, list[
 
 @stage(
     "retakes",
-    version=2,
+    version=3,
     edits=("takes",),
     reads=["retakes", "llm", "transcribe.language", "scan.secrets", "scan.pii", "scan.words"],
     inputs=_inputs,
@@ -177,15 +209,14 @@ def pick_takes(ctx: Ctx, script: Path, sents: list[dict], flags: dict[int, list[
     needs=["work/sentences.json", "work/transcribe.json", "work/words.json", "work/ingest.json", "work/voice.wav"],
 )
 def retakes(ctx: Ctx) -> None:
-    """Flag retakes (last take wins), false starts, pure-filler sentences and talk aimed at the editor; with a script,
-    every take of a line but the chosen one."""
+    """Flag dropped takes, false starts, pure filler and editor talk. Record protected speech separately."""
     sents = read_artifact(ctx.w("sentences.json"), "sentences")
     if not ctx.p("retakes.enabled", True) or languages.base(languages.confirmed(ctx)) != "en":
         write_artifact(ctx.w("flags.json"), "flags", {})
         log("retakes: skipped")
         return
     from ..native.exact import pick  # noqa: PLC0415
-    from ..native.retakes import flags as compiled_flags  # noqa: PLC0415
+    from ..native.retakes import proposals  # noqa: PLC0415
 
     args = (
         sents,
@@ -194,7 +225,7 @@ def retakes(ctx: Ctx) -> None:
         int(ctx.p("retakes.min_shared_words", 3)),
         bool(ctx.p("retakes.cut_fragments")),
     )
-    flags = pick("retake_flags", lambda: compiled_flags(*args), lambda: flag_sentences(*args), strict=True)
+    flags, pairs, protected = pick("retake_flags", lambda: proposals(*args), lambda: _proposals(*args), strict=True)
     prov = Provider({**ctx.profile.section("llm"), "job": "retakes"})
     by_model: dict[str, list[str]] = {}  # the labels the model added (flags.json model): chosen_by model in the pack
     if (ctx.p("retakes.llm") or prov.cfg.get("routing")) and prov.enabled and sents:
@@ -246,10 +277,16 @@ def retakes(ctx: Ctx) -> None:
                 chosen={"tier": "llm", "labels": added, **choice},
             )
     script = script_file(ctx)
-    plan = pick_takes(ctx, script, sents, flags) if script is not None else None
+    plan = None
+    if script is not None:
+        plan = pick_takes(ctx, script, sents, flags, pairs, protected)
+    else:
+        protected.extend(protected_speech.protect(flags, sents, pairs, native=True))
     out = {str(k): v for k, v in flags.items() if v}
     model = {k: kept for k, labs in by_model.items() if (kept := [x for x in labs if x in out.get(k, [])])}
     doc = {"flags": out} | ({"script": plan} if plan else {}) | ({"model": model} if model else {})
+    if protected:
+        doc["protected"] = protected
     write_artifact(ctx.w("flags.json"), "flags", doc)
     counts: dict[str, int] = {}
     for v in out.values():

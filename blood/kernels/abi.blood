@@ -483,6 +483,12 @@ pub fn c_retake_flags(json: [u8], mut out: [u8], mut need: u64) -> i32 {
     rushes_kernels.text.hand_over(got, mut out, mut need)
 }
 
+@export("rushes_speech_conflicts")
+pub fn c_speech_conflicts(json: [u8], mut out: [u8], mut need: u64) -> i32 {
+    let got = rushes_kernels.trims.speech_conflicts(json) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }
+    rushes_kernels.text.hand_over(got, mut out, mut need)
+}
+
 @export("rushes_script_attempts")
 pub fn c_script_attempts(json: [u8], mut out: [u8], mut need: u64, samples: [f64]) -> i32 {
     let got = rushes_kernels.trims.attempts(json, samples) catch { std.json.Bad { .. } => return rushes_kernels.text.PYTHON }

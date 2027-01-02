@@ -15,7 +15,11 @@ Flags sentences that should not reach the edit: dropped takes (the speaker said 
 
 ## Why this tool
 
-Plain code, no external model needed. A sentence counts as a dropped take when one of the next two sentences opens with at least `min_shared_words` identical words and the restart is at least as long (or the shared run covers half of the first sentence). Filler sentences are those made only of filler words. Editor talk is matched by regexes.
+Plain code, no external model needed. A sentence is a possible dropped take when one of the next two spoken sentences opens with at least `min_shared_words` identical words and the restart is at least as long (or the shared run covers half of the first sentence). Filler sentences are those made only of filler words. Editor talk is matched by regexes.
+
+Rushes compares both full statements before dropping a take. It keeps both when it detects a change in a number, date, negation, condition or order of steps. For example, “The price was $10 in March.” and “The price was $20 in April.” both stay. This check uses sentence endings or complete script matches, so an unfinished start can still go.
+
+“Take two cups of flour” gives a quantity. It no longer marks that sentence or the short question before it as editor talk. “Take two.” on its own still marks a take.
 
 This is deliberate: the model is only a helper, and every LLM answer is checked against a JSON schema and against the known sentence ids before it is used. If the model fails, the deterministic flags stay.
 
@@ -34,11 +38,11 @@ Alternatives:
 | Key | Default | Meaning |
 |---|---|---|
 | `retakes.enabled` | `true` | Detect and cut retakes, false starts, filler and editor talk. When false, nothing is flagged. |
-| `retakes.min_shared_words` | `3` | A sentence restarted by one of the next two with at least this many identical opening words is a dropped take. |
+| `retakes.min_shared_words` | `3` | How many opening words must match to check for a restart. |
 | `retakes.filler_words` | um, uh, erm, ah, hmm, so, yeah, okay, ok, like, you, know, right, well, and | Words that make a sentence pure filler when it has nothing else. |
-| `retakes.editor_phrases` | regexes such as `\bscratch that\b`, `\btake two\b` | Talk aimed at the editor; matching sentences are cut. |
+| `retakes.editor_phrases` | regexes such as `\bscratch that\b`, `\btake two\b` | Phrases that mark editor talk, except “take two” in a measured instruction. |
 | `retakes.cut_fragments` | `false` | Also cut 1 to 3 word fragments that do not end a sentence. |
-| `retakes.script` | `""` | A text file in the take folder with the script or its key lines: one take of each line is kept. |
+| `retakes.script` | `""` | A text file in the take folder with the script or its key lines. Rushes picks one take per line and keeps conflicting statements for review. |
 | `retakes.script_pick` | `"last"` | Which one: `last` (the last complete take) or `best` (the best score). |
 | `retakes.llm` | `false` | Ask the configured LLM to flag false starts, tangents, asides and filler too. |
 | `llm.provider` | `"auto"` | `auto` (a local server if one answers), `none`, `openai-compatible`, `openai`, `anthropic`, `cli:claude-code` or `cli:codex`. |
@@ -48,6 +52,7 @@ Alternatives:
 
 - The stage reads `work/sentences.json` and `work/transcribe.json`. With a script it also reads the script, `work/words.json`, `work/ingest.json`, `work/voice.wav` and `edits.json`.
 - `work/flags.json`: `{schema, flags: {"<sentence id>": ["retake", "filler", "editor", "fragment", "false_start", "tangent", "aside_to_editor", "other_take"]}}`, only for flagged sentences. `model` lists the labels the LLM added. With a script, `script` holds every take of each line, the one kept, the runner-up and why.
+- When a rule would remove protected speech, `protected` records the rule, the sentence IDs (`sids`) and the reasons. For comparisons, `against` lists the other sentence IDs. Script comparisons also name the line. These entries explain which flags were withheld. Other rules and manual cuts still apply.
 
 The `cut` stage (its `words` engine) drops every flagged sentence unless `edits.json` lists it under `keep`.
 
@@ -55,7 +60,7 @@ The `cut` stage (its `words` engine) drops every flagged sentence unless `edits.
 
 Put the script in the take folder, one line of it per text line (blank lines and lines that start with `#` are skipped), and set `retakes.script = "script.txt"`. With each line recorded in its own files, also set `ingest.clips = "line*"` (see [ingest](ingest.md)).
 
-Each sentence goes to the script line it shares most words with, and neighbouring sentences that carry the line on are one attempt. An attempt is complete with at least 80 % of the line's words, its end included. `script_pick = "last"` keeps the last complete one. `"best"` keeps the one with the best score: completeness, less fillers, restarts, other words, pauses over 0.6 s and an uneven level (equal: the last). With no complete attempt the fullest is kept and the reason says so. The others get the flag `other_take`, so the cut drops them. Speech that matches no line stays.
+Each sentence goes to the script line it shares most words with, and neighbouring sentences that carry the line on are one attempt. An attempt is complete with at least 80 % of the line's words, its end included. `script_pick = "last"` picks the last complete one. `"best"` picks the one with the best score: completeness, less fillers, restarts, other words, pauses over 0.6 s and an uneven level (equal: the last). With no complete attempt the fullest is picked and the reason says so. The others get the flag `other_take`, except when a protected detail differs. Review those versions and choose one if you only want that take. An explicit choice also clears the editor label on that take. Speech that matches no line stays.
 
 The stage logs a table with the line, the attempts found, the take, why, and the runner-up. To choose another take, copy its `t` from there (or from `flags.json` `script`) into `edits.json`:
 

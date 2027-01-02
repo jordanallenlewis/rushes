@@ -1,0 +1,1 @@
+English retake and script rules now keep both complete statements when they detect different numbers, dates, negation, conditions or step order. “Take two cups of flour” no longer marks the instruction or the preceding question as editor talk. A scripted take you choose overrides its editor label. See `protected` in `work/flags.json` for the reasons.

@@ -7,12 +7,22 @@ import re
 
 import numpy as np
 
-from .. import script_takes, trims
+from .. import protected_speech, script_takes, trims
 from . import library, text
 from .exact import CARRY, _listed, _seconds, _spelling, _trim_vocabulary
 
 
 def flags(sents: list[dict], filler: set[str], editor: list[str], min_shared: int = 3, fragments: bool = False) -> dict | None:
+    if (got := proposals(sents, filler, editor, min_shared, fragments)) is None:
+        return None
+    labels, pairs, _ = got
+    protected_speech.protect(labels, sents, pairs, native=True)
+    return labels
+
+
+def proposals(
+    sents: list[dict], filler: set[str], editor: list[str], min_shared: int, fragments: bool
+) -> tuple[dict, list[list[int]], list[dict]] | None:
     from ..stages.retakes import ASIDE_WORDS
 
     if library() is None or not _listed(sents, editor) or not isinstance(filler, (set, frozenset)):
@@ -24,7 +34,8 @@ def flags(sents: list[dict], filler: set[str], editor: list[str], min_shared: in
         ids = [s["id"] for s in sents]
         if len(set(ids)) != len(ids) or any(type(i) is not int for i in ids):
             return None
-        rows = [(s["text"].lower(), any(r.search(s["text"]) for r in ed)) for s in sents]
+        protected = []
+        rows = [(s["text"].lower(), protected_speech.editor_match(s, ed, protected)) for s in sents]
         groups = [" ".join(sorted(g)) for g in (filler, trims._LEX["en"])]
         ask = json.dumps([min_shared, fragments, ASIDE_WORDS, groups, rows], ensure_ascii=False, allow_nan=False).encode()
     except (KeyError, AttributeError, ValueError, TypeError, OverflowError):
@@ -32,7 +43,21 @@ def flags(sents: list[dict], filler: set[str], editor: list[str], min_shared: in
     if (got := text("retake_flags", ask)) is None:
         return None
     labels = ("filler", "editor", "retake", "fragment")
-    return {k: [s for j, s in enumerate(labels) if bits & (1 << j)] for k, bits in zip(ids, json.loads(got), strict=True)}
+    pairs, values = json.loads(got)
+    flags = {k: [s for j, s in enumerate(labels) if bits & (1 << j)] for k, bits in zip(ids, values, strict=True)}
+    return flags, pairs, protected
+
+
+def speech_conflicts(pairs: list[tuple[list[str], list[str]]]) -> list[int] | None:
+    if library() is None or not _listed(pairs):
+        return None
+    groups = [" ".join(sorted(g)) for g in protected_speech.GROUPS.values()]
+    try:
+        ask = json.dumps([groups, pairs], ensure_ascii=False, allow_nan=False).encode()
+    except (ValueError, TypeError, OverflowError):
+        return None
+    got = text("speech_conflicts", ask)
+    return None if got is None else json.loads(got)
 
 
 def match(
@@ -46,6 +71,7 @@ def match(
     env: np.ndarray | None = None,
     lang: str = "en",
     labels: dict | None = None,
+    defer_comparison: bool = False,
 ) -> dict | tuple[dict, dict] | None:
     if library() is None or not _listed(script, words, sents) or mode not in script_takes.MODES:
         return None
@@ -131,4 +157,5 @@ def match(
             items.append("other_take")
         elif action == 2 and "retake" in items:
             items.remove("retake")
+    script_takes.finish(updated, doc, defer_comparison=defer_comparison, native=True)
     return doc, updated

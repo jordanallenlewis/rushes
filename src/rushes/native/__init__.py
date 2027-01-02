@@ -126,6 +126,7 @@ _TEXT = (
     "caption_chunks",
     "emphasis_quantities",
     "retake_flags",
+    "speech_conflicts",
     "plan_rules",
     "plan_proposal",
     "package_phrase",

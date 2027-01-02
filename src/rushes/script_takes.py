@@ -15,6 +15,8 @@ Invariants:
 - A sentence can carry two independently chosen lines. Test: tests/test_script_takes.py::test_two_lines_in_one_sentence_can_be_chosen_independently
 - One attempt per line is chosen, by the rule or by the edits. Test: tests/test_script_takes.py::test_the_expected_take_of_every_line
 - A choice in edits.json holds on every run. Test: tests/test_script_takes.py::test_a_take_set_in_edits_survives_a_new_run
+- A chosen instruction overrides editor talk. Test: tests/test_protected_speech.py::test_chosen_instruction_overrides_editor_flag
+- Complete takes with opposite meanings stay. Test: tests/test_protected_speech.py::test_script_does_not_drop_a_negation
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from difflib import SequenceMatcher
 
 import numpy as np
 
+from . import protected_speech
 from .trims import detect, is_filler, norm
 
 MODES = ("last", "best")
@@ -232,9 +235,8 @@ def match(
     return {"pick": mode, "lines": rows, "off_script": other, "in_order": starts == sorted(starts)}
 
 
-def apply(flags: dict[int, list[str]], doc: dict) -> None:
-    """The plan as sentence flags, in place: every attempt not chosen is an ``other_take``, and a chosen one is no
-    ``retake``, whatever was said after it."""
+def apply(flags: dict[int, list[str]], doc: dict, *, defer_comparison: bool = False) -> None:
+    """Propose other takes for removal. The stage checks them together with the ordinary restarts."""
     chosen, rejected = set(), set()
     for row in doc["lines"]:
         for k, a in enumerate(row["attempts"]):
@@ -244,6 +246,18 @@ def apply(flags: dict[int, list[str]], doc: dict) -> None:
     for sid in chosen:
         if "retake" in flags[sid]:
             flags[sid].remove("retake")
+    finish(flags, doc, defer_comparison=defer_comparison)
+
+
+def finish(flags: dict[int, list[str]], doc: dict, *, defer_comparison: bool, native: bool = False) -> None:
+    """An explicit choice wins over an automatic editor label, including one from an earlier pass."""
+    for row in doc["lines"]:
+        if row["by"] == "edits":
+            for sid in row["attempts"][row["chosen"]]["sids"]:
+                if "editor" in flags[sid]:
+                    flags[sid].remove("editor")
+    if not defer_comparison:
+        protected_speech.protect(flags, [], [], doc, native=native)
 
 
 def table(doc: dict) -> list[str]:
