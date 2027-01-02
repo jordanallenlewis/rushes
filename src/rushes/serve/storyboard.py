@@ -10,6 +10,7 @@ Invariants:
 - An edit is accepted while a run holds the take and its edits.json. Test: tests/test_serve_storyboard.py::test_an_edit_during_a_run_is_accepted
 - Every version of the proposal a page was given is kept, so an edit always finds the parts it was made on. Test: tests/test_serve_storyboard.py::test_a_better_version_never_moves_what_was_edited
 - Only files of a light copy folder are served, opened without following a link. Test: tests/test_serve_storyboard.py::test_only_light_copies_are_served
+- The player and the displayed words follow the saved voice. Test: tests/test_storyboard_voice.py::test_saved_voice_replaces_cached_playback_and_words
 - The player and stills share the recording's grade with the live edit. Test: tests/test_sdr.py::test_storyboard_brightness_matches_the_render
 - A drawing shows the version that made it, even after an update. Test: tests/test_serve_plugin_choices.py::test_result_version
 - An update or withdrawal refreshes choices on an open board. Test: tests/test_serve_plugin_choices.py::test_refresh_on_update
@@ -183,18 +184,21 @@ class Boards:
         """File name -> ``{key, kind, width, height, fps, duration, light: [bool], voice, words}`` for every recording that
         was looked at, and the profile's own clips that have a light copy."""
         brought = sources.files(take)
-        found = [*read.material(take), *brought]
+        recordings = read.recordings(take)
+        found = [*recordings, *brought]
         rushes = take / "_rushes"
         keys = {}
         if found and (rushes / read.LOOK_DIR).is_dir():
             for p, file_hash in zip(found, rush_hashes(found, rushes / "hashes.json")):
-                keys[p.name] = f"{file_hash[:20]}-r{read.RECIPE}"
+                keys[p.name] = hearing.look_key(file_hash, recordings.get(p, {}).get("audio_track"))
         out = {}
         for name, key in {**self._library.get((str(take), prof), {}), **keys}.items():
             folder = rushes / read.LOOK_DIR / key
             row = read._load(folder / "file.json")
             if row is None or folder.is_symlink():
                 continue
+            if source := recordings.get(take / name):
+                read.check_voice(row, source)
             pieces = len(read.pieces_of(row)) if row.get("kind") == "video" else 0
             out[name] = {
                 "key": key, "kind": row["kind"], "duration": row["duration"], "width": row.get("width"), "height": row.get("height"),
@@ -382,7 +386,8 @@ class Boards:
                     }
                     read._store(folder / "file.json", row)
                 else:
-                    row = read.look_at_file(p, take, rushes / "hashes.json", rushes / read.LOOK_DIR)
+                    source = read.recordings(take).get(p, {}) if p.parent == take else {}
+                    row = read.look_at_file(p, take, rushes / "hashes.json", rushes / read.LOOK_DIR, source.get("audio_track"))
                 if row["kind"] == "video":
                     pieces = read.pieces_of(row)
                     for k in sorted(k for k in wanted if 0 <= k < len(pieces)):

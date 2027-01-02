@@ -55,6 +55,9 @@ interface Typing {
 }
 /** Unsaved choices, and the feedback file they were made on. */
 interface Draft { base: string; file: Feedback }
+interface FeedbackStep { fb: FeedbackState; changes: Change[] }
+interface Submission extends FeedbackStep { feedback: Feedback; rev?: string }
+const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
 export class Session {
   /** The message in the agent's box. */
@@ -104,11 +107,16 @@ export class Session {
   private fbText = '';
   /** The feedback file as last loaded or saved (#457): nothing yet is the empty file. */
   private savedKey = JSON.stringify(withChanges(toFeedback(emptyFeedback()), []));
+  private saved: Submission | null = null;
+  private saveRequest = 0;
+  private savedRequest = 0;
   /** Which version of the file that is, so that a save never replaces what somebody else saved since. */
-  private savedRev: string | undefined = 'none';
+  private get savedRev(): string | undefined { return this.saved ? this.saved.rev : 'none'; }
   fbAvailable = $state<boolean | null>(null);
-  private undoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
-  private redoStack: { fb: FeedbackState; changes: Session['changes'] }[] = [];
+  private undoStack: FeedbackStep[] = [];
+  private redoStack: FeedbackStep[] = [];
+  // A move from A to B and back to A is a new choice. Undo and Redo keep the original choice.
+  private readonly gestures = new WeakMap<Change, symbol>();
   canUndo = $state(false);
   canRedo = $state(false);
   /** Every change that was applied, by you or the agent (#850). Unsaved decisions above are undone first. */
@@ -116,7 +124,7 @@ export class Session {
   /** The planned edit as it plays before it is rendered (#1050). */
   readonly live: LiveEdit;
   /** Which of the two the last steps back were in, so that Redo returns them in the same order. */
-  private wentBack: ('here' | 'applied')[] = [];
+  private wentBack: (FeedbackStep | 'applied')[] = [];
   get canUndoAny(): boolean { return this.canUndo || this.edits.undoable; }
   get canRedoAny(): boolean { return this.canRedo || this.edits.redoable; }
 
@@ -392,14 +400,21 @@ export class Session {
     return withChanges(this.fbText ? { ...f, text: this.fbText } : f, changes);
   }
 
-  edit(fn: (fb: FeedbackState, changes: Session['changes']) => { fb: FeedbackState; changes: Session['changes'] }): void {
+  edit(fn: (fb: FeedbackState, changes: Change[]) => FeedbackStep): void {
     this.undoStack.push({ fb: this.fb, changes: this.changes });
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
     this.wentBack = [];
+    const previous = new Map(this.changes.map(c => [c.id, c]));
     const { fb, changes } = fn(this.fb, this.changes);
     const next = resolveChoices(fb, changes, this.fb.votes);
     this.settle(next.fb, next.changes);
+    for (const c of this.changes) {
+      const old = previous.get(c.id);
+      if (old === c) continue;
+      const gesture = old && same(old, c) ? this.gestures.get(old) : Symbol();
+      if (gesture) this.gestures.set(c, gesture);
+    }
     this.canUndo = true;
     this.canRedo = false;
   }
@@ -424,7 +439,7 @@ export class Session {
   async undoAny(): Promise<void> {
     if (this.canUndo) {
       this.undo();
-      this.wentBack.push('here');
+      this.wentBack.push(this.redoStack.at(-1)!);
     } else if (await this.edits.undo()) this.wentBack.push('applied');
   }
   /** Undo one change of the storyboard. When later ones stand on it the history names them and asks. */
@@ -456,14 +471,14 @@ export class Session {
     const request = ++this.feedbackRequest;
     const previous = this.savedKey;
     try {
-      const f = await app.client.feedback(this.take, this.profile);
+      const { rev, ...f } = await app.client.feedback(this.take, this.profile);
       if (request !== this.feedbackRequest || previous !== this.savedKey) return; // another read or save won
-      this.savedRev = f.rev;
       const saved = fromFeedback(f);
       this.fbText = plainText(f);
       const changes = changesFrom(f);
       const latest = this.fileOf(saved, changes);
       this.savedKey = JSON.stringify(latest);
+      this.saved = { fb: saved, changes, feedback: f, rev };
       // A typed change can remove a proposal while unrelated notes are unsaved. Carry the local
       // edits onto the new file, including the undo steps, so Save cannot bring the proposal back.
       if (this.fileRead) {
@@ -532,77 +547,167 @@ export class Session {
     return this.fileOf(this.fb, this.changes);
   }
 
-  async saveFeedback(): Promise<boolean> {
+  async saveFeedback(step: FeedbackStep = { fb: this.fb, changes: this.changes }): Promise<boolean> {
+    return !!await this.saveStep({ ...step, feedback: this.fileOf(step.fb, step.changes), rev: this.savedRev });
+  }
+
+  /** Freeze the wire document before waiting for a preview. Keep the original gestures for Undo.
+   * A saved file may have pinned keys or omit optional fields that the editor fills in on display. */
+  submission(): Submission {
+    const feedback = !this.fb.dirty && this.saved ? this.saved.feedback : this.feedbackFile();
+    return { fb: this.fb, changes: this.changes, feedback: $state.snapshot(feedback), rev: this.savedRev };
+  }
+
+  async applyFeedback(step: Submission, during: boolean): Promise<FeedbackApplied | null> {
+    const saved = step.fb.dirty ? await this.saveStep(step) : step;
+    if (!saved) return null;
+    const { feedback, rev } = saved;
+    const live = during ? { during: true as const } : undefined;
     try {
-      const file = this.feedbackFile();
-      const done = await app.client.saveFeedback(this.take, this.profile, file, this.savedRev);
-      this.savedRev = done?.rev;
-      this.savedKey = JSON.stringify(file);
-      this.settle(this.fb, this.changes); // an edit made while the save was on its way stays unsaved
-      return true;
+      return await app.client.applyFeedback(this.take, this.profile, rev === undefined ? live : { ...live, feedback, rev });
     } catch (e) {
-      if (e instanceof ApiError && e.notYet) this.fbAvailable = false;
-      if (e instanceof ApiError && e.changedElsewhere) {
-        app.toast('error', 'Not saved: somebody else changed these choices since you opened them. Yours are still here.', undefined, { label: 'Load theirs', run: () => void this.loadTheirs() });
-      } else app.error(e, 'Could not save the feedback');
-      return false;
+      if (!(e instanceof ApiError && e.changedElsewhere)) throw e;
+      if (this.savedRev === rev) {
+        // Even the choices that were clean are no longer on disk. Keep them on reload, with
+        // the old revision still guarding Save until the reviewer loads the other version.
+        this.savedKey = '{}';
+        this.settle(this.fb, this.changes);
+      }
+      this.changedElsewhere('Not applied');
+      return null;
     }
+  }
+
+  private async saveStep(step: Submission): Promise<Submission | null> {
+    const request = ++this.saveRequest;
+    try {
+      const key = JSON.stringify(step.feedback);
+      const done = await app.client.saveFeedback(this.take, this.profile, step.feedback, step.rev);
+      if (request < this.savedRequest) return null;
+      this.savedRequest = request;
+      this.savedKey = key;
+      this.saved = { ...step, rev: done?.rev };
+      this.settle(this.fb, this.changes); // an edit made while the save was on its way stays unsaved
+      return this.saved;
+    } catch (e) {
+      if (request < this.savedRequest) return null;
+      if (e instanceof ApiError && e.notYet) this.fbAvailable = false;
+      if (e instanceof ApiError && e.changedElsewhere) this.changedElsewhere('Not saved');
+      else app.error(e, 'Could not save the feedback');
+      return null;
+    }
+  }
+
+  private changedElsewhere(what: string): void {
+    app.toast('error', `${what}. Somebody else saved different choices. Yours are still here. Load theirs to compare.`, undefined, { label: 'Load theirs', run: () => void this.loadTheirs() });
   }
 
   /** What somebody else saved takes the place of the choices here. One step: Undo brings yours back, and Save then
    * writes them over theirs, knowingly. */
   private async loadTheirs(): Promise<void> {
     try {
-      const f = await app.client.feedback(this.take, this.profile);
-      this.savedRev = f.rev;
+      const { rev, ...f } = await app.client.feedback(this.take, this.profile);
       this.fbText = plainText(f);
-      this.savedKey = JSON.stringify(this.fileOf(fromFeedback(f), changesFrom(f)));
-      this.edit(() => ({ fb: fromFeedback(f), changes: changesFrom(f) }));
+      const step = { fb: fromFeedback(f), changes: changesFrom(f) };
+      this.savedKey = JSON.stringify(this.fileOf(step.fb, step.changes));
+      this.saved = { ...step, feedback: f, rev };
+      this.edit(() => step);
     } catch (e) {
       app.error(e, 'Could not load the choices');
     }
   }
 
-  /** After Apply: the changes it applied, or found already applied, leave the studio and the feedback file, so neither
-   * a reload nor the next save brings them back (a re-run gives kept pieces new ids, so an applied `cut:` change would
-   * name a piece that no longer exists). Keep profile keys the backend skipped. Saved at
-   * once; not an undo step (undo cannot take back an Apply). False when the save failed. */
-  async dropApplied(ids: Iterable<string>, applied: FeedbackApplied['changes']): Promise<boolean> {
+  /** Take exactly what Apply accepted out of the saved file, the draft and both sides of Undo. A re-run
+   * can rename a piece, so undoing a later note must never bring back its applied `cut:` change. */
+  async dropApplied(ids: Iterable<string>, applied: FeedbackApplied['changes'], sent = this.submitted): Promise<boolean> {
     const done = new Set(ids);
-    const keys = new Set(applied.filter((c) => c.source === 'profile').map((c) => c.path));
-    const left: Change[] = [];
-    // changed again since it was sent: that one is not in the edit yet
-    const newer = (c: Change) => { const was = this.sent?.find((x) => x.id === c.id); return !!was && JSON.stringify(was) !== JSON.stringify(c); };
-    for (const c of this.changes) {
-      if (done.has(c.id) && !newer(c)) continue;
-      if (!c.profile) {
-        left.push(c);
-        continue;
+    const byId = new Map(sent.map(c => [c.id, c]));
+    const keys = new Map(applied.filter(c => c.source === 'profile' && c.op === 'set').map(c => [c.path, c.value]));
+    if (!done.size && !keys.size) return true;
+    // A refresh can split a camera or caption preset into individual settings. Match the file by key.
+    const settings = new Map(sent.flatMap(c => Object.entries(c.profile ?? {})));
+    const remaining = (changes: Change[]) => {
+      const left: Change[] = [];
+      for (const c of changes) {
+        const was = byId.get(c.id);
+        const fresh = this.gestures.has(c) && (!was || this.gestures.get(was) !== this.gestures.get(c));
+        if (!fresh && done.has(c.id) && same(was, c)) continue;
+        if (!c.profile || (fresh && (!was || same(was.profile, c.profile)))) {
+          left.push(c);
+          continue;
+        }
+        const entries = Object.entries(c.profile);
+        const rest = entries.filter(([k, v]) => v === undefined || !same(settings.get(k), v) || !same(keys.get(`profile.${k}`), v));
+        // Apply accepts or refuses subtitles together but only lists keys that changed.
+        if (rest.length === entries.length) left.push(c);
+        else if (c.id === 'profile:captions.burn') {
+          if (!same(was?.profile, c.profile)) left.push(c);
+        } else if (rest.length) left.push({ ...c, profile: Object.fromEntries(rest) });
       }
-      const remaining = Object.entries(c.profile).filter(([k]) => !keys.has(`profile.${k}`));
-      if (remaining.length === Object.keys(c.profile).length) left.push(c);
-      // Apply accepts or refuses the whole subtitle choice, and reports only the keys that changed.
-      else if (remaining.length && c.id !== 'profile:captions.burn') left.push({ ...c, profile: Object.fromEntries(remaining) });
+      return left.length === changes.length && left.every((c, i) => c === changes[i]) ? changes : left;
+    };
+    const left = remaining(this.changes);
+    this.updateHistory(left, remaining);
+    const saved = this.saved ?? { fb: this.fb, changes: sent };
+    if (left !== this.changes) {
+      this.live.keep(this.changes.filter(c => !left.some(x => x.id === c.id)));
+      this.settle(this.fb, left); // keep the draft even if the cleanup save fails
     }
-    if (left.length === this.changes.length && left.every((c, i) => c === this.changes[i])) return true;
-    this.live.keep(this.changes.filter((c) => !left.some((x) => x.id === c.id)));
-    this.changes = left;
-    this.undoStack = [];
-    this.redoStack = [];
-    this.canUndo = this.canRedo = false;
-    return this.saveFeedback();
+    // Clean the last saved version, without saving newer local choices along with it.
+    const changes = remaining(saved.changes);
+    return changes === saved.changes || this.saveFeedback({ fb: saved.fb, changes });
+  }
+
+  /** Only steps made empty by Apply move entirely into the edit's history. */
+  private updateHistory(left: Change[], remaining: (changes: Change[]) => Change[]): void {
+    for (const stack of [this.undoStack, this.redoStack]) {
+      let next = { fb: this.fb, changes: left };
+      let changed = left !== this.changes;
+      for (let i = stack.length - 1; i >= 0; i--) {
+        const step = stack[i];
+        const before = step.changes;
+        step.changes = remaining(before);
+        if ((changed || before !== step.changes) && same(step.changes, next.changes)
+            && same(step.fb.votes, next.fb.votes) && same(step.fb.notes, next.fb.notes)) {
+          stack.splice(i, 1);
+          changed = true;
+        } else {
+          next = step;
+          changed = before !== step.changes;
+        }
+      }
+    }
+    this.canUndo = this.undoStack.length > 0;
+    this.canRedo = this.redoStack.length > 0;
+    this.wentBack = this.wentBack.filter(step => step === 'applied' || this.redoStack.includes(step));
   }
 
   /** The changes as they were when Apply sent them. */
   sent: Change[] | null = null;
+  private get submitted(): Change[] { return this.sent ?? this.saved?.changes ?? this.changes; }
+  private queued = new Map<string, Change[]>();
   /** Write the applied changes off the list and keep them on the picture until the edit shows them. */
-  async written(r: FeedbackApplied): Promise<void> {
-    const ids = [...(r.applied ?? []), ...(r.already ?? [])].map((a) => a.id);
-    await this.dropApplied(ids, r.changes ?? []);
+  async written(r: FeedbackApplied, sent = this.submitted): Promise<void> {
+    if (r.waiting) {
+      const { id } = r.waiting;
+      this.queued.set(id, sent);
+      await this.live.refresh();
+      // The run can finish before the initial reply, or before the first poll.
+      const done = this.live.waiting.find(w => w.id === id && w.state !== 'waiting');
+      if (done && this.queued.has(id)) await this.pickedUp(done);
+      return;
+    }
+    const ids = [...(r.applied ?? []), ...(r.already ?? [])]
+      .filter(a => sent.some(c => c.id === a.id && (c.action ?? 'change') === a.action)).map(a => a.id);
+    await this.dropApplied(ids, r.changes ?? [], sent);
   }
   /** A run took a change that was made while it worked, or could not. */
   private async pickedUp(w: Waiting): Promise<void> {
-    if (w.kind === 'review' && w.result) await this.written(w.result as FeedbackApplied);
+    if (w.kind === 'review') {
+      const sent = this.queued.get(w.id);
+      this.queued.delete(w.id);
+      if (sent && w.state === 'applied' && w.result) await this.written(w.result as FeedbackApplied, sent);
+    }
     if (w.why) app.toast('info', `Not applied: ${w.why}`);
     else if (w.kind === 'review') app.toast('ok', 'Your change is in the edit.');
     await this.edits.refresh();

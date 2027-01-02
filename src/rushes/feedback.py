@@ -70,7 +70,9 @@ import time
 from collections.abc import Generator
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
+
+from jsonschema import Draft202012Validator
 
 from . import cut_spans, notes, word_cuts
 from .artifacts import read_artifact
@@ -1621,6 +1623,13 @@ def current_review(ctx: Any, enabled: Callable[[str], bool] | None = None) -> di
     )
 
 
+class Submission(NamedTuple):
+    """A private copy of the saved choices and their authors, shared by preview and Apply."""
+
+    doc: dict
+    by: dict[str, str]
+
+
 def apply_to_run(
     ctx: Any,
     base_profile: Any,
@@ -1631,6 +1640,7 @@ def apply_to_run(
     decisions: list[dict] | None = None,
     copilot_action: str | None = None,
     direction: dict | None = None,
+    submitted: Submission | None = None,
     prior_notes: tuple | list = (),
     take_choice: tuple[int, int] | None = None,
     peek: bool = False,
@@ -1640,7 +1650,8 @@ def apply_to_run(
     check the per-take profile values, then write ``<take>/edits.json`` (only when it changed) and append the
     applied-log ``<run>/feedback_log.json`` (nothing is written with ``dry_run``). ``base_profile`` is the profile
     without the take's own values (they are checked again on top of it). ``peek`` (with ``dry_run``): look while a run
-    holds the folder, without its locks. Returns the command's data."""
+    holds the folder, without its locks. A submitted review keeps its own copy even if the file changes.
+    Returns the command's data."""
     from . import edit_history, edit_log, origin  # noqa: PLC0415
     from .artifacts import _check, schema_id, write_artifact  # noqa: PLC0415
     from .cache import file_lock  # noqa: PLC0415
@@ -1650,19 +1661,14 @@ def apply_to_run(
 
     take, run = Path(ctx.take), Path(ctx.outdir)
     # A scoped tool call must never apply unrelated pending feedback (especially "always" notes).
-    if direction is not None:
-        doc = direction
-    elif decisions is not None:
-        doc = {"schema": schema_id("feedback"), "decisions": decisions}
-    else:
-        doc = load(take)
     if decisions is not None or direction is not None:
+        doc = direction if direction is not None else {"schema": schema_id("feedback"), "decisions": decisions}
         _check("feedback", doc, "feedback.json")
         # a direction belongs to whoever acts; what the co-pilot or its critic suggested is the model's, whoever applies it
         model = origin.AGENT if origin.guarded() else origin.MODEL
         by = dict.fromkeys(_entry_keys(doc, prior_notes), origin.who() if direction is not None else model)
     else:
-        by = authors(take)
+        doc, by = submitted or submission(take)
     agent = os.environ.get("RUSHES_AGENT_GUARD") == "1"
     if agent and any(n.get("scope") == "always" for n in doc.get("notes") or []):
         raise RushesError("usage", 'agent sessions cannot apply "always" notes', fix="apply them yourself in a terminal")
@@ -2024,7 +2030,19 @@ class Changed(RushesError):
         )
 
 
-def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | None = None) -> dict:
+def submission(take: Path, seen: str | None = None, choices: dict | None = None) -> Submission:
+    """Check and capture together with Save. Older clients apply the file as it is at acceptance."""
+    with _SAVING:
+        if seen is not None and seen != rev(take):
+            raise Changed(str(path(take)))
+        doc = load(take)
+        # JSON equality keeps true distinct from 1, but accepts 1.0 sent back by a browser as 1.
+        if choices is not None and not Draft202012Validator({"const": doc}).is_valid(choices):
+            raise Changed(str(path(take)))
+        return Submission(doc, authors(take))
+
+
+def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | None = None, *, with_rev: bool = False) -> dict:
     """Check a whole feedback file and write it to ``<take>/feedback.json`` (``rushes feedback save``; the studio's
     POST /feedback). Checked like ``apply`` checks it, before anything is written: the schema, one entry per decision
     id, each entry against the review pack the reviewer saw (``<run>/work/draft/review.json``, when there is one: an
@@ -2083,4 +2101,5 @@ def save(take: Path, run: Path, doc: object, base_profile: Any, since: str | Non
             raise Changed(where)
         write_artifact(Path(take) / BY_FILE, "feedback_by", {"entries": _authors(doc, read_doc(take), authors(take))})
         write_artifact(path(take), "feedback", doc)
-    return {"path": where, **doc}
+        # The reply must name this write, even if another page saves before the reply leaves.
+        return {"path": where, **doc, **({"rev": rev(take)} if with_rev else {})}

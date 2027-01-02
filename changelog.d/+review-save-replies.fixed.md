@@ -1,0 +1,1 @@
+If you keep editing in Studio while Save feedback or Apply is waiting, late replies now leave your newer changes and their Undo and Redo steps in place. Studio remembers the latest successful save if replies arrive out of order. You can retry a refused Apply while an older one is waiting.

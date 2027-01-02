@@ -7,6 +7,7 @@ have. Of a take joined from clips, only the clips without such a transcript are 
 
 Invariants:
 - A kept transcript is only used for the same sound and the same settings. Test: tests/test_hearing.py::test_only_the_same_sound_and_settings_are_reused
+- Each clip's transcript follows the voice saved at ingest. Test: tests/test_storyboard_voice.py::test_swapped_microphones_follow_each_clip
 - Another level, and a start between two samples, are the same sound. Test: tests/test_hearing.py::test_the_real_ingest_gives_a_sound_that_is_recognised
 - A damaged kept file counts as none. Test: tests/test_hearing.py::test_a_damaged_kept_file_is_heard_again
 - Words the storyboard did not have are named, never slipped in. Test: tests/test_hearing.py::test_what_the_edit_hears_in_addition_is_named
@@ -24,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from .cache import read_text_shared, rush_hash
+from .decision_id import digest
 from .util import vhash
 
 if TYPE_CHECKING:
@@ -45,9 +47,15 @@ TAPS = 32  # samples on each side that say what lies between two samples
 TIMES = ("t0", "t1", "asr_t0", "asr_t1", "gap_t0", "gap_t1")
 
 
-def folder(path: Path, take: Path, memo: Path) -> Path:
+def look_key(file_hash: str, audio_track: int | None = None) -> str:
+    """Keep the original key for silent files and track zero, the only track older storyboards heard."""
+    key = digest([file_hash, audio_track]) if audio_track else file_hash
+    return f"{key[:20]}-r{RECIPE}"
+
+
+def folder(path: Path, take: Path, memo: Path, audio_track: int | None = None) -> Path:
     """Where the light read keeps what it knows of one recording."""
-    return Path(take) / "_rushes" / LOOK_DIR / f"{rush_hash(path, memo)[:20]}-r{RECIPE}"
+    return Path(take) / "_rushes" / LOOK_DIR / look_key(rush_hash(path, memo), audio_track)
 
 
 def moved(rows: list[dict], by: float, keys: tuple[str, ...] = TIMES) -> list[dict]:
@@ -146,15 +154,21 @@ def shift_of(take: Path, own: Path, at: float, end: float | None = None) -> floa
 
 def sources(ctx: Ctx) -> list[tuple[Path, float, float | None]]:
     """(recording, where it starts and ends in the take's sound), for every recording the voice is made of."""
+    return [(path, at, end) for path, at, end, _ in _recordings(ctx)]
+
+
+def _recordings(ctx: Ctx) -> list[tuple[Path, float, float | None, int | None]]:
+    """Use the track that made voice.wav, even if the project selection has since changed."""
     from .artifacts import read_artifact  # noqa: PLC0415
 
     if not ctx.w("ingest.json").is_file():
         return []
     ing = read_artifact(ctx.w("ingest.json"), "ingest")
+    tracks = {r["file"]: r["audio_track"] for r in ing.get("sources", [])}
     if ing.get("clips") and not ing.get("audio_file"):
-        return [(Path(ctx.take) / c["file"], float(c["t0"]), float(c["t1"])) for c in ing["clips"]]
+        return [(Path(ctx.take) / c["file"], float(c["t0"]), float(c["t1"]), tracks.get(c["file"])) for c in ing["clips"]]
     main = ing.get("audio_file") or ing.get("main")
-    return [(Path(main), 0.0, None)] if main else []
+    return [(Path(main), 0.0, None, tracks.get(Path(main).name))] if main else []
 
 
 def _is_row(row: Any, *texts: str) -> bool:
@@ -204,10 +218,10 @@ def _looked(ctx: Ctx) -> list[tuple[Path, float, float | None]]:
     take = Path(ctx.take)
     if not (take / "_rushes" / LOOK_DIR).is_dir():
         return []
-    rows = sources(ctx)
-    if not all(path.is_file() for path, _, _ in rows):
+    rows = _recordings(ctx)
+    if not all(path.is_file() for path, _, _, _ in rows):
         return []
-    return [(folder(path, take, take / "_rushes" / "hashes.json"), at, end) for path, at, end in rows]
+    return [(folder(path, take, take / "_rushes" / "hashes.json", track), at, end) for path, at, end, track in rows]
 
 
 def _placed(doc: dict, by: float, end: float | None) -> dict:

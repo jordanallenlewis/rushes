@@ -2,6 +2,7 @@
 
 Invariants:
 - Automatic track selection prefers the raw edit microphone over the mix. Test: tests/test_ingest_tracks.py::test_auto_prefers_the_raw_edit_mic_track_over_the_mix
+- A saved selection sets clip order and each clip's own microphone. Test: tests/test_sources.py::test_join_uses_each_recordings_microphone
 - Record an explicit picture delay without looking up a probe model. Test: tests/test_ingest_tracks.py::test_picture_delay_override_wins_and_is_recorded_without_a_probe
 - A recording in HDR or in more than 8 bits is converted once, here, to ordinary colours. Test: tests/test_sdr.py::test_a_recording_becomes_ordinary_once
 - Every joined clip is heard on its own clock, however short its sound is. Test: tests/test_hard_recordings.py::test_forty_clips_with_short_sound_do_not_drift
@@ -28,7 +29,7 @@ import numpy as np
 import soundfile as sf
 from scipy.signal import fftconvolve
 
-from .. import sdr
+from .. import sdr, sources
 from ..artifacts import write_artifact
 from ..audio import wav
 from ..cache import atomic_write
@@ -158,8 +159,14 @@ def choose_audio_track(streams: list[dict], setting: object) -> TrackChoice:
     )
 
 
+def _files(take: Path) -> tuple[list[Path], sources.Selection | None]:
+    if saved := sources.read(take):
+        return saved.files(), saved
+    return sorted(p for p in take.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXT | AUDIO_EXT), None
+
+
 def media_files(take: Path) -> list[Path]:
-    return sorted(p for p in take.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXT | AUDIO_EXT)
+    return _files(take)[0]
 
 
 def pick(files: list[Path], pattern: str, exclude: set[Path]) -> Path | None:
@@ -176,10 +183,15 @@ def _outside(files: list[Path], take: Path) -> list[Path]:
 
 
 def _inputs(ctx: Ctx) -> list[Path]:
-    files = media_files(ctx.take)
+    try:
+        files, saved = _files(ctx.take)
+    except RushesError:
+        return []  # No usable inputs. Let the stage report why the selection cannot be read.
     bad = set(_outside(files, ctx.take))
     inputs = [f for f in files if f not in bad]  # never hash a file the stage will refuse
-    videos = [f for f in inputs if f.suffix.lower() in VIDEO_EXT]
+    videos = saved.files("broll") if saved else [f for f in inputs if f.suffix.lower() in VIDEO_EXT]
+    if saved:
+        inputs.append(ctx.take / sources.FILE)
     inputs += sorted({f for f in broll_files(ctx, videos).values() if f is not None and f not in inputs})  # library clips
     # A model fetched after an earlier no-model ingest must change the stage key and trigger measurement.
     try:
@@ -403,6 +415,7 @@ def delay_record(
     model_reason: str | None = None,
     *,
     role: str = "main",
+    sound: dict | None = None,
 ) -> dict:
     """Resolve one ``rushes.<role>.video_delay_ms`` setting into its ingest record.
 
@@ -427,7 +440,9 @@ def delay_record(
     from ..sync_probe import measure, measurement_summary, suggested_delay_ms, video_delay_ms  # noqa: PLC0415
 
     try:
-        result = measure(rush, start=1.0, windows=6, window=12.0, landmarker=landmarker, allow_fallback=False, ingest=True)
+        result = measure(
+            rush, start=1.0, windows=6, window=12.0, landmarker=landmarker, allow_fallback=False, ingest=True, **(sound or {})
+        )
     except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
         return _no_delay(f"face-landmarker probe unavailable: {e}")
     summary = measurement_summary(result)
@@ -451,7 +466,7 @@ def delay_record(
     return {"video_delay_ms": delay, "source": "measured", "measurement": summary}
 
 
-def video_delays(ctx: Ctx, main: Path, cam: Path | None, main_fps: float) -> dict[str, dict]:
+def video_delays(ctx: Ctx, main: Path, cam: Path | None, main_fps: float, info: dict | None = None) -> dict[str, dict]:
     """Per-presenter-rush delay records. A separate cam is the presenter; otherwise main is probed for a talking head."""
     from ..sync_probe import LANDMARKER_MODEL  # noqa: PLC0415
 
@@ -483,7 +498,8 @@ def video_delays(ctx: Ctx, main: Path, cam: Path | None, main_fps: float) -> dic
             else:
                 stream = video_stream(open_recording(rush)) or {}
                 fps = fps_of(stream) if stream else main_fps
-            rec = delay_record(setting, rush, fps, landmarker, model_reason, role=role)
+            sound = sources.sync_audio(info or {}, role, ctx.w("voice.wav"))
+            rec = delay_record(setting, rush, fps, landmarker, model_reason, role=role, sound=sound)
         records[role] = rec
         detail = f" ({rec['reason']})" if rec.get("reason") else ""
         log(f"ingest: {role} picture delay {float(rec['video_delay_ms']):+g} ms [{rec['source']}]{detail}")
@@ -734,11 +750,11 @@ def _join_problem(dst: Path, probes: list[dict], seconds: float) -> str | None:
     return None
 
 
-def join_clips(ctx: Ctx, clips: list[Path]) -> tuple[Path, list[dict]]:
+def join_clips(ctx: Ctx, clips: list[Path], probes: list[dict] | None = None) -> tuple[Path, list[dict]]:
     """``clips`` one after the other in one file, and where each lies in it (``{file, t0, t1}``). Clips of one format
     are joined with their streams copied; when any differs (size, timing, codecs, sound format, no sound) or has to be
     made plain (`plain_filters`) they are conformed to the first clip and encoded instead (``conform_clips``)."""
-    probes = [open_recording(c) for c in clips]
+    probes = probes or [open_recording(c) for c in clips]
     first = _format_of(probes[0])
     differ = {}
     if None in first["time base"] or None in first["start time"]:
@@ -808,10 +824,16 @@ def clip_spans(clips: list[Path], lengths: list[float]) -> list[dict]:
     return spans
 
 
+def _selected_rushes(ctx: Ctx, saved: sources.Selection) -> tuple[Path, Path | None, dict[str, Path | None]]:
+    return saved.files("main")[0], saved.one("cam"), broll_files(ctx, saved.files("broll"))
+
+
 def choose_rushes(ctx: Ctx, files: list[Path]) -> tuple[Path, Path | None, dict[str, Path | None]]:
     """``(main, cam, brolls)`` of the take's media ``files``: the main rush, the camera rush (or None) and the B-roll
     inserts' files. Raises ``StageFailed`` when the take has no usable main rush. The render size (``rushes.canvas``)
     reads the same main rush, so it is chosen here only."""
+    if saved := sources.read(ctx.take):
+        return _selected_rushes(ctx, saved)
     videos = [f for f in files if f.suffix.lower() in VIDEO_EXT]
     if not videos:
         raise StageFailed(
@@ -853,15 +875,14 @@ def choose_rushes(ctx: Ctx, files: list[Path]) -> tuple[Path, Path | None, dict[
     return main, cam, brolls
 
 
-def _voice_track(
-    ctx: Ctx, info: dict, src_audio: Path, src_streams: list[dict], *, name: str | None = None, clips: list[Path] | None = None
-) -> None:
-    """``work/voice.wav``: the chosen audio stream of ``src_audio`` as mono 48 kHz, recorded in ``info``. ``name``:
-    what the person calls that file, when it is a copy. ``clips``: the recordings ``src_audio`` was joined from."""
-    name = name or src_audio.name
-    choice = choose_audio_track(src_streams, ctx.p("ingest.audio_track", "auto"))
+def _track(ctx: Ctx, name: str, src_streams: list[dict], selected: int | None) -> dict:
+    choice = choose_audio_track(src_streams, selected if selected is not None else ctx.p("ingest.audio_track", "auto"))
     track = choice.index
-    info["audio_track"] = choice.record(Path(name))
+    if selected is not None:
+        choice.reason = f"saved voice track for {name}"
+    record = choice.record(Path(name))
+    if selected is not None:
+        record.pop("override_key")
     log(f"ingest: audio track {track} of {name} ('{choice.title or 'untitled'}'): {choice.reason}")
     if len(src_streams) > 1:  # agent mind: the GUI shows the choice; ingest.audio_track overrides it
         ev = ctx.events
@@ -878,15 +899,33 @@ def _voice_track(
             f"track: audio stream {track} ('{choice.title or 'untitled'}') is the voice",
             choice.reason,
             chosen={"index": track, "title": choice.title},
-            decision_id=info["audio_track"]["decision_id"],
+            decision_id=record["decision_id"],
             candidates=cands,
             criteria=crit,
             scores=scores,
             rejected=[c for c in cands if c["index"] != track],
             confidence=1.0 if choice.mode != "auto" else (0.9 if max(scores) > 0 else 0.4),
         )
+    return record
+
+
+def _voice_track(
+    ctx: Ctx,
+    info: dict,
+    src_audio: Path,
+    src_streams: list[dict],
+    *,
+    name: str | None = None,
+    clips: list[Path] | None = None,
+    probes: dict[Path, dict] | None = None,
+) -> None:
+    """Write the voice on each original file's clock. Only automatic folder discovery uses one choice for a join."""
+    name = name or src_audio.name
+    selected = {r["file"]: r["audio_track"] for r in info.get("sources", [])}
+    if not clips or not selected:
+        info["audio_track"] = _track(ctx, name, src_streams, selected.get(name))
     if not clips:
-        _sound_of(src_audio, track, ctx.w("voice.wav"))
+        _sound_of(src_audio, info["audio_track"]["index"], ctx.w("voice.wav"))
         return
     # each clip on its own clock, for exactly as long as the joined file plays it: the sound of a clip is mostly some
     # milliseconds shorter or longer than its picture, and joined back to back those add up (#1145)
@@ -895,7 +934,11 @@ def _voice_track(
         one = ctx.w(CLIPS_DIR) / "voice.wav"
         for path, length in zip(clips, lengths, strict=True):
             heard = 0
-            if len(audio_streams(open_recording(path))) > track:
+            streams = audio_streams(probes[path] if probes else open_recording(path))
+            track = selected[path.name] if selected else info["audio_track"]["index"]
+            if selected and track is not None:
+                _track(ctx, path.name, streams, track)
+            if track is not None and len(streams) > track:
                 heard = min(length, _sound_of(path, track, one))
                 for block in sf.blocks(one, frames=heard, blocksize=1 << 20, dtype="float32"):
                     voice.write(block)
@@ -926,7 +969,7 @@ def _sound_of(path: Path, track: int, dst: Path) -> int:
 )
 def ingest(ctx: Ctx) -> None:
     """Find the take's files, probe them, extract the master audio (48 kHz mono) and sync extra files by cross-correlation."""
-    files = media_files(ctx.take)
+    files, saved = _files(ctx.take)
     bad = _outside(files, ctx.take)
     if bad:
         raise StageFailed(
@@ -935,22 +978,27 @@ def ingest(ctx: Ctx) -> None:
             fix="copy the media into the take folder instead of linking to it, or run the take yourself without the agent",
             detail="Copy the linked recordings into the project folder.",
         )
-    main, cam, brolls = choose_rushes(ctx, files)
-    inserts = {f for f in brolls.values() if f is not None}
-    clips = clip_files(ctx, [f for f in files if f.suffix.lower() in VIDEO_EXT and f not in inserts])
+    if saved:
+        main, cam, brolls = _selected_rushes(ctx, saved)
+        clips, ext_audio = saved.files("main"), saved.one("audio")
+    else:
+        main, cam, brolls = choose_rushes(ctx, files)
+        inserts = {f for f in brolls.values() if f is not None}
+        clips = clip_files(ctx, [f for f in files if f.suffix.lower() in VIDEO_EXT and f not in inserts])
+        if clips and (ctx.p("ingest.cam") or ctx.p("ingest.audio")):
+            raise StageFailed(
+                "ingest.clips cannot be used with a separate camera or audio file (ingest.cam, ingest.audio)",
+                kind="usage",
+                fix="leave ingest.cam and ingest.audio empty, or record each clip with its own sound",
+                detail="Use either several clips or a separate camera or sound recording.",
+            )
+        aud_pat = ctx.p("ingest.audio")
+        ext_audio = pick([f for f in files if f not in inserts], aud_pat, {main, cam}) if aud_pat else None
+    original = saved.probes() if saved else {}
     spans: list[dict] = []
-    if clips and (ctx.p("ingest.cam") or ctx.p("ingest.audio")):
-        raise StageFailed(
-            "ingest.clips cannot be used with a separate camera or audio file (ingest.cam, ingest.audio)",
-            kind="usage",
-            fix="leave ingest.cam and ingest.audio empty, or record each clip with its own sound",
-            detail="Use either several clips or a separate camera or sound recording.",
-        )
     if len(clips) > 1:
-        main, spans = join_clips(ctx, clips)
-    aud_pat = ctx.p("ingest.audio")
-    ext_audio = pick([f for f in files if f not in inserts], aud_pat, {main, cam}) if aud_pat else None
-    pr = open_recording(main)
+        main, spans = join_clips(ctx, clips, [original[c] for c in clips] if saved else None)
+    pr = original.get(main) or open_recording(main)
     if video_stream(pr) is None:
         raise StageFailed(
             f"{main.name} has no picture, only sound",
@@ -965,7 +1013,7 @@ def ingest(ctx: Ctx) -> None:
             fix="use a recording that moves",
             detail="The recording is a single picture.",
         )
-    probes = {"main": pr} | ({"cam": open_recording(cam)} if cam else {})
+    probes = {"main": pr} | ({"cam": original.get(cam) or open_recording(cam)} if cam else {})
     picks = {"main": main} | ({"cam": cam} if cam else {})
     originals: dict[str, str] = {}
     notes: list[str] = []
@@ -1000,10 +1048,12 @@ def ingest(ctx: Ctx) -> None:
         "offsets": {},
         "warnings": notes,
     }
+    if saved:
+        info["sources"] = saved.rows
     if originals:
         info["originals"] = originals
     for c in clips if len(clips) > 1 else []:
-        clip_pr = open_recording(c)
+        clip_pr = original.get(c) or open_recording(c)
         if why := told(video_stream(clip_pr) or {}, clip_pr, *real_duration(clip_pr, c)):
             notes.append(tell(ctx, c.name, why))
     if "main" in originals:  # who looks for the recording behind the edit finds it as it finds the clips of a joined one
@@ -1051,14 +1101,20 @@ def ingest(ctx: Ctx) -> None:
         log("ingest: WARNING: " + msg)
     streams = aud
     if ext_audio:
-        external = open_recording(ext_audio)
+        external = original.get(ext_audio) or open_recording(ext_audio)
         streams = audio_streams(external)
         if not streams:
             raise StageFailed(f"{ext_audio.name} has no audio stream", detail="Choose a file with an audio track.")
         check_sound_length(real_duration(external, ext_audio)[0], picture_end(pr, main) or seconds, ext_audio)
     if streams:
         _voice_track(
-            ctx, info, ext_audio or own, streams, name=None if ext_audio else name, clips=clips if len(clips) > 1 else None
+            ctx,
+            info,
+            ext_audio or own,
+            streams,
+            name=None if ext_audio else name,
+            clips=clips if len(clips) > 1 else None,
+            probes=original,
         )
     else:  # no sound track at all: silence as long as the picture, so the take is edited like a silent one
         message = f"{name} has no sound track: it is edited as a silent video."
@@ -1086,6 +1142,7 @@ def ingest(ctx: Ctx) -> None:
                 log(f"ingest: {role} has no audio; offset 0 assumed")
                 continue
             tmp = ctx.w(f"{role}_audio.wav")
+            track = sources.sync_audio(info, role, ctx.w("voice.wav")).get("audio_track", 0)
             run(
                 [
                     "ffmpeg",
@@ -1095,7 +1152,7 @@ def ingest(ctx: Ctx) -> None:
                     "-i",
                     f,
                     "-map",
-                    "0:a:0",
+                    f"0:a:{track}",
                     "-af",
                     ON_FILE_CLOCK,
                     "-ac",
@@ -1119,7 +1176,7 @@ def ingest(ctx: Ctx) -> None:
             log(f"ingest: {role} offset {off:+.3f}s (confidence {conf:.1f})" + ("  WARNING: weak peak" if conf < 1.5 else ""))
     else:
         info["offsets"] = {k: 0.0 for k, f in extras.items() if f}
-    info["video_delays"] = video_delays(ctx, main, cam, float(info["fps"]))
+    info["video_delays"] = video_delays(ctx, main, cam, float(info["fps"]), info)
     for message in hold_short_pictures(info, {role: (p, Path(str(info[role]))) for role, p in probes.items()}):
         ctx.events.notice("warning", message)
     write_artifact(ctx.w("ingest.json"), "ingest", info)

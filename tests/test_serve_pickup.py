@@ -204,6 +204,94 @@ def test_a_long_step_the_change_does_not_touch_is_finished_first(root):
     assert box.edits()["graphics"]
 
 
+@pytest.mark.parametrize("legacy", [True, False])
+def test_apply_keeps_the_submitted_choices_when_another_save_arrives(root, legacy):
+    box = Box(root, [["matte"], []])
+    box.start()
+    url = "/api/takes/take1/feedback"
+    first = {"schema": "rushes.feedback/1", "profile": {"captions.position": 0.7}}
+    later = {**first, "profile": {"captions.position": 0.8}}
+    rev = box.c.post(url, json=first).json()["data"]["rev"]
+    body = {"during": True} if legacy else {"during": True, "feedback": first, "rev": rev}
+    response = box.c.post(url + "/apply", json=body)
+    assert response.status_code == 202, response.text
+    assert response.json()["data"]["profile_changes"] == first["profile"]
+    assert box.c.post(url, params={"rev": rev}, json=later).status_code == 200
+    box.finish("matte")
+    box.until(lambda: box.waiting()[0]["state"] != "waiting")
+    assert box.edits()["profile"] == first["profile"]
+    assert box.waiting()[0]["result"]["profile_changes"] == first["profile"]
+    assert box.c.get(url).json()["data"]["profile"] == later["profile"]
+    log = json.loads((box.take / "_rushes/talking-head/feedback_log.json").read_text())
+    assert [(r["value"], r["by"]) for r in log["settings"]] == [(0.7, "person")]
+
+
+@pytest.mark.parametrize("during", [False, True])
+def test_apply_refuses_an_old_revision_or_different_choices_without_writing(root, during):
+    box = Box(root, [["matte"]])
+    if during:
+        box.start()
+    url = "/api/takes/take1/feedback"
+    mine = {"schema": "rushes.feedback/1", "profile": {"captions.position": 0.7}}
+    theirs = {**mine, "profile": {"captions.burn": True}}
+    old = box.c.post(url, json=mine).json()["data"]["rev"]
+    new = box.c.post(url, json=theirs).json()["data"]["rev"]
+    wrong_type = {**theirs, "profile": {"captions.burn": 1}}
+    for rev, doc in [(old, mine), (new, mine), (old, theirs), (new, wrong_type)]:
+        response = box.c.post(url + "/apply", json={"feedback": doc, "rev": rev, "during": during})
+        assert response.status_code == 409, response.text
+        assert response.json()["data"]["code"] == "changed" and response.json()["error"]["fix"]
+        assert not box.waiting() and not box.edits()
+        assert not (box.take / "_rushes/talking-head/feedback_log.json").exists()
+        assert box.c.get(url).json()["data"] == {**theirs, "rev": new}
+    if during:
+        box.finish("matte")
+
+
+def test_apply_uses_the_saved_decision_once_with_its_original_author(root):
+    from rushes import feedback, origin, profiles
+
+    box = Box(root, [])
+    url = "/api/takes/take1/feedback"
+    g = box.graphic()
+    doc = {"schema": "rushes.feedback/1", "decisions": [{"id": g["id"], "rev": g["rev"], "action": "reject"}]}
+    run = box.take / "_rushes/talking-head"
+    with origin.acting(origin.MODEL):
+        feedback.save(box.take, run, doc, profiles.load("talking-head"))
+    rev = box.c.get(url).json()["data"]["rev"]
+    body = {"feedback": doc, "rev": rev, "during": True}
+    for bad in ({"rev": None}, {"rev": rev, "feedback": []}, {"rev": rev}):
+        assert box.c.post(url + "/apply", json=bad).status_code == 400
+        assert not box.edits()
+    first = box.c.post(url + "/apply", json=body)
+    assert first.status_code == 200, first.text
+    assert first.json()["data"]["applied"][0]["by"] == origin.MODEL
+    assert box.edits()["graphics"]
+    again = box.c.post(url + "/apply", json=body).json()["data"]
+    assert not again["edits_changed"] and again["already"][0]["id"] == g["id"]
+    assert len(json.loads((run / "feedback_log.json").read_text())["applied"]) == 1
+
+
+def test_save_replies_with_its_own_revision_even_if_another_write_follows(root, monkeypatch):
+    from rushes import feedback
+
+    box = Box(root, [])
+    save = feedback.save
+    first = {"profile": {"captions.position": 0.7}}
+    later = {"profile": {"captions.position": 0.8}}
+
+    def followed_by_another(take, run, doc, profile, *args, **kwargs):
+        reply = save(take, run, doc, profile, *args, **kwargs)
+        revisions.append(feedback.rev(take))
+        save(take, run, later, profile)
+        return reply
+
+    revisions = []
+    monkeypatch.setattr(feedback, "save", followed_by_another)
+    response = box.c.post("/api/takes/take1/feedback", json=first)
+    assert response.json()["data"]["rev"] == revisions[0] != feedback.rev(box.take)
+
+
 def test_a_cancelled_run_stays_cancelled_and_the_change_is_kept(root):
     box = Box(root, [["matte"], []])
     run = box.start()
