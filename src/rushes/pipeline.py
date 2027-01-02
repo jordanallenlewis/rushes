@@ -985,6 +985,34 @@ def _planned_worker_busy(ctx: Ctx, st: Stage) -> bool:
     return device is not None and lease.busy(device, owner=run.owner if run else None)
 
 
+def _platform_layout(ctx: Ctx, st: Stage) -> dict:
+    """Only the platform margins this stage uses. The profile's ``platforms`` value holds names."""
+    # Package uses no margins. The chapter strip is hidden on vertical masters.
+    if st.name in ("package", "chapterstrip"):
+        return {}
+    if st.name != "shorts" and int(ctx.p("render.height", 0)) <= int(ctx.p("render.width", 0)):
+        return {}
+    if not stage_enabled(ctx, st) and (st.name == "shorts" or not overlays.asked(ctx, st.name)):
+        return {}
+
+    specs = ctx.profile.platforms.values()
+    layout: dict[str, Any] = {}
+    if st.name in ("captions", "shorts"):  # caption_cfg clamps the baseline and its alternatives
+        layout["caption_bottom"] = [p["safe_bottom_px"] for p in specs if p.get("safe_bottom_px")]
+    elif "captions.position" in st.reads:  # other layers only keep clear of the reserved band
+        band = importlib.import_module(".caption_band", __package__).reserved(ctx, st.name)
+        if band is not None:
+            layout["caption_baseline"] = band.baseline
+    if st.name == "captions":
+        layout["caption_top"] = [p["safe_top_px"] for p in specs if p.get("safe_top_px")]
+    if st.name in ("graphics", "qa", "shorts"):
+        # Use the same fallback as the Shorts renderer when no vertical platform is listed.
+        targets = importlib.import_module(".stages.shorts", __package__).vertical_platforms(ctx) if st.name == "shorts" else specs
+        fields = ("safe_top_px", "safe_right_px", "safe_bottom_px")
+        layout["overlays"] = [{k: p[k] for k in fields if k in p} for p in targets if p.get("aspect") == "9:16"]
+    return layout
+
+
 def cache_key(
     ctx: Ctx, st: Stage, engine_fp: str | None = None, *, frames_on: str | None = None, asked: bool = False, drawn: bool = False
 ) -> str:
@@ -993,6 +1021,8 @@ def cache_key(
     values = ctx.profile.subset(st.reads)
     if st.key_values:
         values = st.key_values(ctx, values)
+    if "platforms" in st.reads and (layout := _platform_layout(ctx, st)):
+        values["platform_layout"] = layout
     jobs = {
         "analyze": ("face", "landmarks"),
         "matte": ("matte",),

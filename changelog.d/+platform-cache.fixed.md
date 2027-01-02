@@ -1,0 +1,1 @@
+When a selected platform changes the duration limit for your video, Rushes rechecks the master without rendering it again. Changes to safe margins update the affected vertical captions, overlays and Shorts.

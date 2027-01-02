@@ -66,6 +66,7 @@ qa.json also lists every engine and external program each stage used (backend, v
 with its licence terms (``engines``, ``plugins``). Writes out/qa.json and a contact sheet.
 
 Invariants:
+- Recheck a master when its platform's duration limit changes. Test: tests/test_platform_cache.py::test_a_tighter_duration_limit_rechecks_the_same_master
 - Check disfluencies only where the cut knows how to remove them. Test: tests/test_keep_speech.py::test_keep_speech
 - Judge the delivered sound against the target used for the mix. Test: tests/test_audio_chain.py::test_limiter_fallback
 - Compare voice tone and timing over the same kept words on both tracks. Test: tests/test_audio_harshness.py::test_voice_checks_follow_the_words_through_a_cut_and_intro
@@ -2468,13 +2469,21 @@ def pauses_gate(r: QARun) -> None:
     r.gates["pauses"] = not over
 
 
+def _duration_limits(ctx: Ctx) -> dict:
+    """The platform limits that apply to this master, shared by the gate and its cache key."""
+    vertical = int(ctx.p("render.height", 0)) > int(ctx.p("render.width", 0))
+    return {
+        name: plat["max_duration_s"]
+        for name, plat in ctx.profile.platforms.items()
+        if (plat.get("aspect") == "9:16") == vertical and plat.get("max_duration_s")
+    }
+
+
 def edit_gates(r: QARun) -> None:
     ctx, ow = r.ctx, r.words_out
-    W, H = r.size
     pauses_gate(r)
-    for name, plat in ctx.profile.platforms.items():
-        if (plat.get("aspect") == "9:16") == (H > W) and plat.get("max_duration_s"):
-            r.gates[f"platform_{name}"] = r.duration <= float(plat["max_duration_s"])
+    for name, limit in _duration_limits(ctx).items():
+        r.gates[f"platform_{name}"] = r.duration <= float(limit)
     r.gates["edl_valid"] = not r.edl.get("reject")
     scene_cut_in_piece_gate(r)
     cold_open_gate(r)
@@ -5649,11 +5658,13 @@ def cleanup_after_pass(ctx: Ctx) -> None:
 
 
 def _qa_key_values(ctx: Ctx, values: dict) -> dict:
-    """Recheck the master when tool readiness changes or a recogniser becomes available."""
+    """Recheck the master when platform limits, tool readiness or the available recogniser change."""
     from .. import toolreport  # noqa: PLC0415
 
     ready = ctx._shared.get("tool_ready")
     values = {**values, "tool_ready": toolreport.settled(ctx.outdir, ready) if ready else ready}
+    if limits := _duration_limits(ctx):
+        values["platform_limits"] = limits
     if soundrun.on_beat_music(ctx) is None:
         values = {k: v for k, v in values.items() if k not in ("audio.music", "sound.library", "sound.music")}
     everything = bool(ctx.p("qa.retranscribe"))
