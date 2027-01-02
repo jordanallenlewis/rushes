@@ -1183,10 +1183,8 @@ def hold_gaps(act: np.ndarray, max_gap: int) -> np.ndarray:
 
 
 def _load(path: Path, sr: int) -> np.ndarray:
-    if Path(path).suffix.lower() == ".wav":
-        y, r = wav.read(path, always_2d=True)
-    else:
-        y, r = sf.read(str(path), dtype="float32", always_2d=True)
+    # music and effects come from anywhere: recorders and old programs write a wrong size in the header, and they play
+    y, r = sf.read(str(path), dtype="float32", always_2d=True)
     if r != sr:
         y = signal.resample_poly(y, sr, r, axis=0).astype(np.float32)
     return y

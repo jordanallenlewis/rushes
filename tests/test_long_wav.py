@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from rushes.audio import wav
+from rushes.audio import chain, wav
 from rushes.contract import RushesError
 from rushes.render.compose import trim_audio
 from rushes.stages import audio, ingest
@@ -150,3 +150,14 @@ def test_old_oversized_wav_is_rejected_before_padding(tmp_path):
         f.write([[0.25, -0.5]])
     with pytest.raises(RushesError, match="mix.wav"):
         wav.read(path, start=547_199_999, stop=547_200_000)
+
+
+@pytest.mark.parametrize("size", [0, 0xFFFFFFFF, None])
+def test_music_with_a_wrong_size_in_its_header_still_plays(tmp_path, size):
+    """Recorders that stopped early and old programs write such files. Only Rushes' own work files must be exact."""
+    path = tmp_path / "music.wav"
+    sf.write(path, np.full((4800, 2), 0.25), SR, subtype="PCM_16")
+    data = bytearray(path.read_bytes())
+    data[4:8] = (len(data) if size is None else size).to_bytes(4, "little")
+    path.write_bytes(data)
+    assert chain._load_stereo(path, SR).shape == (4800, 2)
