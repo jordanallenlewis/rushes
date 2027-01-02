@@ -96,6 +96,15 @@ def _single_fact(words: list[str]) -> int:
     return 2 if bits & 2 else bits & 5
 
 
+# "In 2018 we won the cup. In 2019 we won the cup." are two events: an opening like this says which one is meant.
+_FRAMES = set("in on at by from during for after before since under over around".split())
+
+
+def _framed(a: list[str], b: list[str]) -> bool:
+    """The changed fact opens the sentence, so it names a case of its own and corrects nothing."""
+    return a[0] in _FRAMES or a[:2] != b[:2]
+
+
 _PARALLEL = 32
 _CORRECTION = 64
 
@@ -184,12 +193,12 @@ def protect(
     else:
         results = conflicts(pairs, minimum)
     protected = []
-    for (sid, other, adjacent), bits in zip(records, results, strict=True):
+    for (sid, other, adjacent), (a, b), bits in zip(records, pairs, results, strict=True):
         if not bits:
             continue
         reasons = [name for i, name in enumerate((*GROUPS, "parallel")) if bits & (1 << i)]
         record = {"sids": [sid], "against": [other], "reasons": reasons}
-        if adjacent and bits & _CORRECTION:
+        if adjacent and bits & _CORRECTION and ("retake" in flags[sid] or not _framed(a, b)):
             if "retake" not in flags[sid]:
                 flags[sid].append("retake")
             if corrections is not None:
