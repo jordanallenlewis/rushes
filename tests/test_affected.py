@@ -428,6 +428,8 @@ def watch(tmp_path, monkeypatch):
         ("subprocess.Popen", ("git", ["git", "status"], "/tmp", None), None),
         ("subprocess.Popen", ("ffmpeg", ["ffmpeg", "-i", "{root}/docs/a.mp4"], "{root}", None), "docs/a.mp4"),
         ("subprocess.Popen", ("ffmpeg", ["ffmpeg", "-i", "/tmp/a.mp4"], "{root}", None), None),
+        ("subprocess.Popen", ("tesseract", ["tesseract", "/tmp/a.png", "stdout"], "{root}", None), None),
+        ("subprocess.Popen", ("tesseract", ["tesseract", "{root}/docs/a.png", "stdout"], "{root}", None), "docs/a.png"),
         ("subprocess.Popen", ("python", ["python", "-m", "rushes", "run"], "{root}", None), None),
         ("subprocess.Popen", ("python", ["python", "-m", "rushes.devices", "sample"], "{root}", None), None),
         ("subprocess.Popen", ("python", ["python", "-P", "-m", "rushes", "run"], "{root}", None), None),
