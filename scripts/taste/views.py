@@ -311,6 +311,8 @@ def side(what: str, made: dict, take: Path, kept: Path) -> Side:
             with Image.open(folder / name) as im:
                 picture = im.convert("RGB")
             picture.thumbnail((LARGEST, LARGEST))
+            if not all(picture.size):  # Pillow 13.1 makes a strip one pixel wide no pixel wide
+                raise ValueError("no picture left")
             _fit(picture, (FEED_W, round(FEED_W * 9 / 16)))
             pictures.append(picture)
         except Exception as e:  # noqa: BLE001 - too large, broken, a strip one pixel wide: nobody can judge that
