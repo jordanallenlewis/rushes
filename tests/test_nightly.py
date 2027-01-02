@@ -125,4 +125,4 @@ def test_a_cancelled_job_is_reported_and_a_cancelled_run_is_not():
     """A job past its limit ends as `cancelled`; cancelled() is about the whole run."""
     job = JOBS["report-failure"]
     assert job["if"] == "${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}"
-    assert set(job["needs"]) == {"check", "test", "build", "image", "release"}
+    assert set(job["needs"]) == {"check", "test", "build", "image", "release", "desktop"}

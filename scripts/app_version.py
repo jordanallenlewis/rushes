@@ -10,6 +10,10 @@ SemVer way: 0.4.0rc1 is 0.4.0-rc.1 there. The Windows installer needs three plai
 
 A small release between two others has a fourth number: 0.4.7.1. Cargo and npm have no room for one, so there it is
 0.4.8-0.1: after 0.4.7, before 0.4.8 and everything that leads up to it. People only ever read 0.4.7.1.
+
+A nightly (scripts/nightly.py) comes before the version it leads to and after the one before that, in both spellings:
+0.5.0.dev20270102 is 0.5.0-0.dev.20270102, and 0.5.0rc2.dev20270102 is 0.5.0-rc.1.dev.20270102. Only the nightly's own
+build has such a number.
 """
 
 from __future__ import annotations
@@ -17,10 +21,12 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 _PYTHON = re.compile(r"(\d+\.\d+\.\d+)(?:(a|b|rc|\.)(\d+))?")
+_NIGHTLY = re.compile(r"(\d+\.\d+\.\d+)(?:(a|b|rc)([1-9]\d*))?\.dev(\d{8})")
 _SEMVER = {"a": "alpha", "b": "beta", "rc": "rc"}
 
 
@@ -37,6 +43,9 @@ def shown(version: str) -> str:
 
 
 def semver(version: str) -> str:
+    if night := _NIGHTLY.fullmatch(version):
+        base, kind, n, day = night.groups()
+        return f"{base}-{_SEMVER[kind]}.{int(n) - 1}.dev.{day}" if kind else f"{base}-0.dev.{day}"
     m = _PYTHON.fullmatch(version)
     if not m:
         raise ValueError(f"{version!r} is not X.Y.Z, X.Y.Z.N, X.Y.ZaN, X.Y.ZbN or X.Y.ZrcN")
@@ -48,6 +57,12 @@ def semver(version: str) -> str:
 
 def python_version(sem: str) -> str:
     base, _, pre = sem.partition("-")
+    pre, _, day = pre.partition(".dev.")
+    if day and pre == "0":
+        return f"{base}.dev{day}"
+    if day:
+        word, _, n = pre.partition(".")
+        return f"{python_version(f'{base}-{word}.{int(n) + 1}')}.dev{day}"
     if not pre:
         return base
     word, _, n = pre.partition(".")
@@ -66,6 +81,15 @@ _MSI = {"a": 100, "b": 300, "rc": 600}
 
 
 def msi_version(version: str) -> str:
+    """A nightly has no room for its date: 1 to 99 below the first alpha, which starts again after 99 days, or the number of
+    the pre-release before it. The app tells the installer that any order is fine (update.rs)."""
+    if night := _NIGHTLY.fullmatch(version):
+        base, kind, n, day = night.groups()
+        if kind and int(n) > 1:
+            return msi_version(f"{base}{kind}{int(n) - 1}")
+        major, minor, patch = msi_version(base).split(".")
+        days = date(int(day[:4]), int(day[4:6]), int(day[6:])).toordinal()
+        return f"{major}.{minor}.{int(patch) - 999 + (_MSI[kind] if kind else days % 99 + 1)}"
     m = _PYTHON.fullmatch(version)
     if not m:
         raise ValueError(f"{version!r} is not X.Y.Z, X.Y.Z.N, X.Y.ZaN, X.Y.ZbN or X.Y.ZrcN")

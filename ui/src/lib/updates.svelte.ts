@@ -17,7 +17,7 @@ import { readJsonPref, readPref, writeJsonPref, writePref } from './prefs';
 import { ago } from './runs';
 import { shell } from './shell.svelte';
 import { tools } from './tools.svelte';
-import { failure, notesOf, offered, pageScript, plainVersion, standing, versionLine, workWords, type Catalogue, type ShellAsk, type Told, type UpdatePreference, type VersionState } from './updateModel';
+import { failure, LEAVE, leaves, notesOf, offered, pageScript, plainVersion, standing, versionLine, workWords, type Catalogue, type ShellAsk, type Told, type UpdatePreference, type VersionState } from './updateModel';
 import { whileVisible } from './whileVisible';
 
 const SEEN = 'rushes.version.seen';
@@ -255,6 +255,12 @@ export class Updates {
     }
     await this.setEngineAuto(on);
   }
+  /** The app looks at once: for the newest nightly, or for the release to go back to. */
+  setNightly(on: boolean): void {
+    if (!this.told) return;
+    this.told = { ...this.told, nightly: on };
+    this.ask(on ? 'nightly-on' : 'nightly-off');
+  }
   private async setEngineAuto(on: boolean): Promise<void> {
     try { this.here = await app.client.autoUpdates(on); } catch (e) { return app.error(e, 'Could not change that'); }
     if (on) this.opened();
@@ -349,7 +355,8 @@ export class Updates {
     const next = t.next ? plainVersion(t.next) : '';
     const base = { key: 'update', topic: 'updates' as const, quiet };
     const link = next ? { label: "What's new", href: notesOf(next) } : undefined;
-    const main = { label: busy ? `Update when ${words.when}` : 'Update and restart', run: () => this.install() };
+    const back = leaves(t);
+    const main = { label: busy ? `Update when ${words.when}` : back ? 'Go back and restart' : 'Update and restart', run: () => this.install() };
     const later = { label: 'Later', run: () => this.later() };
     if (t.phase !== 'soon') notices.withdraw('update-soon');
     switch (t.phase) {
@@ -361,7 +368,7 @@ export class Updates {
         return void notices.post({ ...base, weight: 'card', title: `Rushes ${next} is ready`, text: t.summary ?? (busy ? after : 'Restarting takes a moment.'), link, main, later });
       case 'available':
         if (t.later || (!t.asked && !t.automatic)) return notices.withdraw('update');
-        return void notices.post({ ...base, weight: 'card', title: `Rushes ${next} is available`, text: t.summary ?? 'It downloads, then Rushes restarts.', link, main, later });
+        return void notices.post({ ...base, weight: 'card', title: back ? `Go back to Rushes ${next}` : `Rushes ${next} is available`, text: back ? LEAVE : t.summary ?? 'It downloads, then Rushes restarts.', link, main, later });
       case 'downloading':
         if (!t.asked) return;
         return void notices.post({ ...base, weight: 'progress', title: `Downloading Rushes ${next}`, text: busy ? after : 'Then Rushes restarts.', progress: { done: t.done, total: t.total, text: ofBytes(t.done, t.total) } });

@@ -5,7 +5,7 @@
 //! one path through, however often it is interrupted.
 
 use rushes_desktop_core::background::Phase;
-use rushes_desktop_core::compat::{python_version, Old};
+use rushes_desktop_core::compat::{is_nightly, python_version, Old};
 use rushes_desktop_core::drawn::{self, Drawing, Step};
 use rushes_desktop_core::engine::{
     version_of, Engine, Invocation, Launcher, Ready, StartError, START_TIMEOUT,
@@ -309,13 +309,24 @@ pub(crate) fn start(app: &AppHandle, shared: &Shared) {
     let state = lock(&shared.state).clone();
     if let Some(before) = state.rollback(&shared.version) {
         shared.failed.store(true, Ordering::SeqCst);
+        let (text, button) = if is_nightly(before) {
+            (
+                "This nightly does not work on this computer. You can go back to the newest release; your projects stay as they are.".into(),
+                "Go back to the release".into(),
+            )
+        } else {
+            (
+                format!("Version {before} worked on this computer. You can go back to it; your projects stay as they are."),
+                format!("Go back to {before}"),
+            )
+        };
         return show(
             shared,
             Screen::new(
                 format!("Rushes {} did not open the studio", shared.version),
-                format!("Version {before} worked on this computer. You can go back to it; your projects stay as they are."),
+                text,
             )
-            .button("rollback", format!("Go back to {before}"))
+            .button("rollback", button)
             .button("retry-version", "Try again")
             .button("logs", "Show the logs"),
         );

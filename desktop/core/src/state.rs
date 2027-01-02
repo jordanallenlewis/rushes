@@ -82,6 +82,8 @@ pub struct State {
     pub welcomed: bool,
     /// Look for updates without being asked.
     pub auto_update: bool,
+    /// Offer nightlies too (Settings, Updates).
+    pub nightly: bool,
     /// The user cancelled FFmpeg or chose "Continue without it" in an earlier version.
     pub without_ffmpeg: bool,
     /// The folder whose subfolders are projects.
@@ -117,6 +119,7 @@ impl Default for State {
             install_id: random(),
             welcomed: false,
             auto_update: true,
+            nightly: false,
             without_ffmpeg: false,
             root: None,
             engine: None,

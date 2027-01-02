@@ -11,10 +11,12 @@
 //! same window shows the question and progress on the start page.
 
 use rushes_desktop_core::background::Work;
+use rushes_desktop_core::compat::is_nightly;
 use rushes_desktop_core::state::State;
 use rushes_desktop_core::updates::{
     self, Ask, Asked, Availability, Later, LookupError, Phase, Reopen, Still, Told,
 };
+use std::cmp;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread;
@@ -67,6 +69,7 @@ impl Updates {
                 why: cannot.map(str::to_string),
                 checked: state.checked,
                 auto: state.auto_update,
+                nightly: state.nightly,
                 ..Told::default()
             }),
             found: Mutex::new(None),
@@ -100,6 +103,7 @@ fn tell(app: &AppHandle, change: impl FnOnce(&mut Told)) {
         let shared = app.state::<Shared>();
         let state = lock(&shared.state);
         told.auto = state.auto_update;
+        told.nightly = state.nightly;
         told.checked = state.checked;
         told.later = match (&told.next, &state.later) {
             (Some(next), Some(later)) => later.rests(next, now()),
@@ -168,6 +172,16 @@ pub fn asked(app: &AppHandle, url: &Url) {
                 set_automatic(&app, on);
                 crate::menu::show_auto_update(&app);
             }
+            Ask::Nightly(on) => {
+                app.state::<Shared>().change(|s| {
+                    s.nightly = on;
+                    s.later = None;
+                });
+                tell(&app, |_| {});
+                let _one = lock(&updates.working);
+                *lock(&updates.found) = None; // it may be from the other list
+                look(&app, Asked::User, false);
+            }
         }
     });
 }
@@ -216,13 +230,15 @@ fn look(app: &AppHandle, asked: Asked, installing: bool) -> Still {
     }
     let mut availability = Availability::Hidden;
     let mut later_here = None; // out, but not yet this computer's turn
-    let latest = find(app, None).map(|found| {
+    let latest = find(app, Want::Newest).map(|found| {
         found.filter(|u| {
             let had_offer = lock(&updates.found).is_some();
             let shared = app.state::<Shared>();
             let state = lock(&shared.state);
+            // nobody is moved to an older version without asking
+            let leaves = updates::leaves(state.nightly, &shared.version);
             availability = updates::availability(
-                asked,
+                if leaves { Asked::User } else { asked },
                 had_offer,
                 &u.raw_json,
                 &u.version,
@@ -535,26 +551,70 @@ pub(crate) fn cannot(app: &AppHandle) -> Option<&'static str> {
     None
 }
 
-/// The update to offer. `to` is the version to go back to, else the newest.
-fn find(app: &AppHandle, to: Option<&str>) -> Result<Option<Update>, (LookupError, String)> {
+enum Want<'a> {
+    /// What the switch says: nightlies and releases, or releases only.
+    Newest,
+    /// The newest release, also when it is older than what runs.
+    Release,
+    /// This version, to go back to it.
+    Exactly(&'a str),
+}
+
+/// The update to offer.
+fn find(app: &AppHandle, want: Want) -> Result<Option<Update>, (LookupError, String)> {
+    let shared = app.state::<Shared>();
+    let nightly = lock(&shared.state).nightly;
+    if nightly && matches!(want, Want::Newest) {
+        let found = ask(app, Some(updates::NIGHTLY), |order, _| order.is_gt())?;
+        if found.is_some() {
+            return Ok(found);
+        }
+        // none tonight: the release that the last one led to can be out
+    }
+    match want {
+        Want::Newest if !updates::leaves(nightly, &shared.version) => {
+            ask(app, None, |order, _| order.is_gt())
+        }
+        Want::Newest | Want::Release => ask(app, None, |order, _| order.is_ne()),
+        Want::Exactly(version) => {
+            let Some(manifest) = updates::manifest_of(version) else {
+                return Ok(None);
+            };
+            let wanted = version.to_string();
+            ask(app, Some(&manifest), move |_, there| there == wanted)
+        }
+    }
+}
+
+/// Ask one list, `None` for the releases', whether it has a version to take: how that compares to what runs, and its number. Each file must have the signature of that list.
+fn ask(
+    app: &AppHandle,
+    list: Option<&str>,
+    take: impl Fn(cmp::Ordering, &str) -> bool + Send + Sync + 'static,
+) -> Result<Option<Update>, (LookupError, String)> {
     let invalid = |why| (LookupError::Invalid, why);
     let mut builder = app
         .updater_builder()
         .timeout(Duration::from_secs(15))
         .header("Cache-Control", "no-cache")
-        .map_err(|e| invalid(e.to_string()))?;
-    if let Some(version) = to {
-        let manifest =
-            Url::parse(&updates::manifest_of(version)).map_err(|e| invalid(e.to_string()))?;
-        let wanted = version.to_string();
+        .map_err(|e| invalid(e.to_string()))?
+        // Windows only: the MSI replaces a newer version just when told to, and `take` has decided that already
+        .installer_arg("RUSHES_GO_BACK=1")
+        .version_comparator(move |now, there| {
+            take(there.version.cmp(&now), &there.version.to_string())
+        });
+    let nightly = list == Some(updates::NIGHTLY);
+    if let Some(list) = list {
+        let list = Url::parse(list).map_err(|e| invalid(e.to_string()))?;
         builder = builder
-            .endpoints(vec![manifest])
-            .map_err(|e| invalid(e.to_string()))?
-            .installer_arg("RUSHES_GO_BACK=1") // Windows only: the MSI replaces a newer version just when told to
-            .version_comparator(move |_, release| release.version.to_string() == wanted);
+            .endpoints(vec![list])
+            .map_err(|e| invalid(e.to_string()))?;
+    }
+    if nightly {
+        builder = builder.pubkey(updates::NIGHTLY_KEY.trim());
     }
     let updater = builder.build().map_err(|e| invalid(e.to_string()))?;
-    use tauri_plugin_updater::Error::{Reqwest, TargetNotFound, TargetsNotFound};
+    use tauri_plugin_updater::Error::{ReleaseNotFound, Reqwest, TargetNotFound, TargetsNotFound};
     let found = match tauri::async_runtime::block_on(updater.check()) {
         // The short timeout is only for the manifest. An installer can be much larger.
         Ok(found) => found.map(|mut update| {
@@ -562,7 +622,8 @@ fn find(app: &AppHandle, to: Option<&str>) -> Result<Option<Update>, (LookupErro
             update
         }),
         // The newest version has no file for this system yet (the Mac app can come later).
-        Err(TargetNotFound(_) | TargetsNotFound(_)) if to.is_none() => None,
+        Err(TargetNotFound(_) | TargetsNotFound(_)) if list.is_none() || nightly => None,
+        Err(ReleaseNotFound) if nightly => None,
         // Restrict offline use to a failure establishing the request. A rejected
         // certificate, HTTP error or invalid response must still block installation.
         Err(Reqwest(e)) if e.is_request() && (e.is_dns() || e.is_timeout()) => {
@@ -634,7 +695,9 @@ pub fn downloads(app: &AppHandle) {
     let updates = app.state::<Updates>();
     let told = lock(&updates.told).clone();
     let at = match told.next {
-        Some(version) if told.rollback => format!("{}/tag/v{version}", updates::RELEASES),
+        Some(version) if told.rollback || is_nightly(&version) => {
+            format!("{}/tag/{}", updates::RELEASES, updates::tag_of(&version))
+        }
         _ => format!("{}/latest", updates::RELEASES),
     };
     let _ = app.opener().open_url(at, None::<&str>);
@@ -671,22 +734,21 @@ pub fn go_back(app: &AppHandle) {
         });
         let result = match cannot(&app) {
             Some(why) => Err(why.to_string()),
-            None => find(&app, Some(&before))
-                .map_err(|(_, why)| why)
-                .and_then(|found| {
-                    found.ok_or_else(|| {
-                        format!("Version {before} is no longer on the download page.")
-                    })
-                })
-                .and_then(|update| {
-                    if let Some(why) =
-                        updates::cannot_go_back(&before, update.download_url.as_str())
-                    {
-                        return Err(why);
-                    }
-                    download(&app, &update).map(|file| (file, update))
-                }),
-        };
+            // last night's files are gone: from there the way back is the newest release
+            None if is_nightly(&before) => find(&app, Want::Release).map_err(|(_, why)| why),
+            None => find(&app, Want::Exactly(&before)).map_err(|(_, why)| why),
+        }
+        .and_then(|found| {
+            found.ok_or_else(|| format!("Version {before} is no longer on the download page."))
+        })
+        .and_then(|update| {
+            if let Some(why) = updates::cannot_go_back(&before, update.download_url.as_str()) {
+                return Err(why);
+            }
+            let version = update.version.clone();
+            tell(&app, |t| t.next = Some(version));
+            download(&app, &update).map(|file| (file, update))
+        });
         let why = match result {
             Ok((file, update)) => {
                 tell(&app, |t| t.phase = Phase::Installing);

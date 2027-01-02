@@ -6,6 +6,24 @@ Windows (Python 3.11 and 3.13; the Linux results gate publishing, macOS and Wind
 
 A nightly is **unstable**: it is whatever `main` was last night. Use a release for real work.
 
+## In the desktop app
+
+Open **Settings, Updates** and switch on **Get nightly versions**. The app looks at once and offers the newest nightly like
+any other update: **Update and restart** installs it. While the switch is on, each new nightly is offered too, and a
+release as soon as it is newer than the nightly you run.
+
+**To go back,** switch it off and choose **Go back and restart**. That installs the newest release, which can be older than
+the nightly. Your projects and settings stay, but a release may not know something that a nightly saved in a project.
+
+- The switch is off unless you turn it on. Until then the app never asks for nightlies.
+- The apps of a night appear about an hour after its wheel, when Windows, macOS and Linux have all been built, installed
+  and started. If one of them fails, the last good nightly stays.
+- If a nightly does not open the studio twice in a row, the next start offers the version that worked before, or the newest
+  release if that was a nightly too.
+- The `.deb` cannot update itself, so it has no switch. Nor does an app that is older than the switch.
+- The installers are on the [`nightly`](https://github.com/jordanallenlewis/rushes/releases/tag/nightly) page too. Installing a
+  nightly by hand does not turn the switch on: the app then offers the way back to the release.
+
 ## Versions
 
 A nightly is a PEP 440 development release of the next version, with the build date as the dev number:

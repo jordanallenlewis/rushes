@@ -80,6 +80,15 @@ def test_versions_install_in_the_order_people_expect():
     assert app_version.msi_version("0.4.0") == "0.4.999"
 
 
+def test_a_nightly_is_between_the_release_before_it_and_what_it_leads_to():
+    def number(v):
+        return tuple(int(n) for n in app_version.msi_version(v).split("."))
+
+    for day in ("20270102", "20270103", "20271231"):
+        assert number("0.4.64") < number(f"0.5.0.dev{day}") < number("0.5.0a1")
+        assert number("0.5.0rc1") <= number(f"0.5.0rc2.dev{day}") < number("0.5.0rc2")
+
+
 @pytest.mark.parametrize("version", ["0.4.0b300", "0.4.0b0", "0.4.65", "256.0.0", "0.4", "0.4.0-beta.1"])
 def test_a_version_without_a_number_is_refused(version):
     with pytest.raises(ValueError):

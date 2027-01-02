@@ -18,7 +18,7 @@ const card = () => notices.list.find((n) => n.key === 'update');
 describe('words', () => {
   const i = { checking: false, oldPage: false, work: [], ago: () => '5 min ago' };
   it('one spelling of a version', () => {
-    expect(['0.4.0-beta.2', 'v0.4.0', '0.4.0-rc.1', '0.4.0b2', '0.4.8-0.1'].map(plainVersion)).toEqual(['0.4.0b2', '0.4.0', '0.4.0rc1', '0.4.0b2', '0.4.7.1']);
+    expect(['0.4.0-beta.2', 'v0.4.0', '0.4.0-rc.1', '0.4.0b2', '0.5.0-0.dev.20270102', '0.5.0-rc.1.dev.20270102', '0.4.8-0.1'].map(plainVersion)).toEqual(['0.4.0b2', '0.4.0', '0.4.0rc1', '0.4.0b2', '0.5.0.dev20270102', '0.5.0rc2.dev20270102', '0.4.7.1']);
   });
   it('every state without the app', () => {
     const t = (v: Partial<VersionState>, x = {}) => standing({ ...here, ...v }, null, { ...i, ...x }).title;
@@ -110,6 +110,17 @@ describe('with the desktop app', () => {
     expect(card()).toMatchObject({ weight: 'progress', title: 'Checking for updates', live: true });
     vi.advanceTimersByTime(500);
     expect(asked[1]).toBe('/desktop/updates/auto-off?key=k3y');
+  });
+  it('the nightly switch asks the app, and off offers the release as the way back', () => {
+    hear({ nightly: false, phase: 'newest', next: null });
+    u.setNightly(true);
+    expect(u.told!.nightly).toBe(true);
+    expect(asked).toEqual(['/desktop/updates/nightly-on?key=k3y']);
+    hear({ nightly: false, phase: 'available', asked: true, version: '0.5.0-0.dev.20270102', next: '0.4.9' });
+    expect(card()).toMatchObject({ title: 'Go back to Rushes 0.4.9', main: { label: 'Go back and restart' } });
+    expect(u.standing.title).toBe('Go back to Rushes 0.4.9');
+    hear({ nightly: true, phase: 'available', asked: true, version: '0.4.9', next: '0.5.0-0.dev.20270102' });
+    expect(card()).toMatchObject({ title: 'Rushes 0.5.0.dev20270102 is available', link: { href: expect.stringContaining('/releases/tag/nightly') } });
   });
   it('waits for an edit, and can be told not to', () => {
     u.work = ['edit'];

@@ -2,7 +2,8 @@
 """Helpers for .github/workflows/nightly.yml (stdlib only, so the workflow needs no install).
 
   nightly.py version [YYYYMMDD] [--sha S]   the nightly's PEP 440 version, from the version in pyproject.toml
-  nightly.py patch VERSION            write VERSION into pyproject.toml and src/rushes/__init__.py (build jobs only; never committed)
+  nightly.py patch VERSION            write VERSION into pyproject.toml and src/rushes/__init__.py (build jobs only; never committed;
+                                      the desktop app's build writes it everywhere, with app_version.py)
   nightly.py ci-green < check-runs    exit 0 when every required CI job has a successful run (one check-run JSON object per line on stdin)
   nightly.py notes --version V --sha S --date D --repo O/R [--since-tag T]   the release notes (markdown) on stdout
   nightly.py prune [--days N] [--today YYYYMMDD]   container versions (one JSON object per line on stdin) to delete: their ids
@@ -101,6 +102,8 @@ def notes(version: str, sha: str, date: str, repo: str, since_tag: str | None, c
         f"pipx install https://github.com/{repo}/releases/download/nightly/rushes-{version}-py3-none-any.whl",
         f"docker pull ghcr.io/{owner}/rushes:nightly            # or :nightly-{date}",
         "```",
+        "",
+        "In the desktop app: Settings, Updates, **Get nightly versions**. The installers of a night are added here about an hour later.",
         "",
         f"Check the download against `SHA256SUMS`, and its build provenance with "
         f"`gh attestation verify <file> --repo {repo}`. Details: "

@@ -10,18 +10,39 @@ use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::net::IpAddr;
 
+use crate::compat::{is_nightly, python_version};
 use crate::links::decode;
 
 /// Where releases are. `releases/latest` never names a pre-release.
 pub const RELEASES: &str = "https://github.com/jordanallenlewis/rushes/releases";
 
-/// The update manifest of one version, to go back to it. Its tag is the version as people read it: 0.4.8-0.1 is v0.4.7.1.
-pub fn manifest_of(version: &str) -> String {
-    let version = match version.contains("-0.") {
-        true => crate::compat::python_version(version),
-        false => version.to_string(),
-    };
-    format!("{RELEASES}/download/v{version}/latest.json")
+/// The manifest of the newest nightly, asked for only while the switch is on (.github/workflows/desktop-release.yml).
+pub const NIGHTLY: &str =
+    "https://github.com/jordanallenlewis/rushes/releases/download/nightly/latest.json";
+
+/// The key of nightlies and of nothing else. Releases have the one in tauri.conf.json, so a file signed for nightly never
+/// passes as a release.
+pub const NIGHTLY_KEY: &str = include_str!("../../nightly.pub");
+
+/// A version's tag, which is the version as people read it: 0.4.8-0.1 is v0.4.7.1. All nightlies share one.
+pub fn tag_of(version: &str) -> String {
+    if is_nightly(version) {
+        "nightly".into()
+    } else if version.contains("-0.") {
+        format!("v{}", python_version(version))
+    } else {
+        format!("v{version}")
+    }
+}
+
+/// The update manifest of one version, to go back to it. A night replaces the one before, so a nightly has none.
+pub fn manifest_of(version: &str) -> Option<String> {
+    (!is_nightly(version)).then(|| format!("{RELEASES}/download/{}/latest.json", tag_of(version)))
+}
+
+/// The switch is off and a nightly still runs: the newest release is the way back, older or not.
+pub fn leaves(nightly: bool, version: &str) -> bool {
+    !nightly && is_nightly(version)
 }
 
 /// Why Windows cannot go back to a version by itself, from the file it would get. Before the MSI, Rushes came as a setup
@@ -179,6 +200,7 @@ pub enum Ask {
     Stop,
     Later,
     Automatic(bool),
+    Nightly(bool),
 }
 
 /// A new key for the page. The standard library's hash keys come from the system's random numbers.
@@ -211,6 +233,8 @@ pub fn ask(path: &str, query: Option<&str>, key: &str) -> Option<Ask> {
         "later" => Ask::Later,
         "auto-on" => Ask::Automatic(true),
         "auto-off" => Ask::Automatic(false),
+        "nightly-on" => Ask::Nightly(true),
+        "nightly-off" => Ask::Nightly(false),
         _ => return None,
     })
 }
@@ -366,6 +390,7 @@ pub struct Told {
     pub seconds: u64,
     pub checked: Option<u64>,
     pub auto: bool,
+    pub nightly: bool,
     /// The user said "Later" to `next`, and it still rests.
     pub later: bool,
 }
@@ -465,6 +490,23 @@ mod tests {
         assert!(
             why.contains("0.4.0-beta.1") && why.contains("Remove Rushes") && !why.contains("  ")
         );
+    }
+
+    #[test]
+    fn a_nightly_has_its_own_list_and_key_and_the_way_back_is_a_release() {
+        let night = "0.5.0-0.dev.20270102";
+        assert_eq!(manifest_of(night), None);
+        assert_eq!(tag_of(night), "nightly");
+        assert!(manifest_of("0.4.8-0.1")
+            .unwrap()
+            .ends_with("/v0.4.7.1/latest.json"));
+        assert!(manifest_of("0.5.0")
+            .unwrap()
+            .ends_with("/v0.5.0/latest.json"));
+        assert!(leaves(false, night) && !leaves(true, night) && !leaves(false, "0.5.0"));
+        let conf = include_str!("../../src-tauri/tauri.conf.json");
+        assert!(NIGHTLY_KEY.len() > 100 && !conf.contains(NIGHTLY_KEY.trim()));
+        assert!(!conf.contains("download/nightly"));
     }
 
     #[test]
@@ -571,6 +613,10 @@ mod tests {
         assert_eq!(
             at("/desktop/updates/auto-off", Some("key=k3y")),
             Some(Ask::Automatic(false))
+        );
+        assert_eq!(
+            at("/desktop/updates/nightly-on", Some("key=k3y")),
+            Some(Ask::Nightly(true))
         );
         for (path, query) in [
             ("/desktop/updates/install", None),

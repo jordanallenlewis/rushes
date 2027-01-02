@@ -4,12 +4,15 @@
   desktop_manifest.py collect BUNDLE --triple T --out DIR   copy what `tauri build` made, under the names people download
   desktop_manifest.py make DIR --tag v0.4.0 [--percent N] [--before OLD]   write DIR/latest.json for the files in DIR
   desktop_manifest.py rollout latest.json --percent N       change who is offered the release (0 calls it back)
+  desktop_manifest.py nightly DIR --version V   give the files in DIR this night's names and write DIR/latest.json for them
 
 `make` wants every file of Linux and Windows, each update with the signature the app checks, made with the key whose public
 half is in desktop/src-tauri/tauri.conf.json: a manifest that would leave some computers with a failing update is not
 written. For a manual release without Mac the manifest leaves it out. With only some of its files nothing is
 written. OLD is the latest.json on the release: for the same version its share of computers stays, also 0.
 Who takes an update at N percent: desktop/core/src/updates.rs.
+`nightly` wants all three systems and signatures of the nightly key, desktop/nightly.pub. Its names have the version, so a
+night's files never take the place of files an app is downloading.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CONF = ROOT / "desktop" / "src-tauri" / "tauri.conf.json"
+NIGHTLY_KEY = ROOT / "desktop" / "nightly.pub"
 DOWNLOADS = "https://github.com/jordanallenlewis/rushes/releases/download"
 
 # triple: the name in our files, and the updater's name for it
@@ -156,6 +160,26 @@ def make(files: Path, tag: str, percent: int, pubkey: str, now: datetime | None 
     }
 
 
+def nightly(files: Path, version: str, pubkey: str, now: datetime | None = None) -> dict:
+    """The manifest of a night, and its files under names with the version."""
+    missing = [asset(ours, end) for ours, _ in PLATFORMS.values() for _, end, _ in FILES[ours.split("-")[0]] if not (files / asset(ours, end)).is_file()]
+    if missing:
+        raise Refused(f"missing: {', '.join(missing)}")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from app_version import semver  # noqa: PLC0415 (beside this file)
+
+    day = re.fullmatch(r".+\.dev(\d{4})(\d\d)(\d\d)", version)
+    if not day:
+        raise Refused(f"{version} is not a nightly")
+    manifest = make(files, "nightly", 100, pubkey, now, f"Built from the newest code on {'-'.join(day.groups())}.")
+    manifest["version"] = semver(version)
+    for platform in manifest["platforms"].values():
+        platform["url"] = platform["url"].replace("/Rushes-", f"/Rushes-{version}-")
+    for file in sorted(files.glob("Rushes-*")):
+        file.rename(file.with_name(file.name.replace("Rushes-", f"Rushes-{version}-", 1)))
+    return manifest
+
+
 def write(path: Path, manifest: dict) -> None:
     path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
@@ -175,10 +199,15 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("rollout")
     r.add_argument("manifest", type=Path)
     r.add_argument("--percent", type=percentage, required=True)
+    n = sub.add_parser("nightly")
+    n.add_argument("files", type=Path)
+    n.add_argument("--version", required=True)
     args = ap.parse_args(argv)
     try:
         if args.do == "collect":
             print("\n".join(collect(args.bundle, args.triple, args.out)))
+        elif args.do == "nightly":
+            write(args.files / "latest.json", nightly(args.files, args.version, NIGHTLY_KEY.read_text(encoding="utf-8")))
         elif args.do == "make":
             pubkey = json.loads(CONF.read_text(encoding="utf-8"))["plugins"]["updater"]["pubkey"]
             news = summary(args.tag, (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
