@@ -11,8 +11,9 @@
 //! same window shows the question and progress on the start page.
 
 use rushes_desktop_core::background::Work;
+use rushes_desktop_core::state::State;
 use rushes_desktop_core::updates::{
-    self, Ask, Asked, Availability, Later, LookupError, Phase, Still, Told,
+    self, Ask, Asked, Availability, Later, LookupError, Phase, Reopen, Still, Told,
 };
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -25,8 +26,8 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 use crate::shared::{lock, Shared};
 use crate::window;
 
-const FIRST_LOOK: Duration = Duration::from_secs(30);
-const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// How often the app asks itself whether a look is due (`State::timer_due`).
+const TICK: Duration = Duration::from_secs(10 * 60);
 /// After the edits that were going have ended: time to say "not now".
 const SOON: u64 = 10;
 
@@ -150,9 +151,8 @@ pub fn asked(app: &AppHandle, url: &Url) {
                 tell(&app, |_| {});
             }
             Ask::Check => {
-                if let Ok(_one) = updates.working.try_lock() {
-                    look(&app, Asked::User, false);
-                }
+                let _one = lock(&updates.working);
+                look(&app, Asked::User, false);
             }
             Ask::Install => install_when_idle(&app),
             Ask::Stop | Ask::Later => {
@@ -300,6 +300,7 @@ fn look(app: &AppHandle, asked: Asked, installing: bool) -> Still {
     tell(app, |t| {
         if !installing {
             t.asked = asked == Asked::User;
+            t.automatic = availability == Availability::Automatic;
             t.phase = if decision == Still::There {
                 Phase::Ready
             } else {
@@ -309,15 +310,38 @@ fn look(app: &AppHandle, asked: Asked, installing: bool) -> Still {
         t.next = Some(version);
         t.summary = summary;
     });
-    if decision == Still::Other && availability == Availability::Automatic {
-        // Respect "Later" and an automatic check switched off during the lookup.
-        let rests = lock(&updates.told).later;
-        let auto = lock(&app.state::<Shared>().state).auto_update;
-        if auto && !rests && app.state::<Shared>().parts.allows_background_checks() {
-            fetch(app, false);
-        }
+    if !installing {
+        fetch_automatic(app);
     }
     decision
+}
+
+/// Called with working held, both after lookup and when the connection becomes usable.
+fn fetch_automatic(app: &AppHandle) {
+    let updates = app.state::<Updates>();
+    let shared = app.state::<Shared>();
+    let t = lock(&updates.told).clone();
+    let auto = lock(&shared.state).auto_update;
+    if t.phase == Phase::Available
+        && t.automatic
+        && !t.later
+        && auto
+        && shared.parts.allows_background_checks()
+    {
+        fetch(app, false);
+    }
+}
+
+pub fn connected(app: &AppHandle) {
+    let updates = app.state::<Updates>();
+    if lock(&updates.told).phase == Phase::Available {
+        let app = app.clone();
+        thread::spawn(move || {
+            let updates = app.state::<Updates>();
+            let _one = lock(&updates.working);
+            fetch_automatic(&app);
+        });
+    }
 }
 
 /// Download what was found, with `Updates::working` held. The updater checks the signature before it hands out the file.
@@ -572,10 +596,16 @@ fn install(app: &AppHandle, update: &Update, file: Vec<u8>) -> Result<(), String
 pub fn by_hand(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
+        if !lock(&app.state::<Shared>().state).welcomed {
+            return;
+        }
         let updates = app.state::<Updates>();
         if page_shows_updates(&app) {
             window::go(&app, "/settings/updates");
-            if let Ok(_one) = updates.working.try_lock() {
+            if cannot(&app).is_some() {
+                window::run_in_studio(&app, "window.dispatchEvent(new Event('rushes-check'))");
+            } else {
+                let _one = lock(&updates.working);
                 look(&app, Asked::User, false);
             }
             return;
@@ -674,38 +704,50 @@ pub fn go_back(app: &AppHandle) {
     });
 }
 
-/// A background check has no window of its own. The studio hears the result as soon
-/// as its page says hello, even if the download finished before the page opened.
+/// Start the lookup alongside engine startup. Hello delivers even an early answer.
+pub fn opened(app: &AppHandle) {
+    if cannot(app).is_none() {
+        let app = app.clone();
+        thread::spawn(move || look_quietly(&app, State::check_due));
+    }
+}
+
+/// A packaged desktop relies on the studio, which stays loaded while hidden.
+pub fn reopened(app: &AppHandle, hidden: bool) {
+    match updates::on_show(hidden, cannot(app).is_none()) {
+        Reopen::Focus => {}
+        Reopen::App => opened(app),
+        Reopen::Studio => {
+            window::run_in_studio(app, "window.dispatchEvent(new Event('rushes-reopened'))")
+        }
+    }
+}
+
 pub fn in_background(app: &AppHandle) {
     if cannot(app).is_some() {
         return;
     }
     let app = app.clone();
-    thread::spawn(move || {
-        thread::sleep(FIRST_LOOK);
-        loop {
-            // An offline or metered start can resume on reconnect without delaying
-            // the first check for six hours. Only the local connection is read here.
-            if !app.state::<Shared>().parts.allows_background_checks() {
-                thread::sleep(FIRST_LOOK);
-                continue;
-            }
-            look_quietly(&app);
-            thread::sleep(EVERY);
-        }
+    thread::spawn(move || loop {
+        thread::sleep(TICK);
+        look_quietly(&app, State::timer_due);
     });
 }
 
-fn look_quietly(app: &AppHandle) {
+fn look_quietly(app: &AppHandle, due: fn(&State, u64) -> bool) {
     let (shared, updates) = (app.state::<Shared>(), app.state::<Updates>());
     let Ok(_one) = updates.working.try_lock() else {
         return;
     };
-    if !lock(&shared.state).auto_update
+    let when = now();
+    if cfg!(test)
+        || std::env::var_os("CI").is_some()
+        || !due(&lock(&shared.state), when)
         || updates.on_start.load(Ordering::SeqCst)
         || updates.installing.load(Ordering::SeqCst)
     {
         return;
     }
+    shared.change(|s| s.update_attempt = Some(when));
     look(app, Asked::App, false);
 }

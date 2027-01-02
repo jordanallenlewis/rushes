@@ -25,8 +25,7 @@ const LATER = 'rushes.update.later';
 const UNTOLD = 'no-updates';
 const LATER_S = 3 * 24 * 3600;
 const LOOK_MS = 60_000;
-const AUTO_MS = 3600_000;
-const DAY_MS = 24 * AUTO_MS;
+const DAY_MS = 24 * 3600_000;
 const WORK_MS = 3000;
 /** Between two questions to the app: a second address would take the place of one that is still on its way. */
 const GAP_MS = 400;
@@ -48,6 +47,7 @@ export class Updates {
   changing = $state(false);
   problem = $state('');
   connection = $state.raw(network());
+  private versionDue = 0;
   private attempt = 0;
   private reading = 0;
   private announced = '';
@@ -98,25 +98,28 @@ export class Updates {
       if (first) {
         first = false;
         this.installed();
-        void this.lookByItself();
-      }
+        this.opened();
+      } else if (Date.now() >= this.versionDue) void this.lookByItself();
     };
     const stops = [
       whileVisible(local, LOOK_MS),
-      whileVisible(() => void this.lookByItself(), AUTO_MS),
       whileVisible(() => { if (this.waits) void this.lookAtWork(); }, WORK_MS),
     ];
     stops.push(onNetworkChange(() => {
-      const limited = this.connection.offline || this.connection.metered;
+      const { offline, metered } = this.connection;
       this.connection = network();
-      if (limited && !this.connection.offline && !this.connection.metered) {
-        void this.lookByItself();
-        daily();
-      }
+      if (offline && !this.connection.offline && Date.now() >= this.versionDue) void this.lookByItself(!this.versionDue);
+      if ((offline || metered) && !this.connection.offline && !this.connection.metered) daily();
     }));
     void local();
     let hello: ReturnType<typeof setInterval> | undefined;
     if (bridge().__RUSHES_UPDATES__) {
+      // Package-managed windows reuse the page when shown from the tray.
+      const reopened = () => this.opened();
+      const check = () => void this.check();
+      window.addEventListener('rushes-reopened', reopened);
+      window.addEventListener('rushes-check', check);
+      stops.push(() => window.removeEventListener('rushes-reopened', reopened), () => window.removeEventListener('rushes-check', check));
       bridge().__RUSHES_UPDATE__ = (told) => this.hear(told);
       let left = 5;
       this.ask('hello');
@@ -152,12 +155,19 @@ export class Updates {
     try { kinds = (await app.client.going()).work.map((w) => w.kind); } catch { return; }
     if (kinds.join() !== this.engineWork.join()) this.work = kinds;
   }
-  private async lookByItself(): Promise<void> {
-    if (this.byApp || !this.auto || !this.able || this.connection.offline || this.connection.metered) return;
+  // The desktop welcome screen has already asked before it starts the studio.
+  get ready(): boolean { return !!bridge().__RUSHES_UPDATES__ || app.updateChecksReady; }
+  opened(): void {
+    void this.lookByItself(true);
+    void this.checkList(true);
+  }
+  private async lookByItself(opening = false): Promise<void> {
+    if (!this.ready || this.byApp || !this.auto || !this.able || this.connection.offline) return;
     try {
-      const found = await app.client.checkUpdates(true);
+      const found = await app.client.checkUpdates(true, opening);
       if (this.auto) this.here = found; // a late reply cannot turn the switch back on
     } catch { /* the next look */ }
+    finally { this.versionDue = Date.now() + DAY_MS; }
   }
 
   /** Read only this computer, including the last verified list when disconnected. */
@@ -179,7 +189,7 @@ export class Updates {
     if (this.connection.offline) return;
     if (auto) {
       const last = Math.max(this.attempt, (this.catalogue.attempted ?? this.catalogue.checked ?? 0) * 1000);
-      if (!this.auto || this.connection.metered || tools.busy || shell.running.length || shell.doing || this.installingPart || (this.waits && this.busy) ||
+      if (!this.ready || !this.auto || this.connection.metered || tools.busy || shell.running.length || shell.doing || this.installingPart || (this.waits && this.busy) ||
         (last && Date.now() - last < DAY_MS)) return;
     }
     this.reading++;
@@ -206,7 +216,7 @@ export class Updates {
 
   // ---- what the person asks for
   async check(): Promise<void> {
-    if (this.checking || this.checkingCatalogue || !this.able || this.connection.offline) return;
+    if (this.checking || !this.able || this.connection.offline) return;
     this.checking = true;
     try {
       if (!this.catalogue) await this.refreshCatalogue();
@@ -247,7 +257,7 @@ export class Updates {
   }
   private async setEngineAuto(on: boolean): Promise<void> {
     try { this.here = await app.client.autoUpdates(on); } catch (e) { return app.error(e, 'Could not change that'); }
-    if (on) { void this.lookByItself(); void this.checkList(true); }
+    if (on) this.opened();
   }
 
   // ---- the desktop app
@@ -275,8 +285,7 @@ export class Updates {
     // either saved opt-out on startup, then mirror an explicit change in the menu.
     if (told.phase === 'cannot' && before && before.auto !== told.auto) void this.setEngineAuto(told.auto);
     else if (told.auto && !before?.auto) {
-      if (told.phase === 'cannot') void this.lookByItself();
-      void this.checkList(true);
+      this.opened();
     }
     if (news && this.waits) void this.lookAtWork();
   }
@@ -314,7 +323,7 @@ export class Updates {
     const t = this.told; const v = this.here; const work = this.work;
     // the settings page says all of this itself: there it only goes to the list
     const quiet = app.route.view === 'settings' && app.route.section === 'updates';
-    const once = `${this.oldPage}/${t?.phase}/${t?.next}/${t?.later}/${t?.asked}/${work}/${t?.why}/${t?.done}/${t?.total}/${t?.seconds}/${v?.newest}/${v?.newer}/${v?.auto}`;
+    const once = `${this.oldPage}/${t?.phase}/${t?.next}/${t?.later}/${t?.asked}/${t?.automatic}/${work}/${t?.why}/${t?.done}/${t?.total}/${t?.seconds}/${v?.newest}/${v?.newer}/${this.auto}/${this.ready}`;
     // going to that page takes the card along into the list, and leaving it brings the card back; nothing new is said
     const moved = once === this.said;
     if (moved && quiet === this.quiet) return;
@@ -325,11 +334,11 @@ export class Updates {
       return;
     }
     if (t && this.byApp) return this.tellByApp(t, work, quiet, moved);
-    if (!v?.newer || !v.newest || !v.auto || !v.here) return notices.withdraw('update');
+    if (!v?.newer || !v.newest || !this.auto || !v.here || !this.ready) return notices.withdraw('update');
     const later = readJsonPref<{ version?: string; until?: number }>(LATER, {});
     if (later.version === v.newest && (later.until ?? 0) > Date.now() / 1000) return;
     notices.post({
-      key: 'update', weight: 'card', topic: 'updates', quiet, title: `Rushes ${v.newest} is out`, text: v.summary || 'Settings says how to update this installation.',
+      key: 'update', weight: 'card', topic: 'updates', quiet, title: `Rushes ${v.newest} is out`, text: v.command || v.summary || v.how,
       link: { label: "What's new", href: v.url }, main: { label: 'How to update', run: () => app.go({ view: 'settings', section: 'updates' }) }, later: { label: 'Later', run: () => this.later() },
     });
   }
@@ -351,7 +360,7 @@ export class Updates {
         if (t.later) return notices.withdraw('update');
         return void notices.post({ ...base, weight: 'card', title: `Rushes ${next} is ready`, text: t.summary ?? (busy ? after : 'Restarting takes a moment.'), link, main, later });
       case 'available':
-        if (t.later || !t.asked) return notices.withdraw('update');
+        if (t.later || (!t.asked && !t.automatic)) return notices.withdraw('update');
         return void notices.post({ ...base, weight: 'card', title: `Rushes ${next} is available`, text: t.summary ?? 'It downloads, then Rushes restarts.', link, main, later });
       case 'downloading':
         if (!t.asked) return;

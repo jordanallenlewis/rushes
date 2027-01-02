@@ -11,7 +11,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
 import re
 import time
 import urllib.request
@@ -150,15 +149,7 @@ def find(doc: dict, eid: str, version: str) -> dict | None:
 
 
 def automatic() -> bool:
-    if path := os.getenv("RUSHES_DESKTOP_STATE"):
-        try:
-            if util.jload(path).get("auto_update", True) is not True:
-                return False
-            if newest.method() == "menu":
-                return True
-        except (OSError, AttributeError, ValueError):
-            return False
-    return newest._saved().get("auto", False) is True
+    return newest.automatic(newest._saved())
 
 
 def _fetch() -> dict:
@@ -172,7 +163,7 @@ def _fetch() -> dict:
 
 
 def check(*, auto: bool = False, offline: bool = False, metered: bool = False) -> None:
-    if offline or (auto and (metered or not automatic())):
+    if offline or (auto and (newest.testing() or metered or not automatic())):
         return
     with cache.file_lock(folder() / "check.lock"):
         record = saved()

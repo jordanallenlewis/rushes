@@ -142,6 +142,7 @@ export const suggestions = new Suggestions();
 /** Start everything; call it inside a component, it uses effects. */
 export function watchHappenings(): void {
   $effect(() => updates.start());
+  $effect(() => { if (updates.ready) untrack(() => updates.opened()); });
   $effect(() => updates.tell());
   $effect(() => {
     if (tools.revision) untrack(() => void updates.refreshCatalogue());

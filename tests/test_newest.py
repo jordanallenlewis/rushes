@@ -18,6 +18,7 @@ NOTES = "Rushes 9.1 finds every pause.\n\n### Added\n\n- x"
 def github(tmp_path, monkeypatch):
     """GitHub answers with ``said``; ``asked`` counts the questions."""
     monkeypatch.setenv("RUSHES_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setattr(newest, "testing", lambda: False)
     monkeypatch.setattr(newest, "_path", lambda: tmp_path / "studio" / "updates.json")
     monkeypatch.setattr(newest, "method", lambda: "pip")
 
@@ -80,9 +81,80 @@ def test_newer(theirs, ours, yes):
 def test_the_state_asks_nobody(github):
     s = newest.state()
     assert github.asked == 0
-    assert s["newest"] is None and s["newer"] is False and s["auto"] is False and s["checked"] is None
+    assert s["newest"] is None and s["newer"] is False and s["auto"] is True and s["checked"] is None
     assert s["version"] == newest.__version__ and s["command"].startswith("python -m pip install -U")
     assert Path.home().name not in s["system"].split() and re.fullmatch(r"[0-9a-f]{0,9}", s["build"])
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_opening_counts_attempts_across_windows(github, monkeypatch, fails):
+    clock = 100000
+    monkeypatch.setattr(newest.time, "time", lambda: clock)
+    if fails:
+        github.said = OSError("offline")
+    first = newest.check(auto=True, opening=True)
+    assert github.asked == 1 and first["newer"] is not fails
+    clock += 599
+    newest.check(auto=True, opening=True)
+    assert github.asked == 1
+    clock += 1
+    newest.check(auto=True)
+    assert github.asked == 1  # the daily timer is independent of opening
+    newest.check(auto=True, opening=True)
+    assert github.asked == 2
+    newest.check()
+    assert github.asked == 3
+    newest.set_auto(False)
+    clock += 86400
+    assert newest.state()["auto"] is False
+    newest.check(auto=True, opening=True)
+    assert github.asked == 3
+
+
+def test_a_clock_that_was_wrong_does_not_stop_the_checks(github, monkeypatch):
+    clock = 9_000_000
+    monkeypatch.setattr(newest.time, "time", lambda: clock)
+    newest.check(auto=True, opening=True)
+    clock = 1000  # set right again
+    newest.check(auto=True, opening=True)
+    assert github.asked == 2
+
+
+def test_another_window_during_the_request(github, monkeypatch):
+    ask = newest._ask
+
+    def during():
+        monkeypatch.setattr(newest, "_ask", ask)
+        newest.check(auto=True, opening=True)
+        return ask()
+
+    monkeypatch.setattr(newest, "_ask", during)
+    newest.check(auto=True, opening=True)
+    assert github.asked == 1
+
+
+def test_desktop_menu_also_controls_the_packaged_engine(github, tmp_path, monkeypatch):
+    path = tmp_path / "state.json"
+    monkeypatch.setenv("RUSHES_DESKTOP_STATE", str(path))
+    for state in ({"welcomed": False}, {"welcomed": True, "auto_update": False}):
+        path.write_text(json.dumps(state))
+        newest.check(auto=True, opening=True)
+        assert github.asked == 0
+    path.write_text(json.dumps({"welcomed": True}))
+    newest.check(auto=True, opening=True)
+    assert github.asked == 1
+
+
+def test_ci_and_tests_stay_offline(tmp_path, monkeypatch):
+    monkeypatch.setattr(newest, "_path", lambda: tmp_path / "updates.json")
+    monkeypatch.setattr(newest, "method", lambda: "pip")
+    monkeypatch.setattr(newest, "_ask", lambda: pytest.fail("unexpected lookup"))
+    newest.check(auto=True, opening=True)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST")
+    monkeypatch.setenv("CI", "true")
+    newest.check(auto=True, opening=True)
+    newest.check()
+    assert not newest._path().exists()
 
 
 def test_a_check_is_kept(github):
@@ -92,7 +164,9 @@ def test_a_check_is_kept(github):
     assert newest.state() == s and github.asked == 1
 
 
-def test_automatic_checks_wait_for_the_switch_and_a_day(github):
+def test_automatic_checks_wait_for_the_switch_and_a_day(github, monkeypatch):
+    start = time.time()
+    monkeypatch.setattr(newest.time, "time", lambda: start)
     newest.set_auto(False)
     newest.check(auto=True)
     assert github.asked == 0  # remember an opt-out
@@ -100,7 +174,7 @@ def test_automatic_checks_wait_for_the_switch_and_a_day(github):
     newest.check(auto=True)
     newest.check(auto=True)
     assert github.asked == 1
-    newest._save({"checked": int(time.time()) - newest.AUTO_EVERY_S - 1})
+    start += newest.AUTO_EVERY_S
     newest.check(auto=True)
     assert github.asked == 2
 
@@ -203,7 +277,14 @@ def test_the_api(github, root, tmp_path):  # noqa: F811
     assert s["page"] == "index-Ab_1-2.js" and s["here"] is True and s["version"] == newest.__version__
     assert c.post("/api/updates", json={"auto": True}, headers=AUTH).json()["data"]["auto"] is True
     assert _get(c)["auto"] is True and github.asked == 0
+    for _ in range(2):
+        r = c.post("/api/updates/check", json={"auto": True, "opening": True}, headers=AUTH)
+        assert r.status_code == 200 and r.json()["data"]["newest"] == "9.1.0"
+    assert github.asked == 1
     assert c.post("/api/updates/check", json={}, headers=AUTH).json()["data"]["newest"] == "9.1.0"
+    assert github.asked == 2
+    for data in ({"opening": True}, {"auto": True, "opening": 1}):
+        assert c.post("/api/updates/check", json=data, headers=AUTH).status_code == 400
     for path, body in [("/api/updates", {}), ("/api/updates", {"auto": 1}), ("/api/updates/check", {"url": "x"})]:
         assert c.post(path, json=body, headers=AUTH).status_code == 400
     assert c.get("/api/updates").status_code == 401

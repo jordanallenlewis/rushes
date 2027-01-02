@@ -166,6 +166,9 @@ pub fn asked(app: &AppHandle, url: &Url) {
             // Even with an external engine the desktop app checks its own releases.
             if let Ask::Hello(connection) = ask {
                 lock(&shared.parts.parts).connection = Some(connection);
+                if connection == parts::Connection::Online {
+                    crate::update::connected(&app);
+                }
             }
             return;
         };
@@ -203,6 +206,9 @@ pub fn asked(app: &AppHandle, url: &Url) {
         };
         send(&app, &parts);
         drop(parts);
+        if ask == Ask::Hello(parts::Connection::Online) {
+            crate::update::connected(&app);
+        }
         if let Some(part) = start {
             install(&app, &shared, bundle, part);
         }

@@ -144,6 +144,15 @@ describe('with the desktop app', () => {
     vi.advanceTimersByTime(13_000);
     expect(u.told).toMatchObject({ phase: 'failed', during: 'install' });
   });
+  it('offers an automatic update on landing even before it can download', () => {
+    hear({ phase: 'available', automatic: false });
+    expect(notices.cards).toEqual([]);
+    hear({ phase: 'available', automatic: true });
+    expect(notices.cards).toMatchObject([{ main: { label: 'Update and restart' } }]);
+    hear({ phase: 'available', automatic: true, later: true });
+    vi.advanceTimersByTime(500);
+    expect(notices.cards).toEqual([]);
+  });
   it('a quiet download says nothing', () => {
     hear({ phase: 'downloading' });
     expect(notices.list).toEqual([]);

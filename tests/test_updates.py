@@ -40,6 +40,7 @@ def hub(monkeypatch, tmp_path):
     monkeypatch.setattr(catalogue, "PUBLIC_KEY", base64.b64encode(b"Ed" + key_id + key.public_key().public_bytes_raw()).decode())
     clock = SimpleNamespace(now=1_800_000_000)
     monkeypatch.setattr(catalogue, "time", SimpleNamespace(time=lambda: clock.now))
+    monkeypatch.setattr(newest, "testing", lambda: False)
     monkeypatch.setattr(newest, "_path", lambda: tmp_path / "prefs.json")
     monkeypatch.setattr(newest, "method", lambda: "pip")
     monkeypatch.setattr(tools, "_platform", lambda: "linux-x64")
@@ -100,7 +101,9 @@ def test_signed_history(hub):
 
 def test_schedule(hub, monkeypatch, tmp_path):
     assert not updates.state()["checked"] and not hub.calls
-    catalogue.check(auto=True)  # manual until the owner opts in
+    assert catalogue.automatic()
+    newest.set_auto(False)
+    catalogue.check(auto=True)
     assert not hub.calls
     newest.set_auto(True)
     catalogue.check(auto=True, offline=True)

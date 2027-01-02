@@ -1112,7 +1112,7 @@ liveRoute('POST', '/api/studio/shown', 'setup', 'serve studio shown', () => ({ s
 CAPS.updates = true;
 const pageScript = () => { try { return /<script[^>]*\ssrc="[^"]*assets\/([\w.-]+\.js)"/.exec(fs.readFileSync(path.join(UI, 'index.html'), 'utf8'))?.[1] ?? null; } catch { return null; } };
 const RELEASES = 'https://github.com/jordanallenlewis/rushes/releases';
-const versions = { version: '0.4.0b2', build: '', system: 'Example OS 1, x86_64', method: 'pipx', how: 'This copy was installed with pipx. Close Rushes, then run this in a terminal:', command: 'pipx upgrade rushes', auto: false, checked: null, newest: null, newer: false, summary: '', url: `${RELEASES}/latest`, notes: `${RELEASES}/tag/v0.4.0b2`, why: null, here: true };
+const versions = { version: '0.4.0b2', build: '', system: 'Example OS 1, x86_64', method: 'pipx', how: 'This copy was installed with pipx. Close Rushes, then run this in a terminal:', command: 'pipx upgrade rushes', auto: true, checked: null, newest: null, newer: false, summary: '', url: `${RELEASES}/latest`, notes: `${RELEASES}/tag/v0.4.0b2`, why: null, here: true };
 let finds = {}; let room = { free: 90e9, low: false };
 const versionsNow = () => ({ ...versions, page: versions.page ?? pageScript() });
 route('POST', '/mock/updates', async (req, res) => { const b = await body(req); finds = b.finds ?? finds; delete b.finds; Object.assign(versions, b); send(res, 200, env('mock updates', versionsNow())); });

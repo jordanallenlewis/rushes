@@ -60,6 +60,7 @@ export interface Capabilities {
   /** The first run and the settings page: /api/setup, /api/hardware and POST /api/ai/choose. */
   setup?: boolean;
   first_setup?: boolean;
+  updates?: boolean;
   /** Presence of local privacy tools, disclosed only on the host. */
   scan_ocr?: boolean;
   scan_gitleaks?: boolean;

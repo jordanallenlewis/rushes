@@ -269,10 +269,12 @@ fn watch_signin(app: &AppHandle) {
 
 pub fn bring_forward(app: &AppHandle) {
     if let Some(window) = window(app) {
+        let hidden = !window.is_visible().unwrap_or(true);
         let _ = window.unminimize();
         let _ = window.show();
         rest(app, false);
         let _ = window.set_focus();
+        crate::update::reopened(app, hidden);
     }
 }
 

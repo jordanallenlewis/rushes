@@ -55,7 +55,15 @@ OUTBOUND = {
     "rushes.generate.lumen:install": "no take data: downloads a tool archive",
     "rushes.deps:_get": "no take data: version check",
     "rushes.deps:_remote_size": "no take data: version check",
-    "rushes.newest:_ask": "no take data: asks GitHub for the newest release, when the person asks or switched that on",
+    # The desktop updater asks GitHub for latest.json at launch after welcome, on return from the tray,
+    # every six hours (same ten-minute limit), on request and before installation. The same switch in
+    # Settings or the menu stops automatic checks and downloads. Automatic downloads wait for unmetered access.
+    "rushes.newest:_ask": (
+        "no take data, installed version or ID. GitHub sees the IP and a latest release API request "
+        "(release page if rate limited). On request or, after Setup, on local studio opening "
+        "(once per ten minutes including failures) and daily while open, even if metered. "
+        "Turn off Look for updates automatically in Settings → Updates."
+    ),
     "rushes.examples:_download": "no take data: downloads example footage",
     "rushes.models:_download_part": "no take data: downloads model weights",
     "rushes.hf_access:<module>": "no connection: http.client is imported only for the names of its errors",
@@ -67,7 +75,10 @@ OUTBOUND = {
     "rushes.serve.hf_oauth:<module>": "no connection: http.client is imported only for the names of its errors",
     "rushes.serve.hf_oauth:_post": "no take data: exchanges the sign-in code of Hugging Face for its access key",
     "rushes.update_catalogue:<module>": "no connection: http.client is imported only for the names of its errors",
-    "rushes.update_catalogue:_fetch": "no take data: reads the signed list of plugin updates",
+    "rushes.update_catalogue:_fetch": (
+        "no take data or inventory. GitHub sees the IP and a request for the signed list on request or daily "
+        "when idle and unmetered. Turn off Look for updates automatically in Settings → Updates."
+    ),
     "rushes.speech_model:<module>": "no connection: http.client is imported only for the names of its errors",
     "rushes.tools:fetch_node": "no take data: downloads a tool",
     "rushes.tools:install_deepfilternet": "no take data: downloads a tool",

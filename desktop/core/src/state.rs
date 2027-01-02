@@ -98,6 +98,8 @@ pub struct State {
     pub later: Option<Later>,
     /// When the app last heard from GitHub which version is the newest, in seconds since 1970.
     pub checked: Option<u64>,
+    /// Start of the last automatic version check, even if it failed.
+    pub update_attempt: Option<u64>,
     /// The studio's theme the last time it was on screen.
     pub theme: Theme,
     /// What closing the window does.
@@ -123,6 +125,7 @@ impl Default for State {
             skip: Vec::new(),
             later: None,
             checked: None,
+            update_attempt: None,
             theme: Theme::System,
             on_close: OnClose::Ask,
             told_no_icon: false,
@@ -136,7 +139,23 @@ fn random() -> u64 {
     RandomState::new().build_hasher().finish()
 }
 
+/// A time in the future comes from a clock that was wrong: it must not stop the checks until that day.
+fn waited(last: Option<u64>, now: u64, seconds: u64) -> bool {
+    last.is_none_or(|last| last > now || now - last >= seconds)
+}
+
 impl State {
+    /// Startup, a return from the tray and the timer share one limit.
+    pub fn check_due(&self, now: u64) -> bool {
+        self.welcomed && self.auto_update && waited(self.update_attempt.or(self.checked), now, 600)
+    }
+
+    /// While the app stays open: six hours after the last answer. A start without a connection has no answer yet and
+    /// tries again at the next look.
+    pub fn timer_due(&self, now: u64) -> bool {
+        self.check_due(now) && waited(self.checked, now, 6 * 60 * 60)
+    }
+
     /// The saved state. A file that cannot be read is set aside and the app starts fresh: it must never keep the app
     /// from opening.
     pub fn load(path: &Path) -> State {
@@ -257,6 +276,54 @@ pub(crate) mod tests {
         let state = State::load(&path);
         assert!(state.welcomed);
         assert_eq!(state.theme, Theme::System);
+    }
+
+    #[test]
+    fn opening_and_returning_from_the_tray_share_one_attempt_even_on_failure() {
+        let mut state = State::default();
+        assert!(state.auto_update);
+        assert!(!state.check_due(1000));
+        state.welcomed = true;
+        assert!(state.check_due(1000));
+        state.update_attempt = Some(1000);
+        let path = folder("updates").join("state.json");
+        state.save(&path).unwrap();
+        let mut reopened = State::load(&path);
+        assert_eq!(reopened.checked, None);
+        assert!(!reopened.check_due(1599));
+        assert!(reopened.check_due(1600));
+        reopened.auto_update = false;
+        reopened.save(&path).unwrap();
+        assert!(!State::load(&path).check_due(90000));
+    }
+
+    #[test]
+    fn a_start_without_a_connection_looks_again_and_an_answer_rests_six_hours() {
+        let mut state = State {
+            welcomed: true,
+            update_attempt: Some(1000),
+            ..State::default()
+        };
+        assert!(!state.timer_due(1599));
+        assert!(state.timer_due(1600)); // the first look failed
+        state.update_attempt = Some(1600);
+        state.checked = Some(1600);
+        assert!(!state.timer_due(1600 + 21599));
+        assert!(state.timer_due(1600 + 21600));
+        state.auto_update = false;
+        assert!(!state.timer_due(90000));
+    }
+
+    #[test]
+    fn a_clock_that_was_wrong_does_not_stop_the_checks() {
+        let state = State {
+            welcomed: true,
+            update_attempt: Some(9_000_000),
+            checked: Some(9_000_000),
+            ..State::default()
+        };
+        assert!(state.check_due(1000));
+        assert!(state.timer_due(1000));
     }
 
     #[test]
